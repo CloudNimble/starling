@@ -21,7 +21,7 @@ jobs:
       # Lets the job ask GitHub for the identity token that nuget.org trusts.
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - uses: actions/setup-dotnet@v5
