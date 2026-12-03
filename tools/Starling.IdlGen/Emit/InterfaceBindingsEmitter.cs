@@ -90,7 +90,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
 
         Line("}");
 
-        foreach (string key in group.EscapeHatches.Concat(group.NotImplemented))
+        foreach (string key in group.EscapeHatches.Concat(group.NotImplemented).Concat(group.ImplementedAs?.Keys ?? []))
         {
             if (!_usedListEntries.Contains(key))
             {
@@ -196,6 +196,12 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         var body = new List<string>();
         foreach (string name in extension.Members)
         {
+            if (iface.Members.OfType<IdlAttribute>().FirstOrDefault(a => a.Name == name) is { } attribute && implementation is not null)
+            {
+                EmitAttribute(body, new(extension.Interface, implementation), attribute);
+                continue;
+            }
+
             var operation = iface.Members.OfType<IdlOperation>().FirstOrDefault(o => o.Name == name)
                 ?? throw new InvalidOperationException($"{extension.Interface}.{name}: the interface has no operation of this name.");
             EmitOperation(body, extension.Interface, implementation, iface, name, operation);
@@ -225,15 +231,46 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         }
 
         string self = Receiver(bound.Implementation, bound.Name, attribute.Name);
-        if (attribute.Static || !attribute.Readonly
-            || Wrap(attribute.Type, $"{self}.{Pascal(attribute.Name)}") is not { } getter)
+        if (attribute.Readonly && Listed(group.EscapeHatches, key))
+        {
+            string method = bound.Name + Pascal(attribute.Name);
+            _escapeHatchDeclarations.Add($"private static partial JsValue {method}(JsRealm realm, {bound.Implementation} self, JsObject wrapper);");
+            body.Add($"        IdlInterfaces.Getter(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            body.Add($"            {method}(realm, {self}, thisValue.AsObject));");
+            Record(bound.Name, attribute.Name, BindingKind.EscapeHatch);
+            return;
+        }
+
+        string property = MemberName(bound.Name, attribute.Name);
+        bool live = attribute.Type.Name == "HTMLCollection";
+        if (attribute.Static || Wrap(attribute.Type, $"{(live ? "self" : self)}.{property}") is not { } getter)
         {
             throw new InvalidOperationException($"{key}: the generator has no binding for this attribute. List it under notImplemented.");
         }
 
         Record(bound.Name, attribute.Name, BindingKind.Typed);
-        body.Add($"        IdlInterfaces.Getter(realm, prototype, \"{attribute.Name}\", thisValue =>");
-        body.Add($"            {getter});");
+        if (attribute.Readonly)
+        {
+            body.Add($"        IdlInterfaces.Getter(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            if (live)
+            {
+                // Check the receiver now; only collection membership is lazy.
+                body.Add("        {");
+                body.Add($"            var self = {self};");
+                body.Add($"            return {getter};");
+                body.Add("        });");
+            }
+            else
+            {
+                body.Add($"            {getter});");
+            }
+        }
+        else
+        {
+            var value = Convert(attribute.Type, "value") ?? throw new InvalidOperationException($"{key}: no setter conversion.");
+            body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            body.Add($"            {getter}, (thisValue, value) => {self}.{property} = {value});");
+        }
     }
 
     // implementation is null for an interface with no implementation type,
@@ -274,7 +311,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         }
 
         var conversion = ConvertArguments(ifaceName, name, operation.Arguments);
-        string call = conversion is null ? "" : $"self.{Pascal(name)}({string.Join(", ", conversion.Names)})";
+        string call = conversion is null ? "" : $"self.{MemberName(ifaceName, name)}({string.Join(", ", conversion.Names)})";
         bool undefined = operation.ReturnType.Name == "undefined";
         string? result = undefined ? "JsValue.Undefined" : Wrap(operation.ReturnType, call);
         if (implementation is null || conversion is null || result is null)
@@ -308,7 +345,8 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         var statements = new List<string>();
         var names = new List<string>();
         int required = Required(arguments);
-        if (required > 0)
+        bool dom = config.Shared.EventTargets.Any(t => t.Name == ifaceName);
+        if (required > 0 && !dom)
         {
             statements.Add($"IdlMarshal.RequireArguments(realm, args, {required}, \"{ifaceName}\", \"{member}\");");
         }
@@ -319,12 +357,18 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             string value = $"IdlMarshal.Argument(args, {i})";
             if (argument.Variadic)
             {
-                return null;
-            }
+                if (!dom || !argument.Type.Union.Select(t => t.Name).SequenceEqual(["Node", "DOMString"]))
+                {
+                    return null;
+                }
 
-            if (!argument.Optional)
+                statements.Add($"var arg{i} = IdlMarshal.NodeOrStringArgs(realm, self, args, {i});");
+            }
+            else if (!argument.Optional || argument.Default?.Kind == IdlDefaultKind.EmptyDictionary)
             {
-                if (Convert(argument.Type, value) is not { } converted)
+                // ToDictionary already treats undefined as an empty dictionary.
+                var converted = dom && !argument.Optional ? DomArgument(argument.Type, i, member, required) : Convert(argument.Type, value);
+                if (converted is null)
                 {
                     return null;
                 }
@@ -337,7 +381,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
                 // default value. With no default, the implementation gets null.
                 string? fallback = argument.Default switch
                 {
-                    null => "null",
+                    null => argument.Type.Name == "boolean" ? "(bool?)null" : "null",
                     { Kind: IdlDefaultKind.Boolean or IdlDefaultKind.Number, Value: { } literal } => literal,
                     _ => null,
                 };
@@ -356,6 +400,25 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         return new ArgumentConversion(statements, names);
     }
 
+    private string? DomArgument(IdlType type, int index, string member, int required)
+    {
+        type = Reduce(model.ResolveTypedef(type));
+        string args = $"realm, args, {index}, \"{member}\"";
+        if (Implementation(type.Name) is { } implementation)
+        {
+            return type.Nullable
+                ? $"IdlMarshal.NullableInterface<{implementation}>({args}, \"{type.Name}\")"
+                : $"IdlMarshal.RequireInterface<{implementation}>({args}, \"{type.Name}\", {required})";
+        }
+
+        return type.Name switch
+        {
+            "DOMString" => $"IdlMarshal.Require{(type.Nullable ? "Nullable" : "")}String({args}, {required})",
+            "unsigned long" => $"IdlMarshal.RequireUnsignedLong({args}, {required})",
+            _ => null,
+        };
+    }
+
     // The C# expression that converts the script value to the IDL type, or null
     // when the generator has no conversion for the type.
     private string? Convert(IdlType type, string value)
@@ -371,6 +434,11 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             return $"IdlMarshal.To{(type.Nullable ? "Nullable" : "")}Interface<{implementation}>(realm, {value}, \"{type.Name}\")";
         }
 
+        if (type.Nullable && type.Name == "DOMString")
+        {
+            return $"({value}.IsNullish ? null : IdlMarshal.ToDomString(realm, {value}))";
+        }
+
         if (type.Nullable)
         {
             return null;
@@ -378,7 +446,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
 
         if (model.Dictionaries.TryGetValue(type.Name, out var dictionary))
         {
-            if (dictionary.Inherits is not null || dictionary.Members.Any(m => !m.Required || Convert(m.Type, "") is null))
+            if (dictionary.Inherits is not null || dictionary.Members.Any(m => (!m.Required && m.Default is not { Kind: IdlDefaultKind.Boolean, Value: "false" }) || Convert(m.Type, "") is null))
             {
                 return null;
             }
@@ -404,7 +472,12 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
     private string? Wrap(IdlType type, string expression)
     {
         type = model.ResolveTypedef(type);
-        if (type is { Name: "sequence", Nullable: false, TypeArgs: [{ Name: "ByteString" or "USVString", Nullable: false }] })
+        if (type.IsUnion && type.Union.All(t => IsElement(t.Name)))
+        {
+            return $"IdlMarshal.Wrap<Element>(realm, {expression})";
+        }
+
+        if (type is { Name: "sequence", Nullable: false, TypeArgs: [{ Name: "DOMString" or "ByteString" or "USVString", Nullable: false }] })
         {
             return $"IdlMarshal.WrapStringArray(realm, {expression})";
         }
@@ -424,23 +497,25 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             return $"IdlInterfaces.Wrap(realm, {expression})";
         }
 
-        if (config.Shared.EventTargets.Any(t => t.Name == type.Name))
+        if (config.Shared.EventTargets.FirstOrDefault(t => t.Name == type.Name) is { } target)
         {
-            return $"IdlMarshal.Wrap(realm, {expression})";
+            return $"IdlMarshal.Wrap<{target.Implementation}>(realm, {expression})";
         }
 
         if (type.Nullable)
         {
-            return null;
+            return type.Name == "DOMString" ? $"IdlMarshal.WrapString({expression})" : null;
         }
 
         return type.Name switch
         {
             "boolean" => $"JsValue.Boolean({expression})",
-            "short" => $"JsValue.Number({expression})",
+            "short" or "unsigned short" => $"JsValue.Number({expression})",
+            "HTMLCollection" => $"IdlMarshal.WrapHtmlCollection(realm, () => {expression})",
+            "NodeList" => $"IdlMarshal.WrapNodeArray(realm, {expression})",
             // The implementation holds the 32 bits of an unsigned long in an int.
             "unsigned long" => $"JsValue.Number(unchecked((uint){expression}))",
-            "DOMString" => $"JsValue.String({expression})",
+            "DOMString" => $"IdlMarshal.WrapString({expression})",
             _ => null,
         };
     }
@@ -456,7 +531,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
 
         var possible = type.Union
             .Select(model.ResolveTypedef)
-            .Where(m => !model.Interfaces.ContainsKey(m.Name) || Implementation(m.Name) is not null)
+            .Where(m => m.IsUnion ? m.Union.Any(t => Implementation(t.Name) is not null) : !model.Interfaces.ContainsKey(m.Name) || Implementation(m.Name) is not null)
             .ToList();
         return possible.Count == 1 ? possible[0] with { Nullable = possible[0].Nullable || type.Nullable } : type;
     }
@@ -471,7 +546,8 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         Line($"        var dictionary = IdlMarshal.ToDictionary(realm, value, \"{name}\");");
         foreach (var member in members)
         {
-            string read = $"IdlMarshal.RequiredMember(realm, dictionary, \"{name}\", \"{member.Name}\")";
+            string read = member.Required ? $"IdlMarshal.RequiredMember(realm, dictionary, \"{name}\", \"{member.Name}\")"
+                : $"(dictionary?.Get(\"{member.Name}\") ?? JsValue.Undefined)";
             Line($"        var {member.Name} = {Convert(member.Type, read)};");
         }
 
@@ -480,6 +556,25 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
     }
 
     private IEnumerable<InterfaceImplementation> GeneratedInterfaces => config.Groups.SelectMany(g => g.Interfaces);
+
+    private bool IsElement(string name) => name == "Element" || (model.Interfaces.TryGetValue(name, out var iface) && iface.Inherits is { } parent && IsElement(parent));
+
+    private string MemberName(string iface, string name)
+    {
+        string key = $"{iface}.{name}";
+        if (group.ImplementedAs is not { } aliases || !aliases.TryGetValue(key, out var identifier))
+        {
+            return Pascal(name);
+        }
+
+        if (identifier.Length == 0 || !char.IsAsciiLetter(identifier[0]) || !identifier.All(char.IsAsciiLetterOrDigit))
+        {
+            throw new InvalidOperationException($"{key}: expected an implementation member identifier.");
+        }
+
+        _usedListEntries.Add(key);
+        return identifier;
+    }
 
     private string? Implementation(string ifaceName) =>
         GeneratedInterfaces.Concat(config.Shared.EventTargets).FirstOrDefault(i => i.Name == ifaceName)?.Implementation;
