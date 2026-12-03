@@ -4466,6 +4466,7 @@ public sealed partial class JsVm
                         JsValueKind.Boolean => "boolean",
                         JsValueKind.Number => "number",
                         JsValueKind.String => "string",
+                        JsValueKind.Object when v.AsObject.IsHTMLDDA => "undefined",
                         JsValueKind.Object => AbstractOperations.IsCallable(v) ? "function" : "object",
                         JsValueKind.BigInt => "bigint",
                         JsValueKind.Symbol => "symbol",
@@ -5536,6 +5537,12 @@ public sealed partial class JsVm
         }
 
         if (a.IsNullish && b.IsNullish)
+        {
+            return true;
+        }
+
+        // §B.3.6.2 — an [[IsHTMLDDA]] object equals null and undefined.
+        if ((a.IsNullish && b.IsObject && b.AsObject.IsHTMLDDA) || (b.IsNullish && a.IsObject && a.AsObject.IsHTMLDDA))
         {
             return true;
         }
