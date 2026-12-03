@@ -67,10 +67,11 @@ internal sealed class EvalScope
     private readonly Dictionary<string, Entry> _byName;
 
     public EvalScope(IReadOnlyList<Entry> entries, IReadOnlySet<string> callerVarNames,
-        IReadOnlySet<string> callerBlockScopedNames)
+        IReadOnlySet<string> callerBlockScopedNames, IReadOnlyList<JsObject>? callerWith)
     {
         CallerVarNames = callerVarNames;
         CallerBlockScopedNames = callerBlockScopedNames;
+        CallerWith = callerWith;
         _byName = new Dictionary<string, Entry>(StringComparer.Ordinal);
         // Innermost-first wins: entries are supplied innermost scope first, so
         // only add the first occurrence of each name (shadowing).
@@ -97,6 +98,10 @@ internal sealed class EvalScope
     /// function's variable environment, such as let, const and catch
     /// parameters.</summary>
     public IReadOnlySet<string> CallerBlockScopedNames { get; }
+
+    /// <summary>The object environments active at the eval call, outermost
+    /// first. Null when there are none.</summary>
+    public IReadOnlyList<JsObject>? CallerWith { get; }
 
     public bool TryGet(string name, out Entry entry) => _byName.TryGetValue(name, out entry!);
 }
