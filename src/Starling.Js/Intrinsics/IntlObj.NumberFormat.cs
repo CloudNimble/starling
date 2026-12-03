@@ -66,7 +66,7 @@ public static partial class IntlObj
             return p.AsObject;
         }
 
-        var fnRealm = FunctionRealmOf(newTarget.AsObject);
+        var fnRealm = IntrinsicHelpers.FunctionRealm(newTarget.AsObject, realm);
         if (fnRealm is null || ReferenceEquals(fnRealm, realm))
         {
             return currentProto;
@@ -86,17 +86,6 @@ public static partial class IntlObj
 
         var protoV = AbstractOperations.Get(realm.ActiveVm, ctorV.AsObject, "prototype");
         return protoV.IsObject ? protoV.AsObject : currentProto;
-    }
-
-    /// <summary>GetFunctionRealm (§7.3.25), bound functions unwrapped.</summary>
-    private static JsRealm? FunctionRealmOf(JsObject fn)
-    {
-        while (fn is JsBoundFunction bound)
-        {
-            fn = bound.Target;
-        }
-
-        return fn is JsFunction f ? f.Realm : null;
     }
 
     private static JsNativeFunction CreateNumberFormatCtor(JsRealm realm, JsObject proto)
