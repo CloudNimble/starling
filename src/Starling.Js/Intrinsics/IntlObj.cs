@@ -533,7 +533,7 @@ public static partial class IntlObj
             return fallback;
         }
 
-        var number = NumberCtor.ToNumber(value);
+        var number = AbstractOperations.ToNumber(realm, value);
         if (double.IsNaN(number))
         {
             return fallback;
@@ -551,7 +551,7 @@ public static partial class IntlObj
             throw new JsThrow(realm.NewTypeError("Cannot convert a Symbol value to a number"));
         }
 
-        var number = NumberCtor.ToNumber(prim);
+        var number = AbstractOperations.ToNumber(realm, prim);
         if (double.IsNaN(number) || number <= 0)
         {
             return 0;
