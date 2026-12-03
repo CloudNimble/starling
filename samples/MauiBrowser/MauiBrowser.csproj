@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Singular: the repository's Directory.Build.props sets TargetFramework, which overrides TargetFrameworks. -->
+    <TargetFramework>net11.0-maccatalyst</TargetFramework>
+    <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>maccatalyst-arm64</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <UseMaui>true</UseMaui>
+    <SingleProject>true</SingleProject>
+    <RootNamespace>Starling.Samples.MauiBrowser</RootNamespace>
+    <AssemblyName>Starling.MauiBrowser</AssemblyName>
+    <ApplicationTitle>Starling</ApplicationTitle>
+    <ApplicationId>dev.starling.mauibrowser</ApplicationId>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <MauiIcon Include="Resources\AppIcon\appicon.png" />
+    <MauiFont Include="Resources\Fonts\*.ttf" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" />
+    <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
+  </ItemGroup>
+
+  <!-- Wasmtime ships no Mac Catalyst native library. Bundle the macOS arm64 build. -->
+  <ItemGroup>
+    <PackageReference Include="Wasmtime" GeneratePathProperty="true" />
+    <NativeReference Include="$(PkgWasmtime)/runtimes/osx-arm64/native/libwasmtime.dylib" Kind="Dynamic" />
+  </ItemGroup>
+
+</Project>

@@ -32,6 +32,7 @@ The repo includes the Six Labors license key that Release builds need. See [buil
 ## Docs
 
 - [Page sessions for embedding](docs/page-session.md)
+- [MAUI browser sample](samples/MauiBrowser/README.md)
 - [MCP server](docs/mcp.md)
 - [JavaScript engine](docs/javascript.md)
 - [Roadmap](docs/roadmap.md)

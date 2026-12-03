@@ -96,6 +96,10 @@
          native dependency). MIT-licensed. -->
     <PackageVersion Include="AngleSharp" Version="1.5.2" />
 
+    <!-- MAUI browser sample (samples/MauiBrowser). MAUI adds no implicit
+         Controls reference under central package management. -->
+    <PackageVersion Include="Microsoft.Maui.Controls" Version="11.0.0" />
+
     <!-- Analyzers (PrivateAssets in Directory.Build.props) -->
     <PackageVersion Include="Microsoft.CodeAnalysis.NetAnalyzers" Version="9.0.0" />
     <PackageVersion Include="Roslynator.Analyzers" Version="4.13.1" />

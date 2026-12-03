@@ -171,6 +171,15 @@ require a valid Six Labors license key. The repo ships an assembly-scoped
 community key in `sixlabors.lic`. It is valid only for the `Starling.Paint` and
 `Starling.Package` assemblies.
 
+## Geist Fonts
+
+Path: `samples/MauiBrowser/Resources/Fonts/`
+
+Source: <https://github.com/vercel/geist-font>
+
+License: SIL Open Font License 1.1. See
+`samples/MauiBrowser/Resources/Fonts/OFL.txt`.
+
 ## Open Sans
 
 Path: `src/Starling.Paint/Resources/Fonts/OpenSans-Regular.ttf`
