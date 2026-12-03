@@ -41,6 +41,8 @@ public sealed class ModuleLoader
     private readonly IModuleHost _host;
     private readonly Dictionary<ModuleKey, ModuleRecord> _registry = new();
 
+    internal IModuleHost Host => _host;
+
     public ModuleLoader(JsRuntime runtime, IModuleHost host)
     {
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
@@ -169,7 +171,6 @@ public sealed class ModuleLoader
 
         // Chain on the evaluation promise: fulfil with the namespace once the
         // subtree (incl. any top-level await) settles; reject with its error.
-        var vm = realm.ActiveVm ?? new JsVm(_runtime);
         var onFulfill = new JsNativeFunction("", (_, _) =>
         {
             try
@@ -187,9 +188,10 @@ public sealed class ModuleLoader
             PromiseCtor.Reject(realm, result, args.Length > 0 ? args[0] : JsValue.Undefined);
             return JsValue.Undefined;
         }, isConstructor: false);
-        var then = AbstractOperations.Get(vm, evalPromise, "then");
-        AbstractOperations.Call(vm, then, JsValue.Object(evalPromise),
-            new[] { JsValue.Object(onFulfill), JsValue.Object(onReject) });
+        // §16.2.1.9 ContinueDynamicImport — PerformPromiseThen, so a replaced
+        // Promise.prototype.then is never called.
+        PromiseCtor.PerformPromiseThen(realm, evalPromise, JsValue.Object(onFulfill), JsValue.Object(onReject),
+            PromiseCtor.NewPromiseCapability(realm));
         return result;
     }
 

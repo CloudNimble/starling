@@ -1,4 +1,7 @@
 using AwesomeAssertions;
+using Starling.Js.Bytecode;
+using Starling.Js.Modules;
+using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Spec;
 
@@ -147,5 +150,230 @@ public class CrossRealmExecutionTests
         var fromHost = Registered(host);
         AbstractOperations.SameValue(fromHost, Registered(sibling)).Should().BeTrue();
         AbstractOperations.SameValue(fromHost, Registered(unrelated)).Should().BeFalse();
+    }
+
+    /// <summary>A ShadowRealm shares the agent's job queue: a reaction queued
+    /// inside the inner realm runs at the caller's next microtask checkpoint.</summary>
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-jobs", "9.5 Jobs and Host Operations to Enqueue Jobs")]
+    [SpecFact]
+    public void Shadow_realm_jobs_run_in_the_callers_job_queue()
+    {
+        var host = new JsRuntime();
+        var vm = new JsVm(host);
+        vm.Run(JsCompiler.Compile(new JsParser(@"
+            var r = new ShadowRealm();
+            r.evaluate('globalThis.x = 0; Promise.resolve().then(() => { globalThis.x = 1; }); 0');
+            var before = r.evaluate('x');
+        ").ParseProgram()));
+        vm.Run(JsCompiler.Compile(new JsParser("var after = r.evaluate('x');").ParseProgram()));
+
+        host.GetGlobal("before").AsNumber.Should().Be(0);
+        host.GetGlobal("after").AsNumber.Should().Be(1);
+    }
+
+    private const string ShadowRealmSpec = "https://tc39.es/proposal-shadowrealm/";
+
+    /// <summary>A failed wrap of an argument throws a TypeError of the realm
+    /// whose wrapped function was called.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "2.1 OrdinaryWrappedFunctionCall")]
+    [SpecFact]
+    public void Shadow_realm_argument_wrap_failure_is_a_TypeError_of_the_calling_realm()
+    {
+        var host = RunShadowRealmScript(@"
+            var r = new ShadowRealm();
+            var inner = r.evaluate(`(cb) => {
+                try { cb(Object.defineProperty(() => {}, 'name', { get() { throw 0; } })); return 'none'; }
+                catch (e) { return e.constructor === TypeError; } }`)(function () {});
+            var f = r.evaluate('(x) => 0');
+            var outer;
+            try { f(Object.defineProperty(() => {}, 'name', { get() { throw 0; } })); outer = 'none'; }
+            catch (e) { outer = e.constructor === TypeError; }
+            var result = inner + ',' + outer;
+        ");
+        host.GetGlobal("result").AsString.Should().Be("true,true");
+    }
+
+    /// <summary>An abrupt completion crosses as a TypeError of the receiving
+    /// realm; making that TypeError runs no script on the thrown value.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "3.1.1 PerformShadowRealmEval")]
+    [SpecFact]
+    public void Shadow_realm_thrown_proxy_is_not_inspected()
+    {
+        var host = RunShadowRealmScript(@"
+            var r = new ShadowRealm();
+            function check(run) { try { run(); return 'none'; } catch (e) { return e.constructor === TypeError; } }
+            var a = check(() => r.evaluate('throw new Proxy({}, { get() { throw globalThis; } })'));
+            var b = check(() => r.evaluate('() => { throw new Proxy({}, { get() { throw globalThis; } }); }')());
+            var c = r.evaluate(`(cb) => { try { cb(); return 'none'; } catch (e) { return e.constructor === TypeError; } }`)(
+                () => { throw new Proxy({}, { get() { throw globalThis; } }); });
+            var result = [a, b, c].join();
+        ");
+        host.GetGlobal("result").AsString.Should().Be("true,true,true");
+    }
+
+    /// <summary>importValue reacts to the inner promise without calling a
+    /// user-visible <c>then</c>, and a failed import rejects with a TypeError of
+    /// the caller realm.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "3.1.2 ShadowRealmImportValue")]
+    [SpecFact]
+    public void Shadow_realm_import_value_ignores_a_replaced_then()
+    {
+        var host = new JsRuntime();
+        var loader = new ModuleLoader(host, new MapHost(new Dictionary<string, string>
+        {
+            ["m"] = "export const x = 1;",
+            ["bad"] = "throw new Proxy({}, { get() { throw globalThis; } });",
+            ["main"] = @"
+                var r = new ShadowRealm();
+                r.evaluate(""Object.defineProperty(Promise.prototype, 'then', { get() { throw globalThis; } }); 0"");
+                var p = r.importValue('m', 'x');
+                globalThis.isPromise = p instanceof Promise;
+                p.then(v => { globalThis.value = v; }, e => { globalThis.value = 'rejected'; });
+                r.importValue('bad', 'x').then(() => { globalThis.bad = 'fulfilled'; }, e => { globalThis.bad = e.constructor === TypeError; });
+            ",
+        }));
+        host.WithActiveVm(() => loader.LoadAndEvaluate("main"));
+        string.Join(",", new[] { "isPromise", "value", "bad" }.Select(name => JsValue.ToStringValue(host.GetGlobal(name))))
+            .Should().Be("true,1,true");
+    }
+
+    /// <summary>A job of the inner realm runs with the inner realm as the
+    /// running execution context, so its errors belong to the inner realm; a
+    /// later job of the outer realm gets the outer realm back.</summary>
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-hostenqueuepromisejob", "9.5.5 HostEnqueuePromiseJob")]
+    [SpecFact]
+    public void Shadow_realm_job_errors_belong_to_the_job_realm()
+    {
+        var host = new JsRuntime();
+        var vm = new JsVm(host);
+        vm.Run(JsCompiler.Compile(new JsParser(@"
+            var r = new ShadowRealm();
+            r.evaluate(`const { proxy, revoke } = Proxy.revocable({}, {}); revoke();
+                Promise.resolve().then(() => proxy).catch(e => { globalThis.g = e.constructor.constructor('return globalThis')(); }); 0`);
+            const { proxy, revoke } = Proxy.revocable({}, {});
+            revoke();
+            Promise.resolve().then(() => proxy).catch(e => { globalThis.g = e.constructor.constructor('return globalThis')(); });
+        ").ParseProgram()));
+        vm.Run(JsCompiler.Compile(new JsParser("var result = r.evaluate('g === globalThis') + ',' + (g === globalThis);").ParseProgram()));
+
+        host.GetGlobal("result").AsString.Should().Be("true,true");
+    }
+
+    /// <summary>A deep chain of wrapped functions throws a catchable error
+    /// (the RangeError at the bottom crosses each boundary as a TypeError)
+    /// instead of overflowing the host's stack.</summary>
+    [TestMethod]
+    public void Shadow_realm_deep_wrapper_chain_throws_instead_of_overflowing()
+    {
+        var host = RunShadowRealmScript(@"
+            var r = new ShadowRealm();
+            var pass = r.evaluate('(f) => f');
+            var f = () => 0;
+            for (var i = 0; i < 20000; i++) { f = pass(f); }
+            var result;
+            try { f(); result = 'none'; } catch (e) { result = e.constructor.name; }
+        ");
+        host.GetGlobal("result").AsString.Should().Be("TypeError");
+    }
+
+    /// <summary>A wrapped child function called after the host cancels its
+    /// abort token stops the child's code with the host's cancellation.</summary>
+    [TestMethod]
+    public void Shadow_realm_child_code_stops_on_the_host_abort_token()
+    {
+        var host = new JsRuntime();
+        using var cts = new CancellationTokenSource();
+        host.AbortToken = cts.Token;
+        new JsVm(host).Run(JsCompiler.Compile(new JsParser(
+            "var f = new ShadowRealm().evaluate('() => 1');").ParseProgram()));
+        var wrapped = host.GetGlobal("f");
+        cts.Cancel();
+
+        Action call = () => host.WithActiveVm(vm => AbstractOperations.Call(vm, wrapped, JsValue.Undefined, []));
+        call.Should().Throw<OperationCanceledException>();
+    }
+
+    /// <summary>The importValue fulfillment handler runs in the caller realm:
+    /// an error from resolving the caller's promise is a caller-realm error.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "3.1.2 ShadowRealmImportValue")]
+    [SpecFact]
+    public void Shadow_realm_import_value_resolution_error_is_a_caller_error()
+    {
+        var host = RunShadowRealmModule(@"
+            var r = new ShadowRealm();
+            var { proxy, revoke } = Proxy.revocable(function () {}, {});
+            revoke();
+            Object.defineProperty(Function.prototype, 'then', { get: proxy, configurable: true });
+            r.importValue('fn', 'f').then(
+                () => { globalThis.result = 'fulfilled'; },
+                e => { globalThis.result = (e.constructor === TypeError) + ',' + (e.constructor.constructor('return globalThis')() === globalThis); });
+        ");
+        JsValue.ToStringValue(host.GetGlobal("result")).Should().Be("true,true");
+    }
+
+    /// <summary>An existence probe that throws settles the importValue promise
+    /// with a caller-realm TypeError instead of leaving it pending.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "3.1.2 ShadowRealmImportValue")]
+    [SpecFact]
+    public void Shadow_realm_import_value_throwing_export_probe_rejects()
+    {
+        var host = RunShadowRealmModule(@"
+            var r = new ShadowRealm();
+            globalThis.result = 'pending';
+            r.importValue('thenable', 'x').then(
+                () => { globalThis.result = 'fulfilled'; },
+                e => { globalThis.result = e.constructor === TypeError; });
+        ");
+        JsValue.ToStringValue(host.GetGlobal("result")).Should().Be("true");
+    }
+
+    /// <summary>The TypeError copy of a thrown exotic object, such as a module
+    /// namespace, reads nothing from it: only an ordinary object's own data
+    /// <c>message</c> is copied, so no exotic internal method runs.</summary>
+    [Spec("tc39-shadowrealm", ShadowRealmSpec, "2.1 OrdinaryWrappedFunctionCall")]
+    [SpecFact]
+    public void Shadow_realm_thrown_exotic_object_is_not_inspected()
+    {
+        var host = RunShadowRealmModule(@"
+            var r = new ShadowRealm();
+            r.importValue('nsthrower', 'f').then(f => {
+                try { f(); globalThis.result = 'none'; }
+                catch (e) { globalThis.result = (e.constructor === TypeError) + ',' + e.message.includes('from-namespace'); }
+            });
+            try { r.evaluate(""throw new Error('from-error')""); } catch (e) { globalThis.error = e.message.includes('from-error'); }
+        ");
+        JsValue.ToStringValue(host.GetGlobal("result")).Should().Be("true,false");
+        host.GetGlobal("error").AsBool.Should().BeTrue();
+    }
+
+    private static JsRuntime RunShadowRealmModule(string main)
+    {
+        var host = new JsRuntime();
+        var loader = new ModuleLoader(host, new MapHost(new Dictionary<string, string>
+        {
+            ["fn"] = "export function f() {}",
+            ["thenable"] = "export function then(resolve) { resolve(new Proxy({}, { has() { throw 0; } })); }",
+            ["msg"] = "export const message = 'from-namespace';",
+            ["nsthrower"] = "import * as ns from 'msg'; export function f() { throw ns; }",
+            ["main"] = main,
+        }));
+        host.WithActiveVm(() => loader.LoadAndEvaluate("main"));
+        return host;
+    }
+
+    private static JsRuntime RunShadowRealmScript(string source)
+    {
+        var host = new JsRuntime();
+        new JsVm(host).Run(JsCompiler.Compile(new JsParser(source).ParseProgram()));
+        return host;
+    }
+
+    private sealed class MapHost(Dictionary<string, string> modules) : IModuleHost
+    {
+        public string? Resolve(string specifier, string? referrer) =>
+            modules.ContainsKey(specifier) ? specifier : null;
+
+        public string? FetchSource(string resolvedUrl) =>
+            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
     }
 }
