@@ -6,25 +6,33 @@ namespace Starling.Bindings;
 
 internal static partial class EventsBindings
 {
-    private static partial AnimationEvent ConstructAnimationEvent(JsRealm realm, JsValue[] args)
+    private static partial Func<AnimationEvent> ConstructAnimationEvent(JsRealm realm, JsValue[] args)
     {
         var (type, init) = Arguments(realm, args);
-        return new(type, EventTargetBinding.ReadInit(init))
+        var eventInit = EventTargetBinding.ReadInit(init);
+        var animationName = EventTargetBinding.StrOf(init, "animationName");
+        var elapsedTime = EventTargetBinding.NumOf(init, "elapsedTime");
+        var pseudoElement = EventTargetBinding.StrOf(init, "pseudoElement");
+        return () => new AnimationEvent(type, eventInit)
         {
-            AnimationName = EventTargetBinding.StrOf(init, "animationName"),
-            ElapsedTime = EventTargetBinding.NumOf(init, "elapsedTime"),
-            PseudoElement = EventTargetBinding.StrOf(init, "pseudoElement")
+            AnimationName = animationName,
+            ElapsedTime = elapsedTime,
+            PseudoElement = pseudoElement,
         };
     }
 
-    private static partial TransitionEvent ConstructTransitionEvent(JsRealm realm, JsValue[] args)
+    private static partial Func<TransitionEvent> ConstructTransitionEvent(JsRealm realm, JsValue[] args)
     {
         var (type, init) = Arguments(realm, args);
-        return new(type, EventTargetBinding.ReadInit(init))
+        var eventInit = EventTargetBinding.ReadInit(init);
+        var propertyName = EventTargetBinding.StrOf(init, "propertyName");
+        var elapsedTime = EventTargetBinding.NumOf(init, "elapsedTime");
+        var pseudoElement = EventTargetBinding.StrOf(init, "pseudoElement");
+        return () => new TransitionEvent(type, eventInit)
         {
-            PropertyName = EventTargetBinding.StrOf(init, "propertyName"),
-            ElapsedTime = EventTargetBinding.NumOf(init, "elapsedTime"),
-            PseudoElement = EventTargetBinding.StrOf(init, "pseudoElement")
+            PropertyName = propertyName,
+            ElapsedTime = elapsedTime,
+            PseudoElement = pseudoElement,
         };
     }
 

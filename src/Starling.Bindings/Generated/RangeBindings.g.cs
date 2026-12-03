@@ -46,7 +46,7 @@ internal static partial class RangeBindings
         {
             IdlMarshal.RequireArguments(realm, args, 1, "StaticRange", "constructor");
             var arg0 = ToStaticRangeInit(realm, IdlMarshal.Argument(args, 0));
-            return new StaticRange(arg0);
+            return () => new StaticRange(arg0);
         });
     }
 
@@ -54,7 +54,7 @@ internal static partial class RangeBindings
     {
         var prototype = IdlInterfaces.DefineConstructible<DomRange>(realm, "Range", "AbstractRange", 0, args =>
         {
-            return new DomRange(WindowBinding.AssociatedDocument(realm));
+            return () => new DomRange(WindowBinding.AssociatedDocument(realm));
         });
         IdlInterfaces.Getter(realm, prototype, "commonAncestorContainer", thisValue =>
             IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<DomRange>(realm, thisValue, "Range", "commonAncestorContainer").CommonAncestorContainer));

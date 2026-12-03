@@ -24,7 +24,7 @@ internal static partial class MutationObservationBindings
 
     private static void InstallMutationObserver(JsRealm realm)
     {
-        var prototype = IdlInterfaces.DefineConstructible<MutationObserver>(realm, "MutationObserver", null, 1, args => ConstructMutationObserver(realm, args));
+        var prototype = IdlInterfaces.DefineConstructible<MutationObserver>(realm, "MutationObserver", null, 1, args => ConstructMutationObserver(realm, new MutationCallbackAdapter(realm, IdlMarshal.Argument(args, 0))));
         IdlInterfaces.Operation(realm, prototype, "observe", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<MutationObserver>(realm, thisValue, "MutationObserver", "observe");
@@ -44,9 +44,18 @@ internal static partial class MutationObservationBindings
         });
     }
 
+    internal sealed class MutationCallbackAdapter(JsRealm context, JsValue value) : IdlCallbackFunction(context, value, "MutationCallback")
+    {
+        internal void InvokeAndReport(JsValue thisValue, JsValue[] @mutations, MutationObserver @observer)
+        {
+            var realm = Realm;
+            Report(thisValue, callbackRealm => [JsValue.Object(new JsArray(callbackRealm, @mutations)), IdlInterfaces.Wrap(realm, @observer)]);
+        }
+    }
+
     private static partial JsValue MutationObserverObserve(JsRealm realm, MutationObserver self, JsValue[] args);
 
     private static partial JsValue MutationObserverTakeRecords(JsRealm realm, MutationObserver self, JsObject wrapper);
 
-    private static partial MutationObserver ConstructMutationObserver(JsRealm realm, JsValue[] args);
+    private static partial Func<MutationObserver> ConstructMutationObserver(JsRealm realm, MutationCallbackAdapter @callback);
 }

@@ -14,6 +14,33 @@ namespace Starling.Bindings;
 /// </summary>
 internal static class IdlMarshal
 {
+    // A later argument's getter may detach the buffer. Read the storage only
+    // after all arguments have been converted, immediately before the typed call.
+    internal readonly struct BufferSlice(JsArrayBuffer buffer, int offset, int length)
+    {
+        internal Span<byte> Bytes => buffer is null || buffer.IsDetached ? [] : buffer.GetSpan(offset, length);
+        internal ReadOnlySpan<byte> ReadBytes => buffer is { IsShared: true } ? Bytes.ToArray() : Bytes;
+    }
+
+    internal static BufferSlice ToSharedBufferSource(JsRealm realm, JsValue value) =>
+        (value.IsObject ? value.AsObject : null) switch
+        {
+            JsArrayBuffer { IsResizable: false } buffer => new(buffer, 0, buffer.ByteLength),
+            JsDataView { Buffer.IsResizable: false } view => new(view.Buffer, view.ByteOffset, view.ViewByteLength),
+            JsTypedArray { Buffer.IsResizable: false } view => new(view.Buffer, view.ByteOffset, view.ByteLength),
+            _ => throw new JsThrow(realm.NewTypeError("Expected a fixed-length buffer source")),
+        };
+
+    internal static BufferSlice ToBufferSource(JsRealm realm, JsValue value) =>
+        value.IsObject && value.AsObject is JsArrayBuffer { IsShared: true } or JsDataView { Buffer.IsShared: true } or JsTypedArray { Buffer.IsShared: true }
+            ? throw new JsThrow(realm.NewTypeError("Expected a non-shared buffer source"))
+            : ToSharedBufferSource(realm, value);
+
+    internal static BufferSlice ToSharedUint8Array(JsRealm realm, JsValue value) =>
+        value.IsObject && value.AsObject is JsTypedArray { Kind: JsTypedArrayKind.Uint8, Buffer: { IsResizable: false, IsImmutable: false } } view
+            ? new(view.Buffer, view.ByteOffset, view.ByteLength)
+            : throw new JsThrow(realm.NewTypeError("Expected a writable fixed-length Uint8Array"));
+
     /// <summary>Unwrap the receiver to <typeparamref name="T"/>, or throw a JS
     /// TypeError (illegal invocation).</summary>
     public static T Receiver<T>(JsRealm realm, JsValue thisV, string iface, string op) where T : class

@@ -8,7 +8,8 @@ namespace Starling.Bindings;
 
 internal static partial class IntersectionObservationBindings
 {
-    private static partial IntersectionObserver ConstructIntersectionObserver(JsRealm realm, JsValue[] args) => IntersectionObserverBinding.Create(realm, args);
+    private static partial Func<IntersectionObserver> ConstructIntersectionObserver(JsRealm realm, IntersectionObserverCallbackAdapter callback, JsValue options) =>
+        IntersectionObserverBinding.Prepare(callback, options);
     private static partial JsValue IntersectionObserverRoot(JsRealm realm, IntersectionObserver self, JsObject wrapper) => self.Root is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, self.Root));
     private static partial JsValue IntersectionObserverThresholds(JsRealm realm, IntersectionObserver self, JsObject wrapper) => JsValue.Object(new JsArray(realm, self.Thresholds.Select(JsValue.Number).ToArray()));
     private static partial JsValue IntersectionObserverObserve(JsRealm realm, IntersectionObserver self, JsObject wrapper, Element target)

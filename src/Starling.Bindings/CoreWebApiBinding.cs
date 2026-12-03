@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using Starling.Js.Runtime;
 
@@ -39,39 +38,56 @@ public static class CoreWebApiBinding
         }, 1);
     }
 
-    internal static byte[] BytesFromBlobParts(JsRealm realm, JsValue parts)
+    internal static Func<byte[]> PrepareBlobParts(JsRealm realm, JsValue parts)
     {
         if (!parts.IsObject)
         {
-            return Array.Empty<byte>();
+            throw new JsThrow(realm.NewTypeError("Expected a sequence of Blob parts"));
         }
 
-        var obj = parts.AsObject;
-        var len = LengthOf(obj);
-        using var ms = new MemoryStream();
-        for (var i = 0; i < len; i++)
+        var readers = new List<Func<byte[]>>();
+        var vm = realm.ActiveVm;
+        var iterator = AbstractOperations.GetIterator(realm, vm, parts);
+        while (AbstractOperations.IteratorStep(realm, vm, ref iterator) is { } step)
         {
-            var bytes = BlobPartBytes(realm, obj.Get(i.ToString(CultureInfo.InvariantCulture)));
-            ms.Write(bytes, 0, bytes.Length);
+            var value = AbstractOperations.IteratorValue(vm, step);
+            try
+            {
+                readers.Add(PrepareBlobPart(realm, value));
+            }
+            catch (JsThrow)
+            {
+                AbstractOperations.IteratorClose(vm, iterator, isThrowing: true);
+                throw;
+            }
         }
-        return ms.ToArray();
+
+        return () =>
+        {
+            using var stream = new MemoryStream();
+            foreach (var read in readers)
+            {
+                stream.Write(read());
+            }
+            return stream.ToArray();
+        };
     }
 
-    private static byte[] BlobPartBytes(JsRealm realm, JsValue value)
+    internal static Func<byte[]> PrepareBlobPart(JsRealm realm, JsValue value)
     {
-        if (value.IsObject)
+        if (IdlInterfaces.Unwrap<Net.WebBlob>(value) is { } blob)
         {
-            if (IdlInterfaces.Unwrap<Net.WebBlob>(value) is { } blob)
-            {
-                return blob.Bytes.ToArray();
-            }
-
-            if (value.AsObject is JsArrayBuffer or JsTypedArray)
-            {
-                return BytesFromBufferSource(realm, value);
-            }
+            return blob.Bytes.ToArray;
         }
-        return Encoding.UTF8.GetBytes(JsValue.ToStringValue(value));
+
+        if (value.IsObject && value.AsObject is JsArrayBuffer or JsTypedArray or JsDataView)
+        {
+            var slice = IdlMarshal.ToBufferSource(realm, value);
+            return () => slice.Bytes.ToArray();
+        }
+
+        string text = IdlMarshal.ToUsvString(realm, value);
+        return () => Encoding.UTF8.GetBytes(text);
     }
 
     internal static byte[] BytesFromBufferSource(JsRealm realm, JsValue value)
@@ -92,26 +108,6 @@ public static class CoreWebApiBinding
         }
 
         throw new JsThrow(realm.NewTypeError("Expected BufferSource"));
-    }
-
-    internal static JsArrayBuffer NewArrayBuffer(JsRealm realm, ReadOnlySpan<byte> bytes)
-    {
-        var buffer = new JsArrayBuffer(realm.ArrayBufferPrototype, bytes.Length);
-        bytes.CopyTo(buffer.GetSpan());
-        return buffer;
-    }
-
-    internal static JsTypedArray NewUint8Array(JsRealm realm, byte[] bytes)
-    {
-        var proto = realm.GlobalObject.Get("Uint8Array").AsObject.Get("prototype").AsObject;
-        var buffer = NewArrayBuffer(realm, bytes);
-        return new JsTypedArray(proto, JsTypedArrayKind.Uint8, buffer, 0, bytes.Length);
-    }
-
-    private static int LengthOf(JsObject obj)
-    {
-        var len = obj.Get("length");
-        return len.IsNumber ? Math.Max((int)len.AsNumber, 0) : 0;
     }
 
     private static string ArgString(JsValue[] args, int index)

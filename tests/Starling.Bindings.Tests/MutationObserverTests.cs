@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Bindings.Tests;
 
 /// <summary>
@@ -219,6 +220,34 @@ public sealed class MutationObserverTests
         """);
         runtime.DrainMicrotasks();
         Eval(runtime, "result = count;").AsNumber.Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#invoke-a-callback-function", "Report callback exceptions in their realm")]
+    public void Foreign_callback_receives_its_observer_and_reports_in_its_own_realm()
+    {
+        var (runtime, _) = BuildEnv();
+        var (foreign, _) = BuildEnv();
+        List<string> reports = [];
+        foreign.Realm.ConsoleSink = (_, message) => reports.Add(message);
+        runtime.Global.Set("foreignCallback", Eval(foreign, """
+            result = function(records, observer) {
+                globalThis.matched = this === observer && observer === globalThis.expected;
+                globalThis.localArray = records instanceof Array && records.length === 1;
+                throw 'callback-marker';
+            };
+        """));
+        foreign.Global.Set("expected", Eval(runtime, """
+            var observer = new MutationObserver(foreignCallback);
+            observer.observe(document.body, { attributes: true });
+            result = observer;
+        """));
+        Eval(runtime, "document.body.setAttribute('title', 'changed');");
+        runtime.DrainMicrotasks();
+        using var scope = new AwesomeAssertions.Execution.AssertionScope();
+        foreign.GetGlobal("matched").AsBool.Should().BeTrue();
+        reports.Should().ContainSingle(message => message.Contains("callback-marker", StringComparison.Ordinal));
+        foreign.GetGlobal("localArray").AsBool.Should().BeTrue();
     }
 
     private static (JsRuntime, Document) BuildEnv()

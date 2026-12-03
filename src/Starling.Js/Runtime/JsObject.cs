@@ -691,7 +691,7 @@ public class JsObject
     /// property). Returns false when the change is rejected by a
     /// non-configurable conflict or non-extensible add. Symbol- and
     /// string-keyed slots share one implementation.</summary>
-    internal virtual bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
+    protected internal virtual bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
     {
         // The partial-merge logic operates through GetOwnPropertyDescriptor /
         // ForceDefineOwnProperty; for string keys, move to dictionary mode first

@@ -1,5 +1,6 @@
 {
   "name": "IntersectionObservation",
+  "callbacks": ["IntersectionObserverCallback"],
   "interfaces": [{ "name": "IntersectionObserver", "implementation": "IntersectionObserver" }],
   "extensions": [],
   "associatedDocumentConstructors": [],

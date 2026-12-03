@@ -42,21 +42,39 @@ internal static class IdlInterfaces
     /// inherits from no other; otherwise that interface is already defined.</summary>
     public static JsObject Define<T>(JsRealm realm, string name, string? parent)
         where T : class =>
-        DefineCore<T>(realm, name, parent, 0, _ => throw new JsThrow(realm.NewTypeError("Illegal constructor")));
+        DefineCore<T>(realm, name, parent, 0, (_, _) => throw new JsThrow(realm.NewTypeError("Illegal constructor")));
 
     /// <summary>Defines an interface with a constructor operation, and returns
     /// its prototype. <paramref name="length"/> is the number of required
-    /// constructor arguments.</summary>
-    public static JsObject DefineConstructible<T>(JsRealm realm, string name, string? parent, int length, Func<JsValue[], T> construct)
+    /// constructor arguments. Preparation converts arguments; the returned
+    /// factory runs after new.target's prototype has been resolved.</summary>
+    public static JsObject DefineConstructible<T>(JsRealm realm, string name, string? parent, int length, Func<JsValue[], Func<T>> prepare)
         where T : class =>
-        DefineCore<T>(realm, name, parent, length, args => Wrap(realm, construct(args)));
+        DefineCore<T>(realm, name, parent, length, (newTarget, args) =>
+        {
+            if (!AbstractOperations.IsNativeConstruct(newTarget))
+            {
+                throw new JsThrow(realm.NewTypeError($"Failed to construct '{name}': use 'new'."));
+            }
 
-    private static JsObject DefineCore<T>(JsRealm realm, string name, string? parent, int length, Func<JsValue[], JsValue> construct)
+            // Web IDL converts arguments before observing new.target.prototype,
+            // but runs the API's constructor steps after that property access.
+            var construct = prepare(args);
+            var prototypeValue = AbstractOperations.Get(realm.ActiveVm, newTarget.AsObject, "prototype");
+            var prototype = prototypeValue.IsObject
+                ? prototypeValue.AsObject
+                : ExistingPrototype(AbstractOperations.GetFunctionRealm(realm, newTarget.AsObject), name);
+            var value = Wrap(realm, construct());
+            value.AsObject.SetPrototypeOf(prototype);
+            return value;
+        });
+
+    private static JsObject DefineCore<T>(JsRealm realm, string name, string? parent, int length, Func<JsValue, JsValue[], JsValue> construct)
         where T : class
     {
         var state = State(realm);
         var prototype = new JsObject(parent is null ? realm.ObjectPrototype : ExistingPrototype(realm, parent));
-        var interfaceObject = new JsNativeFunction(realm, name, length, Translating(realm, (_, args) => construct(args)), isConstructor: true);
+        var interfaceObject = new JsNativeFunction(realm, name, length, Translating(realm, construct), isConstructor: true);
         if (parent is not null)
         {
             interfaceObject.SetPrototypeOf(InterfaceObject(realm, parent));
@@ -75,10 +93,17 @@ internal static class IdlInterfaces
         return prototype;
     }
 
-    public static JsObject InterfaceObject(JsRealm realm, string name) =>
-        realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } value
+    public static JsObject InterfaceObject(JsRealm realm, string name)
+    {
+        if (State(realm).ByName.TryGetValue(name, out var installed))
+        {
+            return installed.InterfaceObject;
+        }
+
+        return realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } value
             ? value.AsObject
             : throw new InvalidOperationException($"The installer of {name} must run before the generated interface bindings.");
+    }
 
     public static string? OptionalParent(JsRealm realm, string name) =>
         realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } value
@@ -90,6 +115,11 @@ internal static class IdlInterfaces
     /// defined, for generated members that extend it.</summary>
     public static JsObject ExistingPrototype(JsRealm realm, string name)
     {
+        if (State(realm).ByName.TryGetValue(name, out var installed))
+        {
+            return installed.Prototype;
+        }
+
         if (realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } interfaceObject
             && interfaceObject.AsObject.GetOwnPropertyDescriptor("prototype")?.Value is { IsObject: true } prototype)
         {
@@ -112,6 +142,25 @@ internal static class IdlInterfaces
     /// <summary><paramref name="length"/> is the number of required arguments.</summary>
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>
         EventTargetBinding.DefineMethod(realm, target, name, Translating(realm, body), length);
+
+    public static void PromiseOperation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body)
+    {
+        var invoke = Translating(realm, body);
+        EventTargetBinding.DefineMethod(realm, target, name, (receiver, args) =>
+        {
+            var promise = new JsPromise(realm.PromisePrototype);
+            try
+            {
+                PromiseCtor.Resolve(realm, promise, invoke(receiver, args));
+            }
+            catch (JsThrow ex)
+            {
+                PromiseCtor.Reject(realm, promise, ex.Value);
+            }
+
+            return JsValue.Object(promise);
+        }, length);
+    }
 
     // Register before the first Wrap so every access gets the same exotic object.
     public static void RegisterWrapper<T>(JsRealm realm, Func<JsObject, T, PlatformObject> create) where T : class =>
@@ -170,6 +219,14 @@ internal static class IdlInterfaces
                 throw new JsThrow(realm.NewTypeError(ex.Message));
             }
             catch (Net.Http.InvalidHeaderException ex)
+            {
+                throw new JsThrow(realm.NewTypeError(ex.Message));
+            }
+            catch (Net.Http.FetchBodyException ex)
+            {
+                throw new JsThrow(realm.NewTypeError(ex.Message));
+            }
+            catch (System.Text.DecoderFallbackException ex)
             {
                 throw new JsThrow(realm.NewTypeError(ex.Message));
             }

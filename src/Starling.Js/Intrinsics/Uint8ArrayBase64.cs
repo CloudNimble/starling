@@ -188,14 +188,9 @@ internal static class Uint8ArrayBase64
     /// <paramref name="bytes"/>, the default export of a bytes module.</summary>
     internal static JsTypedArray CreateImmutable(JsRealm realm, ReadOnlySpan<byte> bytes)
     {
-        // The buffer intrinsics install on first use of their globals, which a
-        // script may have deleted or replaced; install them directly.
-        ((JsGlobalObject)realm.GlobalObject).EnsureInstalled("Uint8Array");
-        var buffer = new JsArrayBuffer(realm.ArrayBufferPrototype, bytes.Length);
-        bytes.CopyTo(buffer.GetSpan());
-        buffer.MarkImmutable();
-        return new JsTypedArray(Uint8ArrayPrototype(Uint8ArrayConstructor(realm)),
-            JsTypedArrayKind.Uint8, buffer, 0, bytes.Length, lengthTracking: false, realm);
+        var view = TypedArrayCtors.CreateUint8Array(realm, bytes);
+        view.Buffer.MarkImmutable();
+        return view;
     }
 
     // The intrinsic constructor and its prototype, never the global binding,

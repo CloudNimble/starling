@@ -1,5 +1,6 @@
 {
   "name": "Traversal",
+  "callbacks": ["NodeFilter"],
   "interfaces": [
     { "name": "TreeWalker", "implementation": "TreeWalker" },
     { "name": "NodeIterator", "implementation": "NodeIterator" }

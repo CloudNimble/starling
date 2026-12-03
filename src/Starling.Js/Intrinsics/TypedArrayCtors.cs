@@ -511,6 +511,13 @@ public static class TypedArrayCtors
     private static JsObject IntrinsicCtor(JsRealm realm, JsTypedArrayKind kind)
         => realm.TypedArrayConstructors[(int)kind] ?? throw new InvalidOperationException("typed-array constructors are not installed");
 
+    public static JsTypedArray CreateUint8Array(JsRealm realm, ReadOnlySpan<byte> bytes)
+    {
+        const JsTypedArrayKind kind = JsTypedArrayKind.Uint8;
+        var buffer = ArrayBufferCtor.FromBytes(realm, bytes);
+        return new JsTypedArray(IntrinsicCtor(realm, kind).Get("prototype").AsObject, kind, buffer, 0, bytes.Length, lengthTracking: false, realm);
+    }
+
     /// <summary>§23.2.4.4 ValidateTypedArray with read access.</summary>
     private static JsTypedArray ThisTA(JsRealm realm, JsValue thisV)
     {

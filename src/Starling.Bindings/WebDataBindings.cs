@@ -7,24 +7,31 @@ namespace Starling.Bindings;
 
 internal static partial class WebDataBindings
 {
-    private static partial WebBlob ConstructBlob(JsRealm realm, JsValue[] args) =>
-        new(CoreWebApiBinding.BytesFromBlobParts(realm, IdlMarshal.Argument(args, 0)), MimeType(IdlMarshal.Argument(args, 1)));
-
-    private static partial WebFile ConstructFile(JsRealm realm, JsValue[] args)
+    private static partial Func<WebBlob> ConstructBlob(JsRealm realm, JsValue[] args)
     {
-        IdlMarshal.RequireArguments(realm, args, 2, "File", "constructor");
-        var bytes = CoreWebApiBinding.BytesFromBlobParts(realm, args[0]);
-        var name = JsValue.ToStringValue(args[1]);
-        var options = IdlMarshal.Argument(args, 2);
-        var type = MimeType(options);
-        var modified = options.IsObject ? options.AsObject.Get("lastModified") : JsValue.Undefined;
-        return new WebFile(bytes, type, name, modified.IsNumber ? (long)modified.AsNumber : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var source = IdlMarshal.Argument(args, 0);
+        var bytes = source.IsUndefined ? null : CoreWebApiBinding.PrepareBlobParts(realm, source);
+        string type = MimeType(realm, IdlMarshal.Argument(args, 1));
+        return () => new WebBlob(bytes is null ? default : bytes(), WebBlob.NormalizeType(type));
     }
 
-    private static string MimeType(JsValue options)
+    private static partial Func<WebFile> ConstructFile(JsRealm realm, JsValue[] args)
     {
-        var type = options.IsObject ? options.AsObject.Get("type") : JsValue.Undefined;
-        return type.IsUndefined ? "" : WebBlob.NormalizeType(JsValue.ToStringValue(type));
+        IdlMarshal.RequireArguments(realm, args, 2, "File", "constructor");
+        var bytes = CoreWebApiBinding.PrepareBlobParts(realm, args[0]);
+        string name = IdlMarshal.ToUsvString(realm, args[1]);
+        var options = IdlMarshal.Argument(args, 2);
+        string type = MimeType(realm, options);
+        var modified = IdlMarshal.DictionaryMember(realm, options.IsObject ? options.AsObject : null, "lastModified");
+        long? timestamp = modified.IsUndefined ? null : (long)AbstractOperations.ToNumber(realm, modified);
+        return () => new WebFile(bytes(), WebBlob.NormalizeType(type), name, timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+    }
+
+    private static string MimeType(JsRealm realm, JsValue options)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, options, "BlobPropertyBag");
+        var type = IdlMarshal.DictionaryMember(realm, dictionary, "type");
+        return type.IsUndefined ? "" : IdlMarshal.ToDomString(realm, type);
     }
 
     private static partial JsValue BlobSlice(JsRealm realm, WebBlob self, JsValue[] args)
@@ -36,38 +43,7 @@ internal static partial class WebDataBindings
             end.IsUndefined ? self.Size : (int)JsValue.ToNumber(end), type.IsUndefined ? "" : JsValue.ToStringValue(type)));
     }
 
-    private static partial JsValue BlobText(JsRealm realm, WebBlob self, JsObject wrapper) =>
-        FetchBinding.ResolvedPromise(realm, JsValue.String(self.Text()));
-
-    private static partial JsValue BlobArrayBuffer(JsRealm realm, WebBlob self, JsObject wrapper) =>
-        FetchBinding.ResolvedPromise(realm, JsValue.Object(CoreWebApiBinding.NewArrayBuffer(realm, self.Bytes.Span)));
-
-    private static partial WebFormData ConstructFormData(JsRealm realm, JsValue[] args) => new();
-
-    private static partial JsValue FormDataAppend(JsRealm realm, WebFormData self, JsValue[] args)
-    {
-        self.Append(Entry(args));
-        return JsValue.Undefined;
-    }
-
-    private static partial JsValue FormDataSet(JsRealm realm, WebFormData self, JsValue[] args)
-    {
-        self.Set(Entry(args));
-        return JsValue.Undefined;
-    }
-
-    private static WebFormData.Entry Entry(JsValue[] args)
-    {
-        var name = args.Length == 0 ? "" : JsValue.ToStringValue(args[0]);
-        var value = IdlMarshal.Argument(args, 1);
-        if (IdlInterfaces.Unwrap<WebBlob>(value) is { } blob)
-        {
-            var filename = IdlMarshal.Argument(args, 2);
-            return new WebFormData.Entry.Binary(name, blob, filename.IsUndefined ? (blob as WebFile)?.Name ?? "blob" : JsValue.ToStringValue(filename));
-        }
-
-        return new WebFormData.Entry.Text(name, JsValue.ToStringValue(value));
-    }
+    private static partial Func<WebFormData> ConstructFormData(JsRealm realm, JsValue[] args) => static () => new WebFormData();
 
     private static partial JsValue FormDataGet(JsRealm realm, WebFormData self, JsObject wrapper, string name) => Value(realm, self.Get(name));
 

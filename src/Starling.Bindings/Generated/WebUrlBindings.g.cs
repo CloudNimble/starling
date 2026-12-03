@@ -30,7 +30,7 @@ internal static partial class WebUrlBindings
             var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
             var value1 = IdlMarshal.Argument(args, 1);
             var arg1 = value1.IsUndefined ? null : IdlMarshal.ToUsvString(realm, value1);
-            return new Starling.Url.WebUrl(arg0, arg1);
+            return () => new Starling.Url.WebUrl(arg0, arg1);
         });
         IdlInterfaces.Accessor(realm, prototype, "href", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "href").Href), (thisValue, value) => IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "href").Href = IdlMarshal.ToUsvString(realm, value));

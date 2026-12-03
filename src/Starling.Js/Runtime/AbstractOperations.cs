@@ -853,8 +853,11 @@ public static class AbstractOperations
 
     /// <summary>True when the running native body was entered through
     /// [[Construct]] with <paramref name="thisV"/> as NewTarget.</summary>
-    internal static bool IsNativeConstruct(JsValue thisV)
+    public static bool IsNativeConstruct(JsValue thisV)
         => t_nativeNewTarget is { } newTarget && thisV.IsObject && ReferenceEquals(thisV.AsObject, newTarget);
+
+    public static JsRealm GetFunctionRealm(JsRealm currentRealm, JsObject function) =>
+        Intrinsics.IntrinsicHelpers.FunctionRealm(function, currentRealm) ?? currentRealm;
 
     private static JsValue ConstructNative(JsNativeFunction nat, JsObject newTarget, JsValue[] args)
     {

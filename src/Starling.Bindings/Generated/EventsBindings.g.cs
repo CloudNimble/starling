@@ -179,7 +179,7 @@ internal static partial class EventsBindings
             IdlMarshal.Wrap<EventTarget>(realm, IdlMarshal.Receiver<FocusEvent>(realm, thisValue, "FocusEvent", "relatedTarget").RelatedTarget));
     }
 
-    private static partial AnimationEvent ConstructAnimationEvent(JsRealm realm, JsValue[] args);
+    private static partial Func<AnimationEvent> ConstructAnimationEvent(JsRealm realm, JsValue[] args);
 
-    private static partial TransitionEvent ConstructTransitionEvent(JsRealm realm, JsValue[] args);
+    private static partial Func<TransitionEvent> ConstructTransitionEvent(JsRealm realm, JsValue[] args);
 }

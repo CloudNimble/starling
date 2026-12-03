@@ -4,6 +4,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Bindings.Tests;
 
 /// <summary>
@@ -48,6 +49,22 @@ public sealed class IntersectionObserverTests
             var io = new IntersectionObserver(function () {});
             result = io.constructor.name + '/' + io.rootMargin + '/' + io.thresholds.length;
         """).AsString.Should().Be("IntersectionObserver/0px 0px 0px 0px/1");
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-dictionary", "Convert constructor arguments in order")]
+    public void Constructor_validates_callback_before_reading_options()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var marker = {}, reads = 0, first, second, third;
+            var options = { get threshold() { reads++; throw marker; } };
+            try { new IntersectionObserver({}, options); } catch (e) { first = e; }
+            try { new IntersectionObserver(() => {}, options); } catch (e) { second = e; }
+            var target = new Proxy(function() {}, { get(t, key) { if (key === 'prototype') throw marker; return t[key]; } });
+            try { Reflect.construct(IntersectionObserver, [() => {}, { threshold: 2 }], target); } catch (e) { third = e; }
+            result = first instanceof TypeError && second === marker && reads === 1 && third === marker;
+        """).AsBool.Should().BeTrue();
     }
 
     [TestMethod]

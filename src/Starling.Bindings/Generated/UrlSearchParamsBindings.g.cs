@@ -89,5 +89,5 @@ internal static partial class UrlSearchParamsBindings
             JsValue.String(IdlMarshal.Receiver<Starling.Url.UrlSearchParams>(realm, thisValue, "URLSearchParams", "toString").Stringify()));
     }
 
-    private static partial Starling.Url.UrlSearchParams ConstructURLSearchParams(JsRealm realm, JsValue[] args);
+    private static partial Func<Starling.Url.UrlSearchParams> ConstructURLSearchParams(JsRealm realm, JsValue[] args);
 }

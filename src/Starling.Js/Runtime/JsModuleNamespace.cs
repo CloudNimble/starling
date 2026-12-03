@@ -147,7 +147,7 @@ public sealed class JsModuleNamespace : JsObject
     /// specified must match the current export's data descriptor. Any
     /// addition or specified-field mismatch is rejected (returns false).
     /// Routed through by <see cref="JsMappedArguments.DefineFromUser"/>.</summary>
-    internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
+    protected internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
     {
         var current = GetOwnPropertyDescriptor(key);
         if (current is not { } cur)

@@ -30,6 +30,110 @@ public sealed class CoreWebApiTests
     }
 
     [TestMethod]
+    [Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations")]
+    public async Task Buffered_readers_reject_errors_with_intrinsic_promises()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            const Native = Promise;
+            globalThis.Promise = null;
+            JSON.parse = () => 'not the intrinsic';
+            const response = new Response('42');
+            const read = response.json();
+            globalThis.native = read instanceof Native && response.bodyUsed;
+            const blob = new Blob(['AB']);
+            const files = Native.all([blob.arrayBuffer(), blob.arrayBuffer()]).then(([left, right]) => {
+                new Uint8Array(left)[0] = 0;
+                return new Uint8Array(right).join(',');
+            });
+            Native.all([read, response.text().catch(e => e.name),
+                Blob.prototype.arrayBuffer.call({}).catch(e => e.name),
+                new Response('bad').json().catch(e => e.name), files]).then(v => globalThis.reads = v.join(':'));
+            """);
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("reads").IsString);
+        env.Runtime.GetGlobal("native").AsBool.Should().BeTrue();
+        env.Runtime.GetGlobal("reads").AsString.Should().Be("42:TypeError:TypeError:SyntaxError:65,66");
+    }
+
+    [TestMethod]
+    [Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-overloads")]
+    public void Form_overloads_convert_left_to_right_and_select_by_arity_and_brand()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            const fd = new FormData(), log = [];
+            const name = {toString() {log.push('name'); return 'name';}};
+            const value = {toString() {log.push('value'); return '\uD800';}};
+            fd.append(name, value);
+            try { fd.set(name, value, undefined); } catch (e) { log.push(e.name); }
+            globalThis.result = log.join(',') + ':' + fd.get('name').charCodeAt(0);
+            """);
+        env.Runtime.GetGlobal("result").AsString.Should().Be("name,value,name,TypeError:65533");
+    }
+
+    [TestMethod]
+    [Spec.Spec("encoding", "https://encoding.spec.whatwg.org/#dom-textdecoder-decode")]
+    public void Decoder_reads_view_after_options_and_preserves_stream_state()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            const d = new TextDecoder(), bytes = new Uint8Array([11, 0, 0x82, 0xac, 22]);
+            const first = d.decode(new DataView(bytes.buffer, 1, 2), {get stream() {bytes[1] = 0xe2; return true;}});
+            const next = d.decode(bytes.subarray(3, 4));
+            const proto = Uint8Array.prototype;
+            globalThis.Uint8Array = null;
+            globalThis.result = first + ':' + next + ':' + (Object.getPrototypeOf(new TextEncoder().encode('x')) === proto);
+            """);
+        env.Runtime.GetGlobal("result").AsString.Should().Be(":€:true");
+    }
+
+    [TestMethod]
+    [Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-buffer-source-types")]
+    public void Codec_views_distinguish_fixed_shared_detached_and_growable_storage()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            const e = new TextEncoder(), d = new TextDecoder(), shared = new SharedArrayBuffer(4);
+            const dest = new Uint8Array(shared, 1, 2);
+            e.encodeInto('é', dest);
+            const backing = new ArrayBuffer(4), detached = new Uint8Array(backing, 2);
+            const text = d.decode(detached, {get stream() {backing.transfer(); return false;}});
+            const empty = e.encodeInto('x', detached);
+            const errors = [];
+            for (const act of [() => d.decode(new SharedArrayBuffer(2, {maxByteLength: 4})),
+                () => e.encodeInto('x', new Uint8ClampedArray(2)),
+                () => new TextDecoder('utf-8', {fatal: true}).decode(new Uint8Array([255]))]) {
+                try { act(); } catch (err) { errors.push(err.name); }
+            }
+            globalThis.result = [d.decode(dest), new Uint8Array(shared).join(','), text, empty.read,
+                empty.written, errors.join(',')].join(':');
+            """);
+        env.Runtime.GetGlobal("result").AsString.Should().Be("é:0,195,169,0::0:0:TypeError,TypeError,TypeError");
+    }
+
+    [TestMethod]
+    [Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#interface-object")]
+    public async Task Data_constructors_convert_before_prototype_but_read_buffer_bytes_after_it()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            const log = [], bytes = new Uint8Array([65]), sentinel = {};
+            const target = new Proxy(function(){}, {get(t, k) {
+                if (k === 'prototype') {log.push(k); bytes[0] = 66; return Blob.prototype;}
+                return t[k];
+            }});
+            const blob = Reflect.construct(Blob, [[{toString() {log.push('part'); return 'x';}}, bytes]], target);
+            const throwing = new Proxy(function(){}, {get(t, k) {throw sentinel;}});
+            for (const [C, args] of [[Headers, [[['bad:name', 'v']]]], [TextDecoder, ['bad-label']]]) {
+                try { Reflect.construct(C, args, throwing); } catch (err) {log.push(err === sentinel);}
+            }
+            blob.text().then(value => globalThis.result = log.join(',') + ':' + value);
+            """);
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("result").IsString);
+        env.Runtime.GetGlobal("result").AsString.Should().Be("part,prototype,true,true:xB");
+    }
+
+    [TestMethod]
     public async Task Blob_file_and_response_body_readers_work()
     {
         var env = FetchTests.NewEnv("https://example.test/");
@@ -120,8 +224,7 @@ public sealed class CoreWebApiTests
             var resized = new ArrayBuffer(4, { maxByteLength: 4 });
             var tail = new Uint8Array(resized, 2);
             resized.resize(1);
-            var empty = new TextEncoder().encodeInto('x', tail);
-            globalThis.empty = empty.read + ':' + empty.written;
+            try { new TextEncoder().encodeInto('x', tail); } catch (e) { globalThis.resizeError = e.name; }
             var bomBytes = new Uint8Array([239, 187, 191, 65]);
             globalThis.bom = new TextDecoder().decode(bomBytes) + ':' + new TextDecoder('utf-8', { ignoreBOM: true }).decode(bomBytes).length;
             globalThis.byteInfo = bytes.length + ':' + bytes[0] + ':' + bytes[1];
@@ -138,7 +241,7 @@ public sealed class CoreWebApiTests
 
         env.Runtime.GetGlobal("decoded").AsString.Should().Be("hi");
         env.Runtime.GetGlobal("partial").AsString.Should().Be("3:5:11,65,240,159,152,128,77");
-        env.Runtime.GetGlobal("empty").AsString.Should().Be("0:0");
+        env.Runtime.GetGlobal("resizeError").AsString.Should().Be("TypeError");
         env.Runtime.GetGlobal("bom").AsString.Should().Be("A:2");
         env.Runtime.GetGlobal("byteInfo").AsString.Should().Be("2:104:105");
         env.Runtime.GetGlobal("b64").AsString.Should().Be("U3Rhcmxpbmc=");

@@ -19,10 +19,10 @@ public sealed class WebFormData
             public string Value { get; } = value;
         }
 
-        public sealed class Binary(string name, WebBlob value, string fileName) : Entry(name)
+        public sealed class Binary(string name, WebBlob value, string? fileName) : Entry(name)
         {
             public WebBlob Value { get; } = value;
-            public string FileName { get; } = fileName;
+            public string FileName { get; } = fileName ?? (value as WebFile)?.Name ?? "blob";
         }
     }
 
@@ -30,6 +30,12 @@ public sealed class WebFormData
     public IReadOnlyList<Entry> Entries => _entries;
 
     public void Append(Entry entry) => _entries.Add(entry);
+
+    public void Append(string name, string value) => Append(new Entry.Text(name, value));
+    public void Append(string name, WebBlob value, string? filename) => Append(new Entry.Binary(name, value, filename));
+
+    public void Set(string name, string value) => Set(new Entry.Text(name, value));
+    public void Set(string name, WebBlob value, string? filename) => Set(new Entry.Binary(name, value, filename));
 
     public void Set(Entry entry)
     {

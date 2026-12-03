@@ -24,7 +24,7 @@ internal static partial class IntersectionObservationBindings
 
     private static void InstallIntersectionObserver(JsRealm realm)
     {
-        var prototype = IdlInterfaces.DefineConstructible<IntersectionObserver>(realm, "IntersectionObserver", null, 1, args => ConstructIntersectionObserver(realm, args));
+        var prototype = IdlInterfaces.DefineConstructible<IntersectionObserver>(realm, "IntersectionObserver", null, 1, args => ConstructIntersectionObserver(realm, new IntersectionObserverCallbackAdapter(realm, IdlMarshal.Argument(args, 0)), IdlMarshal.Argument(args, 1)));
         IdlInterfaces.Getter(realm, prototype, "root", thisValue =>
             IntersectionObserverRoot(realm, IdlMarshal.Receiver<IntersectionObserver>(realm, thisValue, "IntersectionObserver", "root"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "rootMargin", thisValue =>
@@ -59,6 +59,15 @@ internal static partial class IntersectionObservationBindings
         });
     }
 
+    internal sealed class IntersectionObserverCallbackAdapter(JsRealm context, JsValue value) : IdlCallbackFunction(context, value, "IntersectionObserverCallback")
+    {
+        internal void InvokeAndReport(JsValue thisValue, JsValue[] @entries, IntersectionObserver @observer)
+        {
+            var realm = Realm;
+            Report(thisValue, callbackRealm => [JsValue.Object(new JsArray(callbackRealm, @entries)), IdlInterfaces.Wrap(realm, @observer)]);
+        }
+    }
+
     private static partial JsValue IntersectionObserverRoot(JsRealm realm, IntersectionObserver self, JsObject wrapper);
 
     private static partial JsValue IntersectionObserverThresholds(JsRealm realm, IntersectionObserver self, JsObject wrapper);
@@ -67,5 +76,5 @@ internal static partial class IntersectionObservationBindings
 
     private static partial JsValue IntersectionObserverTakeRecords(JsRealm realm, IntersectionObserver self, JsObject wrapper);
 
-    private static partial IntersectionObserver ConstructIntersectionObserver(JsRealm realm, JsValue[] args);
+    private static partial Func<IntersectionObserver> ConstructIntersectionObserver(JsRealm realm, IntersectionObserverCallbackAdapter @callback, JsValue @options);
 }

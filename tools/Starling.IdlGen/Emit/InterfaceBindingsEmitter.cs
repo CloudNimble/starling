@@ -31,12 +31,13 @@ public sealed record BoundMember(string Interface, string Member, BindingKind Ki
 // generator cannot convert must be in the escapeHatches or notImplemented list
 // of the configuration; otherwise Emit fails. Constants are not emitted here:
 // DeclarativeMembersEmitter emits them for every interface.
-public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBindingsConfig config, InterfaceBindingsGroup group)
+public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBindingsConfig config, InterfaceBindingsGroup group)
 {
     private readonly StringBuilder _sb = new();
     private readonly List<BoundMember> _members = [];
     private readonly List<string> _escapeHatchDeclarations = [];
     private readonly SortedSet<string> _dictionaries = new(StringComparer.Ordinal);
+    private readonly SortedSet<string> _resultDictionaries = new(StringComparer.Ordinal);
     private readonly HashSet<string> _usedListEntries = new(StringComparer.Ordinal);
     private bool _instanceMembers;
 
@@ -69,6 +70,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             Line($"        Install{name}(realm);");
         }
 
+        EmitExoticRegistrations();
         Line("    }");
 
         for (int i = 0; i < group.Interfaces.Count; i++)
@@ -86,11 +88,19 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             EmitInstanceMembers(instance);
         }
 
+        EmitExotics();
+
         foreach (string dictionary in _dictionaries)
         {
             EmitDictionary(dictionary);
         }
 
+        foreach (string dictionary in _resultDictionaries)
+        {
+            EmitResultDictionary(dictionary);
+        }
+
+        EmitCallbacks();
         foreach (string declaration in _escapeHatchDeclarations)
         {
             Line();
@@ -193,8 +203,11 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         {
             Record(bound.Name, "constructor", BindingKind.EscapeHatch);
             int length = Required(constructors[0].Arguments);
-            _escapeHatchDeclarations.Add($"private static partial {bound.Implementation} Construct{bound.Name}(JsRealm realm, JsValue[] args);");
-            Line($"        {assign}IdlInterfaces.DefineConstructible<{bound.Implementation}>(realm, \"{bound.Name}\", {parent}, {length}, args => Construct{bound.Name}(realm, args));");
+            if (!EmitCallbackConstructor(bound, constructors[0], parent, assign))
+            {
+                _escapeHatchDeclarations.Add($"private static partial Func<{bound.Implementation}> Construct{bound.Name}(JsRealm realm, JsValue[] args);");
+                Line($"        {assign}IdlInterfaces.DefineConstructible<{bound.Implementation}>(realm, \"{bound.Name}\", {parent}, {length}, args => Construct{bound.Name}(realm, args));");
+            }
         }
         else
         {
@@ -212,7 +225,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
                 Line($"            {statement}");
             }
 
-            Line($"            return new {bound.Implementation}({string.Join(", ", callArguments)});");
+            Line($"            return () => new {bound.Implementation}({string.Join(", ", callArguments)});");
             Line("        });");
         }
 
@@ -393,12 +406,15 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         var overloads = iface.Members.OfType<IdlOperation>().Where(o => o.Name == name && o.Static == operation.Static).ToList();
         int required = overloads.Min(o => Required(o.Arguments));
         string target = operation.Static ? $"IdlInterfaces.InterfaceObject(realm, \"{ifaceName}\")" : "prototype";
+        var promiseValue = operation.ReturnType is { Name: "Promise", Nullable: false, TypeArgs: [var inner] } ? inner : null;
+        bool freshPromise = promiseValue is not null && operation.ExtendedAttributes.Any(a => a.Name == "NewObject");
+        string register = freshPromise ? "PromiseOperation" : "Operation";
         if (Listed(group.EscapeHatches, key))
         {
             string method = ifaceName + (operation.Static ? "Static" : "") + Pascal(name);
             string? receiverType = operation.Static ? null : implementation;
             Record(ifaceName, memberKey, BindingKind.EscapeHatch);
-            body.Add($"        IdlInterfaces.Operation(realm, {target}, \"{name}\", {required}, (thisValue, args) =>");
+            body.Add($"        IdlInterfaces.{register}(realm, {target}, \"{name}\", {required}, (thisValue, args) =>");
             if (overloads.Count == 1 && ConvertArguments(ifaceName, name, operation.Arguments) is { } converted)
             {
                 var parameters = new List<string> { "JsRealm realm" };
@@ -454,36 +470,72 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             return;
         }
 
-        if (operation.Static || overloads.Count > 1)
+        if (operation.Static || implementation is null)
         {
-            throw new InvalidOperationException($"{key}: static and overloaded operations require an explicit escape hatch.");
-        }
-
-        var conversion = ConvertArguments(ifaceName, name, operation.Arguments);
-        string call = conversion is null ? "" : $"self.{MemberName(ifaceName, name)}({string.Join(", ", conversion.Names)})";
-        bool undefined = operation.ReturnType.Name == "undefined";
-        string? result = undefined ? "JsValue.Undefined" : Wrap(operation.ReturnType, call);
-        if (implementation is null || conversion is null || result is null)
-        {
-            throw new InvalidOperationException($"{key}: the generator has no conversion for this operation. List it under escapeHatches or notImplemented.");
+            throw new InvalidOperationException($"{key}: typed operations require an implementation receiver.");
         }
 
         Record(ifaceName, name, BindingKind.Typed);
-        body.Add($"        IdlInterfaces.Operation(realm, prototype, \"{name}\", {required}, (thisValue, args) =>");
+        body.Add($"        IdlInterfaces.{register}(realm, prototype, \"{name}\", {required}, (thisValue, args) =>");
         body.Add("        {");
         body.Add($"            var self = {Receiver(implementation, ifaceName, name)};");
+        if (overloads.Count == 1)
+        {
+            EmitCall(body, ifaceName, name, operation, freshPromise ? promiseValue! : operation.ReturnType, "            ");
+        }
+        else
+        {
+            EmitOverloads(body, ifaceName, name, overloads);
+        }
+
+        body.Add("        });");
+    }
+
+    // Equal arity chooses a branded interface before a string fallback. A third
+    // argument eliminates the shorter signature even when its value is undefined.
+    private void EmitOverloads(List<string> body, string iface, string name, List<IdlOperation> overloads)
+    {
+        var ordered = overloads.OrderBy(o => o.Arguments.Count).ToArray();
+        if (ordered is not [var text, var binary] || text.Arguments is not [{ Optional: false } prefix, { Optional: false, Type.Name: "USVString" }]
+            || binary.Arguments is not [{ Optional: false } other, { Optional: false } value, { Optional: true }]
+            || prefix.Type.Name != other.Type.Name || Implementation(value.Type.Name) is not { } implementation
+            || ordered.Any(o => o.ReturnType.Name != "undefined" || o.Arguments.Any(a => a.Variadic || a.Type.Nullable)))
+        {
+            throw new InvalidOperationException($"{iface}.{name}: unsupported overload set; use an explicit escape hatch.");
+        }
+
+        body.Add($"            if (args.Length >= 3 || IdlInterfaces.Unwrap<{implementation}>(IdlMarshal.Argument(args, 1)) is not null)");
+        body.Add("            {");
+        EmitCall(body, iface, name, binary, binary.ReturnType, "                ");
+        body.Add("            }");
+        body.Add("            else");
+        body.Add("            {");
+        EmitCall(body, iface, name, text, text.ReturnType, "                ");
+        body.Add("            }");
+    }
+
+    private void EmitCall(List<string> body, string ifaceName, string name, IdlOperation operation, IdlType resultType, string indent)
+    {
+        var conversion = ConvertArguments(ifaceName, name, operation.Arguments);
+        string call = conversion is null ? "" : $"self.{MemberName(ifaceName, name)}({string.Join(", ", conversion.Names)})";
+        bool undefined = resultType.Name == "undefined";
+        string? result = undefined ? "JsValue.Undefined" : Wrap(resultType, call);
+        if (conversion is null || result is null)
+        {
+            throw new InvalidOperationException($"{ifaceName}.{name}: the generator has no conversion for this operation. List it under escapeHatches or notImplemented.");
+        }
+
         foreach (string statement in conversion.Statements)
         {
-            body.Add($"            {statement}");
+            body.Add(indent + statement);
         }
 
         if (undefined)
         {
-            body.Add($"            {call};");
+            body.Add($"{indent}{call};");
         }
 
-        body.Add($"            return {result};");
-        body.Add("        });");
+        body.Add($"{indent}return {result};");
     }
 
     private sealed record ArgumentConversion(List<string> Statements, List<string> Names);
@@ -541,6 +593,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
                 string? fallback = argument.Default switch
                 {
                     null when argument.Type.Name == "any" => "JsValue.Undefined",
+                    null when argument.Type.Name == "AllowSharedBufferSource" => "default",
                     null => argument.Type.Name == "boolean" ? "(bool?)null" : "null",
                     { Kind: IdlDefaultKind.Null } when argument.Type.Name == "any" => "JsValue.Null",
                     { Kind: IdlDefaultKind.Null } => "null",
@@ -566,7 +619,12 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
                 statements.Add($"var arg{i} = value{i}.IsUndefined ? {fallback} : {converted};");
             }
 
-            names.Add($"arg{i}");
+            names.Add(argument.Type.Name switch
+            {
+                "AllowSharedBufferSource" => $"arg{i}.ReadBytes",
+                "Uint8Array" => $"arg{i}.Bytes",
+                _ => $"arg{i}",
+            });
         }
 
         return new ArgumentConversion(statements, names);
@@ -574,6 +632,11 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
 
     private string ParameterType(string ifaceName, IdlArgument argument)
     {
+        if (argument.Type.Name is "AllowSharedBufferSource" or "Uint8Array")
+        {
+            return argument.Type.Name == "Uint8Array" ? "Span<byte>" : "ReadOnlySpan<byte>";
+        }
+
         if (argument.Variadic)
         {
             return argument.Type.Name == "DOMString" ? "string[]" : "List<Node>";
@@ -581,7 +644,7 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
 
         var type = Reduce(model.ResolveTypedef(argument.Type));
         bool dom = config.Shared.EventTargets.Any(t => t.Name == ifaceName);
-        string name = Implementation(type.Name) ?? (type.Name switch
+        string name = CallbackType(type.Name) ?? Implementation(type.Name) ?? (type.Name switch
         {
             "any" => "JsValue",
             "boolean" => "bool",
@@ -622,7 +685,22 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
     // when the generator has no conversion for the type.
     private string? Convert(IdlType type, string value)
     {
+        if (type is { Name: "AllowSharedBufferSource", Nullable: false, ExtendedAttributes.Count: 0 })
+        {
+            return $"IdlMarshal.ToSharedBufferSource(realm, {value})";
+        }
+
+        if (type is { Name: "Uint8Array", Nullable: false, ExtendedAttributes: [{ Name: "AllowShared" }] })
+        {
+            return $"IdlMarshal.ToSharedUint8Array(realm, {value})";
+        }
+
         type = Reduce(model.ResolveTypedef(type));
+        if (CallbackConversion(type, value) is { } callback)
+        {
+            return callback;
+        }
+
         if (type.IsUnion || type.TypeArgs.Count > 0)
         {
             return null;
@@ -736,8 +814,17 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
             return $"JsValue.String({expression} switch {{ {arms}, _ => throw new InvalidOperationException(\"Invalid {type.Name}.\") }})";
         }
 
+        if (model.Dictionaries.TryGetValue(type.Name, out var dictionary) && dictionary.Inherits is null &&
+            dictionary.Members.All(m => m.Type is { Name: "unsigned long long", Nullable: false }))
+        {
+            _resultDictionaries.Add(type.Name);
+            return $"Wrap{type.Name}(realm, {expression})";
+        }
+
         return type.Name switch
         {
+            "Uint8Array" => $"JsValue.Object(Starling.Js.Intrinsics.TypedArrayCtors.CreateUint8Array(realm, {expression}))",
+            "ArrayBuffer" => $"JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, {expression}.Span))",
             "boolean" => $"JsValue.Boolean({expression})",
             "short" or "unsigned short" or "long" or "long long" or "unsigned long long" or "double" or "unrestricted double" => $"JsValue.Number({expression})",
             "HTMLCollection" => $"IdlMarshal.WrapHtmlCollection(realm, () => {expression})",
@@ -781,6 +868,20 @@ public sealed class InterfaceBindingsEmitter(WebIdlModel model, InterfaceBinding
         }
 
         Line($"        return new {name}({string.Join(", ", members.Select(m => $"{Pascal(m.Name)}: {m.Name}"))});");
+        Line("    }");
+    }
+
+    private void EmitResultDictionary(string name)
+    {
+        Line();
+        Line($"    private static JsValue Wrap{name}(JsRealm realm, {name} value)");
+        Line("    {");
+        Line("        var result = new JsObject(realm.ObjectPrototype);");
+        foreach (var member in model.Dictionaries[name].Members.OrderBy(m => m.Name, StringComparer.Ordinal))
+        {
+            Line($"        result.DefineOwnProperty(\"{member.Name}\", PropertyDescriptor.Data({Wrap(member.Type, "value." + Pascal(member.Name))}, true, true, true));");
+        }
+        Line("        return JsValue.Object(result);");
         Line("    }");
     }
 

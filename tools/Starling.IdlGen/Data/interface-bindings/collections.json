@@ -1,5 +1,11 @@
 {
   "name": "Collections",
+  "exotics": [
+    { "interface": "NodeList", "implementation": "DomNodeList" },
+    { "interface": "HTMLCollection", "implementation": "HtmlCollection", "supportedNames": "SupportedNames" },
+    { "interface": "DOMTokenList", "implementation": "DomTokenList" },
+    { "interface": "NamedNodeMap", "implementation": "NamedNodeMap", "supportedNames": "SupportedNames", "namedGetter": "NamedProperty" }
+  ],
   "interfaces": [
     { "name": "NamedNodeMap", "implementation": "NamedNodeMap" },
     { "name": "DOMTokenList", "implementation": "DomTokenList" }

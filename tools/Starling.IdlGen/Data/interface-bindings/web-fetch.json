@@ -8,9 +8,9 @@
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "Request.constructor", "Request.signal", "Request.redirect", "Request.mode", "Request.credentials",
-    "Request.text", "Request.json", "Request.arrayBuffer", "Request.formData", "Request.blob",
+    "Request.json",
     "Response.constructor", "Response.type", "Response.body", "Response.clone",
-    "Response.text", "Response.json", "Response.arrayBuffer", "Response.formData", "Response.blob"
+    "Response.json"
   ],
   "notImplemented": [
     "Request.destination", "Request.referrer", "Request.referrerPolicy", "Request.cache", "Request.integrity",

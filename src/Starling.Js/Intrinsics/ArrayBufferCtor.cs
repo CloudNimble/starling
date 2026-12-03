@@ -6,6 +6,12 @@ namespace Starling.Js.Intrinsics;
 /// <summary>ECMA-262 §25.1 ArrayBuffer Objects.</summary>
 public static class ArrayBufferCtor
 {
+    public static JsArrayBuffer FromBytes(JsRealm realm, ReadOnlySpan<byte> bytes)
+    {
+        ((JsGlobalObject)realm.GlobalObject).EnsureInstalled("ArrayBuffer");
+        return JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, bytes.ToArray());
+    }
+
     public static void Install(JsRealm realm)
     {
         ArgumentNullException.ThrowIfNull(realm);

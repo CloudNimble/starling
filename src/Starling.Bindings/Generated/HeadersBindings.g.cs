@@ -73,5 +73,5 @@ internal static partial class HeadersBindings
         IdlStringPairs.InstallIterable<Starling.Net.Http.HttpHeaders>(realm, prototype, "Headers", self => self.Entries);
     }
 
-    private static partial Starling.Net.Http.HttpHeaders ConstructHeaders(JsRealm realm, JsValue[] args);
+    private static partial Func<Starling.Net.Http.HttpHeaders> ConstructHeaders(JsRealm realm, JsValue[] args);
 }

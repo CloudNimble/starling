@@ -109,22 +109,41 @@ internal static partial class TraversalBindings
         IdlInterfaces.Operation(realm, prototype, "createTreeWalker", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createTreeWalker");
-            IdlMarshal.RequireArguments(realm, args, 1, "Document", "createTreeWalker");
-            return DocumentCreateTreeWalker(realm, self, args);
+            IdlMarshal.RequireArguments(realm, args, 1, null, "createTreeWalker");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "createTreeWalker", "Node", 1);
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0xFFFFFFFF) : IdlMarshal.ToUnsignedLong(realm, value1);
+            var value2 = IdlMarshal.Argument(args, 2);
+            var arg2 = value2.IsUndefined ? null : (value2.IsNullish ? null : new NodeFilterAdapter(realm, value2));
+            return DocumentCreateTreeWalker(realm, self, thisValue.AsObject, arg0, arg1, arg2);
         });
         IdlInterfaces.Operation(realm, prototype, "createNodeIterator", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createNodeIterator");
-            IdlMarshal.RequireArguments(realm, args, 1, "Document", "createNodeIterator");
-            return DocumentCreateNodeIterator(realm, self, args);
+            IdlMarshal.RequireArguments(realm, args, 1, null, "createNodeIterator");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "createNodeIterator", "Node", 1);
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0xFFFFFFFF) : IdlMarshal.ToUnsignedLong(realm, value1);
+            var value2 = IdlMarshal.Argument(args, 2);
+            var arg2 = value2.IsUndefined ? null : (value2.IsNullish ? null : new NodeFilterAdapter(realm, value2));
+            return DocumentCreateNodeIterator(realm, self, thisValue.AsObject, arg0, arg1, arg2);
         });
+    }
+
+    internal sealed class NodeFilterAdapter(JsRealm context, JsValue value) : IdlCallbackInterface(context, value, "NodeFilter")
+    {
+        internal int AcceptNode(Node @node)
+        {
+            var realm = Realm;
+            return CallOperation("acceptNode", [IdlMarshal.Wrap<Node>(realm, @node)], static (realm, returned) => IdlMarshal.ToUnsignedShort(realm, returned));
+        }
     }
 
     private static partial JsValue TreeWalkerFilter(JsRealm realm, TreeWalker self, JsObject wrapper);
 
     private static partial JsValue NodeIteratorFilter(JsRealm realm, NodeIterator self, JsObject wrapper);
 
-    private static partial JsValue DocumentCreateTreeWalker(JsRealm realm, Document self, JsValue[] args);
+    private static partial JsValue DocumentCreateTreeWalker(JsRealm realm, Document self, JsObject wrapper, Node @root, int @whatToShow, NodeFilterAdapter? @filter);
 
-    private static partial JsValue DocumentCreateNodeIterator(JsRealm realm, Document self, JsValue[] args);
+    private static partial JsValue DocumentCreateNodeIterator(JsRealm realm, Document self, JsObject wrapper, Node @root, int @whatToShow, NodeFilterAdapter? @filter);
 }

@@ -385,8 +385,6 @@ public static class EventTargetBinding
         CollectionsBindings.Install(realm);
         realm.NamedNodeMapPrototype = IdlInterfaces.ExistingPrototype(realm, "NamedNodeMap");
         realm.NamedNodeMapConstructor = realm.GlobalObject.Get("NamedNodeMap").AsObject;
-        IdlInterfaces.RegisterWrapper<NamedNodeMap>(realm, (proto, map) => new JsNamedNodeMapObject(realm, proto, map));
-        IdlInterfaces.RegisterWrapper<DomTokenList>(realm, (proto, list) => new DomTokenListObject(realm, proto, list));
         foreach (var ifaceName in new[] { "NodeList", "HTMLCollection" })
         {
             var ifaceProto = new JsObject(realm.ObjectPrototype);

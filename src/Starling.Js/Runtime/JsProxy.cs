@@ -323,7 +323,7 @@ public sealed class JsProxy : JsObject
     /// by writing straight into the proxy object's own property bag). The trap
     /// receives the resolved descriptor; the partial-presence info is folded
     /// in by the caller's <see cref="JsMappedArguments.DefineFromUser"/>.</summary>
-    internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
+    protected internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
         => DefineOwnPropertyImpl(key, desc, present);
 
     private bool DefineOwnPropertyImpl(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)

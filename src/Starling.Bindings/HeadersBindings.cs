@@ -6,16 +6,17 @@ namespace Starling.Bindings;
 
 internal static partial class HeadersBindings
 {
-    private static partial HttpHeaders ConstructHeaders(JsRealm realm, JsValue[] args) => FromInit(realm, IdlMarshal.Argument(args, 0));
+    private static partial Func<HttpHeaders> ConstructHeaders(JsRealm realm, JsValue[] args) => Prepare(realm, IdlMarshal.Argument(args, 0));
 
-    internal static HttpHeaders FromInit(JsRealm realm, JsValue init)
+    internal static Func<HttpHeaders> Prepare(JsRealm realm, JsValue init)
     {
-        var headers = new HttpHeaders();
-        if (!init.IsUndefined)
+        var pairs = init.IsUndefined ? [] : IdlStringPairs.Convert(realm, init, IdlMarshal.ToByteString);
+        return () =>
         {
+            var headers = new HttpHeaders();
             try
             {
-                foreach (var (name, value) in IdlStringPairs.Convert(realm, init, IdlMarshal.ToByteString))
+                foreach (var (name, value) in pairs)
                 {
                     headers.Append(name, value);
                 }
@@ -24,8 +25,7 @@ internal static partial class HeadersBindings
             {
                 throw new JsThrow(realm.NewTypeError(ex.Message));
             }
-        }
-
-        return headers;
+            return headers;
+        };
     }
 }

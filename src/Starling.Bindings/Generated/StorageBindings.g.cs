@@ -20,6 +20,7 @@ internal static partial class StorageBindings
         }
 
         InstallStorage(realm);
+        IdlInterfaces.RegisterWrapper<StorageArea>(realm, (proto, self) => StorageProperties.Wrap(realm, proto, self));
     }
 
     private static void InstallStorage(JsRealm realm)
@@ -65,4 +66,9 @@ internal static partial class StorageBindings
             return JsValue.Undefined;
         });
     }
+
+    internal static readonly IdlLegacyObject<StorageArea>.Mutable StorageProperties = new(
+        new(self => self.Keys, (realm, self, key) => IdlMarshal.WrapString(self.GetItem(key)), Enumerable: true),
+        (realm, self, key, value) => self.Set(key, IdlMarshal.ToDomString(realm, value)),
+        (self, key) => self.Remove(key));
 }

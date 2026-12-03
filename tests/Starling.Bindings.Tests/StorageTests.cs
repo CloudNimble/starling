@@ -11,6 +11,38 @@ public sealed class StorageTests
     private readonly Js.Hosting.WebStorage _localStorage = new();
 
     [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#legacy-platform-object-defineownproperty")]
+    public void Storage_distinguishes_generic_and_data_descriptors()
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, """
+            var s = localStorage;
+            var generic = Reflect.defineProperty(s, 'generic', {enumerable: false});
+            Object.defineProperty(s, 'u', {value: undefined});
+            var writable = Reflect.defineProperty(s, 'w', {writable: false});
+            var sym = Symbol(); Object.defineProperty(s, sym, {value: 4, configurable: true});
+            Object.defineProperty(s, sym, {enumerable: true});
+            result = [generic, s.getItem('generic') === null, s.u === 'undefined', writable, s.w === 'undefined',
+                s[sym], Object.getOwnPropertyDescriptor(s, sym).writable].join(':');
+            """).AsString.Should().Be("false:true:true:true:true:4:false");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#legacy-platform-object")]
+    public void Named_storage_definitions_and_deletion_use_host_state()
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, """
+            var s = localStorage, sym = Symbol('s'); s[sym] = 3;
+            var defined = Reflect.defineProperty(s, 'a', {value: {toString() { return 'stored'; }}});
+            s.setItem('getItem', 'hidden'); s['02'] = 2; s['1'] = 1;
+            result = [defined, s.getItem('a'), Object.hasOwn(s, 'getItem'), typeof s.getItem,
+                Object.keys(s), Reflect.ownKeys(s).pop() === sym, Reflect.deleteProperty(s, 'a'),
+                s.getItem('a') === null, Reflect.defineProperty(s, 'bad', {get() { return 1; }})].join(':');
+            """).AsString.Should().Be("true:stored:false:function:a,02,1:true:true:true:false");
+    }
+
+    [TestMethod]
     [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#interface-object")]
     public void Storage_has_an_interface_prototype_and_an_illegal_constructor()
     {
@@ -199,7 +231,8 @@ public sealed class StorageTests
     }
 
     [TestMethod]
-    public void For_in_still_visits_an_interface_member_named_like_a_stored_key()
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#named-property-visibility")]
+    public void For_in_visits_visible_keys_before_shadowing_interface_members()
     {
         var runtime = BuildEnv("https://a.example.com/");
         Eval(runtime, """
@@ -209,8 +242,9 @@ public sealed class StorageTests
             for (var key in localStorage) {
                 if (key === 'length' || key === 'k') seen.push(key);
             }
-            result = seen.join(',');
-        """).AsString.Should().Be("length,k");
+            result = [seen.join(','), 'length' in localStorage, Object.hasOwn(localStorage, 'length'),
+                Object.getOwnPropertyDescriptor(localStorage, 'length') === undefined, localStorage.length].join(':');
+        """).AsString.Should().Be("k,length:true:false:true:2");
     }
 
     private JsRuntime BuildEnv(string url)

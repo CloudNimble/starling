@@ -8,15 +8,14 @@ namespace Starling.Bindings;
 
 internal static partial class ResizeObservationBindings
 {
-    private static readonly ConditionalWeakTable<ResizeObserver, JsValueBox> Callbacks = new();
+    private static readonly ConditionalWeakTable<ResizeObserver, ResizeObserverCallbackAdapter> Callbacks = new();
 
-    private static partial ResizeObserver ConstructResizeObserver(JsRealm realm, JsValue[] args)
+    private static partial Func<ResizeObserver> ConstructResizeObserver(JsRealm realm, ResizeObserverCallbackAdapter callback) => () =>
     {
-        var callback = ObserverCallback.Require(realm, args, "ResizeObserver");
         var observer = new ResizeObserver();
-        Callbacks.Add(observer, new(callback));
+        Callbacks.Add(observer, callback);
         return observer;
-    }
+    };
 
     private static partial JsValue ResizeObserverObserve(JsRealm realm, ResizeObserver self, JsValue[] args)
     {

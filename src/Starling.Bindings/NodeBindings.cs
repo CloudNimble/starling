@@ -548,20 +548,19 @@ public static class NodeBindings
         // collection.hasOwnProperty("length") is false and it never appears in the
         // instance's own-key list.
         EventTargetBinding.DefineAccessor(realm, proto, "length",
-            (thisV, _) => thisV.IsObject && thisV.AsObject is HtmlCollectionObject c
-                ? JsValue.Number(c.Count) : JsValue.Number(0));
+            (thisV, _) => JsValue.Number(IdlInterfaces.Unwrap<HtmlCollection>(thisV)?.Length ?? 0));
         EventTargetBinding.DefineMethod(realm, proto, "item", (thisV, args) =>
-            thisV.IsObject && thisV.AsObject is HtmlCollectionObject c && args.Length > 0
-                ? c.Item((int)JsValue.ToNumber(args[0])) : JsValue.Null, length: 1);
+            IdlInterfaces.Unwrap<HtmlCollection>(thisV) is { } c && args.Length > 0
+                ? IdlMarshal.Wrap(realm, c.Item((int)JsValue.ToNumber(args[0]))) : JsValue.Null, length: 1);
         EventTargetBinding.DefineMethod(realm, proto, "namedItem", (thisV, args) =>
-            thisV.IsObject && thisV.AsObject is HtmlCollectionObject c && args.Length > 0
-                ? c.NamedItemValue(JsValue.ToStringValue(args[0])) : JsValue.Null, length: 1);
+            IdlInterfaces.Unwrap<HtmlCollection>(thisV) is { } c && args.Length > 0
+                ? IdlMarshal.Wrap(realm, c.NamedItem(JsValue.ToStringValue(args[0]))) : JsValue.Null, length: 1);
         JsValue Iterate(JsValue thisV, JsValue[] _)
         {
-            if (thisV.IsObject && thisV.AsObject is HtmlCollectionObject c)
+            if (IdlInterfaces.Unwrap<HtmlCollection>(thisV) is { } c)
             {
                 return Starling.Js.Intrinsics.IteratorIntrinsics.CreateArrayIterator(
-                    realm, MakeArray(realm, c.Values().ToList()), Starling.Js.Intrinsics.ArrayIteratorKind.Value);
+                    realm, IdlMarshal.WrapNodeArray(realm, c.Items), Starling.Js.Intrinsics.ArrayIteratorKind.Value);
             }
 
             return JsValue.Undefined;
@@ -579,7 +578,7 @@ public static class NodeBindings
 
     /// <summary>A live HTMLCollection over the elements yielded by <paramref name="source"/>.</summary>
     internal static JsValue BuildHtmlCollection(JsRealm realm, Func<IReadOnlyList<Element>> source)
-        => JsValue.Object(new HtmlCollectionObject(realm, HtmlCollectionProto(realm), source));
+        => JsValue.Object(CollectionsBindings.HTMLCollectionProperties.Wrap(realm, HtmlCollectionProto(realm), new(source)));
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, JsObject> NodeListProtos = new();
 
@@ -603,16 +602,15 @@ public static class NodeBindings
         // length is a read-only accessor on the prototype (WebIDL interface
         // attribute, not an own property of the instance).
         EventTargetBinding.DefineAccessor(realm, proto, "length",
-            (thisV, _) => thisV.IsObject && thisV.AsObject is NodeListObject c
-                ? JsValue.Number(c.Count) : JsValue.Number(0));
+            (thisV, _) => JsValue.Number(IdlInterfaces.Unwrap<DomNodeList>(thisV)?.Length ?? 0));
         EventTargetBinding.DefineMethod(realm, proto, "item", (thisV, args) =>
-            thisV.IsObject && thisV.AsObject is NodeListObject c && args.Length > 0
-                ? c.Item((int)JsValue.ToNumber(args[0])) : JsValue.Null, length: 1);
+            IdlInterfaces.Unwrap<DomNodeList>(thisV) is { } c && args.Length > 0
+                ? IdlMarshal.Wrap(realm, c.Item((int)JsValue.ToNumber(args[0]))) : JsValue.Null, length: 1);
 
         JsValue Iter(JsValue thisV, Starling.Js.Intrinsics.ArrayIteratorKind kind)
-            => thisV.IsObject && thisV.AsObject is NodeListObject c
+            => IdlInterfaces.Unwrap<DomNodeList>(thisV) is { } c
                 ? Starling.Js.Intrinsics.IteratorIntrinsics.CreateArrayIterator(
-                    realm, MakeArray(realm, c.Values().ToList()), kind)
+                    realm, IdlMarshal.WrapNodeArray(realm, c.Items), kind)
                 : JsValue.Undefined;
         EventTargetBinding.DefineMethod(realm, proto, "values",
             (t, _) => Iter(t, Starling.Js.Intrinsics.ArrayIteratorKind.Value), length: 0);
@@ -622,12 +620,12 @@ public static class NodeBindings
             (t, _) => Iter(t, Starling.Js.Intrinsics.ArrayIteratorKind.KeyAndValue), length: 0);
         EventTargetBinding.DefineMethod(realm, proto, "forEach", (thisV, args) =>
         {
-            if (thisV.IsObject && thisV.AsObject is NodeListObject c
+            if (IdlInterfaces.Unwrap<DomNodeList>(thisV) is { } c
                 && args.Length > 0 && AbstractOperations.IsCallable(args[0]))
             {
                 var fn = args[0];
                 var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-                var snapshot = c.Values().ToList();
+                var snapshot = c.Items.Select(n => IdlMarshal.Wrap(realm, n)).ToList();
                 for (var i = 0; i < snapshot.Count; i++)
                 {
                     AbstractOperations.Call(realm.ActiveVm, fn, thisArg,
@@ -646,7 +644,7 @@ public static class NodeBindings
 
     /// <summary>A live NodeList over the nodes yielded by <paramref name="source"/>.</summary>
     internal static JsValue BuildNodeList(JsRealm realm, Func<IReadOnlyList<Node>> source)
-        => JsValue.Object(new NodeListObject(realm, NodeListProto(realm), source));
+        => JsValue.Object(CollectionsBindings.NodeListProperties.Wrap(realm, NodeListProto(realm), new(source)));
 
     private static void InstallFormControlAccessors(JsRealm realm, JsObject proto)
     {

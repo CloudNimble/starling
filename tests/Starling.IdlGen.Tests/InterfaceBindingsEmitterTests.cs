@@ -111,7 +111,7 @@ public class InterfaceBindingsEmitterTests
 
         code.Should().Contain("using Example.Dom;");
         code.Should().Contain("IdlInterfaces.DefineConstructible<MarkerImpl>(realm, \"Marker\", null, 1, args =>");
-        code.Should().Contain("return new MarkerImpl(WindowBinding.AssociatedDocument(realm), arg0);");
+        code.Should().Contain("return () => new MarkerImpl(WindowBinding.AssociatedDocument(realm), arg0);");
         code.Should().Contain("return new MarkerInit(Node: node, Offset: offset);");
         code.Should().Contain("IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<MarkerImpl>(realm, thisValue, \"Marker\", \"node\").Node));");
         code.Should().Contain("var arg0 = IdlMarshal.ToNullableInterface<Node>(realm, IdlMarshal.Argument(args, 0), \"Node\");");

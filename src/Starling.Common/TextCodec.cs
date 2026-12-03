@@ -3,13 +3,16 @@ using System.Text;
 
 namespace Starling.Common;
 
+public readonly record struct TextEncoderEncodeIntoResult(int Read, int Written);
+public readonly record struct TextDecodeOptions(bool Stream);
+
 public sealed class TextEncoder
 {
     public string Encoding => "utf-8";
 
     public byte[] Encode(string source) => System.Text.Encoding.UTF8.GetBytes(source);
 
-    public (int Read, int Written) EncodeInto(string source, Span<byte> destination)
+    public TextEncoderEncodeIntoResult EncodeInto(string source, Span<byte> destination)
     {
         int read = 0;
         int written = 0;
@@ -24,13 +27,15 @@ public sealed class TextEncoder
             read += rune.Utf16SequenceLength;
         }
 
-        return (read, written);
+        return new(read, written);
     }
 }
 
 public sealed class TextDecoder
 {
     private readonly System.Text.Encoding _codec;
+    private Decoder? _decoder;
+    private bool _bomSeen;
 
     public TextDecoder(string label, bool fatal, bool ignoreBom)
     {
@@ -64,9 +69,24 @@ public sealed class TextDecoder
         get;
     }
 
-    public string Decode(ReadOnlySpan<byte> bytes)
+    public string Decode(ReadOnlySpan<byte> bytes, TextDecodeOptions options)
     {
-        var text = _codec.GetString(bytes);
-        return !IgnoreBOM && text.StartsWith('\uFEFF') ? text[1..] : text;
+        if (_decoder is null)
+        {
+            _decoder = _codec.GetDecoder();
+            _bomSeen = false;
+        }
+
+        var decoder = _decoder;
+        if (!options.Stream)
+        {
+            _decoder = null;
+        }
+
+        var chars = new char[_codec.GetMaxCharCount(bytes.Length)];
+        int count = decoder.GetChars(bytes, chars, flush: !options.Stream);
+        int start = !IgnoreBOM && !_bomSeen && count > 0 && chars[0] == '\uFEFF' ? 1 : 0;
+        _bomSeen |= count > 0;
+        return new string(chars, start, count - start);
     }
 }

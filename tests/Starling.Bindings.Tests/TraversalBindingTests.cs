@@ -180,12 +180,43 @@ public sealed class TraversalBindingTests
     {
         var (runtime, _) = BuildEnv();
         Eval(runtime, """
-            var filter = { acceptNode: function(node) {
-                return node.nodeName === '#text' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-            }};
+            var filter = {};
             var walker = document.createTreeWalker(document.body, 0xFFFFFFFF, filter);
+            var marker = {};
+            filter.acceptNode = function() { throw marker; };
+            var caught;
+            try { walker.nextNode(); } catch (e) { caught = e; }
+            filter.acceptNode = function(node) {
+                return this === filter && node.nodeName === '#text' ? 65537 : NodeFilter.FILTER_SKIP;
+            };
             var c = walker.nextNode();
-            result = c !== null && c.nodeName === '#text';
+            result = caught === marker && walker.filter === filter && c !== null && c.nodeName === '#text';
+        """).AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-callback-interface", "Callback interface conversion")]
+    public void Non_object_filter_throws_when_creating_the_iterator()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            try { document.createNodeIterator(document.body, 1, 42); result = false; }
+            catch (error) { result = error instanceof TypeError; }
+        """).AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#call-a-user-objects-operation", "Convert the result in the callback realm")]
+    public void Foreign_callable_filter_result_conversion_uses_its_own_realm()
+    {
+        var (runtime, _) = BuildEnv();
+        var (foreign, _) = BuildEnv();
+        runtime.Global.Set("filter", Eval(foreign, "result = function() { 'use strict'; return this === undefined ? Symbol() : 1; };"));
+        runtime.Global.Set("ForeignTypeError", foreign.GetGlobal("TypeError"));
+        Eval(runtime, """
+            var walker = document.createTreeWalker(document.body, 1, filter);
+            try { walker.nextNode(); result = false; }
+            catch (e) { result = e instanceof ForeignTypeError && !(e instanceof TypeError); }
         """).AsBool.Should().BeTrue();
     }
 

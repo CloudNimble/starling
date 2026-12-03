@@ -6,9 +6,8 @@ namespace Starling.Bindings;
 
 internal static partial class MutationObservationBindings
 {
-    private static partial MutationObserver ConstructMutationObserver(JsRealm realm, JsValue[] args)
+    private static partial Func<MutationObserver> ConstructMutationObserver(JsRealm realm, MutationCallbackAdapter callback) => () =>
     {
-        var callback = ObserverCallback.Require(realm, args, "MutationObserver");
         bool queued = false;
         return new MutationObserver(observer =>
         {
@@ -23,11 +22,11 @@ internal static partial class MutationObservationBindings
                 var records = observer.TakeRecords();
                 if (records.Count != 0)
                 {
-                    ObserverCallback.Deliver(realm, callback, observer, WrapRecords(realm, records), "MutationObserver");
+                    callback.InvokeAndReport(IdlInterfaces.Wrap(realm, observer), WrapRecords(realm, records), observer);
                 }
             });
         });
-    }
+    };
 
     private static partial JsValue MutationObserverObserve(JsRealm realm, MutationObserver self, JsValue[] args)
     {
@@ -36,9 +35,10 @@ internal static partial class MutationObservationBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue MutationObserverTakeRecords(JsRealm realm, MutationObserver self, JsObject wrapper) => WrapRecords(realm, self.TakeRecords());
+    private static partial JsValue MutationObserverTakeRecords(JsRealm realm, MutationObserver self, JsObject wrapper) =>
+        JsValue.Object(new JsArray(realm, WrapRecords(realm, self.TakeRecords())));
 
-    private static JsValue WrapRecords(JsRealm realm, IReadOnlyList<MutationRecord> records)
+    private static JsValue[] WrapRecords(JsRealm realm, IReadOnlyList<MutationRecord> records)
     {
         JsValue WrapNode(Node? n) => n is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, n));
         var batch = new JsValue[records.Count];
@@ -66,7 +66,7 @@ internal static partial class MutationObservationBindings
             Set("oldValue", IdlMarshal.WrapString(attribute?.OldValue ?? (record as MutationRecord.Data)?.OldValue));
             batch[i] = JsValue.Object(r);
         }
-        return JsValue.Object(new JsArray(realm, batch));
+        return batch;
     }
     private static MutationObserverInit ParseOptions(JsRealm realm, JsValue raw)
     {

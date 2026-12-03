@@ -24,7 +24,7 @@ internal static partial class ResizeObservationBindings
 
     private static void InstallResizeObserver(JsRealm realm)
     {
-        var prototype = IdlInterfaces.DefineConstructible<ResizeObserver>(realm, "ResizeObserver", null, 1, args => ConstructResizeObserver(realm, args));
+        var prototype = IdlInterfaces.DefineConstructible<ResizeObserver>(realm, "ResizeObserver", null, 1, args => ConstructResizeObserver(realm, new ResizeObserverCallbackAdapter(realm, IdlMarshal.Argument(args, 0))));
         IdlInterfaces.Operation(realm, prototype, "observe", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<ResizeObserver>(realm, thisValue, "ResizeObserver", "observe");
@@ -47,7 +47,16 @@ internal static partial class ResizeObservationBindings
         });
     }
 
+    internal sealed class ResizeObserverCallbackAdapter(JsRealm context, JsValue value) : IdlCallbackFunction(context, value, "ResizeObserverCallback")
+    {
+        internal void InvokeAndReport(JsValue thisValue, JsValue[] @entries, ResizeObserver @observer)
+        {
+            var realm = Realm;
+            Report(thisValue, callbackRealm => [JsValue.Object(new JsArray(callbackRealm, @entries)), IdlInterfaces.Wrap(realm, @observer)]);
+        }
+    }
+
     private static partial JsValue ResizeObserverObserve(JsRealm realm, ResizeObserver self, JsValue[] args);
 
-    private static partial ResizeObserver ConstructResizeObserver(JsRealm realm, JsValue[] args);
+    private static partial Func<ResizeObserver> ConstructResizeObserver(JsRealm realm, ResizeObserverCallbackAdapter @callback);
 }

@@ -760,7 +760,7 @@ public sealed class JsArray : JsObject
     /// [[DefineOwnProperty]] with a descriptor that merges the caller's
     /// specified fields onto the current slot's attributes. Non-index string
     /// keys and symbol keys defer to the base ordinary-object partial path.</summary>
-    internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
+    protected internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
     {
         if (!key.IsSymbol)
         {

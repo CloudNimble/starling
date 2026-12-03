@@ -7,6 +7,6 @@
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["Blob.constructor", "Blob.slice", "Blob.text", "Blob.arrayBuffer", "File.constructor", "FormData.constructor", "FormData.append", "FormData.set", "FormData.get", "FormData.getAll", "FormData.iterable"],
+  "escapeHatches": ["Blob.constructor", "Blob.slice", "File.constructor", "FormData.constructor", "FormData.get", "FormData.getAll", "FormData.iterable"],
   "notImplemented": ["Blob.bytes", "Blob.stream"]
 }

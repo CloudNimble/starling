@@ -271,7 +271,7 @@ public sealed class JsTypedArray : JsObject
         return base.DefineOwnProperty(name, desc);
     }
 
-    internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
+    protected internal override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present)
     {
         if (key.IsString && TryCanonicalNumericIndex(key.AsString, out var index))
         {

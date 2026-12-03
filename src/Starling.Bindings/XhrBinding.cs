@@ -120,7 +120,7 @@ internal static partial class WebXhrBindings
         }
 
         var wrapper = (XhrObject)IdlInterfaces.Wrap(realm, self).AsObject;
-        SendImpl(wrapper.Runtime, wrapper.Client, wrapper, FetchBinding.BodyToBytes(realm, IdlMarshal.Argument(args, 0)));
+        SendImpl(wrapper.Runtime, wrapper.Client, wrapper, FetchBinding.PrepareBody(realm, IdlMarshal.Argument(args, 0))().Bytes);
         return JsValue.Undefined;
     }
 
@@ -152,7 +152,7 @@ internal static partial class WebXhrBindings
     private static partial JsValue XMLHttpRequestResponse(JsRealm realm, XhrRequest self, JsObject wrapper) => self.ResponseType switch
     {
         "json" => SafeJsonParse(realm, self.ResponseText),
-        "arraybuffer" => JsValue.Object(CoreWebApiBinding.NewArrayBuffer(realm, self.ResponseBytes.Span)),
+        "arraybuffer" => JsValue.Object(Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.ResponseBytes.Span)),
         _ => JsValue.String(self.ResponseText),
     };
 

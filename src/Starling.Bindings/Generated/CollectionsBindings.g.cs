@@ -21,6 +21,8 @@ internal static partial class CollectionsBindings
 
         InstallNamedNodeMap(realm);
         InstallDOMTokenList(realm);
+        IdlInterfaces.RegisterWrapper<DomTokenList>(realm, (proto, self) => DOMTokenListProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<NamedNodeMap>(realm, (proto, self) => NamedNodeMapProperties.Wrap(realm, proto, self));
     }
 
     private static void InstallNamedNodeMap(JsRealm realm)
@@ -137,6 +139,18 @@ internal static partial class CollectionsBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<DomTokenList>(realm, thisValue, "DOMTokenList", "toString").Value));
         InstallDOMTokenListIterable(realm, prototype);
     }
+
+    internal static readonly IdlLegacyObject<DomNodeList>.Indexed NodeListProperties = new(
+        self => self.Length, (realm, self, index) => IdlMarshal.Wrap<Node>(realm, self.Item(index)), null);
+
+    internal static readonly IdlLegacyObject<HtmlCollection>.Indexed HTMLCollectionProperties = new(
+        self => self.Length, (realm, self, index) => IdlMarshal.Wrap<Element>(realm, self.Item(index)), new(self => self.SupportedNames, (realm, self, key) => IdlMarshal.Wrap<Element>(realm, self.NamedItem(key)), Enumerable: false));
+
+    internal static readonly IdlLegacyObject<DomTokenList>.Indexed DOMTokenListProperties = new(
+        self => self.Count, (realm, self, index) => IdlMarshal.WrapString(self.ItemAt(index)), null);
+
+    internal static readonly IdlLegacyObject<NamedNodeMap>.Indexed NamedNodeMapProperties = new(
+        self => self.Count, (realm, self, index) => IdlMarshal.Wrap<AttrNode>(realm, self.ItemAt(index)), new(self => self.SupportedNames, (realm, self, key) => IdlMarshal.Wrap<AttrNode>(realm, self.NamedProperty(key)), Enumerable: false));
 
     private static partial void InstallDOMTokenListIterable(JsRealm realm, JsObject prototype);
 }

@@ -42,30 +42,30 @@ internal static partial class WebFetchBindings
             RequestSignal(realm, IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "signal"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "bodyUsed", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "bodyUsed").BodyUsed));
-        IdlInterfaces.Operation(realm, prototype, "arrayBuffer", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "arrayBuffer", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "arrayBuffer");
-            return RequestArrayBuffer(realm, self, thisValue.AsObject);
+            return JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.ArrayBuffer().Span));
         });
-        IdlInterfaces.Operation(realm, prototype, "blob", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "blob", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "blob");
-            return RequestBlob(realm, self, thisValue.AsObject);
+            return IdlInterfaces.Wrap(realm, self.Blob());
         });
-        IdlInterfaces.Operation(realm, prototype, "formData", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "formData", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "formData");
-            return RequestFormData(realm, self, thisValue.AsObject);
+            return IdlInterfaces.Wrap(realm, self.FormData());
         });
-        IdlInterfaces.Operation(realm, prototype, "json", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "json", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "json");
             return RequestJson(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Operation(realm, prototype, "text", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "text", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "text");
-            return RequestText(realm, self, thisValue.AsObject);
+            return IdlMarshal.WrapString(self.Text());
         });
     }
 
@@ -95,30 +95,30 @@ internal static partial class WebFetchBindings
             ResponseBody(realm, IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "body"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "bodyUsed", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "bodyUsed").BodyUsed));
-        IdlInterfaces.Operation(realm, prototype, "arrayBuffer", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "arrayBuffer", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "arrayBuffer");
-            return ResponseArrayBuffer(realm, self, thisValue.AsObject);
+            return JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.ArrayBuffer().Span));
         });
-        IdlInterfaces.Operation(realm, prototype, "blob", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "blob", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "blob");
-            return ResponseBlob(realm, self, thisValue.AsObject);
+            return IdlInterfaces.Wrap(realm, self.Blob());
         });
-        IdlInterfaces.Operation(realm, prototype, "formData", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "formData", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "formData");
-            return ResponseFormData(realm, self, thisValue.AsObject);
+            return IdlInterfaces.Wrap(realm, self.FormData());
         });
-        IdlInterfaces.Operation(realm, prototype, "json", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "json", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "json");
             return ResponseJson(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Operation(realm, prototype, "text", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "text", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "text");
-            return ResponseText(realm, self, thisValue.AsObject);
+            return IdlMarshal.WrapString(self.Text());
         });
     }
 
@@ -130,17 +130,9 @@ internal static partial class WebFetchBindings
 
     private static partial JsValue RequestSignal(JsRealm realm, Starling.Net.Http.FetchRequest self, JsObject wrapper);
 
-    private static partial JsValue RequestArrayBuffer(JsRealm realm, Starling.Net.Http.FetchRequest self, JsObject wrapper);
-
-    private static partial JsValue RequestBlob(JsRealm realm, Starling.Net.Http.FetchRequest self, JsObject wrapper);
-
-    private static partial JsValue RequestFormData(JsRealm realm, Starling.Net.Http.FetchRequest self, JsObject wrapper);
-
     private static partial JsValue RequestJson(JsRealm realm, Starling.Net.Http.FetchRequest self, JsObject wrapper);
 
-    private static partial JsValue RequestText(JsRealm realm, Starling.Net.Http.FetchRequest self, JsObject wrapper);
-
-    private static partial Starling.Net.Http.FetchRequest ConstructRequest(JsRealm realm, JsValue[] args);
+    private static partial Func<Starling.Net.Http.FetchRequest> ConstructRequest(JsRealm realm, JsValue[] args);
 
     private static partial JsValue ResponseType(JsRealm realm, Starling.Net.Http.FetchResponse self, JsObject wrapper);
 
@@ -148,15 +140,7 @@ internal static partial class WebFetchBindings
 
     private static partial JsValue ResponseBody(JsRealm realm, Starling.Net.Http.FetchResponse self, JsObject wrapper);
 
-    private static partial JsValue ResponseArrayBuffer(JsRealm realm, Starling.Net.Http.FetchResponse self, JsObject wrapper);
-
-    private static partial JsValue ResponseBlob(JsRealm realm, Starling.Net.Http.FetchResponse self, JsObject wrapper);
-
-    private static partial JsValue ResponseFormData(JsRealm realm, Starling.Net.Http.FetchResponse self, JsObject wrapper);
-
     private static partial JsValue ResponseJson(JsRealm realm, Starling.Net.Http.FetchResponse self, JsObject wrapper);
 
-    private static partial JsValue ResponseText(JsRealm realm, Starling.Net.Http.FetchResponse self, JsObject wrapper);
-
-    private static partial Starling.Net.Http.FetchResponse ConstructResponse(JsRealm realm, JsValue[] args);
+    private static partial Func<Starling.Net.Http.FetchResponse> ConstructResponse(JsRealm realm, JsValue[] args);
 }

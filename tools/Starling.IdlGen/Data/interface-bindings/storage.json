@@ -1,5 +1,6 @@
 {
   "name": "Storage",
+  "exotics": [{ "interface": "Storage", "implementation": "StorageArea", "supportedNames": "Keys" }],
   "interfaces": [{ "name": "Storage", "implementation": "StorageArea" }],
   "extensions": [],
   "implementedAs": {

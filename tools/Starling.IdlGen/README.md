@@ -141,6 +141,18 @@ The other keys of a group:
   behavior without introducing globals or prototypes. `getterOnly` preserves
   existing read-only exposure of selected attributes.
 - `namespaces`: imports for this group, in addition to the shared imports.
+- `callbacks`: callback types this group converts at its Web IDL boundary.
+  The generator reads the arguments, operation name and result type from IDL.
+  An observer adapter requires a callable and reports thrown exceptions. Its
+  caller supplies the callback receiver and wraps each record. The adapter
+  creates the record array in the callback's realm. `NodeFilter` accepts a
+  callable or an object. It looks up `acceptNode` on each invocation, converts
+  the result to `unsigned short`, and propagates exceptions to traversal.
+  These groups do not implement callbacks with optional or variadic arguments,
+  promise results, or multiple callback-interface operations.
+  Callable filters use their function realm for result conversion. Ordinary
+  filter objects use the binding realm because the VM does not store their
+  allocation realm.
 - `implementedAs`: an optional map from `Interface.member` to a single C#
   identifier. For example, `Node.insertBefore` calls `Node.PreInsert`, which
   checks hierarchy constraints before inserting the node. An entry cannot
@@ -167,9 +179,9 @@ raw wire fields separate and supplies a sorted, combined view for script.
 Only sessions with fetch installed expose `Headers`.
 
 `Storage` binds all six members directly to `StorageArea` in
-`Starling.Js.Hosting`. Its named-property wrapper remains handwritten and uses
-the generated prototype. Register an exotic wrapper with
-`IdlInterfaces.RegisterWrapper` before wrapping its implementation.
+`Starling.Js.Hosting`. Its generated named-property contract uses the shared
+legacy-object runtime and the generated prototype. The generated installer
+registers the wrapper before its implementation is first wrapped.
 
 `History` binds `length` and `scrollRestoration` directly to `SessionHistory`.
 The host contract uses the `ScrollRestoration` enum (`Auto` or `Manual`). Replace
@@ -202,12 +214,41 @@ Enumeration attributes map to a C# enum with Pascal-case value names. The
 generator rejects values that cannot map to identifiers. Enumeration setters
 ignore unknown strings, as Web IDL requires.
 
-Named getter, setter and deleter operations generate prototype methods; their
-exotic property hooks still require a wrapper. Static and overloaded operations
-require explicit escape hatches. A static operation uses the key
+Named getter, setter and deleter operations generate prototype methods. The
+`exotics` list also generates indexed and named property contracts for `NodeList`,
+`HTMLCollection`, `DOMTokenList`, `NamedNodeMap` and `Storage`. Each entry names
+its implementation and, for named properties, the member supplying supported
+names. `namedGetter` selects a distinct exact-name lookup when the prototype
+method folds case. The generator reads getter, setter and deleter signatures
+and `[LegacyUnenumerableNamedProperties]` from IDL. The shared runtime handles
+property descriptors, key order, prototype shadowing and writes. This contract
+does not cover indexed setters, anonymous special operations, globals, derived
+exotic interfaces or `[LegacyOverrideBuiltIns]`. General writes with a distinct
+receiver and assignments to shadowed Storage names remain unsupported.
+
+Static operations require explicit escape hatches. A static operation uses the key
 `Interface.static.member`; an instance member uses `Interface.member`.
-Overloads register one operation with the minimum required argument count;
-the escape hatch selects the overload and converts its arguments.
+Overloads register one operation with the minimum required argument count.
+The FormData overload shape selects a string or interface by brand with two
+arguments. Three or more arguments select the longer signature. Other overload
+sets still require an escape hatch.
+
+Constructor preparation converts arguments and returns a `Func<T>` factory.
+The runtime reads `new.target.prototype` after conversion and before it calls
+the factory. An escape constructor must leave API validation and initialization
+in the factory. A `BufferSource` input retains its view until that call.
+Calls without `new` fail before conversion. A non-object prototype falls back
+to the interface prototype installed in `new.target`'s function realm, without
+reading a replaced global constructor. Existing native constructors are not
+converted by this contract.
+
+Buffered `[NewObject] Promise<T>` methods return a typed fulfillment value.
+The runtime creates an intrinsic promise and rejects receiver, conversion and
+implementation errors. Fetch JSON readers retain a realm hook for `%JSON.parse%`.
+The codec bindings accept fixed-length shared and non-shared buffer sources,
+including views. They obtain the byte range after argument conversion, and
+reject resizable buffers. Count dictionaries write their numeric properties
+in IDL order.
 
 Writable escape attributes supply `GetInterfaceMember` and `SetInterfaceMember`
 hooks. Non-string-pair iterables require an explicit installer escape. Typed
@@ -216,7 +257,7 @@ finish. Restricted `double` rejects non-finite input; `unrestricted double`
 accepts it. Optional strings and `any` arguments preserve their IDL defaults.
 
 Static attributes, anonymous special operations, general dictionary conversion
-and typed overload resolution remain unsupported. Native JS data-property
+and general overload resolution remain unsupported. Native JS data-property
 shapes and values that the generator cannot convert remain explicit bridges.
 
 ## Migrated behavior and remaining bridges
@@ -226,12 +267,12 @@ This is not a complete conversion of every installer or web API.
 
 | Area | Behavior owner | Hand-written bridge responsibilities |
 | --- | --- | --- |
-| Storage and History | `Starling.Js.Hosting` | Named properties, structured cloning, realm-local state and events |
+| Storage and History | `Starling.Js.Hosting` | Structured cloning, realm-local state and events |
 | DOM and HTML | `Starling.Dom`, `Starling.Html`, `Starling.Css`, `Starling.Js.Hosting` | Cross-realm errors, wrapper identity, layout hosts, overloaded arguments and JS result shapes |
-| Events, traversal and collections | `Starling.Dom` | Callbacks, init dictionaries, indexed/named properties and iteration |
-| URL, binary/form data and encoding | `Starling.Url`, `Starling.Net`, `Starling.Common` | Constructor inputs, buffer views, promises, iteration and `Blob.slice` index conversion |
-| Fetch and XHR | `Starling.Net` | JS body conversion, promises, abort signals and event delivery |
-| Observers | `Starling.Dom`, `Starling.Js.Hosting` | Callback invocation, microtasks and record marshalling |
+| Events, traversal and collections | `Starling.Dom` | Event callbacks, filter identity, init dictionaries and iteration |
+| URL, binary/form data and encoding | `Starling.Url`, `Starling.Net`, `Starling.Common` | Constructor inputs, FormData entry results and iteration, and `Blob.slice` index conversion |
+| Fetch and XHR | `Starling.Net` | JS body inputs, JSON parsing, asynchronous network requests, abort signals and event delivery |
+| Observers | `Starling.Dom`, `Starling.Js.Hosting` | Microtask scheduling and record marshalling |
 | CSS, fonts and animations | `Starling.Css`, `Starling.Js.Hosting` | Promises, keyframe inputs, host notifications, dynamic properties and JS lists |
 | Window and host services | `Starling.Js.Hosting`, `Starling.Html`, `Starling.Net` | Realm creation, script evaluation, callback dispatch and native data-property shapes |
 

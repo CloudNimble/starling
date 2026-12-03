@@ -1,5 +1,6 @@
 {
   "name": "ResizeObservation",
+  "callbacks": ["ResizeObserverCallback"],
   "interfaces": [{ "name": "ResizeObserver", "implementation": "ResizeObserver" }],
   "extensions": [],
   "associatedDocumentConstructors": [],

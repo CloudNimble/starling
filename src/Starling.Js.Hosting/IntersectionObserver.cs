@@ -13,7 +13,22 @@ public sealed class IntersectionObserver(Element? root, string rootMargin, IRead
     private readonly Dictionary<Element, int> _lastBucket = new(ReferenceEqualityComparer.Instance);
     public Element? Root { get; } = root;
     public string RootMargin { get; } = rootMargin;
-    public IReadOnlyList<double> Thresholds { get; } = thresholds.ToArray();
+    public IReadOnlyList<double> Thresholds { get; } = ValidateThresholds(thresholds);
+
+    private static double[] ValidateThresholds(IReadOnlyList<double> thresholds)
+    {
+        var values = thresholds.ToArray();
+        foreach (double value in values)
+        {
+            if (!double.IsFinite(value) || value is < 0 or > 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(thresholds), "IntersectionObserver: threshold values must be in [0, 1]");
+            }
+        }
+
+        return values;
+    }
+
     public void Observe(Element target)
     {
         foreach (var t in _targets)

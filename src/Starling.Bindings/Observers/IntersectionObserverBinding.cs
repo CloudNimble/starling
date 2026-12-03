@@ -154,7 +154,7 @@ public static class IntersectionObserverBinding
 
         var o = raw.AsObject;
 
-        var rootV = o.Get("root");
+        var rootV = AbstractOperations.Get(realm.ActiveVm, o, "root");
         if (!rootV.IsUndefined && !rootV.IsNull)
         {
             if (DomWrappers.UnwrapElement(rootV) is { } el)
@@ -164,13 +164,13 @@ public static class IntersectionObserverBinding
             // Document roots are spec-allowed too; we silently ignore non-Element roots for now.
         }
 
-        var rm = o.Get("rootMargin");
+        var rm = AbstractOperations.Get(realm.ActiveVm, o, "rootMargin");
         if (!rm.IsUndefined && !rm.IsNull)
         {
-            rootMargin = JsValue.ToStringValue(rm);
+            rootMargin = IdlMarshal.ToDomString(realm, rm);
         }
 
-        var th = o.Get("threshold");
+        var th = AbstractOperations.Get(realm.ActiveVm, o, "threshold");
         if (!th.IsUndefined && !th.IsNull)
         {
             if (th.IsObject && th.AsObject is JsArray arr)
@@ -178,42 +178,40 @@ public static class IntersectionObserverBinding
                 var list = new List<double>(arr.Length);
                 for (var i = 0; i < arr.Length; i++)
                 {
-                    var n = JsValue.ToNumber(arr[i]);
-                    if (double.IsNaN(n) || n < 0 || n > 1)
-                    {
-                        throw new JsThrow(realm.NewRangeError("IntersectionObserver: threshold values must be in [0, 1]"));
-                    }
-
-                    list.Add(n);
+                    list.Add(IdlMarshal.ToDouble(realm, arr[i]));
                 }
                 thresholds = list;
             }
             else
             {
-                var n = JsValue.ToNumber(th);
-                if (double.IsNaN(n) || n < 0 || n > 1)
-                {
-                    throw new JsThrow(realm.NewRangeError("IntersectionObserver: threshold values must be in [0, 1]"));
-                }
-
-                thresholds = new[] { n };
+                thresholds = [IdlMarshal.ToDouble(realm, th)];
             }
         }
 
         return (root, rootMargin, thresholds);
     }
 
-    private sealed record Callback(JsRealm Realm, JsValue Function);
-    private static readonly ConditionalWeakTable<IntersectionObserver, Callback> Callbacks = new();
+    private static readonly ConditionalWeakTable<IntersectionObserver, IntersectionObservationBindings.IntersectionObserverCallbackAdapter> Callbacks = new();
 
-    internal static IntersectionObserver Create(JsRealm realm, JsValue[] args)
+    internal static Func<IntersectionObserver> Prepare(IntersectionObservationBindings.IntersectionObserverCallbackAdapter callback, JsValue options)
     {
-        var callback = ObserverCallback.Require(realm, args, "IntersectionObserver");
-        var (root, margin, thresholds) = ParseOptions(realm, IdlMarshal.Argument(args, 1));
-        var observer = new IntersectionObserver(root, margin, thresholds);
-        Callbacks.Add(observer, new(realm, callback));
-        Registries.GetOrCreateValue(realm.OwnerRuntime!).Live.Add(observer);
-        return observer;
+        var (root, margin, thresholds) = ParseOptions(callback.Realm, options);
+        return () =>
+        {
+            IntersectionObserver observer;
+            try
+            {
+                observer = new IntersectionObserver(root, margin, thresholds);
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw new JsThrow(callback.Realm.NewRangeError(ex.Message));
+            }
+
+            Callbacks.Add(observer, callback);
+            Registries.GetOrCreateValue(callback.Realm.OwnerRuntime!).Live.Add(observer);
+            return observer;
+        };
     }
 
     private static bool Deliver(IntersectionObserver observer, LayoutRect viewport, ILayoutHost? host)
@@ -231,7 +229,7 @@ public static class IntersectionObserverBinding
             var e = entries[i];
             batch[i] = JsValue.Object(BuildEntry(realm, e.Target, e.Intersecting, e.Ratio, e.Bounds, e.Intersection, e.RootBounds));
         }
-        ObserverCallback.Deliver(realm, callback.Function, observer, JsValue.Object(new JsArray(realm, batch)), "IntersectionObserver");
+        callback.InvokeAndReport(IdlInterfaces.Wrap(realm, observer), batch, observer);
         return true;
     }
     private static JsObject BuildEntry(JsRealm realm, Element target, bool intersecting, double ratio,

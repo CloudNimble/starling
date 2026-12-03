@@ -5,7 +5,8 @@
     { "name": "TextDecoder", "implementation": "Starling.Common.TextDecoder" }
   ],
   "extensions": [],
+  "namespaces": ["Starling.Common"],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["TextEncoder.encode", "TextEncoder.encodeInto", "TextDecoder.constructor", "TextDecoder.decode"],
+  "escapeHatches": ["TextDecoder.constructor"],
   "notImplemented": []
 }

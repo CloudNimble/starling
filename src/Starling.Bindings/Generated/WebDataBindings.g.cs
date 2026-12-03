@@ -36,15 +36,15 @@ internal static partial class WebDataBindings
             var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "slice");
             return BlobSlice(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "text", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "text", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "text");
-            return BlobText(realm, self, thisValue.AsObject);
+            return IdlMarshal.WrapString(self.Text());
         });
-        IdlInterfaces.Operation(realm, prototype, "arrayBuffer", 0, (thisValue, args) =>
+        IdlInterfaces.PromiseOperation(realm, prototype, "arrayBuffer", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "arrayBuffer");
-            return BlobArrayBuffer(realm, self, thisValue.AsObject);
+            return JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.ArrayBuffer().Span));
         });
     }
 
@@ -63,8 +63,24 @@ internal static partial class WebDataBindings
         IdlInterfaces.Operation(realm, prototype, "append", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.WebFormData>(realm, thisValue, "FormData", "append");
-            IdlMarshal.RequireArguments(realm, args, 2, "FormData", "append");
-            return FormDataAppend(realm, self, args);
+            if (args.Length >= 3 || IdlInterfaces.Unwrap<Starling.Net.WebBlob>(IdlMarshal.Argument(args, 1)) is not null)
+            {
+                IdlMarshal.RequireArguments(realm, args, 2, "FormData", "append");
+                var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+                var arg1 = IdlMarshal.ToInterface<Starling.Net.WebBlob>(realm, IdlMarshal.Argument(args, 1), "Blob");
+                var value2 = IdlMarshal.Argument(args, 2);
+                var arg2 = value2.IsUndefined ? null : IdlMarshal.ToUsvString(realm, value2);
+                self.Append(arg0, arg1, arg2);
+                return JsValue.Undefined;
+            }
+            else
+            {
+                IdlMarshal.RequireArguments(realm, args, 2, "FormData", "append");
+                var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+                var arg1 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 1));
+                self.Append(arg0, arg1);
+                return JsValue.Undefined;
+            }
         });
         IdlInterfaces.Operation(realm, prototype, "delete", 1, (thisValue, args) =>
         {
@@ -98,31 +114,39 @@ internal static partial class WebDataBindings
         IdlInterfaces.Operation(realm, prototype, "set", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.WebFormData>(realm, thisValue, "FormData", "set");
-            IdlMarshal.RequireArguments(realm, args, 2, "FormData", "set");
-            return FormDataSet(realm, self, args);
+            if (args.Length >= 3 || IdlInterfaces.Unwrap<Starling.Net.WebBlob>(IdlMarshal.Argument(args, 1)) is not null)
+            {
+                IdlMarshal.RequireArguments(realm, args, 2, "FormData", "set");
+                var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+                var arg1 = IdlMarshal.ToInterface<Starling.Net.WebBlob>(realm, IdlMarshal.Argument(args, 1), "Blob");
+                var value2 = IdlMarshal.Argument(args, 2);
+                var arg2 = value2.IsUndefined ? null : IdlMarshal.ToUsvString(realm, value2);
+                self.Set(arg0, arg1, arg2);
+                return JsValue.Undefined;
+            }
+            else
+            {
+                IdlMarshal.RequireArguments(realm, args, 2, "FormData", "set");
+                var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+                var arg1 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 1));
+                self.Set(arg0, arg1);
+                return JsValue.Undefined;
+            }
         });
         InstallFormDataIterable(realm, prototype);
     }
 
     private static partial JsValue BlobSlice(JsRealm realm, Starling.Net.WebBlob self, JsValue[] args);
 
-    private static partial JsValue BlobText(JsRealm realm, Starling.Net.WebBlob self, JsObject wrapper);
+    private static partial Func<Starling.Net.WebBlob> ConstructBlob(JsRealm realm, JsValue[] args);
 
-    private static partial JsValue BlobArrayBuffer(JsRealm realm, Starling.Net.WebBlob self, JsObject wrapper);
-
-    private static partial Starling.Net.WebBlob ConstructBlob(JsRealm realm, JsValue[] args);
-
-    private static partial Starling.Net.WebFile ConstructFile(JsRealm realm, JsValue[] args);
-
-    private static partial JsValue FormDataAppend(JsRealm realm, Starling.Net.WebFormData self, JsValue[] args);
+    private static partial Func<Starling.Net.WebFile> ConstructFile(JsRealm realm, JsValue[] args);
 
     private static partial JsValue FormDataGet(JsRealm realm, Starling.Net.WebFormData self, JsObject wrapper, string @name);
 
     private static partial JsValue FormDataGetAll(JsRealm realm, Starling.Net.WebFormData self, JsObject wrapper, string @name);
 
-    private static partial JsValue FormDataSet(JsRealm realm, Starling.Net.WebFormData self, JsValue[] args);
-
     private static partial void InstallFormDataIterable(JsRealm realm, JsObject prototype);
 
-    private static partial Starling.Net.WebFormData ConstructFormData(JsRealm realm, JsValue[] args);
+    private static partial Func<Starling.Net.WebFormData> ConstructFormData(JsRealm realm, JsValue[] args);
 }

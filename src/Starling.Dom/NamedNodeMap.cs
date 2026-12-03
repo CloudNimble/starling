@@ -29,6 +29,28 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
 
     public AttrNode? ItemAt(int index) => (uint)index < (uint)Count ? _attributes[index] : null;
 
+    public IEnumerable<string> SupportedNames => _attributes.Select(attr => attr.Name).Where(IsSupportedName).Distinct(StringComparer.Ordinal);
+
+    // Bracket lookup matches a supported name exactly; getNamedItem can fold case.
+    public AttrNode? NamedProperty(string name)
+    {
+        if (IsSupportedName(name))
+        {
+            foreach (var attr in _attributes)
+            {
+                if (attr.Name == name)
+                {
+                    return attr;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private bool IsSupportedName(string name) => _owner.Namespace != Element.HtmlNamespace || _owner.OwnerDocument?.IsHtml != true
+        || !name.AsSpan().ContainsAnyInRange('A', 'Z');
+
     public AttrNode RemoveRequired(string name) => RemoveNamedItem(name) ?? throw MissingAttribute();
     public AttrNode RemoveRequiredNS(string? ns, string localName) => RemoveNamedItemNS(ns, localName) ?? throw MissingAttribute();
     private static DomException MissingAttribute() => DomException.Create("NotFoundError", "The attribute was not found.");

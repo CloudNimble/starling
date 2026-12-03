@@ -220,7 +220,7 @@ public static class FetchBinding
             {
                 var input = args.Length > 0 ? args[0] : JsValue.Undefined;
                 var init = args.Length > 1 ? args[1] : JsValue.Undefined;
-                var req = BuildRequest(realm, input, init, document);
+                var req = PrepareRequest(realm, input, init, document)();
                 return StartFetch(runtime, client, req);
             }
             catch (JsThrow ex)
@@ -392,133 +392,79 @@ public static class FetchBinding
     // Building requests / responses
     // =====================================================================
 
-    internal static FetchRequest BuildRequest(JsRealm realm, JsValue input, JsValue init, Document? document)
+    internal static Func<FetchRequest> PrepareRequest(JsRealm realm, JsValue input, JsValue init, Document? document)
     {
-        string urlStr;
-        string method = "GET";
-        HttpHeaders headers = new();
-        ReadOnlyMemory<byte> body = default;
-        string redirect = "follow", mode = "cors", credentials = "same-origin";
-        AbortSignalObject? signal = null;
+        var existing = IdlInterfaces.Unwrap<FetchRequest>(input);
+        string url = existing?.Url ?? IdlMarshal.ToUsvString(realm, input);
+        var options = IdlMarshal.ToDictionary(realm, init, "RequestInit");
+        JsValue Get(string name) => IdlMarshal.DictionaryMember(realm, options, name);
 
-        if (IdlInterfaces.Unwrap<FetchRequest>(input) is { } existing)
+        var b = Get("body");
+        var readBody = b.IsNullish ? null : PrepareBody(realm, b);
+        var credentials = Get("credentials");
+        var h = Get("headers");
+        var fillHeaders = h.IsNullish ? null : HeadersBindings.Prepare(realm, h);
+        var m = Get("method");
+        string method = m.IsUndefined ? existing?.Method ?? "GET" : IdlMarshal.ToByteString(realm, m).ToUpperInvariant();
+        var mode = Get("mode");
+        var redirect = Get("redirect");
+        var sig = Get("signal");
+        var signal = sig.IsObject && sig.AsObject is AbortSignalObject s ? s : existing is null ? null : Signal(existing);
+
+        return () =>
         {
-            urlStr = existing.Url;
-            method = existing.Method;
-            headers = existing.Headers.Clone();
-
-            body = existing.BodyBytes;
-            redirect = existing.Redirect;
-            mode = existing.Mode;
-            credentials = existing.Credentials;
-            signal = Signal(existing);
-        }
-        else
-        {
-            urlStr = JsValue.ToStringValue(input);
-        }
-
-        if (init.IsObject)
-        {
-            var obj = init.AsObject;
-            var m = obj.Get("method");
-            if (m.IsString)
+            var headers = fillHeaders?.Invoke() ?? existing?.Headers.Clone() ?? new HttpHeaders();
+            var body = existing?.BodyBytes ?? default;
+            if (readBody is not null)
             {
-                method = m.AsString.ToUpperInvariant();
-            }
-
-            var h = obj.Get("headers");
-            if (!h.IsUndefined && !h.IsNull)
-            {
-                headers = HeadersBindings.FromInit(realm, h);
-            }
-            var b = obj.Get("body");
-            if (!b.IsUndefined && !b.IsNull)
-            {
-                body = BodyToBytes(realm, b, out var contentType);
+                var (bytes, contentType) = readBody();
+                body = bytes;
                 if (contentType is not null && !headers.Has("content-type"))
                 {
                     headers.Set("content-type", contentType);
                 }
             }
-            var r = obj.Get("redirect");
-            if (r.IsString)
+
+            var request = new FetchRequest
             {
-                redirect = r.AsString;
-            }
-
-            var md = obj.Get("mode");
-            if (md.IsString)
+                Url = FetchRequest.ResolveUrl(url, document is null ? null : WindowBinding.UrlForDocumentOrNull(document)),
+                Method = method,
+                Headers = headers,
+                BodyBytes = body,
+                Credentials = credentials.IsString ? credentials.AsString : existing?.Credentials ?? "same-origin",
+                Mode = mode.IsString ? mode.AsString : existing?.Mode ?? "cors",
+                Redirect = redirect.IsString ? redirect.AsString : existing?.Redirect ?? "follow",
+            };
+            if (signal is not null)
             {
-                mode = md.AsString;
+                Signals.Add(request, signal);
             }
-
-            var cr = obj.Get("credentials");
-            if (cr.IsString)
-            {
-                credentials = cr.AsString;
-            }
-
-            var sig = obj.Get("signal");
-            if (sig.IsObject && sig.AsObject is AbortSignalObject so)
-            {
-                signal = so;
-            }
-        }
-
-        var resolved = FetchRequest.ResolveUrl(urlStr, document is null ? null : WindowBinding.UrlForDocumentOrNull(document));
-
-        var request = new FetchRequest { Url = resolved, Method = method, Headers = headers, BodyBytes = body, Redirect = redirect, Mode = mode, Credentials = credentials };
-        if (signal is not null)
-        {
-            Signals.Add(request, signal);
-        }
-
-        return request;
+            return request;
+        };
     }
 
     internal static AbortSignalObject? Signal(FetchRequest request) => Signals.TryGetValue(request, out var signal) ? signal : null;
 
-    internal static byte[] BodyToBytes(JsRealm realm, JsValue body)
-        => BodyToBytes(realm, body, out _);
-
-    internal static byte[] BodyToBytes(JsRealm realm, JsValue body, out string? contentType)
+    internal static Func<(byte[] Bytes, string? Type)> PrepareBody(JsRealm realm, JsValue body)
     {
-        contentType = null;
-        if (body.IsUndefined || body.IsNull)
+        if (body.IsNullish)
         {
-            return Array.Empty<byte>();
+            return static () => ([], null);
         }
 
-        if (body.IsString)
+        if (IdlInterfaces.Unwrap<WebFormData>(body) is { } form)
         {
-            return Encoding.UTF8.GetBytes(body.AsString);
+            return () => (form.SerializeMultipart(out var type), type);
         }
 
-        if (body.IsObject)
+        if (IdlInterfaces.Unwrap<Url.UrlSearchParams>(body) is { } searchParams)
         {
-            switch (body.AsObject)
-            {
-                case IdlInterfaces.PlatformObject { Implementation: WebBlob blob }:
-                    if (blob.Type.Length > 0)
-                    {
-                        contentType = blob.Type;
-                    }
-
-                    return blob.Bytes.ToArray();
-                case IdlInterfaces.PlatformObject { Implementation: WebFormData form }:
-                    return form.SerializeMultipart(out contentType);
-                case var _ when IdlInterfaces.Unwrap<Url.UrlSearchParams>(body) is { } searchParams:
-                    contentType = "application/x-www-form-urlencoded;charset=UTF-8";
-                    return Encoding.UTF8.GetBytes(searchParams.Stringify());
-                case JsArrayBuffer buf:
-                    return buf.GetSpan().ToArray();
-                case JsTypedArray ta:
-                    return ta.Buffer.GetSpan(ta.ByteOffset, ta.ByteLength).ToArray();
-            }
+            return () => (Encoding.UTF8.GetBytes(searchParams.Stringify()), "application/x-www-form-urlencoded;charset=UTF-8");
         }
-        // Fallback: stringify.
-        return Encoding.UTF8.GetBytes(JsValue.ToStringValue(body));
+
+        string? type = IdlInterfaces.Unwrap<WebBlob>(body) is { Type.Length: > 0 } blob ? blob.Type : null;
+        var read = CoreWebApiBinding.PrepareBlobPart(realm, body);
+        return () => (read(), type);
     }
 
     // =====================================================================

@@ -11,6 +11,8 @@ public class WebBlob(ReadOnlyMemory<byte> bytes, string type)
 
     public string Text() => Encoding.UTF8.GetString(Bytes.Span);
 
+    public ReadOnlyMemory<byte> ArrayBuffer() => Bytes;
+
     public WebBlob Slice(int start, int end, string type)
     {
         int first = Offset(start);

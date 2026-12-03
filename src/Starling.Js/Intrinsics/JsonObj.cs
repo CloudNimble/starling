@@ -210,7 +210,7 @@ public static class JsonObj
 
     /// <summary>%JSON.parse% without a reviver, independent of the global
     /// <c>JSON</c> binding. Throws a SyntaxError for invalid text.</summary>
-    internal static JsValue ParseText(JsRealm realm, string text) => new JsonParser(text, realm).Parse();
+    public static JsValue ParseText(JsRealm realm, string text) => new JsonParser(text, realm).Parse();
 
     // ===========================================================
     // Parser — RFC 8259 with the ECMAScript additions on numbers

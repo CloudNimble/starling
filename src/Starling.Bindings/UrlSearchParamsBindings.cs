@@ -6,20 +6,24 @@ namespace Starling.Bindings;
 
 internal static partial class UrlSearchParamsBindings
 {
-    private static partial UrlSearchParams ConstructURLSearchParams(JsRealm realm, JsValue[] args)
+    private static partial Func<UrlSearchParams> ConstructURLSearchParams(JsRealm realm, JsValue[] args)
     {
         var init = IdlMarshal.Argument(args, 0);
         if (!init.IsObject)
         {
-            return new UrlSearchParams(init.IsUndefined ? "" : IdlMarshal.ToUsvString(realm, init));
+            string query = init.IsUndefined ? "" : IdlMarshal.ToUsvString(realm, init);
+            return () => new UrlSearchParams(query);
         }
 
-        var result = new UrlSearchParams("");
-        foreach (var (name, value) in IdlStringPairs.Convert(realm, init, IdlMarshal.ToUsvString))
+        var pairs = IdlStringPairs.Convert(realm, init, IdlMarshal.ToUsvString);
+        return () =>
         {
-            result.Append(name, value);
-        }
-
-        return result;
+            var result = new UrlSearchParams("");
+            foreach (var (name, value) in pairs)
+            {
+                result.Append(name, value);
+            }
+            return result;
+        };
     }
 }

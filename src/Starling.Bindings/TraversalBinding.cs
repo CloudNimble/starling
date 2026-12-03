@@ -6,47 +6,33 @@ namespace Starling.Bindings;
 
 internal static partial class TraversalBindings
 {
-    private static readonly ConditionalWeakTable<Traversal, JsValueBox> Filters = new();
+    private static readonly ConditionalWeakTable<Traversal, NodeFilterAdapter> Filters = new();
 
     private static partial JsValue TreeWalkerFilter(JsRealm realm, TreeWalker self, JsObject wrapper) => ReadFilter(self);
     private static partial JsValue NodeIteratorFilter(JsRealm realm, NodeIterator self, JsObject wrapper) => ReadFilter(self);
     private static JsValue ReadFilter(Traversal self) => Filters.TryGetValue(self, out var filter) ? filter.Value : JsValue.Null;
 
-    private static partial JsValue DocumentCreateTreeWalker(JsRealm realm, Document self, JsValue[] args) =>
-        Create(realm, args, static (root, mask, filter) => new TreeWalker(root, mask, filter));
-    private static partial JsValue DocumentCreateNodeIterator(JsRealm realm, Document self, JsValue[] args) =>
-        Create(realm, args, static (root, mask, filter) => new NodeIterator(root, mask, filter));
+    private static partial JsValue DocumentCreateTreeWalker(JsRealm realm, Document self, JsObject wrapper, Node root, int whatToShow, NodeFilterAdapter? filter) =>
+        Wrap(realm, new TreeWalker(root, unchecked((uint)whatToShow), Filter(filter)), filter);
 
-    private static JsValue Create(JsRealm realm, JsValue[] args, Func<Node, uint, Func<Node, FilterResult>?, Traversal> create)
-    {
-        var root = IdlMarshal.ToInterface<Node>(realm, IdlMarshal.Argument(args, 0), "Node");
-        var mask = IdlMarshal.Argument(args, 1);
-        var filter = IdlMarshal.Argument(args, 2);
-        var traversal = create(root, mask.IsUndefined ? uint.MaxValue : AbstractOperations.ToUint32(realm, mask),
-            filter.IsNullish ? null : node => Invoke(realm, filter, node));
-        if (!filter.IsNullish)
-        {
-            Filters.Add(traversal, new(filter));
-        }
-        return IdlInterfaces.Wrap(realm, traversal);
-    }
+    private static partial JsValue DocumentCreateNodeIterator(JsRealm realm, Document self, JsObject wrapper, Node root, int whatToShow, NodeFilterAdapter? filter) =>
+        Wrap(realm, new NodeIterator(root, unchecked((uint)whatToShow), Filter(filter)), filter);
 
-    private static FilterResult Invoke(JsRealm realm, JsValue filter, Node node)
-    {
-        var vm = realm.ActiveVm ?? new JsVm(WindowBinding.RuntimeForRealm(realm) ?? throw new InvalidOperationException("No runtime for realm"));
-        if (!filter.IsObject)
-        {
-            return FilterResult.Accept;
-        }
-        var callable = AbstractOperations.IsCallable(filter);
-        var fn = callable ? filter : AbstractOperations.Get(vm, filter.AsObject, "acceptNode", filter);
-        var result = AbstractOperations.Call(vm, fn, callable ? JsValue.Undefined : filter, [JsValue.Object(DomWrappers.Wrap(realm, node))]);
-        return (uint)JsValue.ToNumber(result) switch
+    private static Func<Node, FilterResult>? Filter(NodeFilterAdapter? filter) =>
+        filter is null ? null : node => filter.AcceptNode(node) switch
         {
             1 => FilterResult.Accept,
             2 => FilterResult.Reject,
             _ => FilterResult.Skip
         };
+
+    private static JsValue Wrap(JsRealm realm, Traversal traversal, NodeFilterAdapter? filter)
+    {
+        if (filter is not null)
+        {
+            Filters.Add(traversal, filter);
+        }
+        return IdlInterfaces.Wrap(realm, traversal);
     }
 
     internal static void InstallNodeFilter(JsRealm realm)

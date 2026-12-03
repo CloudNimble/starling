@@ -131,7 +131,7 @@ internal static class StructuredClone
                 Value.Set => new JsSet(realm),
                 Value.Array => new JsArray(realm),
                 Value.Object => realm.NewOrdinaryObject(),
-                Value.Buffer b => CoreWebApiBinding.NewArrayBuffer(realm, b.Bytes),
+                Value.Buffer b => Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, b.Bytes),
                 Value.TypedArray a when ArrayKinds.TryGetValue(a.Type, out var kind) => new JsTypedArray(Prototype(kind.Constructor), kind.Kind,
                     (JsArrayBuffer)Visit(a.Backing).AsObject, a.ByteOffset, a.Length),
                 Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, false),

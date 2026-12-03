@@ -26,7 +26,7 @@ internal static partial class WebXhrBindings
     {
         var prototype = IdlInterfaces.DefineConstructible<Starling.Net.Http.XhrRequest>(realm, "XMLHttpRequest", IdlInterfaces.OptionalParent(realm, "EventTarget"), 0, args =>
         {
-            return new Starling.Net.Http.XhrRequest();
+            return () => new Starling.Net.Http.XhrRequest();
         });
         IdlInterfaces.Getter(realm, prototype, "readyState", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "readyState").ReadyState));

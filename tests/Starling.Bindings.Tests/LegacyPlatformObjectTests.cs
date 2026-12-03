@@ -19,6 +19,44 @@ namespace Starling.Bindings.Tests;
 [TestClass]
 public sealed class LegacyPlatformObjectTests
 {
+    [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#legacy-platform-object")]
+    [DataRow("el.classList")]
+    [DataRow("el.attributes")]
+    [DataRow("document.body.children")]
+    [DataRow("document.getElementsByName('first')")]
+    public void Indexed_properties_reject_definitions_and_delete_only_missing_indices(string expression)
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, $$"""
+            var el = document.createElement('span'); el.className = 'one'; el.setAttribute('name', 'first');
+            document.body.appendChild(el); var list = {{expression}}, symbol = Symbol('s'); list[symbol] = 7;
+            function strictDelete() { 'use strict'; try { delete list[0]; } catch (e) { return e.name; } }
+            var defineError;
+            try { Object.defineProperty(list, '0', {value: undefined}); } catch (e) { defineError = e.name; }
+            result = [Reflect.defineProperty(list, '0', {value: 'x'}), Reflect.set(list, '4294967294', 8),
+                Reflect.deleteProperty(list, '0'), Reflect.deleteProperty(list, '4294967294'),
+                Reflect.ownKeys(list).pop() === symbol, list[symbol], Reflect.preventExtensions(list), strictDelete(), defineError].join(':');
+            """).AsString.Should().Be("false:false:false:true:true:7:false:TypeError:TypeError");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#LegacyUnenumerableNamedProperties")]
+    public void Collection_names_are_live_non_enumerable_properties()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('span'); el.setAttribute('name', 'key');
+            var later = document.createElement('span'); later.id = 'key';
+            document.body.appendChild(el); document.body.appendChild(later);
+            var c = document.body.children, attrs = el.attributes;
+            result = [c.key === el, c.namedItem('key') === el, Object.keys(c),
+                Object.getOwnPropertyDescriptor(c, 'key').enumerable,
+                attrs.name === attrs[0], Object.keys(attrs), Reflect.ownKeys(attrs), attrs['00'] === undefined,
+                Object.hasOwn(attrs, 'NAME')].join(':');
+            """).AsString.Should().Be("true:true:0,1:false:true:0:0,name:true:false");
+    }
+
     // ---- DOMTokenList array-index parsing (WebIDL 0..2^32-2) -----------------
 
     [TestMethod]

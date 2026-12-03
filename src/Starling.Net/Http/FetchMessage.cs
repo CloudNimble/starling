@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace Starling.Net.Http;
 
+public sealed class FetchBodyException : InvalidOperationException
+{
+    public FetchBodyException() { }
+    public FetchBodyException(string message) : base(message) { }
+    public FetchBodyException(string message, Exception innerException) : base(message, innerException) { }
+}
+
 public abstract class FetchMessage
 {
     public required string Url
@@ -29,6 +36,18 @@ public abstract class FetchMessage
 
         BodyUsed = true;
         return true;
+    }
+
+    public ReadOnlyMemory<byte> ArrayBuffer() => TryConsume() ? BodyBytes : throw new FetchBodyException("Body already consumed");
+    public string Text() => System.Text.Encoding.UTF8.GetString(ArrayBuffer().Span);
+    public WebBlob Blob() => new(ArrayBuffer(), Headers.Get("content-type") ?? "");
+
+    public WebFormData FormData()
+    {
+        string text = Text();
+        string? type = Headers.Get("content-type")?.Split(';', 2)[0].Trim();
+        return string.Equals(type, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)
+            ? WebFormData.Parse(text) : throw new FetchBodyException("Expected a URL-encoded body");
     }
 }
 
@@ -84,9 +103,6 @@ public sealed class FetchResponse : FetchMessage
     }
     public bool Ok => Status is >= 200 and <= 299;
     public string Type => "basic";
-
-    public WebFormData? ReadFormData() => Headers.Get("content-type")?.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true
-        ? WebFormData.Parse(System.Text.Encoding.UTF8.GetString(BodyBytes.Span)) : null;
 
     public FetchResponse? TryClone() => BodyUsed ? null : new FetchResponse
     {

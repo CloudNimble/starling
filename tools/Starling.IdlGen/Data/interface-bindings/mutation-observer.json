@@ -1,5 +1,6 @@
 {
   "name": "MutationObservation",
+  "callbacks": ["MutationCallback"],
   "interfaces": [{ "name": "MutationObserver", "implementation": "MutationObserver" }],
   "extensions": [],
   "associatedDocumentConstructors": [],

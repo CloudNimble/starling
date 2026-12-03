@@ -28,6 +28,12 @@ public sealed record InterfaceInstanceMembers(string Interface, string Implement
     public IReadOnlyList<string>? GetterOnly { get; init; }
 }
 
+public sealed record ExoticInterface(string Interface, string Implementation)
+{
+    public string? SupportedNames { get; init; }
+    public string? NamedGetter { get; init; }
+}
+
 /// <summary>The content of <c>Data/interface-bindings.json</c>: what every
 /// group shares.</summary>
 public sealed record InterfaceBindingsShared
@@ -60,7 +66,11 @@ public sealed record InterfaceBindingsGroup
     // Existing singleton and value objects keep own members and captured receivers.
     public IReadOnlyList<InterfaceInstanceMembers>? InstanceMembers { get; init; }
 
+    public IReadOnlyList<ExoticInterface>? Exotics { get; init; }
+
     public IReadOnlyList<string>? Namespaces { get; init; }
+
+    public IReadOnlyList<string>? Callbacks { get; init; }
 
     /// <summary>Implementation identifiers for members whose C# and IDL names differ.</summary>
     public IReadOnlyDictionary<string, string>? ImplementedAs { get; init; }

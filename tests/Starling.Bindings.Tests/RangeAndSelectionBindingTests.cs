@@ -73,6 +73,93 @@ public sealed class RangeAndSelectionBindingTests
     }
 
     [TestMethod]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#interface-object")]
+    public void Constructors_require_new_before_reading_arguments()
+    {
+        Eval("""
+            var errors = [], reads = 0;
+            try { Range(); } catch (e) { errors.push(e instanceof TypeError); }
+            try { Range.call(Range); } catch (e) { errors.push(e instanceof TypeError); }
+            try { StaticRange({ get endContainer() { reads++; return document.body; } }); }
+            catch (e) { errors.push(e instanceof TypeError); }
+            result = [errors.join(','), reads, new Range() instanceof Range].join(':');
+        """).AsString.Should().Be("true,true,true:0:true");
+    }
+
+    [TestMethod]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#internally-create-a-new-object-implementing-the-interface")]
+    public void Generated_constructors_use_new_target_prototypes_and_preserve_host_identity()
+    {
+        Eval("""
+            class CustomRange extends Range {}
+            var range = new CustomRange();
+            range.selectNodeContents(document.body);
+            getSelection().addRange(range);
+            var prototype = Object.create(Range.prototype), reads = 0;
+            var target = new Proxy(function () {}, {
+                get(object, key) {
+                    if (key === 'prototype') { reads++; return prototype; }
+                    return Reflect.get(object, key);
+                }
+            });
+            var other = Reflect.construct(Range, [], target);
+            result = [Object.getPrototypeOf(range) === CustomRange.prototype,
+                getSelection().getRangeAt(0) === range, Object.getPrototypeOf(other) === prototype,
+                other.startContainer === document, reads].join(':');
+        """).AsString.Should().Be("true:true:true:true:1");
+    }
+
+    [TestMethod]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#interface-object")]
+    public void Constructor_converts_arguments_then_reads_prototype_before_running_implementation()
+    {
+        Eval("""
+            var log = [], sentinel = {}, caught;
+            var doctype = document.implementation.createDocumentType('html', '', '');
+            var init = {
+                get endContainer() { log.push('endContainer'); return document.body; },
+                get endOffset() { log.push('endOffset'); return 0; },
+                get startContainer() { log.push('startContainer'); return doctype; },
+                get startOffset() { log.push('startOffset'); return 0; }
+            };
+            var target = new Proxy(function () {}, {
+                get(object, key) { if (key === 'prototype') { log.push('prototype'); throw sentinel; } }
+            });
+            try { Reflect.construct(StaticRange, [init], target); } catch (e) { caught = e; }
+            result = [log.join(','), caught === sentinel].join(':');
+        """).AsString.Should().Be("endContainer,endOffset,startContainer,startOffset,prototype:true");
+    }
+
+    [TestMethod]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#internally-create-a-new-object-implementing-the-interface")]
+    public void Constructor_fallback_uses_new_targets_realm_without_reading_mutable_globals()
+    {
+        Eval("""
+            var frame = document.createElement('iframe'); document.body.appendChild(frame);
+            var child = frame.contentWindow, expected = child.Range.prototype;
+            var target = child.Function(''); target.prototype = null;
+            child.Range = function Replacement() {};
+            var range = Reflect.construct(Range, [], target);
+            var bound = Reflect.construct(Range, [], target.bind(null));
+            var start = Object.getOwnPropertyDescriptor(AbstractRange.prototype, 'startContainer').get;
+            var revoked = Proxy.revocable(target, {
+                get() { revoked.revoke(); return null; }
+            });
+            var error;
+            try { Reflect.construct(Range, [], revoked.proxy); } catch (e) { error = e; }
+            var custom = Object.create(Range.prototype);
+            var provided = Proxy.revocable(target, {
+                get() { provided.revoke(); return custom; }
+            });
+            var explicit = Reflect.construct(Range, [], provided.proxy);
+            result = [Object.getPrototypeOf(range) === expected,
+                Object.getPrototypeOf(bound) === expected, start.call(range) === document,
+                error instanceof TypeError && !(error instanceof child.TypeError),
+                Object.getPrototypeOf(explicit) === custom].join(':');
+        """).AsString.Should().Be("true:true:true:true:true");
+    }
+
+    [TestMethod]
     [Spec("webidl", "https://webidl.spec.whatwg.org/#dfn-attribute-getter", "3.7.6")]
     public void Member_rejects_a_receiver_that_does_not_implement_its_interface()
     {
