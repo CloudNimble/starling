@@ -1,0 +1,17 @@
+{
+  "name": "Range",
+  "interfaces": [
+    { "name": "AbstractRange", "implementation": "IAbstractRange" },
+    { "name": "StaticRange", "implementation": "StaticRange" },
+    { "name": "Range", "implementation": "DomRange" }
+  ],
+  "extensions": [
+    { "interface": "Document", "members": ["createRange"] }
+  ],
+  "associatedDocumentConstructors": ["Range"],
+  "escapeHatches": [],
+  "notImplemented": [
+    "Range.getBoundingClientRect",
+    "Range.getClientRects"
+  ]
+}

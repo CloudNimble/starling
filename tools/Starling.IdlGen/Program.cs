@@ -156,13 +156,15 @@ public static class Program
 
         Console.WriteLine($"  {"all members",-13} {members.Count,5}");
 
-        string interfaceBindings = EmitInterfaceBindings(idlDir, repoRoot, out var boundMembers);
-        string interfaceBindingsPath = Path.Combine(genDir, "InterfaceBindings.g.cs");
-        File.WriteAllText(interfaceBindingsPath, interfaceBindings);
-        Console.WriteLine($"Wrote {interfaceBindingsPath}");
-        foreach (var group in boundMembers.GroupBy(m => m.Kind).OrderBy(g => g.Key))
+        foreach (var (fileName, interfaceBindings, boundMembers) in EmitInterfaceBindings(idlDir, repoRoot))
         {
-            Console.WriteLine($"  {group.Key,-14} {group.Count(),5}");
+            string interfaceBindingsPath = Path.Combine(genDir, fileName);
+            File.WriteAllText(interfaceBindingsPath, interfaceBindings);
+            Console.WriteLine($"Wrote {interfaceBindingsPath}");
+            foreach (var group in boundMembers.GroupBy(m => m.Kind).OrderBy(g => g.Key))
+            {
+                Console.WriteLine($"  {group.Key,-14} {group.Count(),5}");
+            }
         }
 
         Console.WriteLine($"Wrote {outPath}");
@@ -202,11 +204,19 @@ public static class Program
         return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), Surface.WindowSurface.Build(docs)).Emit(tags, out members);
     }
 
-    // The interfaces that the generator binds in full: see InterfaceBindingsEmitter.
-    public static string EmitInterfaceBindings(string idlDir, string repoRoot, out List<BoundMember> members)
+    // One generated file for each group of Data/interface-bindings: see InterfaceBindingsEmitter.
+    public static List<(string FileName, string Code, List<BoundMember> Members)> EmitInterfaceBindings(string idlDir, string repoRoot)
     {
-        var config = InterfaceBindingsConfig.Parse(File.ReadAllText(InterfaceBindingsConfig.RepoPath(repoRoot)));
-        return new InterfaceBindingsEmitter(LoadModel(idlDir), config).Emit(out members);
+        var model = LoadModel(idlDir);
+        var config = InterfaceBindingsConfig.Load(repoRoot);
+        var files = new List<(string, string, List<BoundMember>)>();
+        foreach (var group in config.Groups)
+        {
+            string code = new InterfaceBindingsEmitter(model, config, group).Emit(out var members);
+            files.Add(($"{group.Name}Bindings.g.cs", code, members));
+        }
+
+        return files;
     }
 
     private static WebIdlModel LoadModel(string idlDir) =>

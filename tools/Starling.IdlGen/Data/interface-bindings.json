@@ -1,28 +1,8 @@
 {
   "namespaces": ["Starling.Dom", "Starling.Html"],
-  "interfaces": [
-    { "name": "AbstractRange", "implementation": "IAbstractRange" },
-    { "name": "StaticRange", "implementation": "StaticRange" },
-    { "name": "Range", "implementation": "DomRange" },
-    { "name": "Selection", "implementation": "DomSelection" }
-  ],
   "eventTargets": [
     { "name": "Node", "implementation": "Node" },
     { "name": "Document", "implementation": "Document" },
     { "name": "DocumentFragment", "implementation": "DocumentFragment" }
-  ],
-  "extensions": [
-    { "interface": "Document", "members": ["createRange", "getSelection"] },
-    { "interface": "Window", "members": ["getSelection"] }
-  ],
-  "associatedDocumentConstructors": ["Range"],
-  "escapeHatches": [
-    "Document.getSelection",
-    "Selection.getComposedRanges",
-    "Window.getSelection"
-  ],
-  "notImplemented": [
-    "Range.getBoundingClientRect",
-    "Range.getClientRects"
   ]
 }

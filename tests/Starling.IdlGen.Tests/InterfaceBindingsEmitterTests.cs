@@ -27,35 +27,80 @@ public class InterfaceBindingsEmitterTests
           undefined paint();
           stringifier;
         };
+        [Exposed=Window] interface Label { readonly attribute Marker? marker; };
         """;
 
     private static readonly string[] EscapeHatches = ["Marker.split", "Window.getMarker"];
     private static readonly string[] NotImplemented = ["Marker.paint"];
 
+    private static readonly InterfaceBindingsShared Shared = new()
+    {
+        Namespaces = ["Example.Dom"],
+        EventTargets = [new("Node", "Node"), new("Document", "Document")],
+    };
+
+    // A group of its own: Marker takes and returns nothing from it, but
+    // Label.marker returns a Marker of the other group.
+    private static readonly InterfaceBindingsGroup Labels = new()
+    {
+        Name = "Label",
+        Interfaces = [new("Label", "LabelImpl")],
+        Extensions = [],
+        AssociatedDocumentConstructors = [],
+        EscapeHatches = [],
+        NotImplemented = [],
+    };
+
+    private static InterfaceBindingsGroup Markers(string[] escapeHatches, string[] notImplemented) => new()
+    {
+        Name = "Marker",
+        Interfaces = [new("Marker", "MarkerImpl")],
+        Extensions = [new("Document", ["createMarker"]), new("Window", ["getMarker"])],
+        AssociatedDocumentConstructors = ["Marker"],
+        EscapeHatches = escapeHatches,
+        NotImplemented = notImplemented,
+    };
+
     private static string Emit(out List<BoundMember> members, string[] escapeHatches, string[] notImplemented)
     {
-        var config = new InterfaceBindingsConfig
-        {
-            Namespaces = ["Example.Dom"],
-            Interfaces = [new("Marker", "MarkerImpl")],
-            EventTargets = [new("Node", "Node"), new("Document", "Document")],
-            Extensions = [new("Document", ["createMarker"]), new("Window", ["getMarker"])],
-            AssociatedDocumentConstructors = ["Marker"],
-            EscapeHatches = escapeHatches,
-            NotImplemented = notImplemented,
-        };
-        return new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(Idl)]), config).Emit(out members);
+        var markers = Markers(escapeHatches, notImplemented);
+        var config = new InterfaceBindingsConfig(Shared, [markers, Labels]);
+        return new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(Idl)]), config, markers).Emit(out members);
     }
 
     [TestMethod]
-    public void Generated_file_matches_committed_baseline()
+    public void Generated_files_match_committed_baseline()
     {
         // If this fails, run `dotnet run --project tools/Starling.IdlGen -- emit`
         // and review the diff before committing.
         string root = FindRepoRoot();
-        string expected = File.ReadAllText(Path.Combine(root, "src", "Starling.Bindings", "Generated", "InterfaceBindings.g.cs"));
-        string actual = Program.EmitInterfaceBindings(Path.Combine(root, "testdata", "webref", "idl"), root, out _);
-        actual.ReplaceLineEndings("\n").Should().Be(expected.ReplaceLineEndings("\n"));
+        var files = Program.EmitInterfaceBindings(Path.Combine(root, "testdata", "webref", "idl"), root);
+        files.Should().NotBeEmpty();
+        foreach (var (fileName, actual, _) in files)
+        {
+            string expected = File.ReadAllText(Path.Combine(root, "src", "Starling.Bindings", "Generated", fileName));
+            actual.ReplaceLineEndings("\n").Should().Be(expected.ReplaceLineEndings("\n"), fileName);
+        }
+    }
+
+    [TestMethod]
+    public void A_group_installs_one_class_and_uses_an_interface_of_another_group_as_a_type()
+    {
+        var config = new InterfaceBindingsConfig(Shared, [Markers(EscapeHatches, NotImplemented), Labels]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(Idl)]), config, Labels).Emit(out var members);
+
+        code.Should().Contain("internal static partial class LabelBindings");
+        code.Should().Contain("if (!IdlInterfaces.TryBeginGroup(realm, \"Label\"))");
+        code.Should().Contain("IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<LabelImpl>(realm, thisValue, \"Label\", \"marker\").Marker));");
+        code.Should().NotContain("MarkerImpl", "the Marker group has its own class");
+        members.Should().ContainSingle().Which.Should().Be(new BoundMember("Label", "marker", BindingKind.Typed));
+    }
+
+    [TestMethod]
+    public void An_interface_in_two_groups_fails()
+    {
+        var act = () => new InterfaceBindingsConfig(Shared, [Labels, Labels with { Name = "Other" }]);
+        act.Should().Throw<InvalidOperationException>().WithMessage("Label:*");
     }
 
     [TestMethod]

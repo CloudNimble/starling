@@ -7,7 +7,7 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings;
 
 /// <summary>
-/// Runtime for <c>Generated/InterfaceBindings.g.cs</c>: the interface objects
+/// Runtime for the generated <c>*Bindings.g.cs</c> classes: the interface objects
 /// and prototypes of a realm, and the one wrapper of each implementation
 /// object that is not an event target. Event targets keep their wrappers in
 /// <see cref="DomWrappers"/>.
@@ -19,6 +19,7 @@ internal static class IdlInterfaces
         public readonly Dictionary<string, (JsObject InterfaceObject, JsObject Prototype)> ByName = new(StringComparer.Ordinal);
         public readonly Dictionary<Type, JsObject> PrototypeByImplementation = [];
         public readonly ConditionalWeakTable<object, JsObject> Wrappers = [];
+        public readonly HashSet<string> Groups = new(StringComparer.Ordinal);
     }
 
     private sealed class PlatformObject(JsObject prototype, object implementation) : JsObject(prototype)
@@ -30,7 +31,9 @@ internal static class IdlInterfaces
 
     private static RealmState State(JsRealm realm) => States.GetValue(realm, _ => new RealmState());
 
-    public static bool IsDefined(JsRealm realm, string name) => State(realm).ByName.ContainsKey(name);
+    /// <summary>Records that the generated installer of a group runs for this
+    /// realm. Returns false when it ran before, so the installer does nothing.</summary>
+    public static bool TryBeginGroup(JsRealm realm, string group) => State(realm).Groups.Add(group);
 
     /// <summary>Defines an interface that script cannot construct, and returns
     /// its prototype. <paramref name="parent"/> is null for an interface that

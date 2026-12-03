@@ -1,0 +1,17 @@
+{
+  "name": "Selection",
+  "interfaces": [
+    { "name": "Selection", "implementation": "DomSelection" }
+  ],
+  "extensions": [
+    { "interface": "Document", "members": ["getSelection"] },
+    { "interface": "Window", "members": ["getSelection"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "Document.getSelection",
+    "Selection.getComposedRanges",
+    "Window.getSelection"
+  ],
+  "notImplemented": []
+}

@@ -17,10 +17,10 @@ dotnet run --project tools/Starling.IdlGen -- emit
 - `model` merges partial interfaces and mixins, then lists unresolved includes.
 - `coverage` reports generated members and gaps. `--notes` lists gap members.
   It exits non-zero if the configured per-interface minimums are not met.
-- `emit` writes three files to `src/Starling.Bindings/Generated/`: the binding
-  installers to `CoreDomBindings.g.cs`, the declarative members to
-  `DeclarativeMembers.g.cs` and the interface bindings to
-  `InterfaceBindings.g.cs`. It also writes the surface manifest to
+- `emit` writes to `src/Starling.Bindings/Generated/`: the binding installers
+  to `CoreDomBindings.g.cs`, the declarative members to
+  `DeclarativeMembers.g.cs`, and one `{Name}Bindings.g.cs` file for each group
+  of interface bindings. It also writes the surface manifest to
   `testdata/webref/core-dom-surface.json`.
 - `manifest` writes only the surface manifest. It records member names,
   argument counts, nullability, and property descriptors for binding tests.
@@ -64,9 +64,17 @@ how many members of the surface are in each group.
 ## Interface bindings
 
 `Emit/InterfaceBindingsEmitter.cs` emits the complete binding of each interface
-in `Data/interface-bindings.json`: the interface object, the prototype chain,
-and each member on the object that Web IDL names. Use this path to bind a new
-interface or to replace a hand-written installer.
+in a group: the interface object, the prototype chain, and each member on the
+object that Web IDL names. Use this path to bind a new interface or to replace
+a hand-written installer.
+
+A group is one file in `Data/interface-bindings/`, such as `range.json`. For
+the group named `Range`, `emit` writes the class `RangeBindings` to
+`Generated/RangeBindings.g.cs`. A hand-written installer calls
+`RangeBindings.Install(realm)`. Put interfaces in one group when one installer
+call can define them together. A member of one group can take or return an
+interface of another group. The installer of that other group must run first
+when the interface is a parent.
 
 For a member, the generated code converts the receiver and the arguments, then
 calls the C# member with the Pascal-case name on the implementation type. For
@@ -89,23 +97,26 @@ Put the behavior of a member in the engine module that owns it:
 | Kind | Meaning | Configuration |
 | --- | --- | --- |
 | `Typed` | The generated code calls the C# member | None |
-| `EscapeHatch` | A hand-written `partial` method in `src/Starling.Bindings/InterfaceBindings.cs` binds the operation. Use it only when the member needs the realm or script values | `escapeHatches` |
+| `EscapeHatch` | A hand-written `partial` method of the group class, such as `src/Starling.Bindings/SelectionBindings.cs`, binds the operation. Use it only when the member needs the realm or script values | `escapeHatches` |
 | `NotImplemented` | Starling does not expose the member | `notImplemented` |
 
 `emit` fails when it has no conversion for a member that neither list names,
 and when a list names a member that does not exist.
 
-The other configuration keys:
+The other keys of a group:
 
 - `interfaces`: each generated interface and its implementation type. A parent
-  comes before its children.
-- `eventTargets`: interfaces that a hand-written installer defines, with their
-  implementation types. A generated member can take or return them.
+  in the same group comes before its children.
 - `extensions`: operations that the generator adds to an interface that a
   hand-written installer defines. `Window` has no implementation type, so its
   operations are escape hatches.
 - `associatedDocumentConstructors`: interfaces whose constructor gets the
   associated `Document` of the global object as its first argument.
+
+`Data/interface-bindings.json` holds what every group shares:
+
+- `eventTargets`: interfaces that a hand-written installer defines, with their
+  implementation types. A generated member can take or return them.
 - `namespaces`: the namespaces of the implementation types and of their
   extension members.
 

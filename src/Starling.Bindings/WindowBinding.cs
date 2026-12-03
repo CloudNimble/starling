@@ -229,10 +229,10 @@ public static class WindowBinding
         //    crypto.randomUUID. crypto.subtle is intentionally left undefined.
         CryptoBinding.Install(runtime);
 
-        // 10) Interfaces that tools/Starling.IdlGen binds in full: AbstractRange,
-        //     StaticRange, Range and Selection, and their members on Document
-        //     and Window.
-        InterfaceBindings.Install(realm);
+        // 10) Interfaces that tools/Starling.IdlGen binds in full. Selection
+        //     takes and returns Range objects, so the Range group comes first.
+        RangeBindings.Install(realm);
+        SelectionBindings.Install(realm);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
         //    can fetch their src through the same HTTP client + resolve

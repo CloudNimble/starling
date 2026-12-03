@@ -5,12 +5,12 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings;
 
 /// <summary>
-/// The escape hatches of <c>Generated/InterfaceBindings.g.cs</c>: the members
+/// The escape hatches of <c>Generated/SelectionBindings.g.cs</c>: the members
 /// that tools/Starling.IdlGen cannot bind to a typed member of an
 /// implementation. Each one is listed in
-/// <c>tools/Starling.IdlGen/Data/interface-bindings.json</c>.
+/// <c>tools/Starling.IdlGen/Data/interface-bindings/selection.json</c>.
 /// </summary>
-internal static partial class InterfaceBindings
+internal static partial class SelectionBindings
 {
     // Selection API §5: only a document with a browsing context has a selection.
     // The realm holds that association, not the Document.
