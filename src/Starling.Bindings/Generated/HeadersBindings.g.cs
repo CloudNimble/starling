@@ -3,7 +3,9 @@
 #nullable enable
 using Starling.Css.Selectors;
 using Starling.Dom;
+using Starling.Dom.Events;
 using Starling.Html;
+using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;

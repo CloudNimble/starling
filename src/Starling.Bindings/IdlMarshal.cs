@@ -71,16 +71,18 @@ internal static class IdlMarshal
     // object has it in IdlInterfaces.
     private static T? Unwrap<T>(JsValue value)
         where T : class =>
-        IdlInterfaces.Unwrap<T>(value) ?? DomWrappers.UnwrapAs<T>(value);
+        IdlInterfaces.Unwrap<T>(value) ?? DomWrappers.UnwrapAs<T>(value)
+        ?? (value.IsObject && value.AsObject is JsEventWrapper wrapper ? wrapper.HostEvent as T : null);
 
     /// <summary>Web IDL §3.7: an operation called with fewer arguments than its
     /// required count throws a TypeError.</summary>
-    public static void RequireArguments(JsRealm realm, JsValue[] args, int count, string iface, string member)
+    public static void RequireArguments(JsRealm realm, JsValue[] args, int count, string? iface, string member)
     {
         if (args.Length < count)
         {
+            string target = iface is null ? "" : $" on '{iface}'";
             throw new JsThrow(realm.NewTypeError(
-                $"Failed to execute '{member}' on '{iface}': {count} argument{(count == 1 ? "" : "s")} required, but only {args.Length} present."));
+                $"Failed to execute '{member}'{target}: {count} argument{(count == 1 ? "" : "s")} required, but only {args.Length} present."));
         }
     }
 
@@ -100,6 +102,17 @@ internal static class IdlMarshal
 
     /// <summary>Web IDL §3.2.10 DOMString.</summary>
     public static string ToDomString(JsRealm realm, JsValue value) => AbstractOperations.ToStringJs(realm, value);
+
+    public static string[] DomStringArgs(JsRealm realm, JsValue[] args, int start)
+    {
+        var strings = new string[Math.Max(0, args.Length - start)];
+        for (int i = 0; i < strings.Length; i++)
+        {
+            strings[i] = ToDomString(realm, args[start + i]);
+        }
+
+        return strings;
+    }
 
     public static string ToByteString(JsRealm realm, JsValue value)
     {
@@ -125,6 +138,14 @@ internal static class IdlMarshal
 
     /// <summary>Web IDL §3.2.4.5 <c>unsigned short</c>.</summary>
     public static int ToUnsignedShort(JsRealm realm, JsValue value) => unchecked((ushort)AbstractOperations.ToUint32(realm, value));
+
+    public static double ToDouble(JsRealm realm, JsValue value)
+    {
+        double number = AbstractOperations.ToNumber(realm, value);
+        return double.IsFinite(number)
+            ? number
+            : throw new JsThrow(realm.NewTypeError("The value is not a finite double."));
+    }
 
     /// <summary>Web IDL §3.2.17: the object that holds the members of a
     /// dictionary, or null for null and undefined, which give a dictionary with

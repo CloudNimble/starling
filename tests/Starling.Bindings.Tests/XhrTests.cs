@@ -22,11 +22,14 @@ public sealed class XhrTests
             globalThis.body = null;
             var x = new XMLHttpRequest();
             x.open('GET', '{server.BaseUrl}/foo');
-            x.onreadystatechange = function() {{ if (x.readyState === 4) globalThis.body = x.responseText; }};
+            globalThis.states = [];
+            x.onreadystatechange = function() {{ states.push(x.readyState); if (x.readyState === 4) globalThis.body = x.responseText; }};
             x.send();
         ");
         await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("body").IsString);
         env.Runtime.GetGlobal("body").AsString.Should().Be("hello");
+        FetchTests.Eval(env.Runtime, "globalThis.sequence = states.join(',');");
+        env.Runtime.GetGlobal("sequence").AsString.Should().Be("2,3,4");
     }
 
     [TestMethod]
@@ -90,6 +93,27 @@ public sealed class XhrTests
         ");
         env.Runtime.GetGlobal("cd").AsNumber.Should().Be(4);
         env.Runtime.GetGlobal("id").AsNumber.Should().Be(4);
+    }
+
+    [TestMethod]
+    public void Standalone_xhr_can_open_a_request_without_window()
+    {
+        var runtime = new JsRuntime();
+        XhrBinding.Install(runtime, new Net.StarlingHttpClient(), new Dom.Document());
+        FetchTests.Eval(runtime, """
+            var x = new XMLHttpRequest();
+            x.open('GET', 'https://example.test');
+            globalThis.opened = x.readyState === x.OPENED && typeof EventTarget === 'undefined';
+            globalThis.scoped = !('onload' in globalThis) && !('onmessage' in globalThis);
+            globalThis.constants = [XMLHttpRequest, XMLHttpRequest.prototype].every(target =>
+                ['UNSENT','OPENED','HEADERS_RECEIVED','LOADING','DONE'].every((name, index) => {
+                    const d = Object.getOwnPropertyDescriptor(target, name);
+                    return d.value === index && d.enumerable && !d.writable && !d.configurable;
+                }));
+            """);
+        runtime.GetGlobal("opened").AsBool.Should().BeTrue();
+        runtime.GetGlobal("scoped").AsBool.Should().BeTrue();
+        runtime.GetGlobal("constants").AsBool.Should().BeTrue();
     }
 
     [TestMethod]

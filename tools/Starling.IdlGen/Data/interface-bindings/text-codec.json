@@ -1,0 +1,11 @@
+{
+  "name": "TextCodec",
+  "interfaces": [
+    { "name": "TextEncoder", "implementation": "Starling.Common.TextEncoder" },
+    { "name": "TextDecoder", "implementation": "Starling.Common.TextDecoder" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["TextEncoder.encode", "TextEncoder.encodeInto", "TextDecoder.constructor", "TextDecoder.decode"],
+  "notImplemented": []
+}

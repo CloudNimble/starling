@@ -27,6 +27,12 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
 
     public AttrNode this[int index] => _attributes[index];
 
+    public AttrNode? ItemAt(int index) => (uint)index < (uint)Count ? _attributes[index] : null;
+
+    public AttrNode RemoveRequired(string name) => RemoveNamedItem(name) ?? throw MissingAttribute();
+    public AttrNode RemoveRequiredNS(string? ns, string localName) => RemoveNamedItemNS(ns, localName) ?? throw MissingAttribute();
+    private static DomException MissingAttribute() => DomException.Create("NotFoundError", "The attribute was not found.");
+
     // ---- Non-namespace-aware operations (HTML path). Attribute names are
     // matched case-insensitively per the HTML spec (content attributes on HTML
     // elements are ASCII case-insensitive). The stored Name is already

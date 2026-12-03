@@ -6,11 +6,27 @@ using System.Text.Json.Serialization.Metadata;
 namespace Starling.IdlGen.Emit;
 
 /// <summary>An IDL interface and the C# type that implements it.</summary>
-public sealed record InterfaceImplementation(string Name, string Implementation);
+public sealed record InterfaceImplementation(string Name, string Implementation)
+{
+    // Preserve an existing prototype chain when intermediate interfaces are absent.
+    public string? Parent { get; init; }
+
+    // Standalone installers can preserve their Object.prototype fallback.
+    public bool AllowMissingParent { get; init; }
+}
 
 /// <summary>Members that the generator adds to an interface that a hand-written
 /// installer defines.</summary>
-public sealed record InterfaceExtension(string Interface, IReadOnlyList<string> Members);
+public sealed record InterfaceExtension(string Interface, IReadOnlyList<string> Members)
+{
+    // Some existing members are exposed on a broader prototype than their IDL owner.
+    public string? Target { get; init; }
+}
+
+public sealed record InterfaceInstanceMembers(string Interface, string Implementation, IReadOnlyList<string> Members)
+{
+    public IReadOnlyList<string>? GetterOnly { get; init; }
+}
 
 /// <summary>The content of <c>Data/interface-bindings.json</c>: what every
 /// group shares.</summary>
@@ -23,6 +39,8 @@ public sealed record InterfaceBindingsShared
     /// <summary>Interfaces that a hand-written installer defines and that
     /// <c>DomWrappers</c> wraps. A generated member can take or return them.</summary>
     public required IReadOnlyList<InterfaceImplementation> EventTargets { get; init; }
+
+    public IReadOnlyList<InterfaceImplementation>? ExternalInterfaces { get; init; }
 }
 
 /// <summary>The content of one file in <c>Data/interface-bindings/</c>: the
@@ -39,6 +57,11 @@ public sealed record InterfaceBindingsGroup
 
     public required IReadOnlyList<InterfaceExtension> Extensions { get; init; }
 
+    // Existing singleton and value objects keep own members and captured receivers.
+    public IReadOnlyList<InterfaceInstanceMembers>? InstanceMembers { get; init; }
+
+    public IReadOnlyList<string>? Namespaces { get; init; }
+
     /// <summary>Implementation identifiers for members whose C# and IDL names differ.</summary>
     public IReadOnlyDictionary<string, string>? ImplementedAs { get; init; }
 
@@ -50,7 +73,7 @@ public sealed record InterfaceBindingsGroup
     /// needs the realm or script values.</summary>
     public required IReadOnlyList<string> EscapeHatches { get; init; }
 
-    /// <summary>Members that Starling does not expose.</summary>
+    /// <summary>Members this group omits. Another installer can supply them.</summary>
     public required IReadOnlyList<string> NotImplemented { get; init; }
 }
 
@@ -102,4 +125,5 @@ public sealed record InterfaceBindingsConfig
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(InterfaceBindingsShared))]
 [JsonSerializable(typeof(InterfaceBindingsGroup))]
+[JsonSerializable(typeof(string))]
 internal sealed partial class InterfaceBindingsConfigJson : JsonSerializerContext;

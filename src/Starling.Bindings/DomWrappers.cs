@@ -195,47 +195,8 @@ public static class DomWrappers
 /// <c>getNamedItem</c> are on the prototype and are NOT shadowed even if an
 /// attribute has the same name.
 /// </summary>
-internal sealed class JsNamedNodeMapObject : JsObject
+internal sealed class JsNamedNodeMapObject(JsRealm realm, JsObject proto, NamedNodeMap attributes) : IdlInterfaces.PlatformObject(realm, proto, attributes)
 {
-    private readonly JsRealm _realm;
-    private readonly Element _element;
-
-    public JsNamedNodeMapObject(JsRealm realm, Element element)
-        : base(realm.NamedNodeMapPrototype ?? realm.ObjectPrototype)
-    {
-        _realm = realm;
-        _element = element;
-        // NOTE: "length" is NOT installed as an own property descriptor here.
-        // Instead it is surfaced dynamically via GetOwnPropertyDescriptor so
-        // Object.getOwnPropertyNames does NOT include "length" in its output
-        // (matching WPT expectations for namednodemap-supported-property-names).
-    }
-
-    // ---- Helpers ------------------------------------------------------------
-
-    public int Length => _element.Attributes.Count;
-
-    public AttrNode? GetItem(int index)
-        => index >= 0 && index < _element.Attributes.Count ? _element.Attributes[index] : null;
-
-    public AttrNode? GetNamedItem(string name)
-        => _element.Attributes.GetNamedItem(name);
-
-    public AttrNode? GetNamedItemNS(string? ns, string localName)
-        => _element.Attributes.GetNamedItemNS(ns, localName);
-
-    public AttrNode? SetNamedItem(AttrNode attr)
-        => _element.Attributes.SetNamedItem(attr);
-
-    public AttrNode? SetNamedItemNS(AttrNode attr)
-        => _element.Attributes.SetNamedItemNS(attr);
-
-    public AttrNode? RemoveNamedItem(string name)
-        => _element.Attributes.RemoveNamedItem(name);
-
-    public AttrNode? RemoveNamedItemNS(string? ns, string localName)
-        => _element.Attributes.RemoveNamedItemNS(ns, localName);
-
     // ---- Exotic property semantics (DOM §4.9.1 NamedNodeMap) ----------------
     //
     // The VM uses AbstractOperations.Get → GetOwnPropertyDescriptor, NOT the
@@ -265,10 +226,10 @@ internal sealed class JsNamedNodeMapObject : JsObject
         // Indexed integer properties → attributes[i]
         if (uint.TryParse(name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var idx))
         {
-            var indexed = GetItem((int)idx);
+            var indexed = attributes.ItemAt((int)idx);
             if (indexed is not null)
             {
-                return PropertyDescriptor.Data(JsValue.Object(DomWrappers.WrapAttr(_realm, indexed)),
+                return PropertyDescriptor.Data(JsValue.Object(DomWrappers.WrapAttr(Realm, indexed)),
                     writable: false, enumerable: true, configurable: true);
             }
 
@@ -290,10 +251,10 @@ internal sealed class JsNamedNodeMapObject : JsObject
             return null;
         }
 
-        var attr = _element.Attributes.GetNamedItem(name);
+        var attr = attributes.GetNamedItem(name);
         if (attr is not null)
         {
-            return PropertyDescriptor.Data(JsValue.Object(DomWrappers.WrapAttr(_realm, attr)),
+            return PropertyDescriptor.Data(JsValue.Object(DomWrappers.WrapAttr(Realm, attr)),
                 writable: false, enumerable: true, configurable: true);
         }
 
@@ -324,7 +285,7 @@ internal sealed class JsNamedNodeMapObject : JsObject
 
         if (uint.TryParse(name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var idx))
         {
-            return (int)idx < _element.Attributes.Count;
+            return (int)idx < attributes.Count;
         }
 
         if (IsOnPrototype(name))
@@ -332,7 +293,7 @@ internal sealed class JsNamedNodeMapObject : JsObject
             return true;
         }
 
-        return _element.Attributes.GetNamedItem(name) is not null;
+        return attributes.GetNamedItem(name) is not null;
     }
 
     public override bool HasOwn(string name)
@@ -344,7 +305,7 @@ internal sealed class JsNamedNodeMapObject : JsObject
 
         if (uint.TryParse(name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var idx))
         {
-            return (int)idx < _element.Attributes.Count;
+            return (int)idx < attributes.Count;
         }
 
         if (IsOnPrototype(name))
@@ -352,18 +313,18 @@ internal sealed class JsNamedNodeMapObject : JsObject
             return false;
         }
 
-        return _element.Attributes.GetNamedItem(name) is not null;
+        return attributes.GetNamedItem(name) is not null;
     }
 
     public override IEnumerable<string> EnumerableKeys()
     {
         // Indexed attribute positions
-        for (var i = 0; i < _element.Attributes.Count; i++)
+        for (var i = 0; i < attributes.Count; i++)
         {
             yield return i.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         // Named attribute keys (non-shadowed by prototype)
-        foreach (var attr in _element.Attributes)
+        foreach (var attr in attributes)
         {
             if (!IsOnPrototype(attr.Name))
             {
@@ -381,12 +342,12 @@ internal sealed class JsNamedNodeMapObject : JsObject
     {
         get
         {
-            for (var i = 0; i < _element.Attributes.Count; i++)
+            for (var i = 0; i < attributes.Count; i++)
             {
                 yield return Starling.Js.Runtime.JsPropertyKey.String(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
 
-            foreach (var attr in _element.Attributes)
+            foreach (var attr in attributes)
             {
                 if (!IsOnPrototype(attr.Name))
                 {
@@ -410,12 +371,12 @@ internal sealed class JsNamedNodeMapObject : JsObject
         get
         {
             // Indexed keys
-            for (var i = 0; i < _element.Attributes.Count; i++)
+            for (var i = 0; i < attributes.Count; i++)
             {
                 yield return i.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
             // Named attribute keys (if not shadowed by prototype methods)
-            foreach (var attr in _element.Attributes)
+            foreach (var attr in attributes)
             {
                 if (!IsOnPrototype(attr.Name))
                 {

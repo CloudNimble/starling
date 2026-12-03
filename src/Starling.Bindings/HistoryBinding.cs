@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
@@ -12,95 +14,75 @@ public static class HistoryBinding
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(history);
         var realm = runtime.Realm;
-        var obj = new JsObject(realm.ObjectPrototype);
-        SerializedValue? lastState = null;
-        var deserialized = JsValue.Null;
-        JsValue State()
-        {
-            if (lastState != history.State)
-            {
-                deserialized = StructuredClone.Deserialize(realm, history.State);
-                lastState = history.State;
-            }
-            return deserialized;
-        }
-
-        bool Traverse(int delta)
-        {
-            if (!history.TryTraverseSameDocument(delta))
-            {
-                return false;
-            }
-            var target = EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject));
-            target?.DispatchEvent(new PopStateEvent("popstate") { State = State() });
-            return true;
-        }
-
-        EventTargetBinding.DefineAccessor(realm, obj, "length",
-            (_, _) => JsValue.Number(history.Count));
-        EventTargetBinding.DefineAccessor(realm, obj, "state",
-            (_, _) => State());
-        EventTargetBinding.DefineAccessor(realm, obj, "scrollRestoration",
-            (_, _) => JsValue.String(history.ManualScrollRestoration ? "manual" : "auto"),
-            (_, args) =>
-            {
-                var v = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                if (v == "auto" || v == "manual")
-                {
-                    history.ManualScrollRestoration = v == "manual";
-                }
-
-                return JsValue.Undefined;
-            });
-
-        EventTargetBinding.DefineMethod(realm, obj, "pushState",
-            (_, args) => { Mutate(realm, history, args, replace: false); return JsValue.Undefined; },
-            length: 2);
-        EventTargetBinding.DefineMethod(realm, obj, "replaceState",
-            (_, args) => { Mutate(realm, history, args, replace: true); return JsValue.Undefined; },
-            length: 2);
-
-        EventTargetBinding.DefineMethod(realm, obj, "back",
-            (_, _) => { Traverse(-1); return JsValue.Undefined; },
-            length: 0);
-        EventTargetBinding.DefineMethod(realm, obj, "forward",
-            (_, _) => { Traverse(1); return JsValue.Undefined; },
-            length: 0);
-        EventTargetBinding.DefineMethod(realm, obj, "go", (_, args) =>
-        {
-            var delta = 0;
-            if (args.Length > 0 && !args[0].IsUndefined)
-            {
-                var n = JsValue.ToNumber(args[0]);
-                if (!double.IsNaN(n) && !double.IsInfinity(n))
-                {
-                    delta = (int)n;
-                }
-            }
-            // Per spec, go(0) reloads. v1 has no cross-document reload path,
-            // so we no-op for delta == 0 and document the gap.
-            if (delta != 0)
-            {
-                Traverse(delta);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-
+        HistoryBindings.Install(realm);
         realm.GlobalObject.DefineOwnProperty("history",
-            PropertyDescriptor.Data(JsValue.Object(obj), writable: true, enumerable: true, configurable: true));
-        return Traverse;
+            PropertyDescriptor.Data(IdlInterfaces.Wrap(realm, history), writable: true, enumerable: true, configurable: true));
+        return delta => HistoryBindings.Traverse(realm, history, delta);
+    }
+}
+
+internal static partial class HistoryBindings
+{
+    private sealed class StateCache
+    {
+        public SerializedValue? Serialized;
+        public JsValue Deserialized = JsValue.Null;
     }
 
-    private static void Mutate(JsRealm realm, SessionHistory history, JsValue[] args, bool replace)
+    // Cache on the wrapper, not the host history: each realm owns its JS values.
+    private static readonly ConditionalWeakTable<JsObject, StateCache> States = [];
+
+    private static partial JsValue HistoryState(JsRealm realm, SessionHistory self, JsObject wrapper)
     {
-        var state = args.Length > 0 ? args[0] : JsValue.Null;
-        // args[1] is the unused "title" parameter — ignore per HTML §7.7.2.
-        var urlArg = args.Length > 2 ? args[2] : JsValue.Undefined;
-        var resolved = history.ResolveUrl(urlArg.IsNullish ? null : JsValue.ToStringValue(urlArg));
-        if (!history.TryUpdateState(resolved, StructuredClone.Serialize(realm, state), replace))
+        var cache = States.GetValue(wrapper, static _ => new StateCache());
+        if (!ReferenceEquals(cache.Serialized, self.State))
+        {
+            cache.Deserialized = StructuredClone.Deserialize(((IdlInterfaces.PlatformObject)wrapper).Realm, self.State);
+            cache.Serialized = self.State;
+        }
+
+        return cache.Deserialized;
+    }
+
+    internal static bool Traverse(JsRealm realm, SessionHistory history, int delta)
+    {
+        if (!history.TryTraverseSameDocument(delta))
+        {
+            return false;
+        }
+
+        var target = EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject));
+        target?.DispatchEvent(new PopStateEvent("popstate")
+        {
+            State = HistoryState(realm, history, IdlInterfaces.Wrap(realm, history).AsObject),
+        });
+        return true;
+    }
+
+    private static partial JsValue HistoryGo(JsRealm realm, SessionHistory self, JsObject wrapper, int delta)
+    {
+        Traverse(((IdlInterfaces.PlatformObject)wrapper).Realm, self, delta);
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue HistoryBack(JsRealm realm, SessionHistory self, JsObject wrapper) => HistoryGo(realm, self, wrapper, -1);
+
+    private static partial JsValue HistoryForward(JsRealm realm, SessionHistory self, JsObject wrapper) => HistoryGo(realm, self, wrapper, 1);
+
+    private static partial JsValue HistoryPushState(JsRealm realm, SessionHistory self, JsObject wrapper, JsValue data, string unused, string? url) =>
+        Mutate(realm, self, data, url, replace: false);
+
+    private static partial JsValue HistoryReplaceState(JsRealm realm, SessionHistory self, JsObject wrapper, JsValue data, string unused, string? url) =>
+        Mutate(realm, self, data, url, replace: true);
+
+    private static JsValue Mutate(JsRealm realm, SessionHistory history, JsValue data, string? url, bool replace)
+    {
+        var resolved = history.ResolveUrl(url);
+        if (!history.TryUpdateState(resolved, StructuredClone.Serialize(realm, data), replace))
         {
             throw DomExceptionBinding.Throw(realm, "SecurityError", "History cannot rewrite this URL.");
         }
+
+        return JsValue.Undefined;
     }
 }

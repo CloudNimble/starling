@@ -57,6 +57,19 @@ public sealed class WebAnimationsBindingTests
         Eval(rt, make + "result = typeof a.playState;").AsString.Should().Be("string");
     }
 
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-double", section: "3.2.15")]
+    [SpecFact]
+    public void Nonfinite_playback_rate_is_rejected_without_changing_the_rate()
+    {
+        var (rt, _) = NewSession();
+        Eval(rt, """
+            var a = document.getElementById('d').animate([], 500);
+            a.playbackRate = 2;
+            try { a.playbackRate = Infinity; result = 'accepted'; }
+            catch (e) { result = e.name + ':' + a.playbackRate; }
+            """).AsString.Should().Be("TypeError:2");
+    }
+
     [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-animation-finished", section: "4")]
     [SpecFact]
     public void Animation_finished_is_a_thenable()

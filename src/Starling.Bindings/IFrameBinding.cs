@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Dom;
@@ -9,8 +8,7 @@ using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
-using Starling.Net.Http;
-using StarlingUrlParser = global::Starling.Url.UrlParser;
+using FrameContext = Starling.Js.Hosting.FrameContext;
 
 namespace Starling.Bindings;
 
@@ -42,16 +40,16 @@ public static class IFrameBinding
     /// <c>contentWindow</c> read or src load).</summary>
     public sealed class BrowsingContext
     {
-        public Element Frame { get; }
-        public Document Document { get; internal set; }
+        internal FrameContext Context { get; }
+        public Element Frame => Context.Frame;
+        public Document Document => Context.Document;
         public JsRuntime? Runtime { get; internal set; }
-        public JsObject? WindowObject { get; internal set; }
-        public string DocumentUrl { get; internal set; } = "about:blank";
+        public JsObject? WindowObject => Runtime?.Global;
+        public string DocumentUrl => Context.DocumentUrl;
 
-        internal BrowsingContext(Element frame, Document document)
+        internal BrowsingContext(FrameContext context)
         {
-            Frame = frame;
-            Document = document;
+            Context = context;
         }
     }
 
@@ -78,49 +76,26 @@ public static class IFrameBinding
 
     /// <summary>True when <paramref name="e"/> is a frame element (iframe or
     /// frame).</summary>
-    public static bool IsFrameElement(Element e) =>
-        e.LocalName.Equals("iframe", StringComparison.OrdinalIgnoreCase)
-        || e.LocalName.Equals("frame", StringComparison.OrdinalIgnoreCase);
+    public static bool IsFrameElement(Element e) => FrameContext.IsFrameElement(e);
 
     /// <summary>Resolve or create the browsing context for <paramref name="frame"/>.
     /// The context's document is initialized as a fresh about:blank
     /// (<c>&lt;html&gt;&lt;head&gt;&lt;/head&gt;&lt;body&gt;&lt;/body&gt;&lt;/html&gt;</c>).
     /// </summary>
-    public static BrowsingContext EnsureContext(Element frame)
-    {
-        ArgumentNullException.ThrowIfNull(frame);
-        if (Contexts.TryGetValue(frame, out var existing))
-        {
-            return existing;
-        }
-
-        var ctx = new BrowsingContext(frame, BuildBlankDocument());
-        Contexts.Add(frame, ctx);
-        return ctx;
-    }
+    public static BrowsingContext EnsureContext(Element frame) => Contexts.GetValue(frame, static element => new BrowsingContext(new FrameContext(element)));
 
     /// <summary>Get the existing context for <paramref name="frame"/>, or null
     /// if none has been created yet (no contentDocument/contentWindow read,
     /// no src load).</summary>
     public static BrowsingContext? TryGetContext(Element frame)
-        => Contexts.TryGetValue(frame, out var c) ? c : null;
+        => Contexts.TryGetValue(frame, out var context) ? context : null;
 
     /// <summary>The window (browsing-context global) that a document belongs to,
     /// or null if the document is not the content document of any iframe. Used by
     /// <c>document.defaultView</c> so an iframe's contentDocument resolves to its
     /// contentWindow (the few live iframes make the scan cheap).</summary>
     public static JsObject? WindowForDocument(JsRealm parentRealm, Document doc)
-    {
-        foreach (var kv in Contexts)
-        {
-            if (ReferenceEquals(kv.Value.Document, doc))
-            {
-                return EnsureContentWindow(parentRealm, kv.Value);
-            }
-        }
-
-        return null;
-    }
+        => RuntimeForDocument(parentRealm, doc)?.Global;
 
     /// <summary>The JS realm associated with <paramref name="doc"/> when it is the
     /// content document of some iframe, or null when it has no nested browsing
@@ -129,28 +104,27 @@ public static class IFrameBinding
     /// document's realm — WebIDL's "relevant realm" — so the error is an instance
     /// of the iframe's <c>DOMException</c>, not the caller's.</summary>
     public static JsRealm? RealmForDocument(JsRealm parentRealm, Document doc)
+        => RuntimeForDocument(parentRealm, doc)?.Realm;
+
+    private static JsRuntime? RuntimeForDocument(JsRealm parentRealm, Document doc)
     {
-        foreach (var kv in Contexts)
+        foreach (var (_, context) in Contexts)
         {
-            if (ReferenceEquals(kv.Value.Document, doc))
+            if (ReferenceEquals(context.Document, doc))
             {
-                EnsureContentWindow(parentRealm, kv.Value); // lazily stands up the nested realm
-                return kv.Value.Runtime?.Realm;
+                EnsureContentWindow(parentRealm, context);
+                return context.Runtime;
             }
         }
 
         return null;
     }
 
-    /// <summary>Replace the iframe's document (used by the loader when a
-    /// new src lands). Disposes the previous nested runtime, if any.</summary>
     private static void AssignDocument(BrowsingContext ctx, Document doc, string url)
     {
         WindowBinding.DeactivateDocument(ctx.Document);
-        ctx.Document = doc;
-        ctx.DocumentUrl = url;
+        ctx.Context.Replace(doc, url);
         ctx.Runtime = null;
-        ctx.WindowObject = null;
     }
 
     /// <summary>Return the JS object that backs <c>iframe.contentWindow</c>.
@@ -171,7 +145,7 @@ public static class IFrameBinding
 
     private static void EnsureRuntime(BrowsingContext ctx, ParentEnv parent)
     {
-        if (ctx.Runtime is not null && ctx.WindowObject is not null)
+        if (ctx.Runtime is not null)
         {
             return;
         }
@@ -181,7 +155,6 @@ public static class IFrameBinding
         WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
             HttpClient: parent.Http));
         ctx.Runtime = runtime;
-        ctx.WindowObject = runtime.Global;
         WireFrameWindow(ctx, parent);
         // Propagate the same parent-env onto the child realm so an iframe
         // nested inside an iframe (rare in WPT but the spec allows it)
@@ -235,7 +208,7 @@ public static class IFrameBinding
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var ctx = EnsureContext(frame);
-        var resolved = ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
 
         // Fetch on a worker; settle through the parent's microtask queue so
@@ -246,7 +219,7 @@ public static class IFrameBinding
             string contentType = "text/html";
             try
             {
-                (body, contentType) = await FetchAsync(parentEnv.Http, resolved).ConfigureAwait(false);
+                (body, contentType) = await FrameResources.FetchAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -285,18 +258,7 @@ public static class IFrameBinding
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, string body, string contentType)
     {
-        Document doc;
-        var ct = contentType.ToLowerInvariant();
-        if (ct.Contains("xml") || ct.Contains("xhtml"))
-        {
-            doc = ParseXmlIntoDocument(body);
-        }
-        else
-        {
-            doc = HtmlParser.Parse(body, scriptingEnabled: true);
-        }
-
-        AssignDocument(ctx, doc, url);
+        AssignDocument(ctx, FrameDocumentParser.Parse(body, contentType), url);
         EnsureRuntime(ctx, parent);
         ExecuteFrameScripts(ctx, parent, url);
     }
@@ -314,30 +276,17 @@ public static class IFrameBinding
             return;
         }
 
-        foreach (var node in ctx.Document.Descendants())
+        foreach (var sc in FrameDocumentParser.ClassicScripts(ctx.Document))
         {
-            if (node is not Element { LocalName: "script" } sc)
-            {
-                continue;
-            }
-            // Skip script type other than classic JS.
-            var type = sc.GetAttribute("type");
-            if (!string.IsNullOrEmpty(type)
-                && !type.Equals("text/javascript", StringComparison.OrdinalIgnoreCase)
-                && !type.Equals("application/javascript", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
             string source;
             string label;
             var src = sc.GetAttribute("src");
             if (!string.IsNullOrEmpty(src))
             {
-                var resolved = ResolveUrl(frameUrl, src);
+                var resolved = FrameResources.ResolveUrl(frameUrl, src);
                 try
                 {
-                    var (body, _) = FetchAsync(parent.Http, resolved).GetAwaiter().GetResult();
+                    var (body, _) = FrameResources.FetchAsync(parent.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
                     source = body;
                     label = resolved;
                 }
@@ -399,10 +348,10 @@ public static class IFrameBinding
         }
 
         var ctx = EnsureContext(frame);
-        var resolved = ResolveUrl(parentEnv.DocumentUrl, src);
+        var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         try
         {
-            var (body, contentType) = FetchAsync(parentEnv.Http, resolved).GetAwaiter().GetResult();
+            var (body, contentType) = FrameResources.FetchAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
             LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
         }
         catch (Exception ex)
@@ -447,182 +396,7 @@ public static class IFrameBinding
         }
     }
 
-    // ---- URL + fetch helpers ----
-
-    private static string ResolveUrl(string baseUrl, string href)
-    {
-        // Resolve against the base FIRST. A path-absolute href ("/common/x")
-        // must combine with the base's scheme+authority, but System.Uri treats
-        // a Unix rooted path as an absolute file:// URI — so an href-first
-        // short-circuit would wrongly yield "file:///common/x". Combining with
-        // an absolute base also correctly passes a truly absolute href through.
-        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var bu)
-            && Uri.TryCreate(bu, href, out var combined))
-        {
-            return combined.ToString();
-        }
-
-        if (Uri.TryCreate(href, UriKind.Absolute, out var abs))
-        {
-            return abs.ToString();
-        }
-
-        return href;
-    }
-
-    private static async Task<(string Body, string ContentType)> FetchAsync(
-        StarlingHttpClient? http, string url)
-    {
-        // file:// URLs read directly from disk.
-        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "file")
-        {
-            var path = u.LocalPath;
-            return (await File.ReadAllTextAsync(path).ConfigureAwait(false), GuessTypeFromExt(path));
-        }
-        if (http is null)
-        {
-            throw new InvalidOperationException("subframe fetch requires an HTTP client on the parent realm");
-        }
-
-        var parsed = StarlingUrlParser.Parse(url);
-        if (parsed.IsErr)
-        {
-            throw new IOException($"subframe URL parse failed: {parsed.Error}");
-        }
-
-        var req = HttpRequest.Get(parsed.Value);
-        var res = await http.SendAsync(req, CancellationToken.None).ConfigureAwait(false);
-        if (res.IsErr)
-        {
-            throw new IOException($"subframe fetch failed: {res.Error}");
-        }
-
-        var resp = res.Value;
-        var body = Encoding.UTF8.GetString(resp.Body.Span);
-        string ct = "text/html";
-        foreach (var kv in resp.Headers)
-        {
-            if (kv.Key.Equals("content-type", StringComparison.OrdinalIgnoreCase)) { ct = kv.Value; break; }
-        }
-
-        return (body, ct);
-    }
-
-    private static string GuessTypeFromExt(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".xml" => "application/xml",
-        ".xhtml" or ".xht" => "application/xhtml+xml",
-        _ => "text/html",
-    };
-
-    // ---- Document factories ----
-
-    /// <summary>Build the about:blank skeleton — an HTML document with an
-    /// empty head and body. Matches what real browsers expose on a freshly
-    /// minted iframe without src.</summary>
-    public static Document BuildBlankDocument()
-    {
-        var doc = new Document { IsHtml = true };
-        var html = doc.CreateElement("html");
-        var head = doc.CreateElement("head");
-        var body = doc.CreateElement("body");
-        html.AppendChild(head);
-        html.AppendChild(body);
-        doc.AppendChild(html);
-        return doc;
-    }
-
-    /// <summary>Trivial XML parse for the WPT XML/XHTML iframe pattern.
-    /// We don't have an XML parser yet; fall back to the HTML parser, then
-    /// flip the document's <see cref="Document.IsHtml"/> off so attribute
-    /// case behavior matches the WHATWG XML branch.</summary>
-    /// <summary>Parse an XML/XHTML document into a Starling DOM tree using the
-    /// .NET XML reader (namespace-aware, case-preserving). A well-formedness error
-    /// produces a &lt;parsererror&gt; document, matching browsers.</summary>
-    private static Document ParseXmlIntoDocument(string body)
-    {
-        var doc = new Document { IsHtml = false };
-        try
-        {
-            var settings = new System.Xml.XmlReaderSettings
-            {
-                DtdProcessing = System.Xml.DtdProcessing.Parse,
-                ValidationType = System.Xml.ValidationType.None,
-                IgnoreWhitespace = false,
-                IgnoreComments = false,
-                IgnoreProcessingInstructions = false,
-                CheckCharacters = false,
-                XmlResolver = null, // never fetch external DTDs
-            };
-            using var sr = new System.IO.StringReader(body);
-            using var reader = System.Xml.XmlReader.Create(sr, settings);
-            Node current = doc;
-            var stack = new Stack<Node>();
-            while (reader.Read())
-            {
-                switch (reader.NodeType)
-                {
-                    case System.Xml.XmlNodeType.Element:
-                        {
-                            var qname = string.IsNullOrEmpty(reader.Prefix) ? reader.LocalName : reader.Prefix + ":" + reader.LocalName;
-                            var ns = string.IsNullOrEmpty(reader.NamespaceURI) ? null : reader.NamespaceURI;
-                            var el = doc.CreateElementNS(ns, qname);
-                            var empty = reader.IsEmptyElement;
-                            if (reader.HasAttributes)
-                            {
-                                for (var i = 0; i < reader.AttributeCount; i++)
-                                {
-                                    reader.MoveToAttribute(i);
-                                    var aname = string.IsNullOrEmpty(reader.Prefix) ? reader.LocalName : reader.Prefix + ":" + reader.LocalName;
-                                    el.SetAttribute(aname, reader.Value);
-                                }
-                                reader.MoveToElement();
-                            }
-                            current.AppendChild(el);
-                            if (!empty) { stack.Push(current); current = el; }
-                            break;
-                        }
-                    case System.Xml.XmlNodeType.EndElement:
-                        if (stack.Count > 0)
-                        {
-                            current = stack.Pop();
-                        }
-
-                        break;
-                    case System.Xml.XmlNodeType.Text:
-                    case System.Xml.XmlNodeType.Whitespace:
-                    case System.Xml.XmlNodeType.SignificantWhitespace:
-                        current.AppendChild(doc.CreateTextNode(reader.Value));
-                        break;
-                    case System.Xml.XmlNodeType.CDATA:
-                        current.AppendChild(doc.CreateCDataSection(reader.Value));
-                        break;
-                    case System.Xml.XmlNodeType.Comment:
-                        current.AppendChild(doc.CreateComment(reader.Value));
-                        break;
-                    case System.Xml.XmlNodeType.ProcessingInstruction:
-                        current.AppendChild(doc.CreateProcessingInstruction(reader.Name, reader.Value));
-                        break;
-                    case System.Xml.XmlNodeType.DocumentType:
-                        doc.AppendChild(doc.CreateDocumentType(reader.Name,
-                            reader.GetAttribute("PUBLIC") ?? "", reader.GetAttribute("SYSTEM") ?? ""));
-                        break;
-                }
-            }
-        }
-        catch (System.Xml.XmlException)
-        {
-            // Not well-formed: browsers replace the document with a parsererror tree.
-            while (doc.FirstChild is { } c)
-            {
-                c.RemoveFromParent();
-            }
-
-            doc.AppendChild(doc.CreateElementNS(
-                "http://www.mozilla.org/newlayout/xml/parsererror.xml", "parsererror"));
-        }
-        return doc;
-    }
+    public static Document BuildBlankDocument() => FrameContext.BuildBlankDocument();
 }
 
 internal static partial class IFrameBindingLog

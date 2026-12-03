@@ -9,6 +9,88 @@ namespace Starling.Bindings.Tests;
 public sealed class HistoryTests
 {
     [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#interface-object")]
+    public void History_has_an_interface_prototype_and_an_illegal_constructor()
+    {
+        var (runtime, _) = BuildEnv("https://example.com/");
+        Eval(runtime, """
+            var error;
+            try { new History(); } catch (e) { error = e.name; }
+            result = [typeof History, history instanceof History, Object.getPrototypeOf(history) === History.prototype,
+                Object.hasOwn(history, 'pushState'), Object.prototype.toString.call(history), error].join(':');
+            """).AsString.Should().Be("function:true:true:false:[object History]:TypeError");
+    }
+
+    [TestMethod]
+    [DataRow("pushState", "null, ''")]
+    [DataRow("replaceState", "null, ''")]
+    [DataRow("back", "")]
+    [DataRow("forward", "")]
+    [DataRow("go", "1")]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations")]
+    public void Operations_check_the_receiver(string method, string arguments)
+    {
+        var (runtime, _) = BuildEnv("https://example.com/");
+        Eval(runtime, $$"""
+            var error = 'none';
+            try { history.{{method}}.call({}, {{arguments}}); } catch (e) { error = e.name; }
+            result = error;
+            """).AsString.Should().Be("TypeError");
+    }
+
+    [TestMethod]
+    [DataRow("pushState")]
+    [DataRow("replaceState")]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations")]
+    public void State_mutations_convert_all_arguments_before_serializing(string method)
+    {
+        var (runtime, _) = BuildEnv("https://example.com/start");
+        Eval(runtime, $$"""
+            var sentinel = {}, caught, reads = 0, missing = 'none';
+            var data = { get value() { reads++; return 42; } };
+            try { history.{{method}}(data); } catch (e) { missing = e.name; }
+            try { history.{{method}}(data, { toString() { throw sentinel; } }, '/other'); }
+            catch (e) { caught = e; }
+            result = [missing, caught === sentinel, reads, history.length, location.pathname].join(':');
+            """).AsString.Should().Be("TypeError:true:0:1:/start");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-long")]
+    public void Go_converts_to_a_signed_long()
+    {
+        var (runtime, _) = BuildEnv("https://example.com/start");
+        Eval(runtime, """
+            history.pushState(null, '', '/second'); history.pushState(null, '', '/third');
+            history.go(4294967295);
+            var first = location.pathname;
+            history.go({ valueOf() { return -1; } });
+            result = first + ':' + location.pathname;
+            """).AsString.Should().Be("/second:/start");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-state")]
+    public void Borrowed_members_use_the_receivers_history_and_realm()
+    {
+        var (runtime, _) = BuildEnv("https://example.com/start");
+        Eval(runtime, """
+            var frame = document.createElement('iframe'); document.body.appendChild(frame);
+            var child = frame.contentWindow, parentEvents = 0, childEvents = 0, sameState = false;
+            history.pushState({ tag: 'parent' }, '');
+            child.history.pushState({ tag: 'child-first' }, '');
+            child.history.pushState({ tag: 'child-second' }, '');
+            var read = Object.getOwnPropertyDescriptor(History.prototype, 'state').get;
+            var saved = read.call(child.history);
+            window.addEventListener('popstate', () => parentEvents++);
+            child.addEventListener('popstate', e => { childEvents++; sameState = e.state === child.history.state; });
+            History.prototype.back.call(child.history);
+            result = [Object.getPrototypeOf(saved) === child.Object.prototype, child.history.state.tag,
+                parentEvents, childEvents, sameState, history.state.tag].join(':');
+            """).AsString.Should().Be("true:child-first:0:1:true:parent");
+    }
+
+    [TestMethod]
     [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal", "2.7.4")]
     public void Pushed_state_reads_initial_enumerable_keys_that_are_still_own_properties()
     {
@@ -209,6 +291,7 @@ public sealed class HistoryTests
     }
 
     [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-attributes")]
     public void ScrollRestoration_round_trips_only_known_values()
     {
         var (runtime, _) = BuildEnv("https://example.com/");
@@ -217,6 +300,8 @@ public sealed class HistoryTests
             .AsString.Should().Be("manual");
         Eval(runtime, "history.scrollRestoration = 'bogus'; result = history.scrollRestoration;")
             .AsString.Should().Be("manual");
+        Eval(runtime, "history.scrollRestoration = { toString() { return 'auto'; } }; result = history.scrollRestoration;")
+            .AsString.Should().Be("auto");
     }
 
     [TestMethod]

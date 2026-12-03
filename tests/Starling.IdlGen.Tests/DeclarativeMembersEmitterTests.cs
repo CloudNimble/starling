@@ -146,7 +146,7 @@ public class DeclarativeMembersEmitterTests
             return code[start..code.IndexOf("        }", start, StringComparison.Ordinal)];
         }
 
-        Block("if (m.Global())").Should().Contain("m.Handler(\"click\", reflectWindow: false);").And.Contain("m.Handler(\"hashchange\", reflectWindow: false);")
+        Block("if (m.Global(\"Window\"))").Should().Contain("m.Handler(\"click\", reflectWindow: false);").And.Contain("m.Handler(\"hashchange\", reflectWindow: false);")
             .And.NotContain("touchstart");
         Block("if (m.Interface(\"HTMLElement\"))").Should().Contain("m.Handler(\"click\", reflectWindow: false);").And.NotContain("hashchange");
         Block("if (m.Interface(\"HTMLMediaElement\"))").Should().Contain("m.Constant(\"HAVE_NOTHING\", 0);");

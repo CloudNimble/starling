@@ -14,7 +14,7 @@ namespace Starling.Bindings;
 /// hand-written member keeps priority. The value rules of reflected attributes
 /// are in <see cref="ReflectedAttributes"/>; this class converts script values.
 /// </summary>
-internal sealed class DeclarativeMembers(JsRealm realm)
+internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
 {
     // Per-wrapper cache for [SameObject] DOMTokenList attributes and for the
     // identity rule of FrozenArray<Element> attributes.
@@ -27,6 +27,11 @@ internal sealed class DeclarativeMembers(JsRealm realm)
     /// Starling does not expose the interface, so its members are skipped.</summary>
     public bool Interface(string name)
     {
+        if (onlyInterface is not null && onlyInterface != name)
+        {
+            return false;
+        }
+
         if (realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is not { IsObject: true } interfaceObject
             || interfaceObject.AsObject.GetOwnPropertyDescriptor("prototype")?.Value is not { IsObject: true } prototype)
         {
@@ -40,8 +45,13 @@ internal sealed class DeclarativeMembers(JsRealm realm)
 
     /// <summary>Selects the global object, which holds the members of a
     /// [Global] interface.</summary>
-    public bool Global()
+    public bool Global(string name)
     {
+        if (onlyInterface is not null && onlyInterface != name)
+        {
+            return false;
+        }
+
         _interfaceObject = null;
         _target = realm.GlobalObject;
         return true;
@@ -174,7 +184,7 @@ internal sealed class DeclarativeMembers(JsRealm realm)
                 var cache = WrapperCache.GetValue(thisV.AsObject, static _ => new(StringComparer.Ordinal));
                 if (!cache.TryGetValue(name, out var list))
                 {
-                    list = JsValue.Object(NodeBindings.BuildDomTokenList(realm, e, e.TokenListFor(attr), attr));
+                    list = IdlInterfaces.Wrap(realm, e.TokenListFor(attr));
                     cache[name] = list;
                 }
 

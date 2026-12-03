@@ -6,6 +6,9 @@ namespace Starling.Dom;
 /// </summary>
 public sealed class Document : Node
 {
+    private DomImplementation? _implementation;
+    public DomImplementation Implementation => _implementation ??= new(this);
+
     public override NodeKind Kind => NodeKind.Document;
 
     public override string NodeName => "#document";

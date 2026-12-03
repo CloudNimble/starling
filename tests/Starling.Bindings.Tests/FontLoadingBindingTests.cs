@@ -54,6 +54,15 @@ public sealed class FontLoadingBindingTests
         Eval(rt, "result = document.fonts.status;").AsString.Should().Be("loaded");
     }
 
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations", section: "3.7.6")]
+    [SpecFact]
+    public void FontFaceSet_check_requires_a_font_argument()
+    {
+        var rt = NewSession(SampleFace);
+        Eval(rt, "try { result = document.fonts.check(); } catch (e) { result = e.name; }")
+            .Should().Be(JsValue.String("TypeError"));
+    }
+
     [Spec("css-font-loading-3", "https://www.w3.org/TR/css-font-loading-3/#dom-fontfaceset-ready", section: "4.3")]
     [SpecFact]
     public void DocumentFonts_ready_is_a_thenable()
@@ -90,5 +99,19 @@ public sealed class FontLoadingBindingTests
     {
         var rt = NewSession("");
         Eval(rt, "result = typeof (new FontFace('L','url(l.woff2)').load().then);").AsString.Should().Be("function");
+    }
+
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-creating-platform-objects", section: "3.9")]
+    [SpecFact]
+    public void Realms_sharing_a_document_share_faces_but_not_script_wrappers()
+    {
+        var doc = new Document();
+        var first = new JsRuntime();
+        var second = new JsRuntime();
+        WindowBinding.Install(first, doc, Js.Hosting.WindowState.Create("about:blank"));
+        WindowBinding.Install(second, doc, Js.Hosting.WindowState.Create("about:blank"));
+        Eval(first, "var f = new FontFace('Test', 'url(a)'); f.marker = 1; document.fonts.add(f);");
+        Eval(second, "document.fonts.forEach(f => { f.load(); result = f.marker; });").IsUndefined.Should().BeTrue();
+        Eval(first, "result = f.status;").AsString.Should().Be("loaded");
     }
 }

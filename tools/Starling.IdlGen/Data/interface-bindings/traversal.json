@@ -1,0 +1,11 @@
+{
+  "name": "Traversal",
+  "interfaces": [
+    { "name": "TreeWalker", "implementation": "TreeWalker" },
+    { "name": "NodeIterator", "implementation": "NodeIterator" }
+  ],
+  "extensions": [{ "interface": "Document", "members": ["createTreeWalker", "createNodeIterator"] }],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Document.createTreeWalker", "Document.createNodeIterator", "TreeWalker.filter", "NodeIterator.filter"],
+  "notImplemented": []
+}

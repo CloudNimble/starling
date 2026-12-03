@@ -55,7 +55,49 @@ public interface IAnimationHost
 
 /// <summary>One keyframe: an offset in [0,1] plus property/value declarations
 /// (kebab-case property name → CSS text). Neutral payload for the seam.</summary>
-public sealed record AnimationKeyframeSpec(double Offset, IReadOnlyList<KeyValuePair<string, string>> Declarations);
+public sealed record AnimationKeyframeSpec(double Offset, IReadOnlyList<KeyValuePair<string, string>> Declarations)
+{
+    public static IReadOnlyList<AnimationKeyframeSpec> FromFrames(
+        IReadOnlyList<(double? Offset, List<KeyValuePair<string, string>> Declarations)> frames)
+    {
+        var result = new List<AnimationKeyframeSpec>(frames.Count);
+        for (var i = 0; i < frames.Count; i++)
+        {
+            var (offset, declarations) = frames[i];
+            result.Add(new(Math.Clamp(offset ?? EvenOffset(i, frames.Count), 0, 1), declarations));
+        }
+
+        return result;
+    }
+
+    public static IReadOnlyList<AnimationKeyframeSpec> FromProperties(IReadOnlyList<(string Name, List<string> Values)> properties)
+    {
+        var count = 0;
+        foreach (var (_, values) in properties)
+        {
+            count = Math.Max(count, values.Count);
+        }
+
+        var frames = new List<AnimationKeyframeSpec>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var declarations = new List<KeyValuePair<string, string>>(properties.Count);
+            foreach (var (name, values) in properties)
+            {
+                if (values.Count > 0)
+                {
+                    declarations.Add(new(name, values[Math.Min(i, values.Count - 1)]));
+                }
+            }
+
+            frames.Add(new(EvenOffset(i, count), declarations));
+        }
+
+        return frames;
+    }
+
+    private static double EvenOffset(int index, int count) => count == 1 ? 1.0 : (double)index / (count - 1);
+}
 
 /// <summary>Neutral timing payload mirroring the WAAPI <c>EffectTiming</c>
 /// subset the engine consumes. Direction/Fill/Easing are CSS keyword strings
@@ -66,4 +108,8 @@ public sealed record AnimationEffectTimingSpec(
     double Iterations,
     string Direction,
     string Fill,
-    string Easing);
+    string Easing)
+{
+    public double ActiveDuration => DurationMs * (double.IsInfinity(Iterations) ? 1 : Math.Max(0, Iterations));
+    public double EndTime => DelayMs + ActiveDuration;
+}

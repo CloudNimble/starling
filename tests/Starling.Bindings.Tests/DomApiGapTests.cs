@@ -26,9 +26,14 @@ public sealed class DomApiGapTests
         var (runtime, _) = BuildEnv();
         Eval(runtime, """
             var e = document.createElement('div');
-            e.classList.add('foo');
-            e.classList.add('bar');
-            result = e.classList.contains('foo') && e.classList.contains('bar')
+            e.classList.add('foo', 'bar');
+            var marker = {};
+            var invalid = { toString() { throw marker; } };
+            var addError, removeError;
+            try { e.classList.add('extra', invalid); } catch (error) { addError = error; }
+            try { e.classList.remove('foo', invalid); } catch (error) { removeError = error; }
+            result = addError === marker && removeError === marker
+                  && e.classList.contains('foo') && e.classList.contains('bar')
                   && e.getAttribute('class') === 'foo bar';
         """).AsBool.Should().BeTrue();
     }
@@ -40,11 +45,10 @@ public sealed class DomApiGapTests
         var (runtime, _) = BuildEnv();
         Eval(runtime, """
             var e = document.createElement('div');
-            e.classList.add('a');
-            e.classList.add('b');
-            e.classList.remove('a');
-            result = e.classList.contains('a');
-        """).AsBool.Should().BeFalse();
+            e.classList.add('a', 'b', 'c');
+            e.classList.remove('c', 'a');
+            result = e.classList.value;
+        """).AsString.Should().Be("b");
     }
 
     [SpecFact]

@@ -1,0 +1,8 @@
+{
+  "name": "ResizeObservation",
+  "interfaces": [{ "name": "ResizeObserver", "implementation": "ResizeObserver" }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["ResizeObserver.constructor", "ResizeObserver.observe"],
+  "notImplemented": []
+}

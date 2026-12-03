@@ -1,0 +1,20 @@
+{
+  "name": "Cssom",
+  "namespaces": ["Starling.Css.Cssom"],
+  "interfaces": [],
+  "extensions": [],
+  "instanceMembers": [
+    { "interface": "CSSStyleSheet", "implementation": "CssomStyleSheet", "members": ["cssRules", "rules", "type", "href", "title", "disabled"], "getterOnly": ["disabled"] },
+    { "interface": "StyleSheetList", "implementation": "IReadOnlyList<CssomStyleSheet>", "members": ["item"] },
+    { "interface": "CSSRuleList", "implementation": "CssomStyleSheet", "members": ["item"] },
+    { "interface": "CSSStyleRule", "implementation": "CssomStyleRule", "members": ["selectorText", "style", "cssText", "type"], "getterOnly": ["cssText"] },
+    { "interface": "CSSStyleDeclaration", "implementation": "CssomDeclarationBlock", "members": ["cssText", "length", "item", "getPropertyValue", "getPropertyPriority", "setProperty", "removeProperty"] }
+  ],
+  "implementedAs": {
+    "CSSStyleDeclaration.length": "Count",
+    "CSSStyleDeclaration.item": "ItemName"
+  },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["CSSStyleSheet.cssRules", "CSSStyleSheet.rules", "StyleSheetList.item", "CSSRuleList.item", "CSSStyleRule.style"],
+  "notImplemented": []
+}

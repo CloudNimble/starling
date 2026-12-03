@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -67,21 +68,16 @@ public static class PerformanceBinding
             return;
         }
 
-        var origin = wallClockMs();
-        var stopwatch = Stopwatch.StartNew();
+        var clock = new WindowPerformance(wallClockMs(), monotonicNowMs);
 
         var performance = new JsObject(realm.ObjectPrototype);
-        EventTargetBinding.DefineAccessor(realm, performance, "timeOrigin",
-            (_, _) => JsValue.Number(origin));
-        EventTargetBinding.DefineMethod(realm, performance, "now",
-            (_, _) => JsValue.Number(monotonicNowMs is not null ? monotonicNowMs() : stopwatch.Elapsed.TotalMilliseconds),
-            length: 0);
+        WindowServicesBindings.InstallPerformance(realm, performance, clock);
         EventTargetBinding.DefineMethod(realm, performance, "toJSON",
             (_, _) =>
             {
                 var json = new JsObject(realm.ObjectPrototype);
                 json.DefineOwnProperty("timeOrigin",
-                    PropertyDescriptor.Data(JsValue.Number(origin), writable: true, enumerable: true, configurable: true));
+                    PropertyDescriptor.Data(JsValue.Number(clock.TimeOrigin), writable: true, enumerable: true, configurable: true));
                 return JsValue.Object(json);
             }, length: 0);
 
@@ -101,7 +97,7 @@ public static class PerformanceBinding
         // navigation milestones, so every field reads the install time (origin,
         // integral ms): non-zero and self-consistent, which is all these
         // analytics scripts need to avoid dividing by zero.
-        var startMs = JsValue.Number((long)origin);
+        var startMs = JsValue.Number((long)clock.TimeOrigin);
         var timing = new JsObject(realm.ObjectPrototype);
         foreach (var field in TimingFields)
         {

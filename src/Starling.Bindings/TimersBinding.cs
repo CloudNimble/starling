@@ -1,3 +1,4 @@
+using WindowTimers = Starling.Js.Hosting.WindowTimers;
 using Starling.Js.Runtime;
 using Starling.Loop;
 
@@ -12,7 +13,7 @@ namespace Starling.Bindings;
 /// <para><b>One-shot semantics.</b> <see cref="WebEventLoop.SetTimeout"/> is a
 /// one-shot scheduler. Intervals chain themselves by enqueuing a fresh timer
 /// after each fire; the original id returned to JS stays stable, and an
-/// internal <see cref="IntervalState"/> map tracks the most recent loop-side
+/// internal <see cref="WindowTimers"/> map tracks the most recent loop-side
 /// timer id so <c>clearInterval</c> can stop the chain.</para>
 ///
 /// <para><b>Microtasks.</b> After each timer callback runs we drain
@@ -40,13 +41,13 @@ public static class TimersBinding
         ArgumentNullException.ThrowIfNull(loop);
 
         var realm = runtime.Realm;
-        var intervals = new Dictionary<int, IntervalState>();
+        var timers = new WindowTimers(loop);
 
         // ---- setTimeout(handler, delay?, ...args) --------------------------
         var setTimeout = new JsNativeFunction(realm, "setTimeout", 1, (_, args) =>
         {
             var (handler, delay, fwdArgs) = ParseTimerArgs(realm, args);
-            var id = loop.SetTimeout(() => InvokeHandler(runtime, handler, fwdArgs), delay);
+            var id = timers.SetTimeout(() => InvokeHandler(runtime, handler, fwdArgs), delay);
             return JsValue.Number(id);
         }, isConstructor: false);
 
@@ -54,69 +55,18 @@ public static class TimersBinding
         var setInterval = new JsNativeFunction(realm, "setInterval", 1, (_, args) =>
         {
             var (handler, delay, fwdArgs) = ParseTimerArgs(realm, args);
-
-            // We need the original id JS sees to remain stable across reschedules.
-            // Schedule the first timer, then key the state by that id and update
-            // the CurrentTimerId on each rescheduling so clearInterval can stop
-            // the chain.
-            int originalId = 0;
-            Action? fire = null;
-            fire = () =>
-            {
-                // Reschedule first so a clearInterval inside the handler can
-                // cancel us. Update CurrentTimerId atomically before invoking.
-                if (intervals.TryGetValue(originalId, out var state))
-                {
-                    var nextId = loop.SetTimeout(fire!, state.Delay);
-                    intervals[originalId] = state with { CurrentTimerId = nextId };
-                }
-                InvokeHandler(runtime, handler, fwdArgs);
-            };
-
-            originalId = loop.SetTimeout(fire, delay);
-            intervals[originalId] = new IntervalState(originalId, delay, handler, fwdArgs);
-            return JsValue.Number(originalId);
+            return JsValue.Number(timers.SetInterval(() => InvokeHandler(runtime, handler, fwdArgs), delay));
         }, isConstructor: false);
 
         // ---- clearTimeout(id) ---------------------------------------------
-        var clearTimeout = new JsNativeFunction(realm, "clearTimeout", 1, (_, args) =>
+        JsValue Clear(JsValue _, JsValue[] args)
         {
             if (TryCoerceId(args, out var id))
             {
-                // A clearTimeout against an interval id should also stop the chain.
-                if (intervals.TryGetValue(id, out var state))
-                {
-                    loop.ClearTimeout(state.CurrentTimerId);
-                    intervals.Remove(id);
-                }
-                else
-                {
-                    loop.ClearTimeout(id);
-                }
+                timers.Clear(id);
             }
             return JsValue.Undefined;
-        }, isConstructor: false);
-
-        // ---- clearInterval(id) --------------------------------------------
-        var clearInterval = new JsNativeFunction(realm, "clearInterval", 1, (_, args) =>
-        {
-            if (TryCoerceId(args, out var id))
-            {
-                if (intervals.TryGetValue(id, out var state))
-                {
-                    loop.ClearTimeout(state.CurrentTimerId);
-                    intervals.Remove(id);
-                }
-                else
-                {
-                    // Per spec, clearInterval and clearTimeout share an id space;
-                    // also forward to the loop in case a non-interval timer was
-                    // mistakenly cleared via clearInterval.
-                    loop.ClearTimeout(id);
-                }
-            }
-            return JsValue.Undefined;
-        }, isConstructor: false);
+        }
 
         // ---- queueMicrotask(callback) — HTML §8.5 ---------------------------
         // Enqueues directly on the realm's microtask queue (not the timer
@@ -135,8 +85,8 @@ public static class TimersBinding
 
         DefineGlobal(realm, "setTimeout", setTimeout);
         DefineGlobal(realm, "setInterval", setInterval);
-        DefineGlobal(realm, "clearTimeout", clearTimeout);
-        DefineGlobal(realm, "clearInterval", clearInterval);
+        DefineGlobal(realm, "clearTimeout", new JsNativeFunction(realm, "clearTimeout", 1, Clear, isConstructor: false));
+        DefineGlobal(realm, "clearInterval", new JsNativeFunction(realm, "clearInterval", 1, Clear, isConstructor: false));
         DefineGlobal(realm, "queueMicrotask", queueMicrotask);
     }
 
@@ -186,7 +136,7 @@ public static class TimersBinding
         return (handler, delay, forwarded);
     }
 
-    private static bool TryCoerceId(JsValue[] args, out int id)
+    internal static bool TryCoerceId(JsValue[] args, out int id)
     {
         id = 0;
         if (args.Length == 0)
@@ -272,8 +222,4 @@ public static class TimersBinding
         AbstractOperations.Call(vm, handler, JsValue.Undefined, args);
     }
 
-    private readonly record struct IntervalState(int OriginalId, int Delay, JsValue Handler, JsValue[] Args)
-    {
-        public int CurrentTimerId { get; init; } = OriginalId;
-    }
 }

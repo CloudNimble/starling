@@ -11,6 +11,78 @@ public sealed class StorageTests
     private readonly Js.Hosting.WebStorage _localStorage = new();
 
     [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#interface-object")]
+    public void Storage_has_an_interface_prototype_and_an_illegal_constructor()
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, """
+            var error;
+            try { new Storage(); } catch (e) { error = e.name; }
+            result = [typeof Storage, localStorage instanceof Storage, sessionStorage instanceof Storage,
+                Object.getPrototypeOf(localStorage) === Storage.prototype,
+                Object.prototype.toString.call(localStorage), error].join(':');
+            """).AsString.Should().Be("function:true:true:true:[object Storage]:TypeError");
+    }
+
+    [TestMethod]
+    [DataRow("key", "0")]
+    [DataRow("getItem", "'k'")]
+    [DataRow("setItem", "'k', 'v'")]
+    [DataRow("removeItem", "'k'")]
+    [DataRow("clear", "")]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations")]
+    public void Operations_check_the_receiver(string method, string arguments)
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, $$"""
+            var error = 'none';
+            try { localStorage.{{method}}.call({}, {{arguments}}); } catch (e) { error = e.name; }
+            result = error;
+            """).AsString.Should().Be("TypeError");
+    }
+
+    [TestMethod]
+    [DataRow("key()")]
+    [DataRow("getItem()")]
+    [DataRow("setItem('k')")]
+    [DataRow("removeItem()")]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations")]
+    public void Operations_require_their_idl_arguments(string operation)
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, $$"""
+            var error = 'none';
+            try { localStorage.{{operation}}; } catch (e) { error = e.name; }
+            result = error + ':' + localStorage.length;
+            """).AsString.Should().Be("TypeError:0");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-DOMString")]
+    public void String_conversion_runs_script_and_propagates_its_exception_before_writing()
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, """
+            var sentinel = {}, caught;
+            localStorage.setItem({ toString() { return 'first'; } }, { toString() { return 'value'; } });
+            try { localStorage.setItem('first', { toString() { throw sentinel; } }); } catch (e) { caught = e; }
+            result = [localStorage.getItem('first'), localStorage.length, caught === sentinel].join(':');
+            """).AsString.Should().Be("value:1:true");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-unsigned-long")]
+    public void Key_converts_to_an_unsigned_long()
+    {
+        var runtime = BuildEnv("https://a.example.com/");
+        Eval(runtime, """
+            localStorage.setItem('first', '1'); localStorage.setItem('second', '2');
+            result = [localStorage.key(4294967297), localStorage.key({ valueOf() { return 1; } }),
+                localStorage.key(-1), localStorage.key(Infinity)].join(':');
+            """).AsString.Should().Be("second:second::first");
+    }
+
+    [TestMethod]
     public void SetItem_then_getItem_round_trips()
     {
         var runtime = BuildEnv("https://a.example.com/");

@@ -1,0 +1,13 @@
+{
+  "name": "FontFace",
+  "namespaces": ["Starling.Css.FontLoading"],
+  "interfaces": [],
+  "extensions": [],
+  "instanceMembers": [
+    { "interface": "FontFace", "implementation": "FontFace", "members": ["family", "style", "weight", "stretch", "unicodeRange", "status", "load", "loaded"], "getterOnly": ["family", "style", "weight", "stretch", "unicodeRange"] },
+    { "interface": "FontFaceSet", "implementation": "FontFaceSet", "members": ["status", "add", "delete", "clear", "check", "load", "ready"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["FontFace.load", "FontFace.loaded", "FontFaceSet.add", "FontFaceSet.delete", "FontFaceSet.load", "FontFaceSet.ready"],
+  "notImplemented": []
+}

@@ -1,0 +1,16 @@
+{
+  "name": "History",
+  "interfaces": [{ "name": "History", "implementation": "SessionHistory" }],
+  "extensions": [],
+  "implementedAs": { "History.length": "Count" },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "History.state",
+    "History.go",
+    "History.back",
+    "History.forward",
+    "History.pushState",
+    "History.replaceState"
+  ],
+  "notImplemented": []
+}

@@ -1,0 +1,21 @@
+{
+  "name": "WindowServices",
+  "interfaces": [],
+  "extensions": [{ "interface": "Document", "members": ["cookie"] }],
+  "instanceMembers": [
+    { "interface": "Window", "implementation": "WindowViewport", "members": ["scrollX", "scrollY", "pageXOffset", "pageYOffset"] },
+    { "interface": "MediaQueryList", "implementation": "MediaQueryResult", "members": ["matches", "media"] },
+    { "interface": "CSSStyleDeclaration", "implementation": "WindowComputedStyle", "members": ["getPropertyValue"] },
+    { "interface": "Navigator", "implementation": "WindowNavigator",
+      "members": ["userAgent", "appName", "appVersion", "platform", "language", "languages", "onLine", "cookieEnabled", "javaEnabled"] },
+    { "interface": "Location", "implementation": "WindowLocation",
+      "members": ["protocol", "host", "hostname", "port", "pathname", "search"],
+      "getterOnly": ["protocol", "host", "hostname", "port", "pathname", "search"] },
+    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] },
+    { "interface": "Crypto", "implementation": "WindowCrypto", "members": ["getRandomValues", "randomUUID"] }
+  ],
+  "implementedAs": { "Window.pageXOffset": "ScrollX", "Window.pageYOffset": "ScrollY" },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Navigator.languages", "Crypto.getRandomValues"],
+  "notImplemented": []
+}

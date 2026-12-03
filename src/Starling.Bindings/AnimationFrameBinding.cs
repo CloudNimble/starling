@@ -44,7 +44,7 @@ public static class AnimationFrameBinding
 
         var caf = new JsNativeFunction(realm, "cancelAnimationFrame", 1, (_, args) =>
         {
-            if (TryCoerceId(args, out var id))
+            if (TimersBinding.TryCoerceId(args, out var id))
             {
                 loop.CancelAnimationFrame(id);
             }
@@ -60,29 +60,6 @@ public static class AnimationFrameBinding
     {
         realm.GlobalObject.DefineOwnProperty(name,
             PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
-    }
-
-    private static bool TryCoerceId(JsValue[] args, out int id)
-    {
-        id = 0;
-        if (args.Length == 0)
-        {
-            return false;
-        }
-
-        var n = JsValue.ToNumber(args[0]);
-        if (double.IsNaN(n) || double.IsInfinity(n))
-        {
-            return false;
-        }
-
-        if (n < int.MinValue || n > int.MaxValue)
-        {
-            return false;
-        }
-
-        id = (int)n;
-        return true;
     }
 
     private static void InvokeCallback(JsRuntime runtime, JsValue handler, double timestamp)

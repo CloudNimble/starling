@@ -85,6 +85,19 @@ public sealed class CssomViewBindingTests
         Eval(rt, "result = matchMedia('(min-width: 100px)').media;").AsString.Should().Be("(min-width: 100px)");
     }
 
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-getpropertyvalue")]
+    [SpecFact]
+    public void Computed_getPropertyValue_requires_a_property_and_propagates_string_conversion_errors()
+    {
+        Eval(NewSession(), """
+            var read = getComputedStyle(document.body).getPropertyValue;
+            var missing = false, converted = false, sentinel = {};
+            try { read(); } catch (e) { missing = e instanceof TypeError; }
+            try { read({ toString() { throw sentinel; } }); } catch (e) { converted = e === sentinel; }
+            result = [missing, converted].join(':');
+            """).AsString.Should().Be("true:true");
+    }
+
     // ---- WP3: the scroll surface over a host with real scroll state --------
     //
     // Geometry (document space at scroll zero, all CSS px):

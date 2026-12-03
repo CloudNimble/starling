@@ -14,10 +14,7 @@ public readonly record struct GetRootNodeOptions(bool Composed);
 /// </remarks>
 public abstract class Node : EventTarget
 {
-    /// <summary>DOM §6.3.3 — NodeIterator removal steps. Bindings layer
-    /// subscribes here so live iterators can update their reference node when
-    /// a node is removed from the tree. Called with (ownerDocument, removedNode)
-    /// before the parent link is cleared. Null when no iterators are active.</summary>
+    /// <summary>Notifies a host of a removal before the parent link is cleared.</summary>
     public static Action<Document, Node>? NodeRemovedHook;
 
     public abstract NodeKind Kind { get; }
@@ -797,13 +794,10 @@ public abstract class Node : EventTarget
         }
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
-        if (NodeRemovedHook is { } hook)
+        if ((OwnerDocument ?? this as Document) is { } doc)
         {
-            var doc = OwnerDocument ?? (this is Document d ? d : null);
-            if (doc is not null)
-            {
-                hook(doc, this);
-            }
+            NodeIterator.NotifyNodeRemoval(doc, this);
+            NodeRemovedHook?.Invoke(doc, this);
         }
 
         // DOM §5.3.4 "remove": update live Range boundary points before the

@@ -64,8 +64,8 @@ internal static class StructuredClone
                 JsTypedArray { IsOutOfBounds: false } a when ElementTypes.TryGetValue(a.Kind, out var type) => new Value.TypedArray(type,
                     (Value.Buffer)Visit(JsValue.Object(a.Buffer)), a.ByteOffset, a.Length),
                 JsDataView { IsOutOfBounds: false } d => new Value.DataView((Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength),
-                FileObject f => new Value.File(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
-                BlobObject b => new Value.Blob(b.Bytes.ToArray(), b.Type),
+                IdlInterfaces.PlatformObject { Implementation: Net.WebFile f } => new Value.File(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
+                IdlInterfaces.PlatformObject { Implementation: Net.WebBlob b } => new Value.Blob(b.Bytes.ToArray(), b.Type),
                 _ when obj.GetType() == typeof(JsObject) && !obj.IsErrorExotic && !obj.IsArgumentsExotic
                     && obj.Prototype != realm.DomExceptionPrototype
                     && EventTargetBinding.ResolveHost(value) is null && !EventTargetBinding.TryGetHostEvent(value, out _) => new Value.Object(),
@@ -135,8 +135,8 @@ internal static class StructuredClone
                 Value.TypedArray a when ArrayKinds.TryGetValue(a.Type, out var kind) => new JsTypedArray(Prototype(kind.Constructor), kind.Kind,
                     (JsArrayBuffer)Visit(a.Backing).AsObject, a.ByteOffset, a.Length),
                 Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, false),
-                Value.Blob b => new BlobObject(Prototype("Blob"), b.Bytes.ToArray(), b.Type),
-                Value.File f => new FileObject(Prototype("File"), f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
+                Value.Blob b => IdlInterfaces.Wrap(realm, new Net.WebBlob(b.Bytes.ToArray(), b.Type)).AsObject,
+                Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
                 _ => throw new InvalidOperationException(),
             };
             seen.Add(value, obj);

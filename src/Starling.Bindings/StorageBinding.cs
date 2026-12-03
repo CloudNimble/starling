@@ -16,80 +16,13 @@ public static class StorageBinding
             return;
         }
 
-        var storageProto = BuildStorageProto(realm);
-
-        var local = new JsStorage(storageProto, localStore);
-        var session = new JsStorage(storageProto, sessionStore);
+        StorageBindings.Install(realm);
+        IdlInterfaces.RegisterWrapper<StorageArea>(realm, (prototype, store) => new JsStorage(realm, prototype, store));
 
         realm.GlobalObject.DefineOwnProperty("localStorage",
-            PropertyDescriptor.Data(JsValue.Object(local), writable: true, enumerable: true, configurable: true));
+            PropertyDescriptor.Data(IdlInterfaces.Wrap(realm, localStore), writable: true, enumerable: true, configurable: true));
         realm.GlobalObject.DefineOwnProperty("sessionStorage",
-            PropertyDescriptor.Data(JsValue.Object(session), writable: true, enumerable: true, configurable: true));
-    }
-
-    internal static bool IsInterfaceName(string name) => name is
-        "length" or "key" or "getItem" or "setItem" or "removeItem" or "clear" or "constructor";
-
-    private static JsObject BuildStorageProto(JsRealm realm)
-    {
-        var proto = new JsObject(realm.ObjectPrototype);
-
-        EventTargetBinding.DefineAccessor(realm, proto, "length",
-            (thisV, _) => thisV.IsObject && thisV.AsObject is JsStorage s ? JsValue.Number(s.Store.Count) : JsValue.Number(0));
-
-        EventTargetBinding.DefineMethod(realm, proto, "key", (thisV, args) =>
-        {
-            if (thisV.IsObject && thisV.AsObject is JsStorage s && args.Length > 0)
-            {
-                var idx = (int)JsValue.ToNumber(args[0]);
-                var key = s.Store.KeyAt(idx);
-                return key is null ? JsValue.Null : JsValue.String(key);
-            }
-            return JsValue.Null;
-        }, length: 1);
-
-        EventTargetBinding.DefineMethod(realm, proto, "getItem", (thisV, args) =>
-        {
-            if (thisV.IsObject && thisV.AsObject is JsStorage s && args.Length > 0)
-            {
-                var k = JsValue.ToStringValue(args[0]);
-                return s.Store.TryGet(k, out var v) ? JsValue.String(v) : JsValue.Null;
-            }
-            return JsValue.Null;
-        }, length: 1);
-
-        EventTargetBinding.DefineMethod(realm, proto, "setItem", (thisV, args) =>
-        {
-            if (thisV.IsObject && thisV.AsObject is JsStorage s && args.Length >= 1)
-            {
-                var k = JsValue.ToStringValue(args[0]);
-                var v = args.Length >= 2 ? JsValue.ToStringValue(args[1]) : "undefined";
-                s.Store.Set(k, v);
-            }
-            return JsValue.Undefined;
-        }, length: 2);
-
-        EventTargetBinding.DefineMethod(realm, proto, "removeItem", (thisV, args) =>
-        {
-            if (thisV.IsObject && thisV.AsObject is JsStorage s && args.Length > 0)
-            {
-                var k = JsValue.ToStringValue(args[0]);
-                s.Store.Remove(k);
-            }
-            return JsValue.Undefined;
-        }, length: 1);
-
-        EventTargetBinding.DefineMethod(realm, proto, "clear", (thisV, _) =>
-        {
-            if (thisV.IsObject && thisV.AsObject is JsStorage s)
-            {
-                s.Store.Clear();
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-
-        return proto;
+            PropertyDescriptor.Data(IdlInterfaces.Wrap(realm, sessionStore), writable: true, enumerable: true, configurable: true));
     }
 
 }
@@ -98,18 +31,18 @@ public static class StorageBinding
 /// routed through the underlying <see cref="StorageArea"/> except for the
 /// reserved interface names (<c>length</c>, <c>getItem</c>, …) which fall
 /// through to the prototype.</summary>
-internal sealed class JsStorage : JsObject
+internal sealed class JsStorage : IdlInterfaces.PlatformObject
 {
     public StorageArea Store { get; }
 
-    public JsStorage(JsObject proto, StorageArea store) : base(proto)
+    public JsStorage(JsRealm realm, JsObject proto, StorageArea store) : base(realm, proto, store)
     {
         Store = store;
     }
 
     public override JsValue Get(string name)
     {
-        if (StorageBinding.IsInterfaceName(name))
+        if (Prototype?.Has(name) == true)
         {
             return base.Get(name);
         }
@@ -119,7 +52,7 @@ internal sealed class JsStorage : JsObject
 
     public override void Set(string name, JsValue value)
     {
-        if (StorageBinding.IsInterfaceName(name))
+        if (Prototype?.Has(name) == true)
         {
             base.Set(name, value);
             return;
@@ -133,7 +66,7 @@ internal sealed class JsStorage : JsObject
     // interface names go to the prototype/own slot path.
     public override bool DefineOwnProperty(string name, PropertyDescriptor desc)
     {
-        if (StorageBinding.IsInterfaceName(name) || desc.IsAccessor)
+        if (Prototype?.Has(name) == true || desc.IsAccessor)
         {
             return base.DefineOwnProperty(name, desc);
         }
@@ -144,7 +77,7 @@ internal sealed class JsStorage : JsObject
 
     public override PropertyDescriptor? GetOwnPropertyDescriptor(string name)
     {
-        if (!StorageBinding.IsInterfaceName(name) && Store.TryGet(name, out var v))
+        if (Prototype?.Has(name) != true && Store.TryGet(name, out var v))
         {
             return PropertyDescriptor.Data(JsValue.String(v), writable: true, enumerable: true, configurable: true);
         }

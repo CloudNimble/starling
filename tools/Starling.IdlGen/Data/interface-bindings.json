@@ -1,15 +1,30 @@
 {
-  "namespaces": ["Starling.Css.Selectors", "Starling.Dom", "Starling.Html"],
+  "namespaces": ["Starling.Css.Selectors", "Starling.Dom", "Starling.Dom.Events", "Starling.Html", "Starling.Js.Hosting"],
   "eventTargets": [
+    { "name": "EventTarget", "implementation": "EventTarget" },
     { "name": "Node", "implementation": "Node" },
     { "name": "Document", "implementation": "Document" },
+    { "name": "XMLDocument", "implementation": "Document" },
     { "name": "DocumentFragment", "implementation": "DocumentFragment" },
     { "name": "Element", "implementation": "Element" },
+    { "name": "HTMLElement", "implementation": "Element" },
+    { "name": "HTMLButtonElement", "implementation": "Element" },
+    { "name": "HTMLHeadElement", "implementation": "Element" },
+    { "name": "HTMLFormElement", "implementation": "Element" },
     { "name": "CharacterData", "implementation": "CharacterData" },
     { "name": "Text", "implementation": "Text" },
+    { "name": "CDATASection", "implementation": "CData" },
     { "name": "Comment", "implementation": "Comment" },
     { "name": "DocumentType", "implementation": "DocumentType" },
     { "name": "ProcessingInstruction", "implementation": "ProcessingInstruction" },
     { "name": "Attr", "implementation": "AttrNode" }
+  ],
+  "externalInterfaces": [
+    { "name": "Event", "implementation": "Event" },
+    { "name": "UIEvent", "implementation": "UiEvent" },
+    { "name": "MouseEvent", "implementation": "MouseEvent" },
+    { "name": "KeyboardEvent", "implementation": "KeyboardEvent" },
+    { "name": "FocusEvent", "implementation": "FocusEvent" },
+    { "name": "InputEvent", "implementation": "InputEvent" }
   ]
 }

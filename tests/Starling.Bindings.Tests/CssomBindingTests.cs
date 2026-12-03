@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
@@ -47,6 +48,15 @@ public sealed class CssomBindingTests
         Eval(rt, "result = document.styleSheets[0].cssRules.length;").AsNumber.Should().Be(1);
     }
 
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-unsigned-long", section: "3.2.12")]
+    [SpecFact]
+    public void List_item_converts_an_unsigned_index_before_reading_the_sheet()
+    {
+        var (rt, _) = BuildEnv(".first { color: blue; } .second { color: red; }");
+        Eval(rt, "result = document.styleSheets.item(4294967296)?.cssRules.item(4294967297)?.selectorText;")
+            .Should().Be(JsValue.String(".second"));
+    }
+
     [TestMethod]
     public void CssRules_exposes_style_rule_selector_and_style()
     {
@@ -78,6 +88,18 @@ public sealed class CssomBindingTests
             s.setProperty("line-height", "1.");
             result = s.getPropertyValue("line-height");
         """).AsString.Should().Be("0");
+    }
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-setproperty", section: "6.6.1")]
+    [SpecFact]
+    public void SetProperty_null_value_removes_the_declaration()
+    {
+        var (rt, _) = BuildEnv(".foo { --test: blue; }");
+        Eval(rt, """
+            var s = document.styleSheets[0].cssRules[0].style;
+            s.setProperty('--test', null);
+            result = s.getPropertyValue('--test');
+            """).AsString.Should().BeEmpty();
     }
 
     [TestMethod]

@@ -1,0 +1,8 @@
+{
+  "name": "IntersectionObservation",
+  "interfaces": [{ "name": "IntersectionObserver", "implementation": "IntersectionObserver" }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["IntersectionObserver.constructor", "IntersectionObserver.observe", "IntersectionObserver.root", "IntersectionObserver.thresholds", "IntersectionObserver.takeRecords"],
+  "notImplemented": ["IntersectionObserver.scrollMargin", "IntersectionObserver.delay", "IntersectionObserver.trackVisibility"]
+}

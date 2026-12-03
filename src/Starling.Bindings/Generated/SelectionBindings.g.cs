@@ -3,7 +3,9 @@
 #nullable enable
 using Starling.Css.Selectors;
 using Starling.Dom;
+using Starling.Dom.Events;
 using Starling.Html;
+using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -77,14 +79,17 @@ internal static partial class SelectionBindings
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, prototype, "getComposedRanges", 0, (thisValue, args) =>
-            SelectionGetComposedRanges(realm, IdlMarshal.Receiver<DomSelection>(realm, thisValue, "Selection", "getComposedRanges"), args));
+        {
+            var self = IdlMarshal.Receiver<DomSelection>(realm, thisValue, "Selection", "getComposedRanges");
+            return SelectionGetComposedRanges(realm, self, args);
+        });
         IdlInterfaces.Operation(realm, prototype, "collapse", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<DomSelection>(realm, thisValue, "Selection", "collapse");
             IdlMarshal.RequireArguments(realm, args, 1, "Selection", "collapse");
             var arg0 = IdlMarshal.ToNullableInterface<Node>(realm, IdlMarshal.Argument(args, 0), "Node");
             var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? 0 : IdlMarshal.ToUnsignedLong(realm, value1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
             self.Collapse(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -94,7 +99,7 @@ internal static partial class SelectionBindings
             IdlMarshal.RequireArguments(realm, args, 1, "Selection", "setPosition");
             var arg0 = IdlMarshal.ToNullableInterface<Node>(realm, IdlMarshal.Argument(args, 0), "Node");
             var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? 0 : IdlMarshal.ToUnsignedLong(realm, value1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
             self.SetPosition(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -116,7 +121,7 @@ internal static partial class SelectionBindings
             IdlMarshal.RequireArguments(realm, args, 1, "Selection", "extend");
             var arg0 = IdlMarshal.ToInterface<Node>(realm, IdlMarshal.Argument(args, 0), "Node");
             var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? 0 : IdlMarshal.ToUnsignedLong(realm, value1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
             self.Extend(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -174,19 +179,24 @@ internal static partial class SelectionBindings
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
         IdlInterfaces.Operation(realm, prototype, "getSelection", 0, (thisValue, args) =>
-            DocumentGetSelection(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "getSelection"), args));
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "getSelection");
+            return DocumentGetSelection(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallWindow(JsRealm realm)
     {
         var prototype = realm.GlobalObject;
         IdlInterfaces.Operation(realm, prototype, "getSelection", 0, (thisValue, args) =>
-            WindowGetSelection(realm, args));
+        {
+            return WindowGetSelection(realm);
+        });
     }
 
     private static partial JsValue SelectionGetComposedRanges(JsRealm realm, DomSelection self, JsValue[] args);
 
-    private static partial JsValue DocumentGetSelection(JsRealm realm, Document self, JsValue[] args);
+    private static partial JsValue DocumentGetSelection(JsRealm realm, Document self, JsObject wrapper);
 
-    private static partial JsValue WindowGetSelection(JsRealm realm, JsValue[] args);
+    private static partial JsValue WindowGetSelection(JsRealm realm);
 }

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Starling.Bindings.Observers;
 using Starling.Dom;
 using Starling.Dom.Events;
+using Hosting = Starling.Js.Hosting;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
@@ -35,9 +36,6 @@ public static class WindowBinding
     // realm → runtime: needed by EventTargetBinding to synthesize VMs when
     // host code dispatches events outside a JS-driven entry.
     private static readonly ConditionalWeakTable<JsRealm, JsRuntime> RealmToRuntime = new();
-    // realm → document URL (string). The Document type itself doesn't carry a
-    // URL, so the binding stashes it here.
-    private static readonly ConditionalWeakTable<Document, DocumentMeta> DocMeta = new();
     // Cached Location object per Document — keeps identity stable.
     private static readonly ConditionalWeakTable<Document, JsObject> LocationCache = new();
     // Track the Window so we can fire load events on it later.
@@ -68,8 +66,7 @@ public static class WindowBinding
 
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
-        var initialUrl = state.History.Reload();
-        DocMeta.AddOrUpdate(document, new DocumentMeta(initialUrl, state.History));
+        var initialUrl = Hosting.DocumentAddress.Attach(document, state.History).InitialUrl;
         if (options.LayoutHost is { } layoutHost)
         {
             RealmToLayoutHost.AddOrUpdate(realm, layoutHost);
@@ -155,6 +152,7 @@ public static class WindowBinding
         global.DefineOwnProperty("navigator",
             PropertyDescriptor.Data(JsValue.Object(BuildNavigator(realm, options.UserAgent)),
                 writable: true, enumerable: true, configurable: true));
+        var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         global.DefineOwnProperty("innerWidth",
             PropertyDescriptor.Data(JsValue.Number(options.InnerWidth), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("innerHeight",
@@ -166,21 +164,14 @@ public static class WindowBinding
         // Web's Dimensions reads screen.height at boot and throws when the
         // object is absent).
         global.DefineOwnProperty("screen",
-            PropertyDescriptor.Data(JsValue.Object(BuildScreen(realm, options.InnerWidth, options.InnerHeight)),
+            PropertyDescriptor.Data(JsValue.Object(BuildScreen(realm, viewport)),
                 writable: true, enumerable: true, configurable: true));
         // CSSOM View §4 window.scrollX / scrollY: the viewport's scroll
         // offset, read live from the scroll store's root entry through the
         // layout host. No host → 0, matching
         // a never-scrolled document. pageXOffset/pageYOffset are the spec'd
         // aliases. Readonly attributes per WebIDL: getter only.
-        EventTargetBinding.DefineAccessor(realm, global, "scrollX",
-            (_, _) => JsValue.Number(RootScrollMetricsFor(realm).ScrollLeft));
-        EventTargetBinding.DefineAccessor(realm, global, "scrollY",
-            (_, _) => JsValue.Number(RootScrollMetricsFor(realm).ScrollTop));
-        EventTargetBinding.DefineAccessor(realm, global, "pageXOffset",
-            (_, _) => JsValue.Number(RootScrollMetricsFor(realm).ScrollLeft));
-        EventTargetBinding.DefineAccessor(realm, global, "pageYOffset",
-            (_, _) => JsValue.Number(RootScrollMetricsFor(realm).ScrollTop));
+        WindowServicesBindings.InstallWindow(realm, global, viewport);
         // CSSOM View §4 window.scroll() / scrollTo() / scrollBy(): write the
         // root entry through the host (flush-if-dirty, clamp, store, flag —
         // no relayout). behavior:"smooth" is accepted and treated as instant.
@@ -224,13 +215,13 @@ public static class WindowBinding
         // ILayoutHost. Returns a CSSStyleDeclaration-shaped object backed
         // by host.GetComputedProperty; with no host installed, every
         // property reads as the empty string (matches an un-styled doc).
-        InstallGetComputedStyle(realm, global);
+        InstallGetComputedStyle(realm, global, viewport);
 
         // 8b) matchMedia(query) — CSSOM View §4.2. Resolves `matches` once
         //     against the layout host's media context; with no host it is
         //     false. There is no resize signal behind the seam, so the list
         //     never changes and the listener methods are accepted but inert.
-        InstallMatchMedia(realm, global);
+        InstallMatchMedia(realm, global, viewport);
 
         // 9) M3-31: Web Crypto minimal surface — crypto.getRandomValues +
         //    crypto.randomUUID. crypto.subtle is intentionally left undefined.
@@ -261,7 +252,7 @@ public static class WindowBinding
         //     attributes and reflected attributes. This runs last, because it
         //     adds members only to the interfaces that exist and never replaces
         //     a member that an installer above defined.
-        Generated.DeclarativeMembersGenerated.Install(realm);
+        Generated.DeclarativeMembersGenerated.Install(realm, null);
         return traverse;
     }
 
@@ -276,11 +267,6 @@ public static class WindowBinding
     /// binding should fall back to spec-permitted defaults.</summary>
     internal static ILayoutHost? LayoutHostForRealm(JsRealm realm)
         => RealmToLayoutHost.TryGetValue(realm, out var h) ? h : null;
-
-    /// <summary>The document scroller's metrics via the realm's layout host;
-    /// all-zero (never scrolled, never measured) when no host is installed.</summary>
-    private static ScrollMetrics RootScrollMetricsFor(JsRealm realm)
-        => LayoutHostForRealm(realm)?.GetRootScrollMetrics() ?? default;
 
     /// <summary>window.scroll()/scrollTo()/scrollBy() — shared element/window
     /// argument parsing lives in <see cref="NodeBindings.ParseScrollArgs"/>.</summary>
@@ -309,7 +295,7 @@ public static class WindowBinding
     /// CSS property the host knows about. Pseudo-element argument is
     /// currently ignored (the host doesn't yet expose pseudo-element
     /// cascades) but accepted for API compatibility.</summary>
-    private static void InstallGetComputedStyle(JsRealm realm, JsObject global)
+    private static void InstallGetComputedStyle(JsRealm realm, JsObject global, Hosting.WindowViewport viewport)
     {
         var fn = new JsNativeFunction(realm, "getComputedStyle", 1, (_, args) =>
         {
@@ -319,7 +305,7 @@ public static class WindowBinding
                 throw new JsThrow(realm.NewTypeError("getComputedStyle requires an Element argument"));
             }
 
-            return JsValue.Object(BuildComputedStyleDeclaration(realm, element));
+            return JsValue.Object(BuildComputedStyleDeclaration(realm, viewport.GetComputedStyle(element)));
         }, isConstructor: false);
         global.DefineOwnProperty("getComputedStyle",
             PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
@@ -329,16 +315,13 @@ public static class WindowBinding
     /// MediaQueryList whose <c>matches</c> is resolved once against the layout
     /// host (false with no host). <c>media</c> echoes the query; listener
     /// registration methods are accepted but inert (no media-change source).</summary>
-    private static void InstallMatchMedia(JsRealm realm, JsObject global)
+    private static void InstallMatchMedia(JsRealm realm, JsObject global, Hosting.WindowViewport viewport)
     {
         EventTargetBinding.DefineMethod(realm, global, "matchMedia", (_, args) =>
         {
             var query = args.Length > 0 && !args[0].IsNullish ? JsValue.ToStringValue(args[0]) : "";
-            var host = LayoutHostForRealm(realm);
-            var matches = host?.MatchMedia(query) ?? false;
             var mql = new JsObject(realm.ObjectPrototype);
-            EventTargetBinding.DefineAccessor(realm, mql, "matches", (_, _) => matches ? JsValue.True : JsValue.False);
-            EventTargetBinding.DefineAccessor(realm, mql, "media", (_, _) => JsValue.String(query));
+            WindowServicesBindings.InstallMediaQueryList(realm, mql, viewport.MatchMedia(query));
             mql.DefineOwnProperty("onchange",
                 PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
             foreach (var m in new[] { "addListener", "removeListener", "addEventListener", "removeEventListener" })
@@ -351,21 +334,10 @@ public static class WindowBinding
         }, length: 1);
     }
 
-    private static JsObject BuildComputedStyleDeclaration(JsRealm realm, Element element)
+    private static JsObject BuildComputedStyleDeclaration(JsRealm realm, Hosting.WindowComputedStyle style)
     {
-        var host = LayoutHostForRealm(realm);
         var decl = new JsObject(realm.ObjectPrototype);
-
-        EventTargetBinding.DefineMethod(realm, decl, "getPropertyValue", (_, args) =>
-        {
-            var name = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            if (string.IsNullOrEmpty(name) || host is null)
-            {
-                return JsValue.String("");
-            }
-
-            return JsValue.String(host.GetComputedProperty(element, name));
-        }, length: 1);
+        WindowServicesBindings.InstallCSSStyleDeclaration(realm, decl, style);
         // setPropertyValue / removeProperty / cssText etc. are no-ops on a
         // computed-style declaration per spec — they only mean something
         // on the element's inline style object.
@@ -382,19 +354,13 @@ public static class WindowBinding
         foreach (var prop in CommonComputedStyleProps)
         {
             var camel = ToCamelCase(prop);
-            var capturedProp = prop;
-            EventTargetBinding.DefineAccessor(realm, decl, camel,
-                (_, _) => host is null
-                    ? JsValue.String("")
-                    : JsValue.String(host.GetComputedProperty(element, capturedProp)));
+            JsValue Get(JsValue _, JsValue[] args) => JsValue.String(style.GetPropertyValue(prop));
+            EventTargetBinding.DefineAccessor(realm, decl, camel, Get);
             if (camel != prop)
             {
                 // Spec also lets `cs['font-size']` work — fine since CSS
                 // property names are valid JS string keys.
-                EventTargetBinding.DefineAccessor(realm, decl, prop,
-                    (_, _) => host is null
-                        ? JsValue.String("")
-                        : JsValue.String(host.GetComputedProperty(element, capturedProp)));
+                EventTargetBinding.DefineAccessor(realm, decl, prop, Get);
             }
         }
         return decl;
@@ -443,8 +409,9 @@ public static class WindowBinding
         }
 
         var loc = new JsObject(realm.ObjectPrototype);
+        var location = new Hosting.WindowLocation(() => UrlFor(realm, doc), target => NavigateLocation(realm, doc, target, replace: false));
         EventTargetBinding.DefineAccessor(realm, loc, "href",
-            (_, _) => JsValue.String(UrlFor(realm, doc)),
+            (_, _) => JsValue.String(location.Href),
             (_, args) =>
             {
                 var target = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
@@ -456,29 +423,17 @@ public static class WindowBinding
 
                 return JsValue.Undefined;
             });
-        EventTargetBinding.DefineAccessor(realm, loc, "protocol", (_, _) => JsValue.String(ParsedPart(realm, doc, p => p.Scheme + ":")));
-        EventTargetBinding.DefineAccessor(realm, loc, "host", (_, _) => JsValue.String(ParsedPart(realm, doc, p => p.Authority)));
-        EventTargetBinding.DefineAccessor(realm, loc, "hostname", (_, _) => JsValue.String(ParsedPart(realm, doc, p => p.Host)));
-        EventTargetBinding.DefineAccessor(realm, loc, "port", (_, _) => JsValue.String(ParsedPart(realm, doc, p => p.IsDefaultPort ? "" : p.Port.ToString(System.Globalization.CultureInfo.InvariantCulture))));
-        EventTargetBinding.DefineAccessor(realm, loc, "pathname", (_, _) => JsValue.String(ParsedPart(realm, doc, p => p.AbsolutePath)));
-        EventTargetBinding.DefineAccessor(realm, loc, "search", (_, _) => JsValue.String(ParsedPart(realm, doc, p => p.Query)));
-        EventTargetBinding.DefineAccessor(realm, loc, "hash",
-            (_, _) => JsValue.String(ParsedPart(realm, doc, p => p.Fragment)),
-            (_, args) =>
-            {
-                var raw = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-                if (raw.Length > 0 && raw[0] != '#')
-                {
-                    raw = "#" + raw;
-                }
-
-                NavigateLocation(realm, doc, raw, replace: false);
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, loc, "origin", (_, _) => JsValue.String(ParsedPart(realm, doc, p =>
-            $"{p.Scheme}://{p.Authority}")));
+        WindowServicesBindings.InstallLocation(realm, loc, location);
+        EventTargetBinding.DefineAccessor(realm, loc, "hash", (_, _) => JsValue.String(location.Hash), (_, args) =>
+        {
+            // The setter distinguishes a missing argument from an explicit undefined fragment.
+            location.Hash = args.Length == 0 ? "" : JsValue.ToStringValue(args[0]);
+            return JsValue.Undefined;
+        });
+        // Keep origin after hash in Location's observable own-key order.
+        EventTargetBinding.DefineAccessor(realm, loc, "origin", (_, _) => JsValue.String(location.Origin));
         EventTargetBinding.DefineMethod(realm, loc, "toString",
-            (_, _) => JsValue.String(UrlFor(realm, doc)), length: 0);
+            (_, _) => JsValue.String(location.Href), length: 0);
         EventTargetBinding.DefineMethod(realm, loc, "assign", (_, args) =>
         {
             var target = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
@@ -512,18 +467,9 @@ public static class WindowBinding
     /// <c>history.pushState</c> is reflected in <c>location.href</c>.</summary>
     internal static string UrlFor(JsRealm realm, Document doc)
     {
-        if (DocumentHasBrowsingContext(realm, doc))
+        if (DocumentHasBrowsingContext(realm, doc) && Hosting.DocumentAddress.For(doc) is { } address)
         {
-            if (RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc)
-                && DocMeta.TryGetValue(doc, out var meta))
-            {
-                return meta.History.Reload();
-            }
-
-            if (DocMeta.TryGetValue(doc, out var m))
-            {
-                return m.Url;
-            }
+            return RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc) ? address.CurrentUrl : address.InitialUrl;
         }
         // createDocument / createHTMLDocument produce documents with no browsing
         // context — their URL is "about:blank".
@@ -550,85 +496,39 @@ public static class WindowBinding
 
     private static bool NavigateLocation(JsRealm realm, Document doc, string target, bool replace)
     {
-        if (!DocMeta.TryGetValue(doc, out var meta))
+        if (Hosting.DocumentAddress.For(doc) is not { } address)
         {
             return false;
         }
-        var oldUrl = UrlFor(realm, doc);
-        var newUrl = meta.History.ResolveUrl(target);
-        if (!IsSameDocumentUrl(oldUrl, newUrl))
-        {
-            return false;
-        }
-
-        var oldHash = ParsedFragment(oldUrl);
-        var newHash = ParsedFragment(newUrl);
-        if (string.Equals(oldUrl, newUrl, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (!meta.History.TryUpdateState(newUrl, new Js.Hosting.SerializedValue.Null(), replace))
-        {
-            return false;
-        }
-
-        if (!string.Equals(oldHash, newHash, StringComparison.Ordinal))
+        var change = address.Navigate(UrlFor(realm, doc), target, replace);
+        if (change == Hosting.LocationChange.FragmentChanged)
         {
             FireWindowEvent(realm, "hashchange", cancelable: false);
         }
 
-        return true;
+        return change != Hosting.LocationChange.Rejected;
     }
-
-    private static bool IsSameDocumentUrl(string oldUrl, string newUrl)
-    {
-        if (!Uri.TryCreate(oldUrl, UriKind.Absolute, out var oldUri)
-            || !Uri.TryCreate(newUrl, UriKind.Absolute, out var newUri))
-        {
-            return false;
-        }
-
-        return string.Equals(oldUri.Scheme, newUri.Scheme, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(oldUri.Authority, newUri.Authority, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(oldUri.AbsolutePath, newUri.AbsolutePath, StringComparison.Ordinal)
-            && string.Equals(oldUri.Query, newUri.Query, StringComparison.Ordinal);
-    }
-
-    private static string ParsedFragment(string url)
-        => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Fragment : "";
 
     /// <summary>Get the document's base URL (without falling back to
     /// about:blank). Returns null when the document was installed without one;
     /// the fetch binding uses this for relative-URL resolution.</summary>
     public static string? UrlForDocumentOrNull(Document doc)
-        => DocMeta.TryGetValue(doc, out var m) ? m.Url : null;
-
-    private static string ParsedPart(JsRealm realm, Document doc, Func<Uri, string> select)
-    {
-        var url = UrlFor(realm, doc);
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            return "";
-        }
-
-        try { return select(uri); } catch { return ""; }
-    }
+        => Hosting.DocumentAddress.For(doc)?.InitialUrl;
 
     /// <summary>CSSOM-View §4 Screen. Width/height mirror the viewport (the
     /// embedded engine has no physical screen); colorDepth/pixelDepth are the
     /// universal 24; orientation is a minimal ScreenOrientation-shaped object
     /// (landscape/portrait derived from the aspect ratio, listener methods are
     /// accepted and never fire).</summary>
-    private static JsObject BuildScreen(JsRealm realm, double width, double height)
+    private static JsObject BuildScreen(JsRealm realm, Hosting.WindowViewport viewport)
     {
         var screen = new JsObject(realm.ObjectPrototype);
         void Num(string name, double v) => screen.DefineOwnProperty(name,
             PropertyDescriptor.Data(JsValue.Number(v), writable: false, enumerable: true, configurable: true));
-        Num("width", width);
-        Num("height", height);
-        Num("availWidth", width);
-        Num("availHeight", height);
+        Num("width", viewport.Width);
+        Num("height", viewport.Height);
+        Num("availWidth", viewport.Width);
+        Num("availHeight", viewport.Height);
         Num("availLeft", 0);
         Num("availTop", 0);
         Num("colorDepth", 24);
@@ -636,7 +536,7 @@ public static class WindowBinding
 
         var orientation = new JsObject(realm.ObjectPrototype);
         orientation.DefineOwnProperty("type",
-            PropertyDescriptor.Data(JsValue.String(width >= height ? "landscape-primary" : "portrait-primary"),
+            PropertyDescriptor.Data(JsValue.String(viewport.Orientation),
                 writable: false, enumerable: true, configurable: true));
         orientation.DefineOwnProperty("angle",
             PropertyDescriptor.Data(JsValue.Number(0), writable: false, enumerable: true, configurable: true));
@@ -655,21 +555,8 @@ public static class WindowBinding
     private static JsObject BuildNavigator(JsRealm realm, string? userAgent)
     {
         var nav = new JsObject(realm.ObjectPrototype);
-        var ua = userAgent ?? "Mozilla/5.0 (Starling) StarlingBrowser/0.1";
-        EventTargetBinding.DefineAccessor(realm, nav, "userAgent", (_, _) => JsValue.String(ua));
-        EventTargetBinding.DefineAccessor(realm, nav, "appName", (_, _) => JsValue.String("Netscape"));
-        EventTargetBinding.DefineAccessor(realm, nav, "appVersion", (_, _) => JsValue.String("5.0 (Starling)"));
-        EventTargetBinding.DefineAccessor(realm, nav, "platform", (_, _) => JsValue.String(Environment.OSVersion.Platform.ToString()));
-        EventTargetBinding.DefineAccessor(realm, nav, "language", (_, _) => JsValue.String("en-US"));
-        // HTML §8.10 — navigator.languages returns an array of language tags in
-        // preference order. A frozen read-only snapshot is spec-correct here.
-        var langArray = new JsArray(realm, new[] { JsValue.String("en-US"), JsValue.String("en") });
-        EventTargetBinding.DefineAccessor(realm, nav, "languages", (_, _) => JsValue.Object(langArray));
-        EventTargetBinding.DefineAccessor(realm, nav, "onLine", (_, _) => JsValue.True);
-        // HTML §8.10 — cookieEnabled: Starling honours cookies so return true.
-        EventTargetBinding.DefineAccessor(realm, nav, "cookieEnabled", (_, _) => JsValue.True);
-        // navigator.javaEnabled() — always false, no Java plugin.
-        EventTargetBinding.DefineMethod(realm, nav, "javaEnabled", (_, _) => JsValue.False, length: 0);
+        var navigator = new Hosting.WindowNavigator(userAgent);
+        WindowServicesBindings.InstallNavigator(realm, nav, navigator);
         // navigator.sendBeacon — stub that returns false (no background send).
         EventTargetBinding.DefineMethod(realm, nav, "sendBeacon", (_, _) => JsValue.False, length: 2);
         return nav;
@@ -746,7 +633,14 @@ public static class WindowBinding
         hostTarget.DispatchEvent(new Event(type, new EventInit(Bubbles: false, Cancelable: cancelable)));
     }
 
-    private sealed record DocumentMeta(string Url, Js.Hosting.SessionHistory History);
+}
+
+internal static partial class WindowServicesBindings
+{
+    private static readonly ConditionalWeakTable<JsObject, JsArray> Languages = [];
+
+    private static partial JsValue NavigatorLanguages(JsRealm realm, Hosting.WindowNavigator self, JsObject wrapper) =>
+        JsValue.Object(Languages.GetValue(wrapper, _ => new JsArray(realm, [JsValue.String(self.Language), JsValue.String("en")])));
 }
 
 /// <summary>Optional knobs for <see cref="WindowBinding.Install"/>.</summary>

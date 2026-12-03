@@ -41,6 +41,8 @@ public sealed class StorageArea
         }
     }
 
+    public string? GetItem(string key) => TryGet(key, out var value) ? value : null;
+
     public void Set(string key, string value)
     {
         lock (_lock)

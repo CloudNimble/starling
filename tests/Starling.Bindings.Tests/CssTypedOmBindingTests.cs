@@ -102,11 +102,12 @@ public sealed class CssTypedOmBindingTests
         Try("CSS.registerProperty({name:'--dup',syntax:'*',inherits:false})").Should().Be("threw");
     }
 
-    [Spec("css-typed-om-1", "https://www.w3.org/TR/css-typed-om-1/", section: "4.1")]
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#serialize-an-identifier", section: "2.1")]
     [SpecFact]
     public void CSS_escape_serializes_identifiers()
     {
         var rt = NewSession();
+        Eval(rt, "result = CSS.escape('-') + ',' + CSS.escape('-1');").AsString.Should().Be("\\-,-\\31 ");
         Eval(rt, "result = CSS.escape('a.b');").AsString.Should().Be("a\\.b");
         Eval(rt, "result = CSS.escape('1abc');").AsString.Should().StartWith("\\31");
     }

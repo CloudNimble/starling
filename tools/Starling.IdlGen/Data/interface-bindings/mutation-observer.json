@@ -1,0 +1,8 @@
+{
+  "name": "MutationObservation",
+  "interfaces": [{ "name": "MutationObserver", "implementation": "MutationObserver" }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["MutationObserver.constructor", "MutationObserver.observe", "MutationObserver.takeRecords"],
+  "notImplemented": []
+}

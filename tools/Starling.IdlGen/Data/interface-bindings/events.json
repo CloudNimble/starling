@@ -1,0 +1,19 @@
+{
+  "name": "Events",
+  "interfaces": [
+    { "name": "AnimationEvent", "implementation": "AnimationEvent" },
+    { "name": "TransitionEvent", "implementation": "TransitionEvent" }
+  ],
+  "extensions": [
+    { "interface": "Event", "members": ["type", "target", "srcElement", "currentTarget", "bubbles", "cancelable", "composed", "defaultPrevented", "isTrusted", "initEvent", "preventDefault", "stopPropagation", "stopImmediatePropagation"] },
+    { "interface": "UIEvent", "members": ["detail"] },
+    { "interface": "MouseEvent", "members": ["clientX", "clientY", "x", "y", "screenX", "screenY", "pageX", "pageY", "button", "ctrlKey", "shiftKey", "altKey", "metaKey", "relatedTarget"] },
+    { "interface": "KeyboardEvent", "members": ["key", "code", "repeat", "ctrlKey", "shiftKey", "altKey", "metaKey"] },
+    { "interface": "InputEvent", "members": ["data", "inputType"] },
+    { "interface": "FocusEvent", "members": ["relatedTarget"] }
+  ],
+  "implementedAs": { "Event.srcElement": "Target", "MouseEvent.x": "ClientX", "MouseEvent.y": "ClientY", "MouseEvent.pageX": "ClientX", "MouseEvent.pageY": "ClientY" },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["AnimationEvent.constructor", "TransitionEvent.constructor"],
+  "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation"]
+}

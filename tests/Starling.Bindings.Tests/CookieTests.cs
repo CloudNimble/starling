@@ -10,6 +10,34 @@ namespace Starling.Bindings.Tests;
 public sealed class CookieTests
 {
     [TestMethod]
+    [DataRow("get")]
+    [DataRow("set")]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-attributes", "3.7.3")]
+    public void Cookie_accessor_rejects_a_non_document_receiver(string accessor)
+    {
+        var (runtime, _, _) = BuildEnv("https://example.com/");
+        Eval(runtime, $$"""
+            var access = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie').{{accessor}};
+            result = false;
+            try { access.call({}, 'bad=x'); } catch (error) { result = error instanceof TypeError; }
+            """).AsBool.Should().BeTrue();
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-USVString")]
+    public void Borrowed_cookie_setter_converts_input_and_uses_receiver_document_jar()
+    {
+        var (runtime, _, _) = BuildEnv("https://first.example/");
+        var (other, _, _) = BuildEnv("https://second.example/");
+        runtime.SetGlobal("otherDocument", other.GetGlobal("document"));
+        Eval(runtime, """
+            var cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+            cookie.set.call(otherDocument, { toString() { return 'k=other; Path=/'; } });
+            result = cookie.get.call(otherDocument) + ':' + document.cookie;
+            """).AsString.Should().Be("k=other:");
+    }
+
+    [TestMethod]
     public void Document_cookie_is_empty_with_no_jar()
     {
         var runtime = BuildEnvWithoutJar("https://example.com/");

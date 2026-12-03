@@ -1,0 +1,13 @@
+{
+  "name": "Animation",
+  "interfaces": [],
+  "extensions": [],
+  "instanceMembers": [
+    { "interface": "Animation", "implementation": "ScriptAnimation", "members": ["id", "startTime", "currentTime", "playState", "playbackRate", "finished", "ready", "play", "pause", "cancel", "finish", "reverse"], "getterOnly": ["id", "startTime"] },
+    { "interface": "KeyframeEffect", "implementation": "IReadOnlyList<AnimationKeyframeSpec>", "members": ["getKeyframes"] },
+    { "interface": "AnimationEffect", "implementation": "AnimationEffectTimingSpec", "members": ["getTiming", "getComputedTiming"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Animation.currentTime", "Animation.startTime", "Animation.playState", "Animation.finished", "Animation.ready", "KeyframeEffect.getKeyframes", "AnimationEffect.getTiming", "AnimationEffect.getComputedTiming"],
+  "notImplemented": []
+}

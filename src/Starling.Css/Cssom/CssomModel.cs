@@ -259,6 +259,17 @@ public sealed class CssomStyleRule
     /// <see cref="TrySetSelectorText"/>; this holds the canonical serialization.</summary>
     public string SelectorTextRaw { get; private set; }
 
+    public string SelectorText
+    {
+        get => SelectorTextRaw;
+        set => TrySetSelectorText(value);
+    }
+
+    public string CssText => Style.CssText is { Length: > 0 } declarations
+        ? $"{SelectorTextRaw} {{ {declarations} }}" : $"{SelectorTextRaw} {{ }}";
+
+    public ushort Type => 1;
+
     public CssomDeclarationBlock Style { get; }
 
     /// <summary>CSSOM §6.4.3 selectorText setter: parse the new selector; on a
@@ -348,6 +359,11 @@ public sealed class CssomStyleSheet
     private readonly List<CssomStyleRule?> _rules = new();
     private readonly List<string?> _atRuleNames = new();
 
+    public string Type => "text/css";
+    public string? Href => null;
+    public string? Title => null;
+    public bool Disabled => false;
+
     public CssomStyleSheet(StyleSheet parsed)
     {
         ArgumentNullException.ThrowIfNull(parsed);
@@ -380,6 +396,20 @@ public sealed class CssomStyleSheet
     /// "namespace", "import", "keyframes", "supports"); otherwise null.</summary>
     public string? AtRuleNameAt(int index) =>
         index >= 0 && index < _atRuleNames.Count ? _atRuleNames[index] : null;
+
+    public int AtRuleTypeAt(int index) => AtRuleNameAt(index) switch
+    {
+        "charset" => 2,
+        "import" => 3,
+        "media" => 4,
+        "page" => 6,
+        "keyframes" or "-webkit-keyframes" => 7,
+        "namespace" => 10,
+        "counter-style" => 11,
+        "supports" => 12,
+        "font-feature-values" => 14,
+        _ => 5, // Opaque unknown rules use the font-face placeholder.
+    };
 
     private static string SerializeSelectorPrelude(IReadOnlyList<CssComponentValue> prelude)
     {

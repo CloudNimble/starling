@@ -6,7 +6,6 @@ using Starling.Dom;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Http;
-using StarlingUrlParser = global::Starling.Url.UrlParser;
 
 namespace Starling.Bindings;
 
@@ -38,6 +37,7 @@ namespace Starling.Bindings;
 public static class FetchBinding
 {
     private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingFetches = new();
+    private static readonly ConditionalWeakTable<FetchRequest, AbortSignalObject> Signals = new();
     private static readonly ILogger Log = NullLoggerFactory.Instance.CreateLogger(typeof(FetchBinding));
 
     /// <summary>Install fetch + Headers + Request + Response + AbortController.
@@ -58,8 +58,11 @@ public static class FetchBinding
         realm.HeadersConstructor = realm.GlobalObject.Get("Headers").AsObject;
         realm.HeadersPrototype = realm.HeadersConstructor.Get("prototype").AsObject;
         InstallAbort(realm);
-        InstallRequest(realm);
-        InstallResponse(realm);
+        WebFetchBindings.Install(realm);
+        realm.RequestConstructor = realm.GlobalObject.Get("Request").AsObject;
+        realm.RequestPrototype = realm.RequestConstructor.Get("prototype").AsObject;
+        realm.ResponseConstructor = realm.GlobalObject.Get("Response").AsObject;
+        realm.ResponsePrototype = realm.ResponseConstructor.Get("prototype").AsObject;
         InstallFetch(runtime, client, document);
     }
 
@@ -208,254 +211,6 @@ public static class FetchBinding
             PropertyDescriptor.Data(JsValue.Object(ctlCtor), true, false, true));
     }
 
-    // =====================================================================
-    // Request
-    // =====================================================================
-
-    private static void InstallRequest(JsRealm realm)
-    {
-        var proto = new JsObject(realm.ObjectPrototype);
-        realm.RequestPrototype = proto;
-
-        EventTargetBinding.DefineAccessor(realm, proto, "url",
-            (thisV, _) => JsValue.String(RequestObject.Require(realm, thisV).Url));
-        EventTargetBinding.DefineAccessor(realm, proto, "method",
-            (thisV, _) => JsValue.String(RequestObject.Require(realm, thisV).Method));
-        EventTargetBinding.DefineAccessor(realm, proto, "headers",
-            (thisV, _) => IdlInterfaces.Wrap(realm, RequestObject.Require(realm, thisV).Headers));
-        EventTargetBinding.DefineAccessor(realm, proto, "redirect",
-            (thisV, _) => JsValue.String(RequestObject.Require(realm, thisV).Redirect));
-        EventTargetBinding.DefineAccessor(realm, proto, "mode",
-            (thisV, _) => JsValue.String(RequestObject.Require(realm, thisV).Mode));
-        EventTargetBinding.DefineAccessor(realm, proto, "credentials",
-            (thisV, _) => JsValue.String(RequestObject.Require(realm, thisV).Credentials));
-        EventTargetBinding.DefineAccessor(realm, proto, "signal",
-            (thisV, _) => RequestObject.Require(realm, thisV).Signal is { } s ? JsValue.Object(s) : JsValue.Null);
-        EventTargetBinding.DefineAccessor(realm, proto, "bodyUsed",
-            (thisV, _) => JsValue.Boolean(RequestObject.Require(realm, thisV).BodyUsed));
-
-        InstallBodyMethods(realm, proto, thisV => RequestObject.Require(realm, thisV));
-
-        var ctor = new JsNativeFunction(realm, "Request", 1, (_, args) =>
-        {
-            if (args.Length == 0)
-            {
-                throw new JsThrow(realm.NewTypeError("Request requires at least 1 argument"));
-            }
-
-            return JsValue.Object(BuildRequest(realm, args[0], args.Length > 1 ? args[1] : JsValue.Undefined, null));
-        }, isConstructor: true);
-        ctor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(proto), false, false, false));
-        proto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
-        realm.RequestConstructor = ctor;
-        realm.GlobalObject.DefineOwnProperty("Request",
-            PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
-    }
-
-    // =====================================================================
-    // Response
-    // =====================================================================
-
-    private static void InstallResponse(JsRealm realm)
-    {
-        var proto = new JsObject(realm.ObjectPrototype);
-        realm.ResponsePrototype = proto;
-
-        EventTargetBinding.DefineAccessor(realm, proto, "status",
-            (thisV, _) => JsValue.Number(ResponseObject.Require(realm, thisV).Status));
-        EventTargetBinding.DefineAccessor(realm, proto, "statusText",
-            (thisV, _) => JsValue.String(ResponseObject.Require(realm, thisV).StatusText));
-        EventTargetBinding.DefineAccessor(realm, proto, "ok", (thisV, _) =>
-        {
-            var s = ResponseObject.Require(realm, thisV).Status;
-            return JsValue.Boolean(s >= 200 && s <= 299);
-        });
-        EventTargetBinding.DefineAccessor(realm, proto, "redirected",
-            (thisV, _) => JsValue.Boolean(ResponseObject.Require(realm, thisV).Redirected));
-        EventTargetBinding.DefineAccessor(realm, proto, "url",
-            (thisV, _) => JsValue.String(ResponseObject.Require(realm, thisV).Url));
-        EventTargetBinding.DefineAccessor(realm, proto, "type",
-            (thisV, _) => JsValue.String("basic"));
-        EventTargetBinding.DefineAccessor(realm, proto, "headers",
-            (thisV, _) => IdlInterfaces.Wrap(realm, ResponseObject.Require(realm, thisV).Headers));
-        EventTargetBinding.DefineAccessor(realm, proto, "body",
-            (_, _) => JsValue.Null); // streams not supported; documented
-        EventTargetBinding.DefineAccessor(realm, proto, "bodyUsed",
-            (thisV, _) => JsValue.Boolean(ResponseObject.Require(realm, thisV).BodyUsed));
-
-        InstallBodyMethods(realm, proto, thisV => ResponseObject.Require(realm, thisV));
-
-        EventTargetBinding.DefineMethod(realm, proto, "clone", (thisV, _) =>
-        {
-            var r = ResponseObject.Require(realm, thisV);
-            if (r.BodyUsed)
-            {
-                throw new JsThrow(realm.NewTypeError("Body already consumed"));
-            }
-
-            var clone = new ResponseObject(proto, r.Status, r.StatusText, r.Headers.Clone(),
-                r.BodyBytes, r.Url, r.Redirected);
-            return JsValue.Object(clone);
-        }, length: 0);
-
-        var ctor = new JsNativeFunction(realm, "Response", 1, (_, args) =>
-        {
-            var body = args.Length > 0 ? args[0] : JsValue.Undefined;
-            var init = args.Length > 1 ? args[1] : JsValue.Undefined;
-            var bytes = BodyToBytes(realm, body, out var contentType);
-            var status = 200;
-            var statusText = "";
-            HttpHeaders headers = new();
-            if (init.IsObject)
-            {
-                var initObj = init.AsObject;
-                var st = initObj.Get("status");
-                if (st.IsNumber)
-                {
-                    status = (int)st.AsNumber;
-                }
-
-                var stt = initObj.Get("statusText");
-                if (stt.IsString)
-                {
-                    statusText = stt.AsString;
-                }
-
-                var hd = initObj.Get("headers");
-                if (!hd.IsUndefined && !hd.IsNull)
-                {
-                    headers = HeadersBindings.FromInit(realm, hd);
-                }
-            }
-            if (contentType is not null && !headers.Has("content-type"))
-            {
-                headers.Set("content-type", contentType);
-            }
-
-            var resp = new ResponseObject(proto, status, statusText, headers, bytes, "", false);
-            return JsValue.Object(resp);
-        }, isConstructor: true);
-        ctor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(proto), false, false, false));
-        proto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
-        realm.ResponseConstructor = ctor;
-        realm.GlobalObject.DefineOwnProperty("Response",
-            PropertyDescriptor.Data(JsValue.Object(ctor), true, false, true));
-    }
-
-    private static byte[] BodyOrEmpty(IBodyOwner owner) => owner.BodyBytes ?? Array.Empty<byte>();
-
-    private static void InstallBodyMethods(JsRealm realm, JsObject proto, Func<JsValue, IBodyOwner> resolve)
-    {
-        EventTargetBinding.DefineMethod(realm, proto, "text", (thisV, _) =>
-        {
-            var owner = resolve(thisV);
-            if (owner.BodyUsed)
-            {
-                return RejectedPromise(realm, realm.NewTypeError("Body already consumed"));
-            }
-
-            owner.BodyUsed = true;
-            var s = Encoding.UTF8.GetString(BodyOrEmpty(owner));
-            return ResolvedPromise(realm, JsValue.String(s));
-        }, length: 0);
-
-        EventTargetBinding.DefineMethod(realm, proto, "json", (thisV, _) =>
-        {
-            var owner = resolve(thisV);
-            if (owner.BodyUsed)
-            {
-                return RejectedPromise(realm, realm.NewTypeError("Body already consumed"));
-            }
-
-            owner.BodyUsed = true;
-            var s = Encoding.UTF8.GetString(BodyOrEmpty(owner));
-            // Use the global JSON.parse so we honour the realm's implementation.
-            try
-            {
-                var json = realm.GlobalObject.Get("JSON");
-                if (!json.IsObject)
-                {
-                    return RejectedPromise(realm, realm.NewTypeError("JSON not installed"));
-                }
-
-                var parse = json.AsObject.Get("parse");
-                if (!AbstractOperations.IsCallable(parse))
-                {
-                    return RejectedPromise(realm, realm.NewTypeError("JSON.parse not callable"));
-                }
-
-                var value = AbstractOperations.Call(realm.ActiveVm, parse, json, new[] { JsValue.String(s) });
-                return ResolvedPromise(realm, value);
-            }
-            catch (JsThrow ex)
-            {
-                return RejectedPromise(realm, ex.Value);
-            }
-        }, length: 0);
-
-        EventTargetBinding.DefineMethod(realm, proto, "arrayBuffer", (thisV, _) =>
-        {
-            var owner = resolve(thisV);
-            if (owner.BodyUsed)
-            {
-                return RejectedPromise(realm, realm.NewTypeError("Body already consumed"));
-            }
-
-            owner.BodyUsed = true;
-            var bytes = BodyOrEmpty(owner);
-            var buf = new JsArrayBuffer(realm.ArrayBufferPrototype, bytes.Length);
-            bytes.CopyTo(buf.GetSpan());
-            return ResolvedPromise(realm, JsValue.Object(buf));
-        }, length: 0);
-
-        EventTargetBinding.DefineMethod(realm, proto, "blob", (thisV, _) =>
-        {
-            var owner = resolve(thisV);
-            if (owner.BodyUsed)
-            {
-                return RejectedPromise(realm, realm.NewTypeError("Body already consumed"));
-            }
-
-            owner.BodyUsed = true;
-            var type = owner is ResponseObject response ? response.Headers.Get("content-type") ?? "" : "";
-            var blob = new BlobObject(realm.GlobalObject.Get("Blob").AsObject.Get("prototype").AsObject,
-                BodyOrEmpty(owner).ToArray(), type);
-            return ResolvedPromise(realm, JsValue.Object(blob));
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "formData", (thisV, _) =>
-        {
-            var owner = resolve(thisV);
-            if (owner.BodyUsed)
-            {
-                return RejectedPromise(realm, realm.NewTypeError("Body already consumed"));
-            }
-
-            owner.BodyUsed = true;
-            if (owner is not ResponseObject response)
-            {
-                return RejectedPromise(realm, realm.NewTypeError("formData is only supported on Response"));
-            }
-
-            var type = response.Headers.Get("content-type") ?? "";
-            if (!type.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
-            {
-                return RejectedPromise(realm, realm.NewTypeError("Response.formData only supports URL-encoded bodies"));
-            }
-
-            var protoObj = realm.GlobalObject.Get("FormData").AsObject.Get("prototype").AsObject;
-            var form = CoreWebApiBinding.ParseUrlEncodedFormData(realm, protoObj, Encoding.UTF8.GetString(BodyOrEmpty(owner)));
-            return ResolvedPromise(realm, JsValue.Object(form));
-        }, length: 0);
-    }
-
-    // =====================================================================
-    // fetch
-    // =====================================================================
-
     private static void InstallFetch(JsRuntime runtime, StarlingHttpClient client, Document document)
     {
         var realm = runtime.Realm;
@@ -480,12 +235,12 @@ public static class FetchBinding
 
     /// <summary>Kick off the actual HTTP request on the thread pool and return
     /// a JS Promise that settles on the next microtask drain.</summary>
-    private static JsValue StartFetch(JsRuntime runtime, StarlingHttpClient client, RequestObject req)
+    private static JsValue StartFetch(JsRuntime runtime, StarlingHttpClient client, FetchRequest req)
     {
         var realm = runtime.Realm;
         return MakePromise(realm, (resolve, reject) =>
         {
-            req.BodyUsed = true; // sending consumes the body
+            req.TryConsume();
 
             if (TryStartFileFetch(runtime, req, resolve, reject))
             {
@@ -493,18 +248,17 @@ public static class FetchBinding
             }
 
             // Build wire request synchronously to surface URL errors as rejections.
-            HttpRequest wire;
-            try { wire = BuildWireRequest(realm, req); }
-            catch (JsThrow ex)
+            var wire = req.ToWire();
+            if (wire is null)
             {
                 realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                    AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { ex.Value })));
+                    AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, [realm.NewTypeError($"Invalid URL: {req.Url}")])));
                 return;
             }
 
             // Wire AbortSignal -> CTS.
             var cts = new CancellationTokenSource();
-            if (req.Signal is { } sig)
+            if (Signal(req) is { } sig)
             {
                 if (sig.Aborted)
                 {
@@ -531,7 +285,7 @@ public static class FetchBinding
                             // the SendAsync may surface as a generic transport error
                             // rather than throwing OperationCanceledException — route
                             // to AbortError in that case.
-                            if (req.Signal is { Aborted: true } sig2)
+                            if (Signal(req) is { Aborted: true } sig2)
                             {
                                 AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined,
                                     new[] { MakeAbortError(realm, sig2.Reason) });
@@ -545,15 +299,15 @@ public static class FetchBinding
                     var resp = result.Value;
                     realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
                     {
-                        var respObj = BuildResponseFromWire(realm, resp, wire.Url.ToString());
-                        AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined, new[] { JsValue.Object(respObj) });
+                        var respObj = FetchResponse.FromWire(resp, wire.Url.ToString());
+                        AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined, new[] { IdlInterfaces.Wrap(realm, respObj) });
                     }));
                 }
                 catch (OperationCanceledException)
                 {
                     realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
                     {
-                        var reason = req.Signal?.Reason ?? MakeAbortError(realm, JsValue.Undefined);
+                        var reason = Signal(req)?.Reason ?? MakeAbortError(realm, JsValue.Undefined);
                         AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { reason });
                     }));
                 }
@@ -573,7 +327,7 @@ public static class FetchBinding
         });
     }
 
-    private static bool TryStartFileFetch(JsRuntime runtime, RequestObject req, JsValue resolve, JsValue reject)
+    private static bool TryStartFileFetch(JsRuntime runtime, FetchRequest req, JsValue resolve, JsValue reject)
     {
         var realm = runtime.Realm;
         if (!Uri.TryCreate(req.Url, UriKind.Absolute, out var uri) || uri.Scheme != "file")
@@ -613,18 +367,9 @@ public static class FetchBinding
                     : await File.ReadAllBytesAsync(path).ConfigureAwait(false);
                 realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
                 {
-                    var headers = new HttpHeaders();
-                    headers.Set("content-type", GuessContentType(path));
-                    var response = new ResponseObject(
-                        realm.ResponsePrototype,
-                        200,
-                        "OK",
-                        headers,
-                        bytes,
-                        req.Url,
-                        redirected: false);
+                    var response = FetchResponse.FromFile(req.Url, path, bytes);
                     AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined,
-                        new[] { JsValue.Object(response) });
+                        new[] { IdlInterfaces.Wrap(realm, response) });
                 }));
             }
             catch (Exception ex)
@@ -643,32 +388,20 @@ public static class FetchBinding
         return true;
     }
 
-    private static string GuessContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".css" => "text/css",
-        ".html" or ".htm" => "text/html",
-        ".js" or ".mjs" => "text/javascript",
-        ".json" => "application/json",
-        ".wasm" => "application/wasm",
-        ".br" => "application/octet-stream",
-        ".gz" => "application/octet-stream",
-        _ => "application/octet-stream",
-    };
-
     // =====================================================================
     // Building requests / responses
     // =====================================================================
 
-    internal static RequestObject BuildRequest(JsRealm realm, JsValue input, JsValue init, Document? document)
+    internal static FetchRequest BuildRequest(JsRealm realm, JsValue input, JsValue init, Document? document)
     {
         string urlStr;
         string method = "GET";
         HttpHeaders headers = new();
-        byte[] body = Array.Empty<byte>();
+        ReadOnlyMemory<byte> body = default;
         string redirect = "follow", mode = "cors", credentials = "same-origin";
         AbortSignalObject? signal = null;
 
-        if (input.IsObject && input.AsObject is RequestObject existing)
+        if (IdlInterfaces.Unwrap<FetchRequest>(input) is { } existing)
         {
             urlStr = existing.Url;
             method = existing.Method;
@@ -678,7 +411,7 @@ public static class FetchBinding
             redirect = existing.Redirect;
             mode = existing.Mode;
             credentials = existing.Credentials;
-            signal = existing.Signal;
+            signal = Signal(existing);
         }
         else
         {
@@ -733,61 +466,23 @@ public static class FetchBinding
             }
         }
 
-        // Resolve URL relative to document base.
-        var resolved = ResolveUrl(urlStr, document);
+        var resolved = FetchRequest.ResolveUrl(urlStr, document is null ? null : WindowBinding.UrlForDocumentOrNull(document));
 
-        return new RequestObject(realm.RequestPrototype, resolved, method, headers, body,
-            redirect, mode, credentials, signal);
-    }
-
-    private static string ResolveUrl(string input, Document? document)
-    {
-        // Try absolute first.
-        if (Uri.TryCreate(input, UriKind.Absolute, out var abs))
+        var request = new FetchRequest { Url = resolved, Method = method, Headers = headers, BodyBytes = body, Redirect = redirect, Mode = mode, Credentials = credentials };
+        if (signal is not null)
         {
-            return abs.ToString();
-        }
-        // Document base.
-        var baseUrl = document is null ? null : DocumentBaseUrl(document);
-        if (baseUrl is not null && Uri.TryCreate(new Uri(baseUrl), input, out var combined))
-        {
-            return combined.ToString();
+            Signals.Add(request, signal);
         }
 
-        return input;
+        return request;
     }
 
-    private static string? DocumentBaseUrl(Document doc)
-    {
-        // WindowBinding stashes a per-document URL; reuse its accessor.
-        return WindowBinding.UrlForDocumentOrNull(doc);
-    }
-
-    private static HttpRequest BuildWireRequest(JsRealm realm, RequestObject req)
-    {
-        var parsed = StarlingUrlParser.Parse(req.Url);
-        if (parsed.IsErr)
-        {
-            throw new JsThrow(realm.NewTypeError($"Invalid URL: {req.Url}"));
-        }
-
-        var u = parsed.Value;
-        // Default Host header is added by the wire writer.
-        ReadOnlyMemory<byte> body = req.BodyBytes;
-        return new HttpRequest(req.Method, u, req.Headers.Clone(), body);
-    }
-
-    private static ResponseObject BuildResponseFromWire(JsRealm realm, HttpResponse wire, string finalUrl)
-    {
-        var bytes = wire.Body.ToArray();
-        return new ResponseObject(realm.ResponsePrototype, wire.StatusCode, wire.ReasonPhrase ?? "",
-            wire.Headers, bytes, finalUrl, redirected: false);
-    }
+    internal static AbortSignalObject? Signal(FetchRequest request) => Signals.TryGetValue(request, out var signal) ? signal : null;
 
     internal static byte[] BodyToBytes(JsRealm realm, JsValue body)
         => BodyToBytes(realm, body, out _);
 
-    private static byte[] BodyToBytes(JsRealm realm, JsValue body, out string? contentType)
+    internal static byte[] BodyToBytes(JsRealm realm, JsValue body, out string? contentType)
     {
         contentType = null;
         if (body.IsUndefined || body.IsNull)
@@ -804,15 +499,15 @@ public static class FetchBinding
         {
             switch (body.AsObject)
             {
-                case BlobObject blob:
+                case IdlInterfaces.PlatformObject { Implementation: WebBlob blob }:
                     if (blob.Type.Length > 0)
                     {
                         contentType = blob.Type;
                     }
 
                     return blob.Bytes.ToArray();
-                case FormDataObject form:
-                    return CoreWebApiBinding.SerializeFormDataMultipart(form, out contentType);
+                case IdlInterfaces.PlatformObject { Implementation: WebFormData form }:
+                    return form.SerializeMultipart(out contentType);
                 case var _ when IdlInterfaces.Unwrap<Url.UrlSearchParams>(body) is { } searchParams:
                     contentType = "application/x-www-form-urlencoded;charset=UTF-8";
                     return Encoding.UTF8.GetBytes(searchParams.Stringify());
@@ -926,73 +621,6 @@ public static class FetchBinding
 // =========================================================================
 // Backing types
 // =========================================================================
-
-/// <summary>Common contract for Request/Response body-reader plumbing.</summary>
-internal interface IBodyOwner
-{
-    bool BodyUsed { get; set; }
-    byte[] BodyBytes { get; }
-}
-
-internal sealed class RequestObject : JsObject, IBodyOwner
-{
-    public string Url { get; }
-    public string Method { get; }
-    public HttpHeaders Headers { get; }
-    public byte[] BodyBytes { get; }
-    public string Redirect { get; }
-    public string Mode { get; }
-    public string Credentials { get; }
-    public AbortSignalObject? Signal { get; }
-    public bool BodyUsed { get; set; }
-
-    public RequestObject(JsObject? proto, string url, string method, HttpHeaders headers,
-        byte[] body, string redirect, string mode, string credentials, AbortSignalObject? signal)
-        : base(proto)
-    {
-        Url = url; Method = method; Headers = headers; BodyBytes = body;
-        Redirect = redirect; Mode = mode; Credentials = credentials; Signal = signal;
-    }
-
-    public static RequestObject Require(JsRealm realm, JsValue thisV)
-    {
-        if (thisV.IsObject && thisV.AsObject is RequestObject r)
-        {
-            return r;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not a Request instance"));
-    }
-}
-
-internal sealed class ResponseObject : JsObject, IBodyOwner
-{
-    public int Status { get; }
-    public string StatusText { get; }
-    public HttpHeaders Headers { get; }
-    public byte[] BodyBytes { get; }
-    public string Url { get; }
-    public bool Redirected { get; }
-    public bool BodyUsed { get; set; }
-
-    public ResponseObject(JsObject? proto, int status, string statusText, HttpHeaders headers,
-        byte[] body, string url, bool redirected)
-        : base(proto)
-    {
-        Status = status; StatusText = statusText; Headers = headers; BodyBytes = body;
-        Url = url; Redirected = redirected;
-    }
-
-    public static ResponseObject Require(JsRealm realm, JsValue thisV)
-    {
-        if (thisV.IsObject && thisV.AsObject is ResponseObject r)
-        {
-            return r;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not a Response instance"));
-    }
-}
 
 internal sealed class AbortSignalObject : JsObject
 {

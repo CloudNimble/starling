@@ -1,0 +1,8 @@
+{
+  "name": "WebXhr",
+  "interfaces": [{ "name": "XMLHttpRequest", "implementation": "Starling.Net.Http.XhrRequest", "parent": "EventTarget", "allowMissingParent": true }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["XMLHttpRequest.open", "XMLHttpRequest.send", "XMLHttpRequest.abort", "XMLHttpRequest.setRequestHeader", "XMLHttpRequest.response", "XMLHttpRequest.responseType", "XMLHttpRequest.responseXML"],
+  "notImplemented": ["XMLHttpRequest.onreadystatechange", "XMLHttpRequest.upload", "XMLHttpRequest.timeout", "XMLHttpRequest.withCredentials"]
+}

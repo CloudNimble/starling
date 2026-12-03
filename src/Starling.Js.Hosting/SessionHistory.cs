@@ -3,10 +3,17 @@ using System.Collections.Immutable;
 
 namespace Starling.Js.Hosting;
 
+// The HTML enum has no unknown state; new entries use auto.
+public enum ScrollRestoration
+{
+    Auto = 0,
+    Manual = 1,
+}
+
 /// <summary>Entries for a single navigable. A fork isolates an uncommitted load from the active document.</summary>
 public sealed class SessionHistory
 {
-    private sealed record Entry(string Url, object DocumentId, SerializedValue State, bool ManualScroll);
+    private sealed record Entry(string Url, object DocumentId, SerializedValue State, ScrollRestoration ScrollRestoration);
     private ImmutableList<Entry> _entries = [];
 
     public int Index { get; private set; } = -1;
@@ -16,10 +23,10 @@ public sealed class SessionHistory
     public string? Current => Index < 0 ? null : _entries[Index].Url;
     public IReadOnlyList<string> Entries => _entries.ConvertAll(e => e.Url);
     public SerializedValue State => _entries[Index].State;
-    public bool ManualScrollRestoration
+    public ScrollRestoration ScrollRestoration
     {
-        get => _entries[Index].ManualScroll;
-        set => _entries = _entries.SetItem(Index, _entries[Index] with { ManualScroll = value });
+        get => _entries[Index].ScrollRestoration;
+        set => _entries = _entries.SetItem(Index, _entries[Index] with { ScrollRestoration = value });
     }
 
     public SessionHistory Fork() => new() { _entries = _entries, Index = Index };
@@ -27,14 +34,14 @@ public sealed class SessionHistory
     public string Navigate(string url)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
-        Append(new Entry(url, new object(), new SerializedValue.Null(), false));
+        Append(new Entry(url, new object(), new SerializedValue.Null(), ScrollRestoration.Auto));
         return url;
     }
 
     public void Redirect(string url)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
-        _entries = _entries.SetItem(Index, new Entry(url, new object(), new SerializedValue.Null(), false));
+        _entries = _entries.SetItem(Index, new Entry(url, new object(), new SerializedValue.Null(), ScrollRestoration.Auto));
     }
 
     /// <summary>Resolve a reference against the active entry. An empty reference keeps its URL.</summary>

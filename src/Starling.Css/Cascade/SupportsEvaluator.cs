@@ -9,6 +9,30 @@ namespace Starling.Css.Cascade;
 // CSS Conditional 5 §3: evaluates `@supports` preludes.
 public static class SupportsEvaluator
 {
+    public static bool Supports(string property, string value) =>
+        value.Length != 0 && !value.Contains('!') && !value.Contains(';') && Supports($"({property}:{value})");
+
+    public static bool Supports(string condition)
+    {
+        try
+        {
+            var sheet = CssParser.ParseStyleSheet($"@supports {condition} {{}}");
+            foreach (var rule in sheet.Rules)
+            {
+                if (rule is AtRule at && string.Equals(at.Name, "supports", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Evaluate(at.Prelude);
+                }
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static bool Evaluate(IReadOnlyList<CssComponentValue> prelude)
     {
         ArgumentNullException.ThrowIfNull(prelude);

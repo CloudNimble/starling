@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Cssom;
+using Starling.Dom;
+using Starling.Js.Hosting;
+using Starling.Js.Runtime;
+
+namespace Starling.Bindings;
+
+internal static partial class HtmlDomBindings
+{
+    private static partial JsValue DocumentImplementation(JsRealm realm, Document self, JsObject wrapper)
+    {
+        var cached = wrapper.Get("__domImpl__");
+        if (cached.IsUndefined)
+        {
+            var instance = new JsObject(realm.ObjectPrototype);
+            InstallDOMImplementation(realm, instance, self.Implementation);
+            EventTargetBinding.DefineMethod(realm, instance, "createDocumentFragment",
+                (_, _) => IdlMarshal.Wrap(realm, new Document().CreateDocumentFragment()), length: 0);
+            cached = JsValue.Object(instance);
+            wrapper.Set("__domImpl__", cached);
+        }
+
+        return cached;
+    }
+
+    private static partial JsValue GetDocumentBody(JsRealm realm, Document self, JsObject wrapper) => IdlMarshal.Wrap(realm, self.HtmlBody);
+    private static partial void SetDocumentBody(JsRealm realm, Document self, JsObject wrapper, JsValue value) =>
+        self.HtmlBody = IdlMarshal.ToInterface<Element>(realm, value, "HTMLElement");
+
+    private static partial JsValue NodeBaseURI(JsRealm realm, Node self, JsObject wrapper) =>
+        JsValue.String((self as Document ?? self.OwnerDocument) is { } document ? NodeBindings.DocumentBaseUri(realm, document) : "");
+
+    private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args)
+    {
+        var name = IdlMarshal.RequireString(realm, args, 0, "createElement", 1);
+        try
+        {
+            return IdlMarshal.Wrap(realm, self.CreateNamedElement(name));
+        }
+        catch (DomException ex)
+        {
+            throw IdlMarshal.Translate(IFrameBinding.RealmForDocument(realm, self) ?? realm, ex);
+        }
+    }
+
+    private static partial JsValue DocumentCreateElementNS(JsRealm realm, Document self, JsValue[] args)
+    {
+        var ns = IdlMarshal.RequireNullableString(realm, args, 0, "createElementNS", 2);
+        var name = IdlMarshal.RequireString(realm, args, 1, "createElementNS", 2);
+        try
+        {
+            return IdlMarshal.Wrap(realm, self.CreateQualifiedElement(ns, name));
+        }
+        catch (DomException ex)
+        {
+            throw IdlMarshal.Translate(IFrameBinding.RealmForDocument(realm, self) ?? realm, ex);
+        }
+    }
+
+    private static partial JsValue DocumentCreateAttributeNS(JsRealm realm, Document self, JsObject wrapper, string? @namespace, string qualifiedName)
+    {
+        try
+        {
+            return IdlMarshal.Wrap(realm, self.CreateQualifiedAttribute(@namespace, qualifiedName));
+        }
+        catch (DomException ex)
+        {
+            throw IdlMarshal.Translate(IFrameBinding.RealmForDocument(realm, self) ?? realm, ex);
+        }
+    }
+
+    private static partial JsValue DocumentImportNode(JsRealm realm, Document self, JsValue[] args) =>
+        IdlMarshal.Wrap(realm, IdlMarshal.RequireInterface<Node>(realm, args, 0, "importNode", "Node", 1)
+            .CloneNode(JsValue.ToBoolean(IdlMarshal.Argument(args, 1))));
+
+    private static partial JsValue DocumentCreateEvent(JsRealm realm, Document self, JsObject wrapper, string @interface) =>
+        EventTargetBinding.CreateLegacyEvent(realm, @interface);
+
+    private static partial JsValue DocumentURL(JsRealm realm, Document self, JsObject wrapper) => JsValue.String(WindowBinding.UrlFor(realm, self));
+    private static partial JsValue DocumentDocumentURI(JsRealm realm, Document self, JsObject wrapper) => DocumentURL(realm, self, wrapper);
+    private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper) =>
+        WindowBinding.DocumentHasBrowsingContext(realm, self) ? JsValue.Object(WindowBinding.LocationObjectFor(realm, self)) : JsValue.Null;
+
+    private static partial JsValue DocumentDefaultView(JsRealm realm, Document self, JsObject wrapper) =>
+        ReferenceEquals(DomWrappers.UnwrapDocument(realm.GlobalObject.Get("document")), self) ? JsValue.Object(realm.GlobalObject)
+            : IFrameBinding.WindowForDocument(realm, self) is { } window ? JsValue.Object(window) : JsValue.Null;
+
+    private static partial JsValue DocumentStyleSheets(JsRealm realm, Document self, JsObject wrapper) => CssomBinding.StyleSheetsAccessor(realm, JsValue.Object(wrapper));
+    private static partial JsValue DocumentGetAnimations(JsRealm realm, Document self, JsObject wrapper) => WebAnimationsBinding.GetAnimations(realm, null);
+    private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
+        NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
+
+    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.IsFrameElement(self) ? IdlMarshal.Wrap(realm, IFrameBinding.EnsureContext(self).Document) : JsValue.Null;
+
+    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.IsFrameElement(self) ? JsValue.Object(IFrameBinding.EnsureContentWindow(realm, IFrameBinding.EnsureContext(self))) : JsValue.Null;
+
+    private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
+    {
+        self.Focus();
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue HTMLInputElementValidity(JsRealm realm, Element self, JsObject wrapper) =>
+        JsValue.Object(NodeBindings.BuildValidityObject(realm, HtmlFormControls.Validity(self)));
+
+    private static partial JsValue HTMLElementDataset(JsRealm realm, Element self, JsObject wrapper)
+    {
+        var value = wrapper.Get("__dataset__");
+        if (value.IsUndefined)
+        {
+            value = JsValue.Object(new JsDatasetObject(realm.ObjectPrototype, self));
+            wrapper.Set("__dataset__", value);
+        }
+
+        return value;
+    }
+
+    private static partial JsValue HTMLElementStyle(JsRealm realm, Element self, JsObject wrapper)
+    {
+        var value = wrapper.Get("__style__");
+        if (value.IsUndefined)
+        {
+            value = JsValue.Object(NodeBindings.BuildInlineStyleDecl(realm, self));
+            wrapper.Set("__style__", value);
+        }
+
+        return value;
+    }
+
+    private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
+    private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildInlineStyleMap(realm, self));
+    private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildComputedStyleMap(realm, self));
+    private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
+    private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetAnimations(realm, self);
+
+    private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string property)
+    {
+        var name = property.Trim().ToLowerInvariant();
+        return WrapStyleValue(realm, name, InlineStyleProperties.Get(self, name));
+    }
+
+    private static partial JsValue StylePropertyMapReadOnlyGet(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string property)
+    {
+        var name = property.Trim().ToLowerInvariant();
+        return WrapStyleValue(realm, name, self.GetPropertyValue(name));
+    }
+
+    private static JsValue WrapStyleValue(JsRealm realm, string property, string text) => text.Length == 0 ? JsValue.Undefined : JsValue.Object(CssBinding.WrapDeclaredValue(realm, property, text));
+
+    private static partial JsValue StylePropertyMapGetAll(JsRealm realm, Element self, JsObject wrapper, string property) =>
+        StyleValueArray(realm, StylePropertyMapGet(realm, self, wrapper, property));
+
+    private static partial JsValue StylePropertyMapReadOnlyGetAll(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string property) =>
+        StyleValueArray(realm, StylePropertyMapReadOnlyGet(realm, self, wrapper, property));
+
+    private static JsValue StyleValueArray(JsRealm realm, JsValue value) => NodeBindings.MakeArray(realm, value.IsUndefined ? [] : [value]);
+
+    private static partial JsValue StylePropertyMapSet(JsRealm realm, Element self, JsObject wrapper, JsValue[] args)
+    {
+        if (args.Length >= 2)
+        {
+            InlineStyleProperties.Set(self, IdlMarshal.ToUsvString(realm, args[0]).Trim().ToLowerInvariant(), NodeBindings.CoerceCssText(realm, args[1]));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue StylePropertyMapAppend(JsRealm realm, Element self, JsObject wrapper, JsValue[] args)
+    {
+        if (args.Length >= 2)
+        {
+            var name = IdlMarshal.ToUsvString(realm, args[0]).Trim().ToLowerInvariant();
+            self.AppendStyleProperty(name, NodeBindings.CoerceCssText(realm, args[1]));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options) =>
+        self.LocalName.Equals("canvas", StringComparison.OrdinalIgnoreCase) && contextId == "2d" ? JsValue.Object(NodeBindings.BuildCanvas2dContext(realm)) : JsValue.Null;
+
+    private static OffsetMetrics Offsets(JsRealm realm, Element self) =>
+        WindowBinding.LayoutHostForRealm(realm)?.TryGetOffsetMetrics(self, out var offsets) == true ? offsets : default;
+
+    private static partial JsValue HTMLElementOffsetLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetLeft);
+    private static partial JsValue HTMLElementOffsetTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetTop);
+    private static partial JsValue HTMLElementOffsetWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetWidth);
+    private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetHeight);
+    private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientWidth);
+    private static partial JsValue ElementClientHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientHeight);
+
+    private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper) =>
+        JsValue.Object(NodeBindings.BuildDomRect(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? rect : default));
+    private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper) =>
+        NodeBindings.MakeArray(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? [JsValue.Object(NodeBindings.BuildDomRect(realm, rect))] : []);
+
+    private static partial JsValue ElementScrollWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, false));
+    private static partial JsValue ElementScrollHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, true));
+    private static partial JsValue GetElementScrollLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.ReadOffset(WindowBinding.LayoutHostForRealm(realm), self, false));
+    private static partial JsValue GetElementScrollTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.ReadOffset(WindowBinding.LayoutHostForRealm(realm), self, true));
+    private static partial void SetElementScrollLeft(JsRealm realm, Element self, JsObject wrapper, JsValue value) => ElementScrolling.WriteOffset(WindowBinding.LayoutHostForRealm(realm), self, false, JsValue.ToNumber(value));
+    private static partial void SetElementScrollTop(JsRealm realm, Element self, JsObject wrapper, JsValue value) => ElementScrolling.WriteOffset(WindowBinding.LayoutHostForRealm(realm), self, true, JsValue.ToNumber(value));
+
+    private static partial JsValue ElementScroll(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, false);
+    private static partial JsValue ElementScrollTo(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, false);
+    private static partial JsValue ElementScrollBy(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, true);
+    private static partial JsValue ElementScrollIntoView(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollIntoView(realm, self, args);
+}

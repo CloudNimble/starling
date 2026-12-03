@@ -230,9 +230,9 @@ internal static class DeclarativeMembersGenerated
         ("param", "HTMLParamElement"),
     ];
 
-    internal static void Install(JsRealm realm)
+    internal static void Install(JsRealm realm, string? onlyInterface)
     {
-        var m = new DeclarativeMembers(realm);
+        var m = new DeclarativeMembers(realm, onlyInterface);
 
         if (m.Interface("AbortSignal"))
         {
@@ -1750,7 +1750,7 @@ internal static class DeclarativeMembersGenerated
             m.Constant("DOM_DELTA_PAGE", 0x02);
         }
 
-        if (m.Global())
+        if (m.Global("Window"))
         {
             m.Handler("animationstart", reflectWindow: false);
             m.Handler("animationiteration", reflectWindow: false);

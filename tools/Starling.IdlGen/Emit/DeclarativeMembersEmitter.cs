@@ -100,9 +100,9 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
 
         sb.AppendLine("    ];");
         sb.AppendLine();
-        sb.AppendLine("    internal static void Install(JsRealm realm)");
+        sb.AppendLine("    internal static void Install(JsRealm realm, string? onlyInterface)");
         sb.AppendLine("    {");
-        sb.AppendLine("        var m = new DeclarativeMembers(realm);");
+        sb.AppendLine("        var m = new DeclarativeMembers(realm, onlyInterface);");
 
         var windowHandlers = MixinMemberNames("WindowEventHandlers");
         foreach (var obj in surface)
@@ -136,7 +136,7 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             }
 
             sb.AppendLine();
-            sb.AppendLine(CultureInfo.InvariantCulture, $"        if ({(isGlobal ? "m.Global()" : $"m.Interface(\"{obj.Name}\")")})");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"        if (m.{(isGlobal ? "Global" : "Interface")}(\"{obj.Name}\"))");
             sb.AppendLine("        {");
             foreach (string line in lines)
             {

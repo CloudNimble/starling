@@ -1,49 +1,13 @@
 using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Js.Runtime;
+using Starling.Js.Hosting;
 
 namespace Starling.Bindings.Observers;
 
-/*
- * IntersectionObserver — "run the update intersection observations steps"
- * (IO spec §3.2.2). Two entry points drive the same delivery engine:
- *
- *   - The host (interactive shell or headless renderer) calls
- *     UpdateForDocument(doc, viewport) after layout and on scroll. Each observed
- *     target's document-space border box is read from the ILayoutHost, intersected
- *     with the supplied viewport rect (scroll offset as origin, viewport size as
- *     extent), and — when the target crosses a configured threshold — an entry is
- *     queued and delivered to the callback.
- *
- *   - The backend pump calls HasPending/RunPending once per pump iteration so a
- *     target already in view fires during the navigation settle, before any host
- *     scroll update arrives (matching browsers, which always fire once after
- *     observe()). This uses the realm's current unscrolled viewport.
- *
- * Both paths track the last delivered threshold bucket per target, so a target is
- * reported exactly when its bucket changes — never twice for the same state, even
- * when the initial settle delivery and the first host update see the same layout.
- * observe() also schedules one initial update against the realm's viewport globals
- * (a context with no layout host falls back to "treat as on-screen", preserving
- * one-shot renders that gate content on the observer ever firing).
- */
-
-/// <summary>
-/// Installs the JS-visible <c>IntersectionObserver</c> constructor and prototype,
-/// and drives intersection delivery both from host layout via
-/// <see cref="UpdateForDocument"/> and from the backend pump via
-/// <see cref="RunPending"/>. Geometry comes from the same snapshot that backs
-/// <c>getBoundingClientRect</c>, so the target box, root box, and viewport agree
-/// with what scripts measure directly.
-/// </summary>
 public static class IntersectionObserverBinding
 {
-    internal static readonly ConditionalWeakTable<JsObject, IntersectionObserverState> States = new();
-
-    // Per-document registry of live observer states, so the host's
-    // UpdateForDocument can iterate every observer rooted in a document without
-    // holding the JS wrapper. Mirrors MutationObserverBinding.DocStates.
-    internal static readonly ConditionalWeakTable<Document, List<WeakReference<IntersectionObserverState>>> DocStates = new();
+    private static readonly ConditionalWeakTable<Document, List<WeakReference<IntersectionObserver>>> DocStates = new();
 
     // Per-runtime registry so the backend pump can drive delivery without holding
     // a reference to every observer the page constructs. Keyed weakly on the
@@ -51,17 +15,17 @@ public static class IntersectionObserverBinding
     // reach (and fire) them, and carries the live layout host + viewport size.
     private static readonly ConditionalWeakTable<JsRuntime, ObserverRegistry> Registries = new();
 
-    internal sealed class ObserverRegistry
+    private sealed class ObserverRegistry
     {
         public ILayoutHost? LayoutHost;
         public double ViewportWidth;
         public double ViewportHeight;
-        public readonly List<IntersectionObserverState> Live = new();
+        public readonly List<IntersectionObserver> Live = new();
     }
 
-    internal static void Register(Document doc, IntersectionObserverState state)
+    internal static void Register(Document doc, IntersectionObserver state)
     {
-        var list = DocStates.GetValue(doc, static _ => new List<WeakReference<IntersectionObserverState>>());
+        var list = DocStates.GetValue(doc, static _ => new List<WeakReference<IntersectionObserver>>());
         foreach (var w in list)
         {
             if (w.TryGetTarget(out var s) && ReferenceEquals(s, state))
@@ -70,7 +34,7 @@ public static class IntersectionObserverBinding
             }
         }
 
-        list.Add(new WeakReference<IntersectionObserverState>(state));
+        list.Add(new WeakReference<IntersectionObserver>(state));
     }
 
     /// <summary>
@@ -91,8 +55,12 @@ public static class IntersectionObserverBinding
         var any = false;
         for (var i = list.Count - 1; i >= 0; i--)
         {
-            if (!list[i].TryGetTarget(out var state)) { list.RemoveAt(i); continue; }
-            any |= state.Update(viewport);
+            if (!list[i].TryGetTarget(out var state))
+            {
+                list.RemoveAt(i);
+                continue;
+            }
+            any |= Deliver(state, viewport, null);
         }
         return any;
     }
@@ -118,103 +86,10 @@ public static class IntersectionObserverBinding
         {
             return;
         }
-
-        var proto = new JsObject(realm.ObjectPrototype);
-        realm.IntersectionObserverPrototype = proto;
+        IntersectionObservationBindings.Install(realm);
+        realm.IntersectionObserverConstructor = realm.GlobalObject.Get("IntersectionObserver").AsObject;
+        realm.IntersectionObserverPrototype = IdlInterfaces.ExistingPrototype(realm, "IntersectionObserver");
         realm.IntersectionObserverEntryPrototype = new JsObject(realm.ObjectPrototype);
-
-        EventTargetBinding.DefineAccessor(realm, proto, "root", (thisV, _) =>
-        {
-            var s = ResolveState(thisV);
-            return s?.Root is { } r ? JsValue.Object(DomWrappers.Wrap(realm, r)) : JsValue.Null;
-        });
-        EventTargetBinding.DefineAccessor(realm, proto, "rootMargin",
-            (thisV, _) => JsValue.String(ResolveState(thisV)?.RootMargin ?? "0px 0px 0px 0px"));
-        EventTargetBinding.DefineAccessor(realm, proto, "thresholds", (thisV, _) =>
-        {
-            var s = ResolveState(thisV);
-            var items = new List<JsValue>();
-            if (s is not null)
-            {
-                foreach (var t in s.Thresholds)
-                {
-                    items.Add(JsValue.Number(t));
-                }
-            }
-
-            return JsValue.Object(new JsArray(realm, items));
-        });
-
-        EventTargetBinding.DefineMethod(realm, proto, "observe", (thisV, args) =>
-        {
-            var state = ResolveState(thisV)
-                ?? throw new JsThrow(realm.NewTypeError("Illegal invocation: observe called on non-IntersectionObserver"));
-            if (args.Length == 0 || DomWrappers.UnwrapElement(args[0]) is not { } el)
-            {
-                throw new JsThrow(realm.NewTypeError("IntersectionObserver.observe: target must be an Element"));
-            }
-
-            state.AddTarget(el);
-            if (el.OwnerDocument is { } ownerDoc)
-            {
-                Register(ownerDoc, state);
-            }
-            // Delivery is driven by the host: the settle pump (RunPending) fires a
-            // target already in view, and UpdateForDocument fires on scroll/layout.
-            return JsValue.Undefined;
-        }, length: 1);
-
-        EventTargetBinding.DefineMethod(realm, proto, "unobserve", (thisV, args) =>
-        {
-            var state = ResolveState(thisV);
-            if (state is null || args.Length == 0)
-            {
-                return JsValue.Undefined;
-            }
-
-            if (DomWrappers.UnwrapElement(args[0]) is { } el)
-            {
-                state.RemoveTarget(el);
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-
-        EventTargetBinding.DefineMethod(realm, proto, "disconnect", (thisV, _) =>
-        {
-            ResolveState(thisV)?.Disconnect();
-            return JsValue.Undefined;
-        }, length: 0);
-
-        EventTargetBinding.DefineMethod(realm, proto, "takeRecords", (thisV, _) =>
-        {
-            var s = ResolveState(thisV);
-            return s is null ? JsValue.Object(new JsArray(realm)) : JsValue.Object(s.DrainRecords(realm));
-        }, length: 0);
-
-        var ctor = new JsNativeFunction(realm, "IntersectionObserver", 1, (thisV, args) =>
-        {
-            if (args.Length == 0 || !AbstractOperations.IsCallable(args[0]))
-            {
-                throw new JsThrow(realm.NewTypeError("IntersectionObserver requires a callback function"));
-            }
-
-            var (root, rootMargin, thresholds) = ParseOptions(realm, args.Length > 1 ? args[1] : JsValue.Undefined);
-            var inst = new JsObject(proto);
-            var state = new IntersectionObserverState(runtime, inst, args[0], root, rootMargin, thresholds);
-            States.Add(inst, state);
-            registry.Live.Add(state);
-            return JsValue.Object(inst);
-        }, isConstructor: true);
-
-        ctor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
-        proto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
-
-        realm.IntersectionObserverConstructor = ctor;
-        realm.GlobalObject.DefineOwnProperty("IntersectionObserver",
-            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
     }
 
     /// <summary>True when at least one observed target has an undelivered
@@ -230,7 +105,7 @@ public static class IntersectionObserverBinding
 
         foreach (var obs in reg.Live)
         {
-            if (obs.HasPending(reg))
+            if (obs.HasPending(new(0, 0, reg.ViewportWidth, reg.ViewportHeight), reg.LayoutHost ?? WindowBinding.LayoutHostForRealm(runtime.Realm)))
             {
                 return true;
             }
@@ -255,14 +130,11 @@ public static class IntersectionObserverBinding
         // Snapshot the list: a callback may construct/destroy observers.
         foreach (var obs in reg.Live.ToArray())
         {
-            delivered |= obs.Deliver(reg);
+            delivered |= Deliver(obs, new(0, 0, reg.ViewportWidth, reg.ViewportHeight), reg.LayoutHost);
         }
 
         return delivered;
     }
-
-    private static IntersectionObserverState? ResolveState(JsValue thisV)
-        => thisV.IsObject && States.TryGetValue(thisV.AsObject, out var s) ? s : null;
 
     private static (Element? root, string rootMargin, IReadOnlyList<double> thresholds) ParseOptions(JsRealm realm, JsValue raw)
     {
@@ -330,248 +202,39 @@ public static class IntersectionObserverBinding
 
         return (root, rootMargin, thresholds);
     }
-}
 
-internal sealed class IntersectionObserverState
-{
-    private readonly JsRuntime _runtime;
-    private readonly JsObject _observerWrapper;
-    private readonly JsValue _callback;
-    private readonly List<Element> _targets = new();
-    // Last threshold bucket reported per target. -1 means "never reported", so
-    // the first observation always fires (matching browser behavior). Shared by
-    // the host-driven and pump-front delivery paths so neither double-reports.
-    private readonly Dictionary<Element, int> _lastBucket = new(ReferenceEqualityComparer.Instance);
-    private readonly List<JsObject> _pending = new();
+    private sealed record Callback(JsRealm Realm, JsValue Function);
+    private static readonly ConditionalWeakTable<IntersectionObserver, Callback> Callbacks = new();
 
-    public Element? Root { get; }
-    public string RootMargin { get; }
-    public IReadOnlyList<double> Thresholds { get; }
-
-    public IntersectionObserverState(JsRuntime runtime, JsObject observerWrapper, JsValue callback,
-        Element? root, string rootMargin, IReadOnlyList<double> thresholds)
+    internal static IntersectionObserver Create(JsRealm realm, JsValue[] args)
     {
-        _runtime = runtime;
-        _observerWrapper = observerWrapper;
-        _callback = callback;
-        Root = root;
-        RootMargin = rootMargin;
-        Thresholds = thresholds;
+        var callback = ObserverCallback.Require(realm, args, "IntersectionObserver");
+        var (root, margin, thresholds) = ParseOptions(realm, IdlMarshal.Argument(args, 1));
+        var observer = new IntersectionObserver(root, margin, thresholds);
+        Callbacks.Add(observer, new(realm, callback));
+        Registries.GetOrCreateValue(realm.OwnerRuntime!).Live.Add(observer);
+        return observer;
     }
 
-    public void AddTarget(Element target)
+    private static bool Deliver(IntersectionObserver observer, LayoutRect viewport, ILayoutHost? host)
     {
-        foreach (var t in _targets)
-        {
-            if (ReferenceEquals(t, target))
-            {
-                return;
-            }
-        }
-
-        _targets.Add(target);
-        // A re-observed target gets a fresh initial notification.
-        _lastBucket[target] = -1;
-    }
-
-    public void RemoveTarget(Element target)
-    {
-        for (var i = 0; i < _targets.Count; i++)
-        {
-            if (ReferenceEquals(_targets[i], target)) { _targets.RemoveAt(i); break; }
-        }
-
-        _lastBucket.Remove(target);
-    }
-
-    public void Disconnect()
-    {
-        _targets.Clear();
-        _lastBucket.Clear();
-        _pending.Clear();
-    }
-
-    /// <summary>Host-driven update (UpdateForDocument): recomputes intersection for
-    /// every target against <paramref name="viewport"/> (document CSS px) and
-    /// delivers a batch to the callback for any target whose threshold bucket
-    /// changed. Returns true when the callback fired.</summary>
-    public bool Update(LayoutRect viewport) => DeliverAgainst(viewport);
-
-    /// <summary>Pump-front delivery (RunPending): recomputes against the realm's
-    /// current unscrolled viewport from the registry and delivers any changes.</summary>
-    public bool Deliver(IntersectionObserverBinding.ObserverRegistry reg)
-        => DeliverAgainst(new LayoutRect(0, 0, reg.ViewportWidth, reg.ViewportHeight), reg.LayoutHost);
-
-    /// <summary>True when any target's current bucket differs from the last one
-    /// delivered, against the registry's unscrolled viewport.</summary>
-    public bool HasPending(IntersectionObserverBinding.ObserverRegistry reg)
-        => HasPendingAgainst(new LayoutRect(0, 0, reg.ViewportWidth, reg.ViewportHeight), reg.LayoutHost);
-
-    private bool HasPendingAgainst(LayoutRect viewport, ILayoutHost? host)
-    {
-        host ??= WindowBinding.LayoutHostForRealm(_runtime.Realm);
-        foreach (var target in _targets)
-        {
-            var bucket = ComputeBucket(host, viewport, target, out _, out _, out _, out _);
-            if (!_lastBucket.TryGetValue(target, out var last) || last != bucket)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>Compute current intersection for each target against
-    /// <paramref name="viewport"/>, queue entries for any whose threshold bucket
-    /// changed, and invoke the callback once with the batch. Returns true when the
-    /// callback fired.</summary>
-    private bool DeliverAgainst(LayoutRect viewport, ILayoutHost? host = null)
-    {
-        if (_targets.Count == 0)
-        {
-            return false;
-        }
-
-        host ??= WindowBinding.LayoutHostForRealm(_runtime.Realm);
-        var rootRect = ResolveRoot(host, viewport);
-
-        // _targets can be mutated by the callback (unobserve); iterate a copy.
-        var snapshot = _targets.ToArray();
-        var entries = new List<(Element Target, bool Intersecting, double Ratio, LayoutRect Bounds, LayoutRect Inter)>();
-        foreach (var target in snapshot)
-        {
-            var bucket = ComputeBucket(host, viewport, target, out var intersecting, out var ratio, out var bounds, out var inter);
-            if (_lastBucket.TryGetValue(target, out var last) && last == bucket)
-            {
-                continue;
-            }
-
-            _lastBucket[target] = bucket;
-            entries.Add((target, intersecting, ratio, bounds, inter));
-        }
-
+        var callback = Callbacks.GetValue(observer, static _ => throw new InvalidOperationException());
+        var realm = callback.Realm;
+        var entries = observer.Gather(viewport, host ?? WindowBinding.LayoutHostForRealm(realm));
         if (entries.Count == 0)
         {
             return false;
         }
-
-        _runtime.WithActiveVm(() =>
+        var batch = new JsValue[entries.Count];
+        for (int i = 0; i < entries.Count; i++)
         {
-            var realm = _runtime.Realm;
-            var jsEntries = new List<JsValue>(entries.Count);
-            foreach (var e in entries)
-            {
-                jsEntries.Add(JsValue.Object(BuildEntry(realm, e.Target, e.Intersecting, e.Ratio, e.Bounds, e.Inter, rootRect)));
-            }
-
-            var arr = JsValue.Object(new JsArray(realm, jsEntries));
-            try
-            {
-                var args = new[] { arr, JsValue.Object(_observerWrapper) };
-                if (_callback.IsObject && _callback.AsObject is JsFunction fn && realm.ActiveVm is { } vm)
-                {
-                    vm.CallFunction(fn, JsValue.Object(_observerWrapper), args);
-                }
-                else
-                {
-                    AbstractOperations.Call(realm.ActiveVm, _callback, JsValue.Object(_observerWrapper), args);
-                }
-            }
-            catch (JsThrow ex)
-            {
-                realm.ConsoleSink(ConsoleLevel.Error,
-                    $"Uncaught (in IntersectionObserver callback) {DescribeThrown(ex.Value)}");
-            }
-            catch (Exception ex)
-            {
-                realm.ConsoleSink(ConsoleLevel.Error,
-                    $"Uncaught (in IntersectionObserver callback) {ex.Message}");
-            }
-        });
+            var e = entries[i];
+            batch[i] = JsValue.Object(BuildEntry(realm, e.Target, e.Intersecting, e.Ratio, e.Bounds, e.Intersection, e.RootBounds));
+        }
+        ObserverCallback.Deliver(realm, callback.Function, observer, JsValue.Object(new JsArray(realm, batch)), "IntersectionObserver");
         return true;
     }
-
-    private LayoutRect ResolveRoot(ILayoutHost? host, LayoutRect viewport)
-        => Root is { } r && host is not null && host.TryGetBoundingClientRect(r, out var rr)
-            ? rr
-            : viewport;
-
-    /// <summary>Geometry + threshold bucket for a target against the root region.
-    /// The bucket is the count of configured thresholds the current ratio meets;
-    /// it changes whenever the target crosses a threshold, which is exactly when
-    /// the spec queues a new entry. With no layout host at all (e.g. a non-laid-out
-    /// test realm) the target is treated as fully on-screen so content gated on the
-    /// observer firing still appears.</summary>
-    private int ComputeBucket(ILayoutHost? host, LayoutRect viewport, Element target,
-        out bool intersecting, out double ratio, out LayoutRect bounds, out LayoutRect inter)
-    {
-        bounds = default;
-        inter = default;
-        ratio = 0;
-        intersecting = false;
-
-        if (host is null)
-        {
-            // No layout available: treat the target as on-screen so one-shot
-            // "render the whole page" contexts still fire the observer.
-            ratio = 1.0;
-            intersecting = true;
-            return BucketFor(ratio);
-        }
-        if (!host.TryGetBoundingClientRect(target, out bounds))
-        {
-            return 0; // laid-out host, but this target has no box yet → not intersecting
-        }
-
-        var root = ResolveRoot(host, viewport);
-        var ix = Math.Max(bounds.Left, root.Left);
-        var iy = Math.Max(bounds.Top, root.Top);
-        var ax = Math.Min(bounds.Right, root.Right);
-        var ay = Math.Min(bounds.Bottom, root.Bottom);
-        var iw = Math.Max(0, ax - ix);
-        var ih = Math.Max(0, ay - iy);
-        var interArea = iw * ih;
-        inter = new LayoutRect(ix, iy, iw, ih);
-
-        var targetArea = bounds.Width * bounds.Height;
-        ratio = targetArea > 0 ? interArea / targetArea : (interArea > 0 ? 1 : 0);
-
-        // A target "is intersecting" once it meets the smallest configured
-        // threshold. A threshold of 0 means any non-zero overlap.
-        var minThreshold = double.MaxValue;
-        foreach (var t in Thresholds)
-        {
-            if (t < minThreshold)
-            {
-                minThreshold = t;
-            }
-        }
-
-        if (minThreshold == double.MaxValue)
-        {
-            minThreshold = 0;
-        }
-
-        intersecting = interArea > 0 && ratio + 1e-9 >= minThreshold;
-
-        return intersecting ? BucketFor(ratio) : 0;
-    }
-
-    private int BucketFor(double ratio)
-    {
-        var bucket = 0;
-        foreach (var t in Thresholds)
-        {
-            if (ratio + 1e-9 >= t)
-            {
-                bucket++;
-            }
-        }
-
-        return Math.Max(bucket, 1);
-    }
-
-    private JsObject BuildEntry(JsRealm realm, Element target, bool intersecting, double ratio,
+    private static JsObject BuildEntry(JsRealm realm, Element target, bool intersecting, double ratio,
         LayoutRect bounds, LayoutRect inter, LayoutRect root)
     {
         var entry = new JsObject(realm.IntersectionObserverEntryPrototype ?? realm.ObjectPrototype);
@@ -602,24 +265,4 @@ internal sealed class IntersectionObserverState
     private static void Data(JsObject o, string name, JsValue value)
         => o.DefineOwnProperty(name,
             PropertyDescriptor.Data(value, writable: false, enumerable: true, configurable: false));
-
-    private static string DescribeThrown(JsValue value)
-        => value.IsObject ? JsValue.ToStringValue(value.AsObject.Get("message")) : JsValue.ToStringValue(value);
-
-    public JsArray DrainRecords(JsRealm realm)
-    {
-        if (_pending.Count == 0)
-        {
-            return new JsArray(realm);
-        }
-
-        var items = new List<JsValue>(_pending.Count);
-        foreach (var r in _pending)
-        {
-            items.Add(JsValue.Object(r));
-        }
-
-        _pending.Clear();
-        return new JsArray(realm, items);
-    }
 }

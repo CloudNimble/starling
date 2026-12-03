@@ -26,6 +26,59 @@ public sealed class DomTokenList : IReadOnlyList<string>
 
     public string this[int index] => Tokens[index];
 
+    public string Value
+    {
+        get => _getValue(); set => _setValue(value);
+    }
+    public string? ItemAt(int index) => (uint)index < (uint)Count ? this[index] : null;
+    public bool HasToken(string token) => IndexOfOrdinal(Tokens, token) >= 0;
+
+    public bool Toggle(string token, bool? force)
+    {
+        ValidateWebToken(token);
+        bool include = force ?? !HasToken(token);
+        if (include)
+        {
+            Add(token);
+        }
+        else
+        {
+            Remove(token);
+        }
+        return include;
+    }
+
+    public void AddTokens(string[] tokens)
+    {
+        foreach (var token in tokens)
+        {
+            ValidateWebToken(token);
+        }
+        foreach (var token in tokens)
+        {
+            Add(token);
+        }
+    }
+
+    public void RemoveTokens(string[] tokens)
+    {
+        foreach (var token in tokens)
+        {
+            ValidateWebToken(token);
+        }
+        foreach (var token in tokens)
+        {
+            Remove(token);
+        }
+    }
+
+    public bool ReplaceTokens(string oldToken, string newToken)
+    {
+        ValidateWebToken(oldToken);
+        ValidateWebToken(newToken);
+        return Replace(oldToken, newToken);
+    }
+
     public bool Contains(string token)
     {
         ValidateToken(token);
@@ -168,6 +221,19 @@ public sealed class DomTokenList : IReadOnlyList<string>
             {
                 throw new ArgumentException("A DOM token cannot contain whitespace.", nameof(token));
             }
+        }
+    }
+
+    private static void ValidateWebToken(string token)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+        if (token.Length == 0)
+        {
+            throw DomException.Create("SyntaxError", "The token must not be empty.");
+        }
+        if (token.AsSpan().ContainsAny(" \t\r\n\f"))
+        {
+            throw DomException.Create("InvalidCharacterError", "The token contains HTML space characters.");
         }
     }
 }

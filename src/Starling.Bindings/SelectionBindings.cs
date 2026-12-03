@@ -14,13 +14,13 @@ internal static partial class SelectionBindings
 {
     // Selection API §5: only a document with a browsing context has a selection.
     // The realm holds that association, not the Document.
-    private static partial JsValue DocumentGetSelection(JsRealm realm, Document self, JsValue[] args) =>
+    private static partial JsValue DocumentGetSelection(JsRealm realm, Document self, JsObject wrapper) =>
         ReferenceEquals(WindowBinding.AssociatedDocument(realm), self)
             ? IdlInterfaces.Wrap(realm, self.Selection)
             : JsValue.Null;
 
     // Window has no implementation type. The realm holds its associated Document.
-    private static partial JsValue WindowGetSelection(JsRealm realm, JsValue[] args) =>
+    private static partial JsValue WindowGetSelection(JsRealm realm) =>
         IdlInterfaces.Wrap(realm, WindowBinding.AssociatedDocument(realm).Selection);
 
     // GetComposedRangesOptions holds ShadowRoot objects, which Starling does not

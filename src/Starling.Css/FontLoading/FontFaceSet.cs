@@ -1,3 +1,8 @@
+using System.Runtime.CompilerServices;
+using Starling.Css.FontFace;
+using Starling.Css.Parser;
+using Starling.Dom;
+
 namespace Starling.Css.FontLoading;
 
 /// <summary>
@@ -16,10 +21,6 @@ namespace Starling.Css.FontLoading;
 ///     and document lifecycle hooks — deferred.
 ///   </description></item>
 ///   <item><description>
-///     Automatic population from a document's style sheets (<c>document.fonts</c>
-///     binding) — deferred to the Starling DOM / bindings layer.
-///   </description></item>
-///   <item><description>
 ///     The <c>load(font, text)</c> method which returns a promise — deferred.
 ///   </description></item>
 /// </list>
@@ -27,6 +28,47 @@ namespace Starling.Css.FontLoading;
 public sealed class FontFaceSet
 {
     private readonly List<FontFace> _faces = [];
+
+    private static readonly ConditionalWeakTable<Document, FontFaceSet> DocumentSets = new();
+
+    public static FontFaceSet ForDocument(Document document) => DocumentSets.GetValue(document, static doc =>
+    {
+        var set = new FontFaceSet();
+        foreach (var element in doc.DescendantElements())
+        {
+            if (!element.LocalName.Equals("style", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var sheet = CssParser.ParseStyleSheet(element.TextContent ?? string.Empty, StyleOrigin.Author);
+            foreach (var rule in FontFaceParser.ParseAll(sheet))
+            {
+                // Layout fetches declared faces; queries treat them as loaded.
+                var face = FontFace.FromRule(rule);
+                face.Load();
+                set.Add(face);
+            }
+        }
+
+        return set;
+    });
+
+    public IEnumerable<FontFace> LoadMatching(string font)
+    {
+        var stripped = StripQuotes(font);
+        foreach (var face in _faces)
+        {
+            face.Load();
+            if (stripped.Contains(face.Family, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return face;
+            }
+        }
+    }
+
+    private static string StripQuotes(string font) => font.Replace("\"", string.Empty, StringComparison.Ordinal)
+        .Replace("'", string.Empty, StringComparison.Ordinal);
 
     /// <summary>
     /// The number of <see cref="FontFace"/> objects in the set.
@@ -130,8 +172,7 @@ public sealed class FontFaceSet
         // Strip surrounding quotes from each candidate family token so that
         // both `check("italic 16px 'Open Sans'")` and
         // `check("16px Open Sans")` work for family "Open Sans".
-        var stripped = font.Replace("\"", string.Empty, StringComparison.Ordinal)
-                           .Replace("'", string.Empty, StringComparison.Ordinal);
+        var stripped = StripQuotes(font);
 
         foreach (var face in _faces)
         {

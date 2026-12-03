@@ -59,13 +59,16 @@ public sealed class AnimationEventBindingTests
                 animationName: 'spin', elapsedTime: 1.5, bubbles: true });
             var t = new TransitionEvent('transitionend', {
                 propertyName: 'opacity', elapsedTime: 0.25, pseudoElement: '' });
+            var seen;
+            document.addEventListener('animationstart', event => { seen = event; });
+            document.dispatchEvent(a);
             result = [
                 a.animationName, a.elapsedTime, a.pseudoElement === '', a.bubbles,
-                a instanceof AnimationEvent, a instanceof Event,
+                a instanceof AnimationEvent, a instanceof Event, seen === a,
                 t.propertyName, t.elapsedTime, t.cancelable,
                 t instanceof TransitionEvent, t instanceof Event,
             ].join('|');
-        """).AsString.Should().Be("spin|1.5|true|true|true|true|opacity|0.25|false|true|true");
+        """).AsString.Should().Be("spin|1.5|true|true|true|true|true|opacity|0.25|false|true|true");
     }
 
     [TestMethod]

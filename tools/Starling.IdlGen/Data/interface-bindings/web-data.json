@@ -1,0 +1,12 @@
+{
+  "name": "WebData",
+  "interfaces": [
+    {"name":"Blob","implementation":"Starling.Net.WebBlob"},
+    {"name":"File","implementation":"Starling.Net.WebFile"},
+    {"name":"FormData","implementation":"Starling.Net.WebFormData"}
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Blob.constructor", "Blob.slice", "Blob.text", "Blob.arrayBuffer", "File.constructor", "FormData.constructor", "FormData.append", "FormData.set", "FormData.get", "FormData.getAll", "FormData.iterable"],
+  "notImplemented": ["Blob.bytes", "Blob.stream"]
+}

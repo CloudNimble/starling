@@ -1,0 +1,17 @@
+{
+  "name": "Collections",
+  "interfaces": [
+    { "name": "NamedNodeMap", "implementation": "NamedNodeMap" },
+    { "name": "DOMTokenList", "implementation": "DomTokenList" }
+  ],
+  "extensions": [],
+  "implementedAs": {
+    "NamedNodeMap.length": "Count", "NamedNodeMap.item": "ItemAt",
+    "NamedNodeMap.removeNamedItem": "RemoveRequired", "NamedNodeMap.removeNamedItemNS": "RemoveRequiredNS",
+    "DOMTokenList.item": "ItemAt", "DOMTokenList.length": "Count", "DOMTokenList.contains": "HasToken",
+    "DOMTokenList.add": "AddTokens", "DOMTokenList.remove": "RemoveTokens", "DOMTokenList.replace": "ReplaceTokens"
+  },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["DOMTokenList.iterable"],
+  "notImplemented": ["DOMTokenList.supports"]
+}

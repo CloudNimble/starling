@@ -1,0 +1,14 @@
+{
+  "name": "Storage",
+  "interfaces": [{ "name": "Storage", "implementation": "StorageArea" }],
+  "extensions": [],
+  "implementedAs": {
+    "Storage.length": "Count",
+    "Storage.key": "KeyAt",
+    "Storage.setItem": "Set",
+    "Storage.removeItem": "Remove"
+  },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [],
+  "notImplemented": []
+}

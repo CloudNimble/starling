@@ -1,0 +1,8 @@
+{
+  "name": "WebUrl",
+  "interfaces": [{ "name": "URL", "implementation": "Starling.Url.WebUrl" }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [],
+  "notImplemented": ["URL.username", "URL.password", "URL.static.canParse", "URL.static.parse", "URL.static.createObjectURL", "URL.static.revokeObjectURL"]
+}

@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 134 of 492
-# members: 1536 of 4214
+# objects: 138 of 492
+# members: 1577 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -105,6 +105,14 @@ DOMException.WRONG_DOCUMENT_ERR
 DOMException.prototype.code
 DOMImplementation
 DOMTokenList
+DOMTokenList.prototype.add
+DOMTokenList.prototype.contains
+DOMTokenList.prototype.item
+DOMTokenList.prototype.length
+DOMTokenList.prototype.remove
+DOMTokenList.prototype.replace
+DOMTokenList.prototype.toggle
+DOMTokenList.prototype.value
 Document
 Document#location
 Document.prototype.URL
@@ -1012,6 +1020,15 @@ Headers.prototype.get
 Headers.prototype.getSetCookie
 Headers.prototype.has
 Headers.prototype.set
+History
+History.prototype.back
+History.prototype.forward
+History.prototype.go
+History.prototype.length
+History.prototype.pushState
+History.prototype.replaceState
+History.prototype.scrollRestoration
+History.prototype.state
 InputEvent
 InputEvent.prototype.data
 InputEvent.prototype.inputType
@@ -1230,6 +1247,15 @@ Node.prototype.previousSibling
 Node.prototype.removeChild
 Node.prototype.replaceChild
 Node.prototype.textContent
+NodeIterator
+NodeIterator.prototype.detach
+NodeIterator.prototype.filter
+NodeIterator.prototype.nextNode
+NodeIterator.prototype.pointerBeforeReferenceNode
+NodeIterator.prototype.previousNode
+NodeIterator.prototype.referenceNode
+NodeIterator.prototype.root
+NodeIterator.prototype.whatToShow
 NodeList
 ProcessingInstruction
 ProcessingInstruction.prototype.target
@@ -1423,6 +1449,13 @@ Selection.prototype.type
 ShadowRoot
 ShadowRoot.prototype.onslotchange
 StaticRange
+Storage
+Storage.prototype.clear
+Storage.prototype.getItem
+Storage.prototype.key
+Storage.prototype.length
+Storage.prototype.removeItem
+Storage.prototype.setItem
 StorageEvent
 Text
 Text.prototype.splitText
@@ -1441,6 +1474,18 @@ TransitionEvent
 TransitionEvent.prototype.elapsedTime
 TransitionEvent.prototype.propertyName
 TransitionEvent.prototype.pseudoElement
+TreeWalker
+TreeWalker.prototype.currentNode
+TreeWalker.prototype.filter
+TreeWalker.prototype.firstChild
+TreeWalker.prototype.lastChild
+TreeWalker.prototype.nextNode
+TreeWalker.prototype.nextSibling
+TreeWalker.prototype.parentNode
+TreeWalker.prototype.previousNode
+TreeWalker.prototype.previousSibling
+TreeWalker.prototype.root
+TreeWalker.prototype.whatToShow
 UIEvent
 UIEvent.prototype.detail
 UIEvent.prototype.view

@@ -40,6 +40,11 @@ public sealed class CoreWebApiTests
             globalThis.responseBlobType = null;
             var blob = new Blob(['hello'], { type: 'text/plain' });
             var file = new File(['data'], 'note.txt', { type: 'text/plain', lastModified: 123 });
+            var copy = structuredClone(file);
+            var data = new FormData();
+            data.append('upload', copy, 'renamed.txt');
+            globalThis.copyOk = copy instanceof File && copy instanceof Blob && copy !== file &&
+                data.get('upload') === copy && copy.name === 'note.txt' && copy.lastModified === 123;
             blob.text().then(function(t) {
                 globalThis.blobText = t;
                 globalThis.fileName = file.name + ':' + file.lastModified;
@@ -55,6 +60,7 @@ public sealed class CoreWebApiTests
         env.Runtime.GetGlobal("fileName").AsString.Should().Be("note.txt:123");
         env.Runtime.GetGlobal("fileType").AsString.Should().Be("text/plain");
         env.Runtime.GetGlobal("responseBlobType").AsString.Should().Be("text/plain:5");
+        env.Runtime.GetGlobal("copyOk").AsBool.Should().BeTrue();
     }
 
     [TestMethod]
@@ -108,6 +114,14 @@ public sealed class CoreWebApiTests
         FetchTests.Eval(env.Runtime, @"
             var bytes = new TextEncoder().encode('hi');
             globalThis.decoded = new TextDecoder().decode(bytes);
+            var dest = new Uint8Array([11, 22, 33, 44, 55, 66, 77]);
+            var part = new TextEncoder().encodeInto('A😀é', dest.subarray(1, 6));
+            globalThis.partial = part.read + ':' + part.written + ':' + dest.join(',');
+            var resized = new ArrayBuffer(4, { maxByteLength: 4 });
+            var tail = new Uint8Array(resized, 2);
+            resized.resize(1);
+            var empty = new TextEncoder().encodeInto('x', tail);
+            globalThis.empty = empty.read + ':' + empty.written;
             var bomBytes = new Uint8Array([239, 187, 191, 65]);
             globalThis.bom = new TextDecoder().decode(bomBytes) + ':' + new TextDecoder('utf-8', { ignoreBOM: true }).decode(bomBytes).length;
             globalThis.byteInfo = bytes.length + ':' + bytes[0] + ':' + bytes[1];
@@ -123,6 +137,8 @@ public sealed class CoreWebApiTests
         ");
 
         env.Runtime.GetGlobal("decoded").AsString.Should().Be("hi");
+        env.Runtime.GetGlobal("partial").AsString.Should().Be("3:5:11,65,240,159,152,128,77");
+        env.Runtime.GetGlobal("empty").AsString.Should().Be("0:0");
         env.Runtime.GetGlobal("bom").AsString.Should().Be("A:2");
         env.Runtime.GetGlobal("byteInfo").AsString.Should().Be("2:104:105");
         env.Runtime.GetGlobal("b64").AsString.Should().Be("U3Rhcmxpbmc=");

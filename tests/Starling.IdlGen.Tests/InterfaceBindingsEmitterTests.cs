@@ -25,13 +25,14 @@ public class InterfaceBindingsEmitterTests
           boolean matches((Unimplemented or DOMString) pattern, optional DOMString flags);
           sequence<Marker> split();
           undefined paint();
+          static boolean supports(DOMString key);
           stringifier;
         };
         [Exposed=Window] interface Label { readonly attribute Marker? marker; };
         """;
 
     private static readonly string[] EscapeHatches = ["Marker.split", "Window.getMarker"];
-    private static readonly string[] NotImplemented = ["Marker.paint"];
+    private static readonly string[] NotImplemented = ["Marker.paint", "Marker.static.supports"];
 
     private static readonly InterfaceBindingsShared Shared = new()
     {
@@ -114,7 +115,7 @@ public class InterfaceBindingsEmitterTests
         code.Should().Contain("return new MarkerInit(Node: node, Offset: offset);");
         code.Should().Contain("IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<MarkerImpl>(realm, thisValue, \"Marker\", \"node\").Node));");
         code.Should().Contain("var arg0 = IdlMarshal.ToNullableInterface<Node>(realm, IdlMarshal.Argument(args, 0), \"Node\");");
-        code.Should().Contain("var arg1 = value1.IsUndefined ? 0 : IdlMarshal.ToUnsignedLong(realm, value1);");
+        code.Should().Contain("var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);");
         code.Should().Contain("self.Move(arg0, arg1);");
         // No value converts to an interface with no implementation, so the union is a DOMString.
         code.Should().Contain("var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));");
@@ -139,11 +140,12 @@ public class InterfaceBindingsEmitterTests
         Kind("Marker", "split").Should().Be(BindingKind.EscapeHatch);
         Kind("Window", "getMarker").Should().Be(BindingKind.EscapeHatch);
         Kind("Marker", "paint").Should().Be(BindingKind.NotImplemented);
-        members.Should().HaveCount(10);
+        Kind("Marker", "static.supports").Should().Be(BindingKind.NotImplemented);
+        members.Should().HaveCount(11);
 
-        code.Should().Contain("private static partial JsValue MarkerSplit(JsRealm realm, MarkerImpl self, JsValue[] args);");
+        code.Should().Contain("private static partial JsValue MarkerSplit(JsRealm realm, MarkerImpl self, JsObject wrapper);");
         // Window has no implementation type, so its escape hatch has no receiver.
-        code.Should().Contain("private static partial JsValue WindowGetMarker(JsRealm realm, JsValue[] args);");
+        code.Should().Contain("private static partial JsValue WindowGetMarker(JsRealm realm);");
         code.Should().Contain("var prototype = realm.GlobalObject;");
         code.Should().NotContain("paint");
     }
@@ -163,6 +165,103 @@ public class InterfaceBindingsEmitterTests
     {
         var act = () => Emit(out _, EscapeHatches, [.. NotImplemented, "Marker.gone"]);
         act.Should().Throw<InvalidOperationException>().WithMessage("Marker.gone:*");
+    }
+
+    [TestMethod]
+    public void Instance_members_keep_the_captured_receiver_and_only_the_selected_accessors()
+    {
+        const string idl = """
+            interface Parent { attribute DOMString label; };
+            interface Clock : Parent {
+              readonly attribute double timeOrigin;
+              double now();
+              undefined reset();
+            };
+            """;
+        var group = Labels with
+        {
+            Interfaces = [],
+            InstanceMembers = [new("Clock", "ClockImpl", ["label", "timeOrigin", "now"]) { GetterOnly = ["label"] }],
+        };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        members.Should().BeEquivalentTo(new[]
+        {
+            new BoundMember("Clock", "label", BindingKind.Typed),
+            new BoundMember("Clock", "timeOrigin", BindingKind.Typed),
+            new BoundMember("Clock", "now", BindingKind.Typed),
+        });
+        code.Should().Contain("InstallClock(JsRealm realm, JsObject prototype, ClockImpl implementation)");
+        code.Should().Contain("IdlMarshal.WrapString(implementation.Label)");
+        code.Should().Contain("var self = implementation;");
+        code.Should().NotContain("IdlMarshal.Receiver");
+        code.Should().NotContain("IdlInterfaces.Define");
+        code.Should().NotContain("IdlInterfaces.Accessor");
+        code.Should().NotContain("reset");
+    }
+
+    [TestMethod]
+    public void Overloaded_escapes_register_once_and_static_omissions_do_not_hide_instance_members()
+    {
+        const string idl = """
+            interface Example {
+              static Example json(any data);
+              DOMString json();
+              undefined open(DOMString name);
+              undefined open(DOMString name, boolean mode);
+            };
+            """;
+        var group = Labels with
+        {
+            Interfaces = [new("Example", "ExampleImpl")],
+            EscapeHatches = ["Example.open"],
+            NotImplemented = ["Example.static.json"],
+        };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        members.Should().BeEquivalentTo(new[]
+        {
+            new BoundMember("Example", "static.json", BindingKind.NotImplemented),
+            new BoundMember("Example", "json", BindingKind.Typed),
+            new BoundMember("Example", "open", BindingKind.EscapeHatch),
+        });
+        code.Should().Contain("return IdlMarshal.WrapString(self.Json());");
+        code.Should().Contain("IdlInterfaces.Operation(realm, prototype, \"open\", 1,");
+        code.Should().Contain("IdlMarshal.RequireArguments(realm, args, 1, \"Example\", \"open\");");
+        code.Should().Contain("private static partial JsValue ExampleOpen(JsRealm realm, ExampleImpl self, JsValue[] args);");
+    }
+
+    [TestMethod]
+    public void External_parent_fallback_is_explicit_and_other_dependencies_stay_required()
+    {
+        const string idl = "interface EventTarget {}; interface Request : EventTarget {};";
+        var shared = Shared with { EventTargets = [new("EventTarget", "EventTarget")] };
+        var group = Labels with
+        {
+            Interfaces = [new("Request", "RequestImpl") { AllowMissingParent = true }],
+        };
+        var model = IdlMerger.Merge([IdlParser.Parse(idl)]);
+        string code = new InterfaceBindingsEmitter(model, new(shared, [group]), group).Emit(out _);
+        code.Should().Contain("IdlInterfaces.OptionalParent(realm, \"EventTarget\")");
+
+        group = group with { Interfaces = [new("Request", "RequestImpl")] };
+        code = new InterfaceBindingsEmitter(model, new(shared, [group]), group).Emit(out _);
+        code.Should().Contain("IdlInterfaces.Define<RequestImpl>(realm, \"Request\", \"EventTarget\")");
+    }
+
+    [TestMethod]
+    public void Variadic_strings_are_converted_before_the_typed_call()
+    {
+        const string idl = "interface Tokens { undefined add(DOMString... tokens); };";
+        var group = Labels with { Interfaces = [new("Tokens", "TokensImpl")] };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        members.Should().ContainSingle().Which.Kind.Should().Be(BindingKind.Typed);
+        code.Should().Contain("var arg0 = IdlMarshal.DomStringArgs(realm, args, 0);");
+        code.Should().Contain("self.Add(arg0);");
     }
 
     private static string FindRepoRoot()

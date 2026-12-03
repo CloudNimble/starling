@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace Starling.Dom;
+
+public enum DocumentReadyState
+{
+    Loading, Interactive, Complete
+}
+public enum DocumentVisibilityState
+{
+    Visible, Hidden
+}
+
+public static class HtmlDocumentMembers
+{
+    extension(Document document)
+    {
+        public Element? ActiveElement => document.FocusedElement ?? document.Body;
+        public string CharacterSet => "UTF-8";
+        public string CompatMode => document.Mode == QuirksMode.Quirks ? "BackCompat" : "CSS1Compat";
+        public DocumentReadyState ReadyState => DocumentReadyState.Complete;
+        public DocumentVisibilityState VisibilityState => DocumentVisibilityState.Visible;
+        public bool Hidden => false;
+        public bool HasFocus() => true;
+
+        public Element? HtmlBody
+        {
+            get => document.DocumentElement is { LocalName: "html", Namespace: Element.HtmlNamespace } root
+                ? root.ChildNodes.OfType<Element>().FirstOrDefault(e => e is { Namespace: Element.HtmlNamespace, LocalName: "body" or "frameset" }) : null;
+            set
+            {
+                if (value is not { Namespace: Element.HtmlNamespace, LocalName: "body" or "frameset" })
+                {
+                    throw DomException.Create("HierarchyRequestError", "document.body must be a body or frameset element");
+                }
+
+                if (document.HtmlBody is { } body)
+                {
+                    body.ParentNode!.ReplaceChild(value, body);
+                }
+                else if (document.DocumentElement is { } root)
+                {
+                    root.AppendChild(value);
+                }
+                else
+                {
+                    throw DomException.Create("HierarchyRequestError", "document.body cannot be set without a document element");
+                }
+            }
+        }
+
+        public string Title
+        {
+            get => FirstTitleElement(document) is { } title ? StripAndCollapseAsciiWhitespace(title.TextContent) : "";
+            set
+            {
+                if (FirstTitleElement(document) is { } title)
+                {
+                    title.TextContent = value;
+                }
+                else if (document.DocumentElement is { LocalName: "html", Namespace: Element.HtmlNamespace } && document.Head is { } head)
+                {
+                    var child = document.CreateElement("title");
+                    child.TextContent = value;
+                    head.AppendChild(child);
+                }
+            }
+        }
+
+        public IEnumerable<Element> Images => document.HtmlElements().Where(e => e.LocalName == "img");
+        public IEnumerable<Element> Forms => document.HtmlElements().Where(e => e.LocalName == "form");
+        public IEnumerable<Element> Scripts => document.HtmlElements().Where(e => e.LocalName == "script");
+        public IEnumerable<Element> Embeds => document.HtmlElements().Where(e => e.LocalName == "embed");
+        public IEnumerable<Element> Links => document.HtmlElements().Where(e => e.LocalName is "a" or "area" && e.HasAttribute("href"));
+        public IEnumerable<Element> Anchors => document.HtmlElements().Where(e => e.LocalName == "a" && e.HasAttribute("name"));
+        public IEnumerable<Element> GetElementsByName(string name) => document.DescendantElements().Where(e => e.GetAttribute("name") == name);
+
+        private IEnumerable<Element> HtmlElements() => document.DescendantElements().Where(e => e.Namespace == Element.HtmlNamespace);
+    }
+    private static Element? FirstTitleElement(Document d)
+    {
+        const string svgNs = "http://www.w3.org/2000/svg";
+        if (d.DocumentElement is { LocalName: "svg", Namespace: svgNs } svgRoot)
+        {
+            for (var c = svgRoot.FirstChild; c is not null; c = c.NextSibling)
+            {
+                if (c is Element { LocalName: "title", Namespace: svgNs } st)
+                {
+                    return st;
+                }
+            }
+
+            return null;
+        }
+        foreach (var n in d.Descendants())
+        {
+            if (n is Element { LocalName: "title" } t)
+            {
+                return t;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Infra "strip and collapse ASCII whitespace": remove leading and
+    /// trailing ASCII whitespace and replace any internal run of ASCII whitespace
+    /// (tab/LF/FF/CR/space only — U+000B and other Unicode spaces are kept) with a
+    /// single U+0020.</summary>
+    private static string StripAndCollapseAsciiWhitespace(string s)
+    {
+        static bool IsAsciiWs(char c) => c is '\t' or '\n' or '\f' or '\r' or ' ';
+        var sb = new System.Text.StringBuilder(s.Length);
+        var pendingSpace = false;
+        var started = false;
+        foreach (var c in s)
+        {
+            if (IsAsciiWs(c))
+            {
+                pendingSpace = started;
+                continue;
+            }
+
+            if (pendingSpace)
+            {
+                sb.Append(' ');
+                pendingSpace = false;
+            }
+
+            sb.Append(c);
+            started = true;
+        }
+        return sb.ToString();
+    }
+}

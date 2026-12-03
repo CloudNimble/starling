@@ -18,12 +18,14 @@ internal static class IdlInterfaces
     {
         public readonly Dictionary<string, (JsObject InterfaceObject, JsObject Prototype)> ByName = new(StringComparer.Ordinal);
         public readonly Dictionary<Type, JsObject> PrototypeByImplementation = [];
+        public readonly Dictionary<Type, Func<JsObject, object, PlatformObject>> WrapperFactories = [];
         public readonly ConditionalWeakTable<object, JsObject> Wrappers = [];
         public readonly HashSet<string> Groups = new(StringComparer.Ordinal);
     }
 
-    private sealed class PlatformObject(JsObject prototype, object implementation) : JsObject(prototype)
+    internal class PlatformObject(JsRealm realm, JsObject prototype, object implementation) : JsObject(prototype)
     {
+        public JsRealm Realm { get; } = realm;
         public object Implementation { get; } = implementation;
     }
 
@@ -53,11 +55,11 @@ internal static class IdlInterfaces
         where T : class
     {
         var state = State(realm);
-        var prototype = new JsObject(parent is null ? realm.ObjectPrototype : state.ByName[parent].Prototype);
+        var prototype = new JsObject(parent is null ? realm.ObjectPrototype : ExistingPrototype(realm, parent));
         var interfaceObject = new JsNativeFunction(realm, name, length, Translating(realm, (_, args) => construct(args)), isConstructor: true);
         if (parent is not null)
         {
-            interfaceObject.SetPrototypeOf(state.ByName[parent].InterfaceObject);
+            interfaceObject.SetPrototypeOf(InterfaceObject(realm, parent));
         }
 
         interfaceObject.DefineOwnProperty("prototype",
@@ -72,6 +74,17 @@ internal static class IdlInterfaces
         state.PrototypeByImplementation.Add(typeof(T), prototype);
         return prototype;
     }
+
+    public static JsObject InterfaceObject(JsRealm realm, string name) =>
+        realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } value
+            ? value.AsObject
+            : throw new InvalidOperationException($"The installer of {name} must run before the generated interface bindings.");
+
+    public static string? OptionalParent(JsRealm realm, string name) =>
+        realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } value
+        && value.AsObject.GetOwnPropertyDescriptor("prototype")?.Value is { IsObject: true }
+            ? name
+            : null;
 
     /// <summary>The prototype of an interface that a hand-written installer
     /// defined, for generated members that extend it.</summary>
@@ -100,6 +113,10 @@ internal static class IdlInterfaces
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>
         EventTargetBinding.DefineMethod(realm, target, name, Translating(realm, body), length);
 
+    // Register before the first Wrap so every access gets the same exotic object.
+    public static void RegisterWrapper<T>(JsRealm realm, Func<JsObject, T, PlatformObject> create) where T : class =>
+        State(realm).WrapperFactories.TryAdd(typeof(T), (prototype, implementation) => create(prototype, (T)implementation));
+
     /// <summary>The wrapper of <paramref name="implementation"/> in this realm,
     /// or JS null. The runtime type of the object is the implementation type of
     /// a defined interface.</summary>
@@ -116,7 +133,11 @@ internal static class IdlInterfaces
             return JsValue.Object(existing);
         }
 
-        var wrapper = new PlatformObject(state.PrototypeByImplementation[implementation.GetType()], implementation);
+        var type = implementation.GetType();
+        var prototype = state.PrototypeByImplementation[type];
+        var wrapper = state.WrapperFactories.TryGetValue(type, out var create)
+            ? create(prototype, implementation)
+            : new PlatformObject(realm, prototype, implementation);
         state.Wrappers.Add(implementation, wrapper);
         return JsValue.Object(wrapper);
     }
@@ -144,7 +165,15 @@ internal static class IdlInterfaces
             {
                 throw DomExceptionBinding.Throw(realm, ex.DomName, ex.Message);
             }
+            catch (Html.HtmlMarkupException ex)
+            {
+                throw new JsThrow(realm.NewTypeError(ex.Message));
+            }
             catch (Net.Http.InvalidHeaderException ex)
+            {
+                throw new JsThrow(realm.NewTypeError(ex.Message));
+            }
+            catch (Url.InvalidWebUrlException ex)
             {
                 throw new JsThrow(realm.NewTypeError(ex.Message));
             }

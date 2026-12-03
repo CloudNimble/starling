@@ -92,21 +92,8 @@ public static class EventTargetBinding
         var evProto = new JsObject(realm.ObjectPrototype);
         realm.EventPrototype = evProto;
 
-        DefineAccessor(realm, evProto, "type", (thisV, _) => HostEventOr(thisV, e => JsValue.String(e.Type), JsValue.String("")));
-        DefineAccessor(realm, evProto, "target", (thisV, _) => HostEventOr(thisV, e =>
-            e.Target is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, e.Target)), JsValue.Null));
-        // DOM §2.2 — srcElement: legacy alias for target (returns null when unset).
-        DefineAccessor(realm, evProto, "srcElement", (thisV, _) => HostEventOr(thisV, e =>
-            e.Target is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, e.Target)), JsValue.Null));
-        DefineAccessor(realm, evProto, "currentTarget", (thisV, _) => HostEventOr(thisV, e =>
-            e.CurrentTarget is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, e.CurrentTarget)), JsValue.Null));
-        DefineAccessor(realm, evProto, "bubbles", (thisV, _) => HostEventOr(thisV, e => JsValue.Boolean(e.Bubbles), JsValue.False));
-        DefineAccessor(realm, evProto, "cancelable", (thisV, _) => HostEventOr(thisV, e => JsValue.Boolean(e.Cancelable), JsValue.False));
-        DefineAccessor(realm, evProto, "composed", (thisV, _) => HostEventOr(thisV, e => JsValue.Boolean(e.Composed), JsValue.False));
-        DefineAccessor(realm, evProto, "defaultPrevented", (thisV, _) => HostEventOr(thisV, e => JsValue.Boolean(e.DefaultPrevented), JsValue.False));
         DefineAccessor(realm, evProto, "eventPhase", (thisV, _) => HostEventOr(thisV, e => JsValue.Number((int)e.EventPhase), JsValue.Number(0)));
         DefineAccessor(realm, evProto, "timeStamp", (thisV, _) => HostEventOr(thisV, e => JsValue.Number(e.TimeStamp), JsValue.Number(0)));
-        DefineAccessor(realm, evProto, "isTrusted", (thisV, _) => HostEventOr(thisV, e => JsValue.Boolean(e.IsTrusted), JsValue.False));
         // PopStateEvent.state surfaces on the shared Event prototype: any
         // non-popstate event returns undefined here, which matches the
         // observable behavior of real browsers where only PopStateEvent has
@@ -132,33 +119,6 @@ public static class EventTargetBinding
             return JsValue.Object(new JsArray(realm, items));
         }, length: 0);
 
-        DefineMethod(realm, evProto, "preventDefault", (thisV, _) =>
-        {
-            if (TryGetHostEvent(thisV, out var e))
-            {
-                e.PreventDefault();
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-        DefineMethod(realm, evProto, "stopPropagation", (thisV, _) =>
-        {
-            if (TryGetHostEvent(thisV, out var e))
-            {
-                e.StopPropagation();
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-        DefineMethod(realm, evProto, "stopImmediatePropagation", (thisV, _) =>
-        {
-            if (TryGetHostEvent(thisV, out var e))
-            {
-                e.StopImmediatePropagation();
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
         // DOM §2.2 — cancelBubble: getter returns stopPropagation state;
         // setter of true calls stopPropagation (false is a no-op per spec).
         DefineAccessor(realm, evProto, "cancelBubble",
@@ -190,27 +150,6 @@ public static class EventTargetBinding
 
                 return JsValue.Undefined;
             });
-        // Legacy Event.initEvent (DOM §2.9) — used with document.createEvent.
-        // The `type` argument is mandatory per WebIDL: a missing first argument
-        // is a TypeError.
-        DefineMethod(realm, evProto, "initEvent", (thisV, args) =>
-        {
-            if (args.Length == 0)
-            {
-                throw new JsThrow(realm.NewTypeError("initEvent requires a type argument"));
-            }
-
-            if (TryGetHostEvent(thisV, out var e))
-            {
-                e.InitEvent(
-                    JsValue.ToStringValue(args[0]),
-                    args.Length > 1 && JsValue.ToBoolean(args[1]),
-                    args.Length > 2 && JsValue.ToBoolean(args[2]));
-            }
-
-            return JsValue.Undefined;
-        }, length: 3);
-
         var evCtor = new JsNativeFunction(realm, "Event", 1, (thisV, args) =>
         {
             if (args.Length == 0 || args[0].IsUndefined)
@@ -324,29 +263,13 @@ public static class EventTargetBinding
         // can return the correct prototype too.
         var uiEvProto = new JsObject(evProto);
         realm.UiEventPrototype = uiEvProto;
-        DefineAccessor(realm, uiEvProto, "detail", (t, _) => TryGetHostEvent(t, out var e) && e is UiEvent u ? JsValue.Number(u.Detail) : JsValue.Number(0));
         DefineAccessor(realm, uiEvProto, "view", (t, _) => InitMember(t, "view", JsValue.Null));
         DefineSubtypeCtor(realm, uiEvProto, "UIEvent", (type, init) =>
             new UiEvent(type, ReadInit(init)) { Detail = (int)NumOf(init, "detail") });
 
         var mouseEvProto = new JsObject(uiEvProto);
         realm.MouseEventPrototype = mouseEvProto;
-        DefineAccessor(realm, mouseEvProto, "clientX", (t, _) => MouseNum(t, m => m.ClientX));
-        DefineAccessor(realm, mouseEvProto, "clientY", (t, _) => MouseNum(t, m => m.ClientY));
-        DefineAccessor(realm, mouseEvProto, "x", (t, _) => MouseNum(t, m => m.ClientX));
-        DefineAccessor(realm, mouseEvProto, "y", (t, _) => MouseNum(t, m => m.ClientY));
-        DefineAccessor(realm, mouseEvProto, "screenX", (t, _) => MouseNum(t, m => m.ScreenX));
-        DefineAccessor(realm, mouseEvProto, "screenY", (t, _) => MouseNum(t, m => m.ScreenY));
-        DefineAccessor(realm, mouseEvProto, "pageX", (t, _) => MouseNum(t, m => m.ClientX));
-        DefineAccessor(realm, mouseEvProto, "pageY", (t, _) => MouseNum(t, m => m.ClientY));
-        DefineAccessor(realm, mouseEvProto, "button", (t, _) => MouseNum(t, m => m.Button));
         DefineAccessor(realm, mouseEvProto, "buttons", (t, _) => InitNum(t, "buttons"));
-        DefineAccessor(realm, mouseEvProto, "ctrlKey", (t, _) => MouseBool(t, m => m.CtrlKey));
-        DefineAccessor(realm, mouseEvProto, "shiftKey", (t, _) => MouseBool(t, m => m.ShiftKey));
-        DefineAccessor(realm, mouseEvProto, "altKey", (t, _) => MouseBool(t, m => m.AltKey));
-        DefineAccessor(realm, mouseEvProto, "metaKey", (t, _) => MouseBool(t, m => m.MetaKey));
-        DefineAccessor(realm, mouseEvProto, "relatedTarget", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is MouseEvent m && m.RelatedTarget is { } rt ? JsValue.Object(DomWrappers.Wrap(realm, rt)) : JsValue.Null);
         DefineSubtypeCtor(realm, mouseEvProto, "MouseEvent", (type, init) => new MouseEvent(type, ReadInit(init))
         {
             ClientX = NumOf(init, "clientX"),
@@ -364,18 +287,11 @@ public static class EventTargetBinding
 
         var kbdEvProto = new JsObject(uiEvProto);
         realm.KeyboardEventPrototype = kbdEvProto;
-        DefineAccessor(realm, kbdEvProto, "key", (t, _) => KbdStr(t, k => k.Key));
-        DefineAccessor(realm, kbdEvProto, "code", (t, _) => KbdStr(t, k => k.Code));
-        DefineAccessor(realm, kbdEvProto, "repeat", (t, _) => TryGetHostEvent(t, out var e) && e is KeyboardEvent k ? JsValue.Boolean(k.Repeat) : JsValue.False);
         DefineAccessor(realm, kbdEvProto, "location", (t, _) => InitNum(t, "location"));
         DefineAccessor(realm, kbdEvProto, "isComposing", (t, _) => InitBool(t, "isComposing"));
         DefineAccessor(realm, kbdEvProto, "charCode", (t, _) => InitNum(t, "charCode"));
         DefineAccessor(realm, kbdEvProto, "keyCode", (t, _) => InitNum(t, "keyCode"));
         DefineAccessor(realm, kbdEvProto, "which", (t, _) => InitNum(t, "which"));
-        DefineAccessor(realm, kbdEvProto, "ctrlKey", (t, _) => KbdBool(t, k => k.CtrlKey));
-        DefineAccessor(realm, kbdEvProto, "shiftKey", (t, _) => KbdBool(t, k => k.ShiftKey));
-        DefineAccessor(realm, kbdEvProto, "altKey", (t, _) => KbdBool(t, k => k.AltKey));
-        DefineAccessor(realm, kbdEvProto, "metaKey", (t, _) => KbdBool(t, k => k.MetaKey));
         DefineSubtypeCtor(realm, kbdEvProto, "KeyboardEvent", (type, init) => new KeyboardEvent(type, ReadInit(init))
         {
             Key = StrOf(init, "key"),
@@ -390,8 +306,6 @@ public static class EventTargetBinding
 
         var focusEvProto = new JsObject(uiEvProto);
         realm.FocusEventPrototype = focusEvProto;
-        DefineAccessor(realm, focusEvProto, "relatedTarget", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is FocusEvent f && f.RelatedTarget is { } rt ? JsValue.Object(DomWrappers.Wrap(realm, rt)) : JsValue.Null);
         DefineSubtypeCtor(realm, focusEvProto, "FocusEvent", (type, init) => new FocusEvent(type, ReadInit(init))
         {
             Detail = (int)NumOf(init, "detail"),
@@ -421,50 +335,8 @@ public static class EventTargetBinding
             RelatedTarget = init.IsObject ? ResolveHost(init.AsObject.Get("relatedTarget")) : null,
         });
 
-        // ----- AnimationEvent / TransitionEvent (CSS Animations 1 §5, CSS
-        // Transitions 2 §events). Chain directly off Event.prototype — these
-        // are not UIEvents. Host-dispatched events (engine-fired
-        // animationstart / transitionend / ...) carry their values on the host
-        // subtype; JS-constructed ones copy the init dictionary into the host
-        // subtype so the same accessors serve both.
-        var animationEvProto = new JsObject(evProto);
-        realm.AnimationEventPrototype = animationEvProto;
-        DefineAccessor(realm, animationEvProto, "animationName", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is Starling.Dom.Events.AnimationEvent a ? JsValue.String(a.AnimationName) : JsValue.String(""));
-        DefineAccessor(realm, animationEvProto, "elapsedTime", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is Starling.Dom.Events.AnimationEvent a ? JsValue.Number(a.ElapsedTime) : JsValue.Number(0));
-        DefineAccessor(realm, animationEvProto, "pseudoElement", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is Starling.Dom.Events.AnimationEvent a ? JsValue.String(a.PseudoElement) : JsValue.String(""));
-        DefineSubtypeCtor(realm, animationEvProto, "AnimationEvent", (type, init) =>
-            new Starling.Dom.Events.AnimationEvent(type, ReadInit(init))
-            {
-                AnimationName = StrOf(init, "animationName"),
-                ElapsedTime = NumOf(init, "elapsedTime"),
-                PseudoElement = StrOf(init, "pseudoElement"),
-            });
-
-        var transitionEvProto = new JsObject(evProto);
-        realm.TransitionEventPrototype = transitionEvProto;
-        DefineAccessor(realm, transitionEvProto, "propertyName", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is Starling.Dom.Events.TransitionEvent tr ? JsValue.String(tr.PropertyName) : JsValue.String(""));
-        DefineAccessor(realm, transitionEvProto, "elapsedTime", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is Starling.Dom.Events.TransitionEvent tr ? JsValue.Number(tr.ElapsedTime) : JsValue.Number(0));
-        DefineAccessor(realm, transitionEvProto, "pseudoElement", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is Starling.Dom.Events.TransitionEvent tr ? JsValue.String(tr.PseudoElement) : JsValue.String(""));
-        DefineSubtypeCtor(realm, transitionEvProto, "TransitionEvent", (type, init) =>
-            new Starling.Dom.Events.TransitionEvent(type, ReadInit(init))
-            {
-                PropertyName = StrOf(init, "propertyName"),
-                ElapsedTime = NumOf(init, "elapsedTime"),
-                PseudoElement = StrOf(init, "pseudoElement"),
-            });
-
         var inputEvProto = new JsObject(uiEvProto);
         realm.InputEventPrototype = inputEvProto;
-        DefineAccessor(realm, inputEvProto, "data", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is InputEvent { Data: { } data } ? JsValue.String(data) : JsValue.Null);
-        DefineAccessor(realm, inputEvProto, "inputType", (t, _) =>
-            TryGetHostEvent(t, out var e) && e is InputEvent input ? JsValue.String(input.InputType) : JsValue.String(""));
         DefineSubtypeCtor(realm, inputEvProto, "InputEvent", (type, init) => new InputEvent(type, ReadInit(init))
         {
             Data = init.IsObject && init.AsObject.Get("data") is { IsNull: false, IsUndefined: false } data
@@ -494,14 +366,28 @@ public static class EventTargetBinding
             var captured = proto;
             var capturedName = name;
             DefineSubtypeCtor(realm, captured, capturedName,
-                (type, init) => new Event(type, ReadInit(init)));
+                (type, init) => capturedName switch
+                {
+                    "TextEvent" => new UiEvent(type, ReadInit(init)),
+                    "DragEvent" => new MouseEvent(type, ReadInit(init)),
+                    _ => new Event(type, ReadInit(init))
+                });
         }
+
+        EventsBindings.Install(realm);
+        realm.AnimationEventPrototype = IdlInterfaces.ExistingPrototype(realm, "AnimationEvent");
+        realm.TransitionEventPrototype = IdlInterfaces.ExistingPrototype(realm, "TransitionEvent");
 
         // NodeList, HTMLCollection, DOMTokenList — expose interface constructor
         // objects on window so `instanceof NodeList` etc. can be checked.
         // These don't need real constructors since no WPT test creates instances
         // directly; they just need to exist as non-null objects.
-        foreach (var ifaceName in new[] { "NodeList", "HTMLCollection", "DOMTokenList" })
+        CollectionsBindings.Install(realm);
+        realm.NamedNodeMapPrototype = IdlInterfaces.ExistingPrototype(realm, "NamedNodeMap");
+        realm.NamedNodeMapConstructor = realm.GlobalObject.Get("NamedNodeMap").AsObject;
+        IdlInterfaces.RegisterWrapper<NamedNodeMap>(realm, (proto, map) => new JsNamedNodeMapObject(realm, proto, map));
+        IdlInterfaces.RegisterWrapper<DomTokenList>(realm, (proto, list) => new DomTokenListObject(realm, proto, list));
+        foreach (var ifaceName in new[] { "NodeList", "HTMLCollection" })
         {
             var ifaceProto = new JsObject(realm.ObjectPrototype);
             var ifaceCtor = new JsNativeFunction(realm, ifaceName, 0, (_, _) =>
@@ -516,14 +402,14 @@ public static class EventTargetBinding
     }
 
     // ----- helpers for the UIEvents subtype constructors -----
-    private static EventInit ReadInit(JsValue v) => v.IsObject
+    internal static EventInit ReadInit(JsValue v) => v.IsObject
         ? new EventInit(JsValue.ToBoolean(v.AsObject.Get("bubbles")),
                         JsValue.ToBoolean(v.AsObject.Get("cancelable")),
                         JsValue.ToBoolean(v.AsObject.Get("composed")))
         : default;
-    private static double NumOf(JsValue v, string k) => v.IsObject && !v.AsObject.Get(k).IsUndefined ? JsValue.ToNumber(v.AsObject.Get(k)) : 0;
+    internal static double NumOf(JsValue v, string k) => v.IsObject && !v.AsObject.Get(k).IsUndefined ? JsValue.ToNumber(v.AsObject.Get(k)) : 0;
     private static bool BoolOf(JsValue v, string k) => v.IsObject && JsValue.ToBoolean(v.AsObject.Get(k));
-    private static string StrOf(JsValue v, string k) => v.IsObject && v.AsObject.Get(k).IsString ? v.AsObject.Get(k).AsString : "";
+    internal static string StrOf(JsValue v, string k) => v.IsObject && v.AsObject.Get(k).IsString ? v.AsObject.Get(k).AsString : "";
     /// <summary>Read a member of the init dictionary the event was constructed
     /// with. Returns <paramref name="fallback"/> when the wrapper carries no init
     /// dict or the member is undefined.</summary>
@@ -541,11 +427,6 @@ public static class EventTargetBinding
     }
     private static JsValue InitNum(JsValue thisV, string key) => JsValue.Number(JsValue.ToNumber(InitMember(thisV, key, JsValue.Number(0))));
     private static JsValue InitBool(JsValue thisV, string key) => JsValue.Boolean(JsValue.ToBoolean(InitMember(thisV, key, JsValue.False)));
-
-    private static JsValue MouseNum(JsValue t, Func<MouseEvent, double> f) => TryGetHostEvent(t, out var e) && e is MouseEvent m ? JsValue.Number(f(m)) : JsValue.Number(0);
-    private static JsValue MouseBool(JsValue t, Func<MouseEvent, bool> f) => TryGetHostEvent(t, out var e) && e is MouseEvent m ? JsValue.Boolean(f(m)) : JsValue.False;
-    private static JsValue KbdStr(JsValue t, Func<KeyboardEvent, string> f) => TryGetHostEvent(t, out var e) && e is KeyboardEvent k ? JsValue.String(f(k)) : JsValue.String("");
-    private static JsValue KbdBool(JsValue t, Func<KeyboardEvent, bool> f) => TryGetHostEvent(t, out var e) && e is KeyboardEvent k ? JsValue.Boolean(f(k)) : JsValue.False;
 
     private static void DefineSubtypeCtor(JsRealm realm, JsObject proto, string name, Func<string, JsValue, Event> build)
     {
@@ -776,12 +657,11 @@ public static class EventTargetBinding
             return JsValue.False;
         }
 
-        if (args.Length == 0 || !args[0].IsObject || args[0].AsObject is not JsEventWrapper wrapper)
+        if (args.Length == 0 || !TryGetHostEvent(args[0], out var ev))
         {
             throw new JsThrow(realm.NewTypeError("dispatchEvent requires an Event instance"));
         }
 
-        var ev = wrapper.HostEvent;
         // DOM §2.7 step 1: "If event's dispatch flag is set … throw InvalidStateError"
         if (ev.IsBeingDispatched)
         {
@@ -804,9 +684,6 @@ public static class EventTargetBinding
             throw DomExceptionBinding.Throw(realm, "InvalidStateError", ex.Message);
         }
     }
-
-    // ---- DispatchEvent overload helper (accepts CustomEvent wrapper too)
-    // JsCustomEventWrapper inherits JsEventWrapper so the cast above covers it.
 
     // ---- Helpers
 
@@ -900,8 +777,12 @@ public static class EventTargetBinding
         => WindowBinding.RuntimeForRealm(realm) ?? throw new InvalidOperationException(
             "Cannot synthesize a VM: realm has no associated JsRuntime. Was WindowBinding.Install ever called?");
 
-    private static JsEventWrapper WrapHostEvent(JsRealm realm, Event ev)
+    internal static JsObject WrapHostEvent(JsRealm realm, Event ev)
     {
+        if (ev is AnimationEvent or TransitionEvent)
+        {
+            return IdlInterfaces.Wrap(realm, ev).AsObject;
+        }
         // Return the canonical wrapper if this host event already has one (e.g.
         // a JS-constructed event passed to dispatchEvent) so listeners and
         // window.event observe the same object identity.
@@ -925,9 +806,6 @@ public static class EventTargetBinding
             var detail = CustomEventDetailCache.TryGetValue(ce, out var box) ? box.Value : JsValue.Null;
             return Track(new JsCustomEventWrapper(ceProto ?? realm.EventPrototype ?? realm.ObjectPrototype, ce, detail));
         }
-        // Combine the branch's canonical-identity Track() with the host-aware
-        // prototype selection so a wrapped event both keeps a stable identity
-        // across dispatch and gets the right subtype prototype.
         return Track(new JsEventWrapper(GetEventPrototypeForHost(realm, ev), ev));
     }
 
@@ -965,16 +843,14 @@ public static class EventTargetBinding
             FocusEvent => realm.FocusEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             InputEvent => realm.InputEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             UiEvent => realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
-            Starling.Dom.Events.AnimationEvent => realm.AnimationEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
-            Starling.Dom.Events.TransitionEvent => realm.TransitionEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
             _ => realm.EventPrototype ?? realm.ObjectPrototype,
         };
 
     internal static bool TryGetHostEvent(JsValue v, out Event ev)
     {
         if (v.IsObject && v.AsObject is JsEventWrapper w) { ev = w.HostEvent; return true; }
-        ev = null!;
-        return false;
+        ev = IdlInterfaces.Unwrap<Event>(v)!;
+        return ev is not null;
     }
 
     private static JsValue HostEventOr(JsValue thisV, Func<Event, JsValue> read, JsValue fallback)
