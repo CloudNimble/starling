@@ -120,6 +120,43 @@ public sealed class EngineJsExecutionTests
     }
 
     [TestMethod]
+    [DataRow("fetch")]
+    [DataRow("xhr")]
+    [DataRow("iframe")]
+    public async Task Delayed_host_completion_and_its_chained_fetch_settle_before_capture(string kind)
+    {
+        using var server = new ConcurrencyTrackingServer(new()
+        {
+            ["/first"] = new Route("text/html", "<body>first-result</body>", 500),
+            ["/second"] = new Route("text/plain", "second-result", 100),
+        });
+        var baseUrl = $"http://127.0.0.1:{server.Port}";
+        var start = kind switch
+        {
+            "fetch" => $"fetch('{baseUrl}/first').then(function(r) {{ return r.text(); }}).then(done);",
+            "xhr" => $"var x = new XMLHttpRequest(); x.open('GET', '{baseUrl}/first'); x.onload = function() {{ done(x.responseText); }}; x.send();",
+            "iframe" => $"var f = document.createElement('iframe'); f.onload = function() {{ done(f.contentDocument.body.textContent); }}; document.body.appendChild(f); f.src = '{baseUrl}/first';",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        var html = $$"""
+            <!doctype html><body><p id="out">pending</p><script>
+            function done(first) {
+                fetch('{{baseUrl}}/second').then(function(r) { return r.text(); }).then(function(second) {
+                    document.getElementById('out').textContent = first + ':' + second;
+                });
+            }
+            window.addEventListener('load', function() { {{start}} });
+            </script></body>
+            """;
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("first-result");
+        outcome.DisplayText.Should().Contain("second-result");
+        outcome.DisplayText.Should().NotContain("pending");
+    }
+
+    [TestMethod]
     public async Task Script_with_throw_does_not_abort_render()
     {
         // First script throws; second script still runs and its mutation is

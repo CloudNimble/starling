@@ -10,6 +10,9 @@ namespace Starling.Net.Tls;
 public sealed class RootCertificates
 {
     private const string ResourceSuffix = ".Resources.Roots.ccadb.pem";
+    private static readonly Lazy<RootCertificates> s_default = new(LoadDefault);
+    private static readonly Lazy<RootCertificates> s_systemTrust = new(BuildSystemTrust);
+    private static int s_preloadStarted;
     private readonly X509Certificate2Collection _certificates;
 
     private RootCertificates(X509Certificate2Collection certificates)
@@ -21,7 +24,7 @@ public sealed class RootCertificates
     /// The embedded CCADB bundle only. Deterministic across machines — use this
     /// for tests and anywhere reproducible trust decisions matter.
     /// </summary>
-    public static RootCertificates Default { get; } = LoadDefault();
+    public static RootCertificates Default => s_default.Value;
 
     /// <summary>
     /// The embedded bundle plus any roots the operating system trusts (corporate
@@ -29,7 +32,38 @@ public sealed class RootCertificates
     /// so missing or stale OS roots can never make a publicly-valid site fail.
     /// This is what live connections use.
     /// </summary>
-    public static RootCertificates SystemTrust { get; } = BuildSystemTrust();
+    public static RootCertificates SystemTrust => s_systemTrust.Value;
+
+    /// <summary>
+    /// Start loading <see cref="SystemTrust"/> in the background. Loading parses
+    /// the bundle and the OS store; starting it when the first HTTPS request
+    /// begins overlaps that work with connection
+    /// setup, DNS, TCP and the TLS round trip. A reader of <see cref="SystemTrust"/>
+    /// before the load finishes waits for it and observes any load failure.
+    /// </summary>
+    internal static void PreloadSystemTrust()
+    {
+        if (s_systemTrust.IsValueCreated || Interlocked.Exchange(ref s_preloadStarted, 1) != 0)
+        {
+            return;
+        }
+
+        // A dedicated thread (LongRunning), not the thread pool: the load blocks
+        // and would delay the DNS and socket continuations of the request it is
+        // meant to overlap. Lazy<T> caches a load failure, so the verifying
+        // reader of SystemTrust rethrows it; the continuation observes this
+        // task's copy so a host never sees an UnobservedTaskException.
+        _ = Task.Factory.StartNew(
+                static () => s_systemTrust.Value,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default)
+            .ContinueWith(
+                static task => _ = task.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+    }
 
     /// <summary>
     /// The trust anchors as a collection suitable for

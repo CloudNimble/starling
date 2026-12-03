@@ -66,6 +66,9 @@ public static class FetchBinding
         InstallFetch(runtime, client, document);
     }
 
+    /// <summary>True while fetch, XMLHttpRequest, or an iframe load can still
+    /// enqueue a completion in this runtime. A request stays counted until its
+    /// completion has been queued, including rejection and cancellation.</summary>
     public static bool HasPendingFetches(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -536,7 +539,9 @@ public static class FetchBinding
         return DomExceptionBinding.Make(realm, "AbortError", "The operation was aborted.");
     }
 
-    private static PendingFetchScope TrackFetch(JsRuntime runtime)
+    // Register on the script thread before dispatching work. Release only
+    // after publishing its completion to the runtime's microtask queue.
+    internal static IDisposable TrackFetch(JsRuntime runtime)
     {
         var counter = PendingFetches.GetValue(runtime, static _ => new PendingFetchCounter());
         counter.Increment();

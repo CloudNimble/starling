@@ -47,7 +47,7 @@ public sealed class StarlingHttpClient : IDisposable
         _options = options ?? throw new ArgumentNullException(nameof(options));
         var loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = loggerFactory.CreateLogger<StarlingHttpClient>();
-        _connector = new SecureConnector(RootCertificates.SystemTrust, options.AlpnProtocols);
+        _connector = new SecureConnector(options.AlpnProtocols);
 
         var handler = new SocketsHttpHandler
         {
@@ -110,6 +110,11 @@ public sealed class StarlingHttpClient : IDisposable
         if (port is < 1 or > 65535)
         {
             return Result<HttpResponse, NetworkError>.Err(NetworkError.BadUrl);
+        }
+
+        if (url.IsHttps)
+        {
+            RootCertificates.PreloadSystemTrust();
         }
 
         if (!request.Headers.Contains("User-Agent"))

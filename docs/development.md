@@ -20,6 +20,19 @@ If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`. Linux imag
 
 Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
 
+## Publish a faster-starting CLI
+
+Release publishes with a runtime identifier use ReadyToRun precompilation to reduce first-render just-in-time (JIT) compilation. For Linux x64:
+
+```bash
+dotnet publish src/Starling.Headless -c Release -r linux-x64 --self-contained false -p:UseAppHost=false -o artifacts/headless
+dotnet artifacts/headless/starling.dll render https://example.com -o example.png
+```
+
+Use the runtime identifier for the target operating system and architecture. The target still needs .NET 11. ReadyToRun retains intermediate language (IL) and JIT fallback; it does not trim engine features.
+
+Precompilation increases publish size. Add `-p:PublishReadyToRun=false` when smaller output matters more than startup time. Ordinary builds and portable tool packages do not enable precompilation.
+
 ## Pack the NuGet packages
 
 Two projects produce the published packages. They share the version in [Directory.Build.props](../Directory.Build.props).

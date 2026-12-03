@@ -11,6 +11,11 @@
     <PackageTags>browser;web-engine;headless;screenshot;rendering;cli</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != ''">
+    <!-- Precompile platform-specific publishes to reduce first-render JIT cost.
+         Keep IL and JIT fallback; portable tool packages remain unchanged. -->
+    <PublishReadyToRun Condition="'$(PublishReadyToRun)' == ''">true</PublishReadyToRun>
+  </PropertyGroup>
   <ItemGroup>
     <None Include="..\..\docs\packages\Starling.md" Pack="true" PackagePath="README.md" Visible="false" />
   </ItemGroup>

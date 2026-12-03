@@ -45,6 +45,8 @@ Coordinates use viewport CSS pixels. `ScrollToAsync` uses absolute document offs
 
 There is no background frame loop. Call `AdvanceAsync()` from the host loop to use elapsed time, or pass an increasing millisecond timestamp for controlled tests. Time starts at zero after each navigation. Rendering does not advance time.
 
+During loading, the engine drains script jobs and waits for pending `fetch`, XMLHttpRequest, and script-triggered iframe loads. It settles immediately when no work remains, without a fixed idle delay. The default eight-second settling limit and animation-frame budget still bound pages that never become idle. These rules also apply to headless snapshots.
+
 ## Ownership and failures
 
 - Calls serialize within a session. No UI dispatcher is needed. Separate sessions can run at the same time.

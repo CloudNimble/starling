@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 using OpenTelemetry;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
@@ -103,8 +105,9 @@ public static class OtelBootstrap
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
 
-        var resource = ResourceBuilder.CreateDefault().AddService(serviceName);
         var hasOtlp = HasOtlpEndpoint();
+        // Only the OpenTelemetry Protocol exporters use the resource.
+        var resource = hasOtlp ? ResourceBuilder.CreateDefault().AddService(serviceName) : null;
 
         InMemoryActivitySink? activitySink = null;
         InMemoryMeterSink? meterSink = null;
@@ -125,7 +128,7 @@ public static class OtelBootstrap
         if (hasOtlp)
         {
             tracerProvider = Sdk.CreateTracerProviderBuilder()
-                .SetResourceBuilder(resource)
+                .SetResourceBuilder(resource!)
                 .AddSource(serviceName)
                 .AddSource(StarlingTelemetry.SourceName)
                 .AddHttpClientInstrumentation()
@@ -133,7 +136,7 @@ public static class OtelBootstrap
                 .Build();
 
             meterProvider = Sdk.CreateMeterProviderBuilder()
-                .SetResourceBuilder(resource)
+                .SetResourceBuilder(resource!)
                 .AddMeter(StarlingTelemetry.SourceName)
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation()
@@ -141,32 +144,48 @@ public static class OtelBootstrap
                 .Build();
         }
 
-        var loggerFactory = LoggerFactory.Create(builder =>
+        // Keep diagnostics on stderr so stdout remains available for CLI results.
+        var minLevel = DiagnosticsMode.TraceConsole ? LogLevel.Trace : LogLevel.Information;
+        ILoggerFactory loggerFactory;
+        if (hasOtlp)
         {
-            // Console → stderr, so plain `dotnet run` still shows engine logs the
-            // way the old ConsoleDiagnostics sink did. STARLING_DIAG_TRACE lowers
-            // the floor to Trace (paint span timings etc.); default stays Info to
-            // keep normal CLI runs quiet.
-            builder.SetMinimumLevel(DiagnosticsMode.TraceConsole ? LogLevel.Trace : LogLevel.Information);
-            builder.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
-            if (logSink is not null)
+            loggerFactory = LoggerFactory.Create(builder =>
             {
-                builder.AddProvider(logSink);
-                // Mirror AddStarlingTelemetry: open Starling.engine.js (page
-                // console output) down to Debug for the in-memory sink only.
-                builder.AddFilter<InMemoryLogSink>("Starling.engine.js", LogLevel.Debug);
-            }
-            if (hasOtlp)
-            {
+                builder.SetMinimumLevel(minLevel);
+                builder.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
+                if (logSink is not null)
+                {
+                    builder.AddProvider(logSink);
+                    builder.AddFilter<InMemoryLogSink>("Starling.engine.js", LogLevel.Debug);
+                }
                 builder.AddOpenTelemetry(logging =>
                 {
-                    logging.SetResourceBuilder(resource);
+                    logging.SetResourceBuilder(resource!);
                     logging.IncludeFormattedMessage = true;
                     logging.IncludeScopes = true;
                     logging.AddOtlpExporter();
                 });
+            });
+        }
+        else
+        {
+            // Without an exporter, build the same providers and filters
+            // directly to avoid the service container and options pipeline.
+            var filters = new LoggerFilterOptions { MinLevel = minLevel };
+            if (logSink is not null)
+            {
+                // Mirror AddStarlingTelemetry: open Starling.engine.js (page
+                // console output) down to Debug for the in-memory sink only.
+                filters.Rules.Add(new LoggerFilterRule(typeof(InMemoryLogSink).FullName, "Starling.engine.js", LogLevel.Debug, null));
             }
-        });
+            // Constructor providers are not disposed by the factory;
+            // TelemetryStream owns the sink. AddProvider transfers ownership,
+            // so disposing the factory flushes queued console output.
+            var factory = new LoggerFactory(logSink is null ? [] : [logSink], filters);
+            factory.AddProvider(new ConsoleLoggerProvider(
+                new FixedOptionsMonitor<ConsoleLoggerOptions>(new ConsoleLoggerOptions { LogToStandardErrorThreshold = LogLevel.Trace })));
+            loggerFactory = factory;
+        }
 
         TelemetryStream? telemetryStream = null;
         if (withInMemorySinks)
@@ -209,6 +228,15 @@ public static class OtelBootstrap
 
     private static bool HasOtlpEndpoint()
         => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT"));
+
+    private sealed class FixedOptionsMonitor<T>(T value) : IOptionsMonitor<T>
+    {
+        public T CurrentValue => value;
+
+        public T Get(string? name) => value;
+
+        public IDisposable? OnChange(Action<T, string?> listener) => null;
+    }
 
     public sealed class OtelHandle : IDisposable
     {

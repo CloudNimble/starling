@@ -3,6 +3,7 @@ using System.Diagnostics.Metrics;
 using System.Text.Json;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
+using Starling.Common.Diagnostics;
 using Starling.Mcp.Telemetry;
 using Starling.Telemetry;
 
@@ -199,6 +200,24 @@ public class TelemetryToolsTests
         using var doc = JsonDocument.Parse(json);
         doc.RootElement.ValueKind.Should().Be(JsonValueKind.Array);
         doc.RootElement.GetArrayLength().Should().Be(4);
+    }
+
+    [TestMethod]
+    public void Headless_sinks_capture_page_console_debug_and_respect_diagnostic_level()
+    {
+        using var telemetry = OtelBootstrap.Initialize("starling-test", withInMemorySinks: true);
+        var page = telemetry.LoggerFactory.CreateLogger("Starling.engine.js");
+        var engine = telemetry.LoggerFactory.CreateLogger("Starling.Engine.StarlingEngine");
+
+        page.LogDebug("page debug");
+        engine.LogDebug("engine debug");
+        engine.LogInformation("engine info");
+
+        string[] expected = DiagnosticsMode.TraceConsole
+            ? ["page debug", "engine debug", "engine info"]
+            : ["page debug", "engine info"];
+        telemetry.TelemetryStream!.Logs.Snapshot().Select(r => r.Message)
+            .Should().Equal(expected);
     }
 
     private sealed class TelemetryFixture : IDisposable

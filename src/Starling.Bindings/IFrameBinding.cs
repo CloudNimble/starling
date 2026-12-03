@@ -213,8 +213,10 @@ public static class IFrameBinding
 
         // Fetch on a worker; settle through the parent's microtask queue so
         // the load event ordering matches what the test driver expects.
+        var pending = parentRuntime is null ? null : FetchBinding.TrackFetch(parentRuntime);
         _ = Task.Run(async () =>
         {
+            using var pendingFetch = pending;
             string? body = null;
             string contentType = "text/html";
             try

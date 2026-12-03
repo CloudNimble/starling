@@ -19,7 +19,6 @@ namespace Starling.Net.Http;
 /// </summary>
 internal sealed class SecureConnector
 {
-    private readonly RootCertificates _roots;
     private readonly List<SslApplicationProtocol> _alpn;
     // Latest verified leaf per origin ("host:port"). A connection is only
     // recorded after its chain validated, so a present entry always describes a
@@ -27,9 +26,8 @@ internal sealed class SecureConnector
     // pooled connections, which all present the same certificate.
     private readonly ConcurrentDictionary<string, CertificateSummary> _certificates = new(StringComparer.Ordinal);
 
-    public SecureConnector(RootCertificates roots, IReadOnlyList<string> alpnProtocols)
+    public SecureConnector(IReadOnlyList<string> alpnProtocols)
     {
-        _roots = roots;
         _alpn = alpnProtocols.Select(p => new SslApplicationProtocol(p)).ToList();
     }
 
@@ -101,7 +99,7 @@ internal sealed class SecureConnector
         }
     }
 
-    private bool Verify(string host, X509Certificate? cert, X509Chain? chain)
+    private static bool Verify(string host, X509Certificate? cert, X509Chain? chain)
     {
         if (cert is null)
         {
@@ -118,7 +116,7 @@ internal sealed class SecureConnector
             }
         }
 
-        return CertificateVerifier.Verify(AsCertificate2(cert), intermediates, host, _roots);
+        return CertificateVerifier.Verify(AsCertificate2(cert), intermediates, host, RootCertificates.SystemTrust);
     }
 
     private static X509Certificate2 AsCertificate2(X509Certificate cert) =>

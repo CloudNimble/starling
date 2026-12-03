@@ -1658,12 +1658,11 @@ public sealed class StarlingEngine
     /// Drive the active <see cref="IScriptSession"/> to quiescence on every
     /// front the backend manages — microtask/promise jobs, simulated
     /// timers/rAF, and src-triggered dynamic scripts — by repeatedly calling
-    /// <see cref="IScriptSession.PumpOnce"/>. Each call advances one front and
-    /// reports whether any work remains; when it reports idle we still wait out
-    /// a short wall-clock window, because off-thread fetch / XHR completions
-    /// enqueue their resolve jobs asynchronously and need a slot to land before
-    /// we declare the page settled. A generous wall-clock cap accommodates
-    /// sequential network bundle chains without hanging a stuck page.
+    /// <see cref="IScriptSession.PumpOnce"/>. Pending host requests keep the
+    /// pump alive until their completion jobs have been queued and drained.
+    /// With no pending work, settle without a fixed idle delay. A generous
+    /// wall-clock cap accommodates sequential network bundle chains without
+    /// hanging a stuck page.
     /// A self-perpetuating <c>requestAnimationFrame</c> loop is the exception: it
     /// never reports idle, so it gets a small frame budget and is then handed to
     /// the live phase rather than holding navigation open for the full cap.
@@ -1677,8 +1676,6 @@ public sealed class StarlingEngine
         {
             MaxMs = capOverride;
         }
-
-        const int IdleMs = 60;    // consecutive idle window before declaring done
 
         // A self-rescheduling requestAnimationFrame loop never reports idle, so
         // without a bound the pump burns the entire wall-clock cap on every
@@ -1700,7 +1697,6 @@ public sealed class StarlingEngine
         }
 
         var wall = System.Diagnostics.Stopwatch.StartNew();
-        var idle = System.Diagnostics.Stopwatch.StartNew();
         var rafFrames = 0;
         var iters = 0;   // DIAG (open-time investigation)
 
@@ -1725,28 +1721,26 @@ public sealed class StarlingEngine
 
             if (s.Session.PumpOnce())
             {
-                // Some front had pending work this iteration; reset the idle
-                // window and keep pumping synchronously.
-                idle.Restart();
                 continue;
             }
 
             if (s.Session.HasPendingHostAsyncWork)
             {
-                idle.Restart();
                 await Task.Delay(20, ct).ConfigureAwait(false);
                 continue;
             }
 
-            // Nothing pending in-process. Give off-thread fetch/XHR completions
-            // a slot to enqueue resolve jobs; exit once the idle window elapses
-            // with no new work observed.
-            if (idle.ElapsedMilliseconds >= IdleMs)
+            // A worker may have queued its completion and released its pending
+            // count between PumpOnce and the check above. Drain again after
+            // observing zero producers so that completion (and any work it
+            // starts) cannot be lost at the handoff.
+            if (s.Session.PumpOnce())
             {
-                StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, rafFrames, "quiescent");
-                return;
+                continue;
             }
-            await Task.Delay(20, ct).ConfigureAwait(false);
+
+            StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, rafFrames, "quiescent");
+            return;
         }
 
         StarlingEngineLog.PumpCapExceeded(_log, wall.ElapsedMilliseconds, iters, rafFrames);

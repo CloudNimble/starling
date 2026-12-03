@@ -181,8 +181,10 @@ internal static partial class WebXhrBindings
             realm.ConsoleSink(ConsoleLevel.Info, $"[net:xhr] {x.Request.Method} {x.Request.RequestUrl}");
         }
 
+        var pending = FetchBinding.TrackFetch(runtime);
         _ = Task.Run(async () =>
         {
+            using var pendingFetch = pending;
             try
             {
                 var result = await client.SendAsync(wire, x.Cts.Token).ConfigureAwait(false);
