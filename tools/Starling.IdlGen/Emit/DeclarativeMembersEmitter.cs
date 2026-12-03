@@ -11,6 +11,7 @@ namespace Starling.IdlGen.Emit;
 // How a member of the Window surface gets its binding.
 public enum DeclarativeKind
 {
+    Unset = 0,
     Constant,          // generated
     EventHandler,      // generated
     Reflected,         // generated
