@@ -1917,6 +1917,7 @@ public ref partial struct JsParser
         => kind == JsTokenKind.Identifier
         || kind == JsTokenKind.StringLiteral
         || kind == JsTokenKind.NumericLiteral
+        || kind == JsTokenKind.BigIntLiteral
         || kind == JsTokenKind.LBracket
         || IsReservedNameAllowedAsPropertyName(kind);
 
@@ -1935,6 +1936,7 @@ public ref partial struct JsParser
         => kind == JsTokenKind.Identifier
         || kind == JsTokenKind.StringLiteral
         || kind == JsTokenKind.NumericLiteral
+        || kind == JsTokenKind.BigIntLiteral
         || kind == JsTokenKind.LBracket
         || kind == JsTokenKind.Star
         || kind == JsTokenKind.PrivateIdentifier
