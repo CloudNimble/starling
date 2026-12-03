@@ -709,6 +709,21 @@ public class JsClassTests
         ").AsString.Should().Be("1,2|3,2");
     }
 
+    // PrivateFieldAdd (nonextensible-applies-to-private) — a static private
+    // field is not added to a constructor that an earlier static block froze,
+    // with or without an initializer.
+    [Spec("tc39-nonextensible-applies-to-private", "https://tc39.es/proposal-nonextensible-applies-to-private/#sec-privatefieldadd", "7.3.27 PrivateFieldAdd")]
+    [SpecFact]
+    public void Static_private_field_is_not_added_to_a_non_extensible_constructor()
+    {
+        Eval(@"
+            function err(f) { try { f(); return 'ok'; } catch (e) { return e.constructor.name; } }
+            [err(() => { class C { static { Object.preventExtensions(this); } static #x; } }),
+             err(() => { class C { static { Object.preventExtensions(this); } static #x = 1; } }),
+             err(() => { class C { static #x; static { Object.preventExtensions(this); } } })].join(',');
+        ").AsString.Should().Be("TypeError,TypeError,ok");
+    }
+
     // ----------------------------------------------------- Helpers
 
     private static void ExpectTypeError(string src)

@@ -6440,6 +6440,13 @@ public sealed partial class JsVm
                 var key = f.MangledPrivateKey ?? f.StaticKey!;
                 if (f.MangledPrivateKey is not null)
                 {
+                    // PrivateFieldAdd: an earlier static block may have made the
+                    // constructor non-extensible.
+                    if (!ctorInstance.Extensible)
+                    {
+                        throw new JsThrow(realm.NewTypeError("Cannot define a private field on a non-extensible object"));
+                    }
+
                     var fieldBrand = evalPrivateMap is not null && evalPrivateMap.TryGetValue(key, out var fUniq) ? fUniq : key;
                     ctorInstance.SetPrivateElement(fieldBrand,
                         PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: false, configurable: false));
