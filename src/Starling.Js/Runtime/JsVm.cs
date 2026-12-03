@@ -403,7 +403,8 @@ public sealed partial class JsVm
             // §9.1.1.2 — the eval code starts inside the caller's object
             // environments. Those the caller function captured lie outside
             // its own bindings; those its own `with` statements pushed shadow them.
-            chunk = JsCompiler.CompileForDirectEval(program, "<eval>", callerNames, callerVarNames, callerScope.CallerBlockScopedNames,
+            // §19.2.1.1 — eval code runs with the caller's ScriptOrModule, the import() referrer.
+            chunk = JsCompiler.CompileForDirectEval(program, CurrentScriptPath ?? "<eval>", callerNames, callerVarNames, callerScope.CallerBlockScopedNames,
                 callerFunctionDepth, callerScope.CallerWith?.Count ?? 0, caller?.CapturedWith?.Count ?? 0,
                 injectVars, caller?.Body.PrivateNameScope);
         }
