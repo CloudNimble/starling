@@ -364,6 +364,24 @@ public sealed class DisplayListBuilder
             ? null
             : TryGetFilterFunctions(box, styleOverride);
 
+        // CSS Color 4 §14.1 — `opacity` also composites the element and its
+        // descendants as one group, after `filter`, so it rides the same
+        // bracket as a trailing opacity() function. A slice root's opacity is
+        // applied by its CompositorLayer instead.
+        var opacity = slice is not null && ReferenceEquals(box, slice.Root)
+            ? 1d
+            : EffectiveOpacity(box, styleOverride);
+        if (opacity <= 0)
+        {
+            return;
+        }
+
+        if (opacity < 1)
+        {
+            var opacityFn = new FilterFunction(FilterFunctionKind.Opacity, opacity);
+            filterFns = filterFns is null ? [opacityFn] : [.. filterFns, opacityFn];
+        }
+
         if (transformed || filterFns is not null)
         {
             // Items inside the transform must be culled using their
@@ -2630,6 +2648,14 @@ public sealed class DisplayListBuilder
 
         return ResolveFilterFunctions(style.Get(PropertyId.Filter), style.GetColor(PropertyId.Color));
     }
+
+    private static double EffectiveOpacity(Box box, Func<Box, ComputedStyle?>? styleOverride)
+        => EffectiveStyle(box, styleOverride)?.Get(PropertyId.Opacity) switch
+        {
+            CssNumber n => Math.Clamp(n.Value, 0d, 1d),
+            CssPercentage p => Math.Clamp(p.Value / 100d, 0d, 1d),
+            _ => 1d,
+        };
 
     /// <summary>
     /// Emits the <see cref="DrawBackdropFilter"/> item for a box whose

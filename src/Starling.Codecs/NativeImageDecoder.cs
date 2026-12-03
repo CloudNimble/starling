@@ -56,6 +56,14 @@ public static class NativeImageDecoder
                 "Unrecognised image format: no PNG/JPEG/WebP/GIF/BMP signature in the leading bytes.");
         }
 
+        // GIF decodes in managed code on every OS: Linux has no system codec,
+        // and WIC returns the first frame at its own size instead of placing
+        // it on the logical screen.
+        if (format == ImageFormat.Gif)
+        {
+            return ClampToDecodeCap(GifDecoder.Decode(bytes));
+        }
+
         IImageDecoder backend = SelectBackend();
         // The macOS backend clamps natively (it decodes straight into a
         // clamped CGBitmapContext); for backends that decode full resolution

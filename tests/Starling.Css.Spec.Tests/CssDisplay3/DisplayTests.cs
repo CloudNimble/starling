@@ -629,6 +629,38 @@ public sealed class DisplayTests
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
     }
 
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#hidden-elements", section: "15.3.1")]
+    [SpecFact]
+    public void Ua_hidden_attribute_is_none_but_until_found_and_author_display_keep_a_box()
+    {
+        var engine = new StyleEngine();
+        Element Hidden(string tag, string value)
+        {
+            var el = InDocumentChain("html", "body", tag);
+            el.SetAttribute("hidden", value);
+            return el;
+        }
+
+        // Any value other than until-found is the ordinary hidden state.
+        engine.Compute(Hidden("input", "")).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
+        engine.Compute(Hidden("div", "hidden")).Get(PropertyId.Display).Should().Be(new CssKeyword("none"));
+
+        // until-found (ASCII case-insensitive) keeps its box and hides only its contents.
+        var untilFound = engine.Compute(Hidden("div", "UNTIL-FOUND"));
+        untilFound.Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
+        untilFound.Get(PropertyId.ContentVisibility).Should().Be(new CssKeyword("hidden"));
+
+        // embed[hidden] stays inline with zero size so the plugin still loads.
+        var embed = engine.Compute(Hidden("embed", ""));
+        embed.Get(PropertyId.Display).Should().Be(new CssKeyword("inline"));
+        embed.Get(PropertyId.Width).Should().Be(CssLength.Zero);
+
+        // The rule is a plain UA declaration, so author CSS can show the element.
+        var authored = new StyleEngine();
+        authored.AddStyleSheet(CssParser.ParseStyleSheet("[hidden] { display: flex; }"));
+        authored.Compute(Hidden("div", "")).Get(PropertyId.Display).Should().Be(new CssKeyword("flex"));
+    }
+
     [Spec("css-display-3", "https://www.w3.org/TR/css-display-3/#valdef-display-table", section: "2")]
     [SpecFact]
     public void Ua_table_element_is_block_approximation()

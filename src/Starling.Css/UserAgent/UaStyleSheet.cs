@@ -40,6 +40,14 @@ public static class UaStyleSheet
           display: none;
         }
 
+        /* WHATWG HTML §15.3.1: the hidden attribute. These are plain UA
+           declarations, so author CSS such as `[hidden] { display: block }`
+           still shows the element. until-found keeps the box and hides only
+           its contents; embed keeps a zero-size inline box. */
+        [hidden]:not([hidden=until-found i]):not(embed) { display: none; }
+        [hidden=until-found i]:not(embed) { content-visibility: hidden; }
+        embed[hidden] { display: inline; height: 0px; width: 0px; }
+
         body {
           margin: 8px;
           color: black;

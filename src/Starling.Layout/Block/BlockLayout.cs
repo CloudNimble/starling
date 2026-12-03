@@ -59,7 +59,7 @@ internal sealed class BlockLayout
         // percentage basis for descendants — that matches the long-standing
         // html/body special case browsers use so `body { height: 100% }` reaches
         // the viewport instead of collapsing to 0.
-        var explicitHeight = ResolveLength(root.Style, PropertyId.Height, _viewport.Height, _viewport, allowAuto: true);
+        var explicitHeight = ContentBoxSize(root, ResolveLength(root.Style, PropertyId.Height, _viewport.Height, _viewport, allowAuto: true), horizontal: false);
         var consumedHeight = LayoutChildren(root, contentWidth, explicitHeight ?? _viewport.Height);
         var contentHeight = explicitHeight ?? consumedHeight;
         root.Frame = new Rect(
@@ -97,7 +97,7 @@ internal sealed class BlockLayout
             // from a full layout. NoteRelaid never queues an anonymous box
             // (it has no element); it only clears the chain to the root.
             NoteRelaid(item);
-            return _inline.Layout(item, containerWidth, measure);
+            return _inline.Layout(item, containerWidth, measure, containerHeight);
         }
 
         // Item-level reuse — the flex/grid measure→final choreography lays the
@@ -147,6 +147,10 @@ internal sealed class BlockLayout
         else
         {
             content = LayoutChildren(item, containerWidth, containerHeight, measure, reuseHeight);
+            if (!measure && containerHeight is { } itemHeight)
+            {
+                CenterButtonContent(item, itemHeight, content);
+            }
         }
 
         if (measure)
@@ -319,7 +323,7 @@ internal sealed class BlockLayout
         }
 
         ResolveBoxModel(child, containerWidth);
-        var explicitHeight = ResolveHeight(child.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true);
+        var explicitHeight = ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false);
         var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight));
 
         double childContentHeight;
@@ -341,6 +345,7 @@ internal sealed class BlockLayout
         var resolvedHeight = explicitHeight
             ?? TransferredHeight(child, width, containerHeight, childContentHeight)
             ?? childContentHeight;
+        CenterButtonContent(child, resolvedHeight, childContentHeight);
         var fullHeight = resolvedHeight + child.Padding.Vertical + child.Border.Vertical;
         var fullWidth = width + child.Padding.Horizontal + child.Border.Horizontal;
         var outerWidth = fullWidth + child.Margin.Horizontal;
@@ -455,7 +460,7 @@ internal sealed class BlockLayout
             child.Padding = Edges.Zero;
             child.Border = Edges.Zero;
 
-            var inlineHeight = _inline.Layout(child, containerWidth, measure);
+            var inlineHeight = _inline.Layout(child, containerWidth, measure, containerHeight);
             child.Frame = new Rect(0, cursorY, containerWidth, inlineHeight);
             cursorY = child.Frame.Bottom;
             prevBottomMargin = 0;
@@ -475,7 +480,7 @@ internal sealed class BlockLayout
         // Height first: a definite height plus a preferred aspect ratio can
         // transfer into an auto width (css-sizing-4 §5), so the width
         // resolution below needs it.
-        var explicitHeight = ResolveHeight(child.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true);
+        var explicitHeight = ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false);
         var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight));
 
         // CSS 2.1 §10.3.3 — resolve `auto` horizontal margins for non-replaced
@@ -506,6 +511,10 @@ internal sealed class BlockLayout
         var resolvedHeight = explicitHeight
             ?? TransferredHeight(child, width, containerHeight, childContentHeight)
             ?? childContentHeight;
+        if (!measure)
+        {
+            CenterButtonContent(child, resolvedHeight, childContentHeight);
+        }
         var fullHeight = resolvedHeight + child.Padding.Vertical + child.Border.Vertical;
 
         child.Frame = new Rect(
@@ -746,7 +755,7 @@ internal sealed class BlockLayout
         {
             tentative = intrinsic;
         }
-        else if (ResolveLength(box.Style, PropertyId.Width, containerWidth, _viewport, allowAuto: true) is { } w)
+        else if (ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, containerWidth, _viewport, allowAuto: true), horizontal: true) is { } w)
         {
             tentative = w;
         }
@@ -768,7 +777,7 @@ internal sealed class BlockLayout
         }
         else
         {
-            maxWidth = ResolveMaxLength(box.Style, PropertyId.MaxWidth, containerWidth, _viewport);
+            maxWidth = ContentBoxSize(box, ResolveMaxLength(box.Style, PropertyId.MaxWidth, containerWidth, _viewport), horizontal: true);
         }
 
         if (maxWidth is { } mx && tentative > mx)
@@ -786,7 +795,7 @@ internal sealed class BlockLayout
         }
         else
         {
-            minWidth = ResolveLength(box.Style, PropertyId.MinWidth, containerWidth, _viewport) ?? 0;
+            minWidth = ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, containerWidth, _viewport), horizontal: true) ?? 0;
         }
 
         if (tentative < minWidth)
@@ -940,8 +949,8 @@ internal sealed class BlockLayout
 
         double? maxH = child.Style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
             ? null
-            : ResolveHeight(child.Style, PropertyId.MaxHeight, containerHeight, _viewport, allowAuto: true);
-        var minH = ResolveHeight(child.Style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true);
+            : ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.MaxHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
+        var minH = ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true), horizontal: false);
 
         if (maxH is { } mx && transferred > mx)
         {
@@ -967,6 +976,79 @@ internal sealed class BlockLayout
             }
         }
         return transferred;
+    }
+
+    /// <summary>
+    /// HTML §15.5.13 button layout: a <c>&lt;button&gt;</c> that is not a flex
+    /// or grid container lays its content out in an anonymous button content
+    /// box, centered in the block axis when it is shorter than the button's
+    /// content box. A flex or grid button keeps the author's alignment, and
+    /// content taller than the box stays at the top. Shifts the in-flow
+    /// content laid out at <paramref name="usedHeight"/> by half the slack.
+    /// </summary>
+    internal static void CenterButtonContent(Box.Box box, double contentHeight, double usedHeight)
+    {
+        var dy = (contentHeight - usedHeight) / 2d;
+        if (dy <= 0
+            || box.Element is not { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace }
+            || IsFlexContainer(box.Style)
+            || IsGridContainer(box.Style))
+        {
+            return;
+        }
+
+        Shift(box, dy);
+
+        static void Shift(Box.Box parent, double dy)
+        {
+            foreach (var child in parent.Children)
+            {
+                switch (child)
+                {
+                    case TextBox text:
+                        // Fragments are rooted at the inline formatting context.
+                        for (var i = 0; i < text.Fragments.Count; i++)
+                        {
+                            text.Fragments[i] = text.Fragments[i] with { Y = text.Fragments[i].Y + dy };
+                        }
+                        break;
+                    case { } oof when IsOutOfFlow(oof.Style):
+                        break;
+                    case InlineBox span when span.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
+                        // A non-atomic span's content shares this formatting
+                        // context's coordinates.
+                        span.Frame = span.Frame with { Y = span.Frame.Y + dy };
+                        Shift(span, dy);
+                        break;
+                    default:
+                        child.Frame = child.Frame with { Y = child.Frame.Y + dy };
+                        break;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// css-sizing-3 §5.1: with <c>box-sizing: border-box</c> a resolved
+    /// <c>width</c>, <c>height</c>, <c>flex-basis</c> or min/max size
+    /// describes the border box, so the content size is
+    /// <paramref name="size"/> less the axis's padding and border, floored at
+    /// zero. <paramref name="box"/>'s padding and border must be resolved.
+    /// Pass only sizes resolved from lengths or percentages; intrinsic
+    /// keywords already yield content sizes.
+    /// </summary>
+    internal static double? ContentBoxSize(Box.Box box, double? size, bool horizontal)
+    {
+        if (size is not { } value
+            || box.Style?.Get(PropertyId.BoxSizing) is not CssKeyword { Name: "border-box" })
+        {
+            return size;
+        }
+
+        var inset = horizontal
+            ? box.Padding.Horizontal + box.Border.Horizontal
+            : box.Padding.Vertical + box.Border.Vertical;
+        return Math.Max(0, value - inset);
     }
 
     // max-* properties accept the keyword `none` (the initial value) to mean
@@ -1029,8 +1111,11 @@ internal sealed class BlockLayout
             // `calc(100% - 2rem)`) survives parsing as a symbolic CssCalc; resolve
             // it against the containing block's height. With no explicit height
             // basis a contained percentage stays symbolic and ResolveCalcPx
-            // returns null, which behaves as auto (CSS 2.1 §10.5).
-            CssCalc calc => ResolveCalcPx(calc, containerHeight, viewport) ?? (allowAuto ? null : 0),
+            // returns null, which behaves as auto (CSS 2.1 §10.5). Heights are
+            // non-negative, so a negative result clamps to 0 (css-values-4 calc() range checking).
+            CssCalc calc => ResolveCalcPx(calc, containerHeight, viewport) is { } px
+                ? Math.Max(0, px)
+                : (allowAuto ? null : 0),
             CssKeyword k when k.Name == "auto" => allowAuto ? null : 0,
             CssKeyword k when k.Name == "none" => 0,
             // css-sizing-3 §5 — the intrinsic sizing keywords refer to the

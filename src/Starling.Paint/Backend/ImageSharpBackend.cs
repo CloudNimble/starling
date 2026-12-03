@@ -3325,22 +3325,23 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         PushFilter pushFilter, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var filters = pushFilter.Filters;
-        var degenerate = filters.Count == 0
-            || pushFilter.Bounds.Width <= 0 || pushFilter.Bounds.Height <= 0;
+        var degenerate = filters.Count == 0;
 
         LayoutRect bounds = default;
         int px = 0, py = 0;
         if (!degenerate)
         {
             // Union the bracket's painted extents with the border box
-            // (descendants may overflow it), then add the halo padding.
+            // (descendants may overflow it, even an empty one), then add the
+            // halo padding.
             bounds = UnionGroupBounds(items, start, end, pushFilter.Bounds);
             var pad = FilterFunction.HaloPadding(filters);
             bounds = new LayoutRect(bounds.X - pad, bounds.Y - pad, bounds.Width + 2 * pad, bounds.Height + 2 * pad);
             px = Math.Max(1, (int)Math.Ceiling(bounds.Width * scale));
             py = Math.Max(1, (int)Math.Ceiling(bounds.Height * scale));
             // Same offscreen size guard as the mask group path.
-            degenerate = (long)px * py > 64L * 1024 * 1024;
+            degenerate = bounds.Width <= 0 || bounds.Height <= 0
+                || (long)px * py > 64L * 1024 * 1024;
         }
 
         if (degenerate)

@@ -289,6 +289,61 @@ public sealed class NestedFlexMaxContentTests
     }
 
     // ---------------------------------------------------------------------
+    // Google's AI Mode pill: a padded, margined box whose only in-flow child
+    // is a centered flex row holding a margined, padded inline-block label.
+    // Its max-content width must count the label's margin and padding, and
+    // the label must stay on one line at that width.
+    // ---------------------------------------------------------------------
+
+    [TestMethod]
+    [DataRow("flex-shrink:0", "display:flex")]
+    [DataRow("display:inline-block", "")]
+    public void Max_content_counts_margin_and_padding_of_a_nested_flex_item(string pillStyle, string parentStyle)
+    {
+        var root = Layout($$"""
+            <body style="margin:0"><div style="{{parentStyle}}; width:600px; height:50px; line-height:20px">
+              <div id="b" style="{{pillStyle}}; margin-left:8px; padding:0 8px; position:relative; height:36px">
+                <div style="position:absolute; inset:0"></div>
+                <div id="u" style="display:flex; justify-content:center; align-items:center">
+                  <span style="position:absolute; width:20px; height:20px"></span>
+                  <span id="l" style="display:inline-block; margin-left:20px; padding:0 4px">AI Mode</span>
+                </div>
+              </div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var label = DefaultTextMeasurerWidth("AI Mode");
+        var pill = ById(root, "b");
+        pill.Frame.X.Should().BeApproximately(8, 0.5);
+        pill.Frame.Width.Should().BeApproximately(8 + 20 + 4 + label + 4 + 8, 0.5);
+        ById(root, "l").Frame.X.Should().BeApproximately(20, 0.5);
+        ById(root, "l").Frame.Height.Should().BeApproximately(20, 0.5, "the label must not wrap");
+    }
+
+    [TestMethod]
+    public void Max_content_counts_atomic_content_of_a_block_inside_an_inline()
+    {
+        // Google's lens button: the icon sits in a block inside an inline
+        // span. Inline layout flattens that block into the line, so the icon
+        // is the item's only content.
+        var root = Layout("""
+            <body style="margin:0"><div style="display:flex; width:600px; height:50px">
+              <div id="w" style="display:flex">
+                <div style="display:inline-block"><span><div style="width:24px">
+                  <span style="display:inline-block; width:24px; height:24px"></span>
+                </div></span></div>
+              </div>
+              <div style="flex:1"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        ById(root, "w").Frame.Width.Should().BeApproximately(24, 0.5);
+    }
+
+    private static double DefaultTextMeasurerWidth(string text)
+        => Starling.Layout.Text.DefaultTextMeasurer.Instance.MeasureWidth(text, 16, Starling.Layout.Text.FontSpec.Default);
+
+    // ---------------------------------------------------------------------
     // Helpers — identical shape to FlexLayoutTests' helpers; duplicated here
     // so this file stands alone if someone moves it.
     // ---------------------------------------------------------------------

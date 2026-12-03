@@ -141,8 +141,8 @@ internal sealed class GridLayout
         var pad = new (double H, double V)[n];
         var jAlign = new Align[n];
         var aAlign = new Align[n];
+        var fixedW = new double?[n];
         var maxContentW = new double[n];
-        var colContrib = new double[numCols];
         for (var i = 0; i < n; i++)
         {
             var item = items[i];
@@ -154,23 +154,28 @@ internal sealed class GridLayout
 
             // Max-content contribution: an explicit fixed width wins; percent
             // and calc widths (cyclic vs. the track) measure like auto.
-            var fixedW = FixedWidth(item.Style);
-            maxContentW[i] = fixedW ?? MeasureMaxContent(item);
-            var outerW = maxContentW[i] + pad[i].H;
-            DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, outerW, columnGap);
+            fixedW[i] = FixedWidth(item.Style);
+            maxContentW[i] = fixedW[i] ?? MeasureMaxContent(item, null);
         }
 
         var stretchCols = IsStretchContent(style, PropertyId.JustifyContent);
-        var colSizes = SizeTracks(colTracks, colContrib, containerWidth, columnGap, stretchCols);
-        var colX = TrackPositions(colSizes, colTracks, columnGap, out _);
+        double[] colSizes = [], colX = [];
+        void SizeColumns()
+        {
+            var colContrib = new double[numCols];
+            for (var i = 0; i < n; i++)
+            {
+                DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, maxContentW[i] + pad[i].H, columnGap);
+            }
+
+            colSizes = SizeTracks(colTracks, colContrib, containerWidth, columnGap, stretchCols);
+            colX = TrackPositions(colSizes, colTracks, columnGap, out _);
+        }
 
         // --- Item inline sizes, block-axis contributions ---------------------
         var inline = new double[n];
-        var blockContent = new double[n];
         var effJ = new Align[n];
-        var effA = new Align[n];
-        var rowContrib = new double[numRows];
-        for (var i = 0; i < n; i++)
+        void SizeInline(int i)
         {
             var item = items[i];
             var p = placements[i];
@@ -179,7 +184,7 @@ internal sealed class GridLayout
 
             // §6.6: stretch applies only when the item's width is auto; a
             // sized item start-aligns instead (no auto-margin support).
-            var explicitW = BlockLayout.ResolveLength(item.Style, PropertyId.Width, cellW, _viewport, allowAuto: true);
+            var explicitW = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, cellW, _viewport, allowAuto: true), horizontal: true);
             if (explicitW is { } w)
             {
                 inline[i] = w;
@@ -195,11 +200,22 @@ internal sealed class GridLayout
                 inline[i] = Math.Min(maxContentW[i], availInline);
                 effJ[i] = jAlign[i];
             }
+        }
+
+        SizeColumns();
+        var blockContent = new double[n];
+        var effA = new Align[n];
+        var rowContrib = new double[numRows];
+        for (var i = 0; i < n; i++)
+        {
+            var item = items[i];
+            var p = placements[i];
+            SizeInline(i);
 
             // Block (row-axis) natural content size, measured at the chosen
             // inline width. An explicit height wins; a percentage height has
             // no definite grid-area basis here so it collapses to auto.
-            var explicitH = BlockLayout.ResolveHeight(item.Style, PropertyId.Height, null, _viewport, allowAuto: true);
+            var explicitH = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveHeight(item.Style, PropertyId.Height, null, _viewport, allowAuto: true), horizontal: false);
             blockContent[i] = explicitH ?? _block.LayoutItem(item, inline[i], null, measure: true);
             effA[i] = explicitH.HasValue && aAlign[i] == Align.Stretch ? Align.Start : aAlign[i];
 
@@ -211,6 +227,33 @@ internal sealed class GridLayout
         var rowSizes = SizeTracks(rowTracks, rowContrib, explicitHeight, rowGap, stretchRows);
         var rowY = TrackPositions(rowSizes, rowTracks, rowGap, out var totalHeight);
 
+        // §12.1 step 3: with the rows sized, a percentage height resolves
+        // against the item's grid area. Content that depends on that height,
+        // such as an image with max-height:100%, can change the item's
+        // max-content width, so re-measure it and re-size the columns once.
+        var areaHeight = new double?[n];
+        var columnsChanged = false;
+        for (var i = 0; i < n; i++)
+        {
+            var p = placements[i];
+            areaHeight[i] = PercentageHeight(items[i], SpanExtent(rowY, rowSizes, p.Row, p.RowSpan));
+            if (areaHeight[i] is { } h && fixedW[i] is null)
+            {
+                var measured = MeasureMaxContent(items[i], h);
+                columnsChanged |= measured != maxContentW[i];
+                maxContentW[i] = measured;
+            }
+        }
+
+        if (columnsChanged)
+        {
+            SizeColumns();
+            for (var i = 0; i < n; i++)
+            {
+                SizeInline(i);
+            }
+        }
+
         // --- Final placement --------------------------------------------------
         for (var i = 0; i < n; i++)
         {
@@ -220,13 +263,14 @@ internal sealed class GridLayout
             var cellH = SpanExtent(rowY, rowSizes, p.Row, p.RowSpan);
 
             var contentW = effJ[i] == Align.Stretch ? Math.Max(0, cellW - pad[i].H) : inline[i];
-            var contentH = effA[i] == Align.Stretch ? Math.Max(0, cellH - pad[i].V) : blockContent[i];
+            var contentH = areaHeight[i]
+                ?? (effA[i] == Align.Stretch ? Math.Max(0, cellH - pad[i].V) : blockContent[i]);
             _block.LayoutItem(item, contentW, contentH);
 
             var outerW = contentW + pad[i].H;
             var outerH = contentH + pad[i].V;
             var xOff = AlignOffset(effJ[i], cellW, outerW);
-            var yOff = AlignOffset(effA[i], cellH, outerH);
+            var yOff = AlignOffset(areaHeight[i] is null ? effA[i] : NonStretch(aAlign[i]), cellH, outerH);
             item.Frame = new Rect(colX[p.Col] + xOff, rowY[p.Row] + yOff, outerW, outerH);
         }
 
@@ -1363,32 +1407,62 @@ internal sealed class GridLayout
     /// infinite width and take its rightmost content edge (mirrors
     /// <see cref="Flex.FlexLayout"/>'s shrink-to-fit measurement).
     /// </summary>
-    private double MeasureMaxContent(Box.Box item)
+    private double MeasureMaxContent(Box.Box item, double? height)
     {
         const double measureWidth = 1_000_000d;
-        _block.LayoutItem(item, measureWidth, null, measure: true);
+        _block.LayoutItem(item, measureWidth, height, measure: true);
         return UsedContentWidth(item);
     }
 
     /// <summary>
-    /// Rightmost content edge of a measured item, in its own content-box space.
+    /// Content height of an item whose <c>height</c> is a percentage (or a
+    /// calc() with one) of its grid area, clamped by min/max-height and
+    /// converted to the content box per <c>box-sizing</c>. Null when the
+    /// height does not depend on the grid area.
+    /// </summary>
+    private double? PercentageHeight(Box.Box item, double areaHeight)
+    {
+        var style = item.Style;
+        if (BlockLayout.ResolveHeight(style, PropertyId.Height, null, _viewport, allowAuto: true) is not null
+            || BlockLayout.ResolveHeight(style, PropertyId.Height, areaHeight, _viewport, allowAuto: true) is not { } height)
+        {
+            return null;
+        }
+
+        if (style?.Get(PropertyId.MaxHeight) is not CssKeyword { Name: "none" }
+            && BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, areaHeight, _viewport, allowAuto: true) is { } max)
+        {
+            height = Math.Min(height, max);
+        }
+
+        var min = BlockLayout.ResolveHeight(style, PropertyId.MinHeight, areaHeight, _viewport, allowAuto: true) ?? 0;
+        return BlockLayout.ContentBoxSize(item, Math.Max(height, min), horizontal: false);
+    }
+
+    private static Align NonStretch(Align align) => align == Align.Stretch ? Align.Start : align;
+
+    /// <summary>
+    /// Content width of a measured item, in its own content-box space.
     /// A flex/grid item carries its content on its children's positioned frames,
-    /// so read those directly; otherwise walk for text/replaced/inline-block
+    /// so read the extent of their margin boxes: centered or end-aligned
+    /// children sit far from the start of the measurement box, and that offset
+    /// is not content. Otherwise walk for text/replaced/inline-block
     /// fragments (block/anonymous container frames are sized to the measurement
-    /// width and must not be counted). Mirrors FlexLayout.UsedMainWidth.
+    /// width and must not be counted).
     /// </summary>
     private static double UsedContentWidth(Box.Box box)
     {
         if (box.Kind != BoxKind.AnonymousBlock
             && (BlockLayout.IsFlexContainer(box.Style) || BlockLayout.IsGridContainer(box.Style)))
         {
-            double max = 0;
+            double start = double.PositiveInfinity, end = 0;
             foreach (var child in box.Children)
             {
-                max = Math.Max(max, child.Frame.X + child.Frame.Width);
+                start = Math.Min(start, child.Frame.X - child.Margin.Left);
+                end = Math.Max(end, child.Frame.X + child.Frame.Width + child.Margin.Right);
             }
 
-            return max;
+            return Math.Max(0, end - Math.Max(0, start));
         }
 
         double edge = 0;

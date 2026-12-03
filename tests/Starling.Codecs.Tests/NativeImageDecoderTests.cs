@@ -186,4 +186,40 @@ public sealed class NativeImageDecoderTests
         ((int)b).Should().BeInRange(0, 2);
         a.Should().Be(255);
     }
+
+    // --- GIF: offset-interlaced.gif is a 40x28 two-frame GIF whose first ---
+    // frame is an interlaced 30x20 rectangle at (6,5) with a transparent hole;
+    // offset-interlaced-first.png is ImageMagick's coalesced first frame.
+
+    [TestMethod]
+    public void DecodesGifFirstFrameOntoTheLogicalScreen()
+    {
+        using var gif = NativeImageDecoder.Decode(Fixture("offset-interlaced.gif"));
+        using var expected = NativeImageDecoder.Decode(Fixture("offset-interlaced-first.png"));
+
+        gif.Width.Should().Be(40);
+        gif.Height.Should().Be(28);
+        PixelAt(gif.Pixels.Span, 40, 0, 0).A.Should().Be(0, "the canvas outside the first frame stays transparent");
+        PixelAt(gif.Pixels.Span, 40, 10, 10).A.Should().Be(0, "the transparent index leaves a hole");
+        PixelAt(gif.Pixels.Span, 40, 20, 15).A.Should().Be(255);
+        gif.Pixels.Span.SequenceEqual(expected.Pixels.Span).Should().BeTrue(
+            "every pixel should match the reference rendering of the first frame");
+    }
+
+    [TestMethod]
+    public void GifFrameWithInvalidDimensionsThrows()
+    {
+        // A valid 1x1 logical screen whose first frame is 0x1: the frame must
+        // meet the same dimension contract as the canvas.
+        byte[] gif =
+        [
+            .. "GIF89a"u8, 1, 0, 1, 0, 0x80, 0, 0, // screen 1x1, 2-entry global table
+            0, 0, 0, 255, 255, 255,
+            0x2C, 0, 0, 0, 0, 0, 0, 1, 0, 0,       // frame at (0,0), 0x1
+            2, 2, 0x4C, 0x01, 0,                   // LZW data
+            0x3B,
+        ];
+        var act = () => NativeImageDecoder.Decode(gif);
+        act.Should().Throw<ImageDecodeException>().WithMessage("*invalid dimensions 0x1*");
+    }
 }

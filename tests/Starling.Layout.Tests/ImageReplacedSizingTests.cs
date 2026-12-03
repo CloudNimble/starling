@@ -288,4 +288,78 @@ public sealed class ImageReplacedSizingTests
         img.Hints.HasFlag(Compositor.LayerHint.OpacityLessThanOne).Should().BeTrue(
             "opacity < 1 on an <img> must establish a compositor layer");
     }
+
+    [TestMethod]
+    public void Percentage_max_height_scales_image_inside_percentage_height_grid_item()
+    {
+        // A logo item takes height:100% of its 160px grid row. The image's
+        // max-height:100% then resolves against that height (200 → 160, width
+        // follows the 5:2 ratio), the calc(100% - 200px) spacer clamps to 0,
+        // and the column is re-sized with the scaled image (css-grid-2 §12.1
+        // step 3). Expected values were measured in Chromium.
+        var root = Layout("""
+            <body style="margin:0">
+            <div style="display:grid; height:160px; grid-template-rows:minmax(0,1fr); justify-items:center; align-items:center; padding:0 96px">
+              <div id="logo" style="grid-area:1/1; height:100%; max-height:230px; text-align:center; margin:0 48px">
+                <div id="spacer" style="height:calc(100% - 200px)"></div>
+                <img src="x.png" width="500" height="200" style="max-height:100%; max-width:100%; width:auto; vertical-align:bottom"></div>
+            </div>
+            </body>
+            """, intrinsicW: 500, intrinsicH: 200, new Size(1280, 720));
+
+        var img = FindImage(root);
+        img.Frame.Width.Should().BeApproximately(400, 0.5);
+        img.Frame.Height.Should().BeApproximately(160, 0.5);
+        var (x, y) = PagePosition(root, img);
+        x.Should().BeApproximately(440, 0.5, "(1280 - 400) / 2");
+        y.Should().BeApproximately(0, 0.5);
+        var logo = FindBox(root, b => b.Element?.Id == "logo")!;
+        logo.Frame.Width.Should().BeApproximately(400, 0.5);
+        logo.Frame.Height.Should().BeApproximately(160, 0.5);
+        FindBox(root, b => b.Element?.Id == "spacer")!.Frame.Height.Should().Be(0);
+    }
+
+    private static Box.Box? FindBox(Box.Box root, Func<Box.Box, bool> pred)
+    {
+        if (pred(root))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindBox(child, pred) is { } hit)
+            {
+                return hit;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Border-box origin of <paramref name="target"/> in page coordinates.</summary>
+    private static (double X, double Y) PagePosition(Box.Box root, Box.Box target)
+    {
+        return Walk(root, 0, 0) ?? throw new InvalidOperationException("target not in tree");
+
+        (double, double)? Walk(Box.Box box, double x, double y)
+        {
+            x += box.Frame.X;
+            y += box.Frame.Y;
+            if (box == target)
+            {
+                return (x, y);
+            }
+
+            foreach (var child in box.Children)
+            {
+                if (Walk(child, x + box.Padding.Left + box.Border.Left, y + box.Padding.Top + box.Border.Top) is { } hit)
+                {
+                    return hit;
+                }
+            }
+
+            return null;
+        }
+    }
 }

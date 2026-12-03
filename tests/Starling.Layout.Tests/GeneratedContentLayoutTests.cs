@@ -125,6 +125,23 @@ public sealed class GeneratedContentLayoutTests
         markers.Should().Contain("6. ");
     }
 
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS2/visuren.html#inline-formatting", section: "9.4.2")]
+    public void Absolutely_positioned_pseudo_elements_around_a_block_add_no_lines()
+    {
+        // Google's Sign in button: absolute ::before and ::after flank a block
+        // label. They are out of flow, so the anonymous blocks that hold them
+        // contain no in-flow content and take no height.
+        var root = Layout(
+            "<body><a id=\"t\"><span style=\"display:block\">Sign in</span></a></body>",
+            "body { line-height: 18px } #t { display: inline-block; position: relative } #t::before, #t::after { content: \"\"; position: absolute; inset: 0 }");
+
+        Find(root, "t")!.Frame.Height.Should().BeApproximately(18, 0.5);
+    }
+
+    private static Box.Box? Find(Box.Box node, string id)
+        => node.Element?.Id == id ? node : node.Children.Select(c => Find(c, id)).FirstOrDefault(b => b is not null);
+
     // U+2022 BULLET — the disc glyph the marker generator emits.
     private const string ListMarkerDisc = "•";
 }

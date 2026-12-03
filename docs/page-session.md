@@ -63,7 +63,7 @@ During loading, the engine drains script jobs and waits for pending `fetch`, XML
 
 ## Current limits
 
-This API exposes the engine's current behavior, not full browser compatibility. Input supports mouse events, focus, text edits, Backspace, Delete and link navigation. Tab traversal, caret navigation, checkbox activation, form submission, touch and input-method composition are not yet wired into the session. It does not fetch new image or stylesheet resources after load.
+This API exposes the engine's current behavior, not full browser compatibility. Input supports mouse events, focus, text edits, Backspace, Delete and link navigation. Tab traversal, caret navigation, checkbox activation, form submission, touch and input-method composition are not yet wired into the session. It does not fetch new image or stylesheet resources after load. Animated GIFs show their first frame only.
 
 Input and frame advances currently rebuild layout. This keeps paint, hit testing and script geometry together, but is not a performance target for large pages.
 
