@@ -123,6 +123,23 @@ public class JsOptionalChainingDigitTests
     public void Delete_of_optional_chain_on_present_base_deletes()
         => Eval("var o={a:{b:1}}; var r=delete o?.a.b; r + ':' + ('b' in o.a)").AsString.Should().Be("true:false");
 
+    [TestMethod]
+    [DataRow("String((n?.x ?? o).inner?.dec())", "7")]
+    [DataRow("String((n?.x || o).inner?.dec())", "7")]
+    [DataRow("String((n?.x ? n : o).inner?.dec())", "7")]
+    [DataRow("String((n?.x, o).inner?.dec())", "7")]
+    [DataRow("String((n?.x)?.inner.dec())", "undefined")]
+    [DataRow("String(n?.x.inner.dec())", "undefined")]
+    [DataRow("try { (n?.x).inner?.dec(); 'none' } catch(e) { e.name }", "TypeError")]
+    [DataRow("var calls=0; try { (n?.dec)(++calls)?.x; 'none' } catch(e) { e.name+':'+calls }", "TypeError:1")]
+    [DataRow("var calls=0; try { (n?.inner.dec)(...[++calls])?.x; 'none' } catch(e) { e.name+':'+calls }", "TypeError:1")]
+    [DataRow("var calls=0; (n?.dec)?.(++calls); String(calls)", "0")]
+    [DataRow("String((o.inner?.dec)()?.toString())", "7")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-optional-chains", "13.3.9 Optional Chains")]
+    public void Parenthesized_bases_end_their_inner_optional_chain(string expression, string expected)
+        => Eval("var n=null; var o={inner:{value:7,dec(){return this.value}}}; " + expression)
+            .AsString.Should().Be(expected);
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();

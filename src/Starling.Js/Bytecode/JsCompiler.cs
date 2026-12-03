@@ -3996,6 +3996,13 @@ public sealed partial class JsCompiler
 
     private void EmitExpression(Expression e)
     {
+        // Only unparenthesized member/call links extend the active chain.
+        if (_chainExitJumps is not null && (e.IsParenthesized || e is not MemberExpression and not CallExpression))
+        {
+            EmitNonChainSubexpression(e);
+            return;
+        }
+
         Parse.NestingGuard.Ensure(e);
         _b.SourcePosition = e.Start;
         switch (e)
@@ -5930,6 +5937,15 @@ public sealed partial class JsCompiler
         // alone and route through Call (this=Undefined).
         if (call.Callee is MemberExpression me)
         {
+            // Parentheses end the callee's chain before argument evaluation,
+            // but preserve the method receiver when the chain does not exit.
+            var savedChain = _chainExitJumps;
+            var rootsCalleeChain = me.IsParenthesized && HasOptionalLink(me);
+            if (rootsCalleeChain)
+            {
+                _chainExitJumps = new List<int>();
+            }
+
             EmitExpression(me.Object);          // [obj]
 
             // §13.3 OptionalChain — `base?.method(args)`. A nullish base
@@ -5966,6 +5982,20 @@ public sealed partial class JsCompiler
                 var nameIdx = _b.AddConstant(((Identifier)me.Property).Name);
                 RecordPos(me);
                 _b.EmitProperty(Opcode.LoadProperty, nameIdx);  // [obj, fn]
+            }
+
+            if (rootsCalleeChain)
+            {
+                var done = _b.EmitJump(Opcode.Jump);
+                foreach (var jump in _chainExitJumps!)
+                {
+                    _b.PatchJump(jump);
+                }
+
+                // A chain exit left one undefined; calls need receiver + callee.
+                _b.Emit(Opcode.LoadUndefined);
+                _b.PatchJump(done);
+                _chainExitJumps = savedChain;
             }
 
             // §13.3 OptionalChain — `obj.method?.(args)`. The CALL is optional: a

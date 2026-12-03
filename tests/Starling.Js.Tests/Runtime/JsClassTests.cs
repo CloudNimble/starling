@@ -785,6 +785,7 @@ public class JsClassTests
         "sm:method:sm:true:false:function,m:method:m:false:false:function,x:accessor:x:false:false:object,sf:field:sf:true:false:undefined,f:field:f:false:false:undefined")]
     [DataRow("var o = { dec(v, c) { log.push(this === o) } }; @o.dec class C { @o.dec m() {} @(o.dec) n() {} }", "true,true,true")]
     [DataRow("var o = { dec(v, c) { log.push(this === o) } }; @(o?.dec) class C { @(o?.dec) m() {} @(o?.['dec']) n() {} @((null?.x ?? o)?.dec) p() {} @((o?.x, o).dec) q() {} }", "true,true,true,true,true")]
+    [DataRow("var n = null; var o = { inner: { dec(v, c) { log.push(this === o.inner) } } }; @((n?.x ?? o).inner?.dec) class C { @((n?.x ?? o).inner?.dec) m() {} }", "true,true")]
     [DataRow("var n = null; var w = { o: null }; try { @(n?.dec) class C {} } catch (e) { log.push(e.name) } try { @(w.o?.p.dec) class D {} } catch (e) { log.push(e.name) } try { (@(n?.()) class {})?.prototype; log.push('no error') } catch (e) { log.push(e.name) }", "TypeError,TypeError,TypeError")]
     [DataRow("try { class C { @(() => { void C }) m() {} } } catch (e) { log.push(e.name) }", "ReferenceError")]
     [DataRow("var D = @(() => { log.push(typeof D) }) class C {}", "undefined")]

@@ -90,6 +90,19 @@ public class DirectEvalCallerScopeTests
             .AsNumber.Should().Be(99);
 
     [TestMethod]
+    [DataRow("function f(){var x=1; eval(\"eval('var x=5')\"); return x} f()", "5")]
+    [DataRow("function f(){let x; try{eval(\"eval('var x')\"); return 'none'}catch(e){return e.name}} f()", "SyntaxError")]
+    [DataRow("function f(){eval(\"eval('var fresh=9')\"); return fresh} f()", "9")]
+    [DataRow("function f(){var get=()=>fresh; eval(\"eval('var fresh=9')\"); return get()} f()", "9")]
+    [DataRow("function f(){var x=1; eval(\"eval('function x(){return 7}')\"); return x()} f()", "7")]
+    [DataRow("function f(){var x=1; eval(\"'use strict'; eval('var x=5')\"); return x} f()", "1")]
+    [DataRow("function f(){var x=1; eval(\"(function(){eval('var x=5')})()\"); return x} f()", "1")]
+    [DataRow("function f(){eval(\"(function(){eval('var fresh=9')})()\"); return typeof fresh} f()", "undefined")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "EvalDeclarationInstantiation")]
+    public void Nested_eval_respects_the_callers_variable_environment(string script, string expected)
+        => JsValue.ToStringValue(Eval(script)).Should().Be(expected);
+
+    [TestMethod]
     public void Direct_eval_reads_captured_caller_local()
         // x is captured by an inner closure (Cell storage); direct eval must
         // read through the same live cell.

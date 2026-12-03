@@ -619,6 +619,8 @@ public sealed partial class JsVm
             {
                 case JsFunction { Realm: { } r }:
                     return r;
+                case JsNativeFunction { Realm: { } r }:
+                    return r;
                 case JsBoundFunction bf:
                     fn = bf.Target;
                     continue;
@@ -729,6 +731,7 @@ public sealed partial class JsVm
         // environment, so that eval's caller blocks lie between them too.
         if (enclosing is not null && descriptor.IsEvalCode)
         {
+            callerVarNames.UnionWith(enclosing.CallerVarNames);
             callerBlockScopedNames.UnionWith(enclosing.CallerBlockScopedNames);
         }
 
@@ -846,6 +849,7 @@ public sealed partial class JsVm
         }
         // Only the scope handed to a direct eval carries the caller's object
         // environments; a closure's captured scope does not.
+        var isDirectEval = evalScope is not null;
         var evalCallerWith = restored is null ? evalScope?.CallerWith : null;
         if (restored is null)
         {
@@ -937,16 +941,9 @@ public sealed partial class JsVm
                 frame.Locals[k] = args[k];
             }
 
-            // wp:M3-73 — a non-strict function whose body/params contain a
-            // direct eval eagerly allocates its var store at frame entry so
-            // closures it creates (incl. ones created in a parameter
-            // initializer BEFORE the eval runs) snapshot the same store and
-            // observe the bindings a later direct eval injects into this
-            // function's variable environment. Any already-captured parent
-            // store (frameVarStore, from JsFunction.CapturedEvalVarStore)
-            // becomes this store's lookup parent so a free identifier resolves
-            // own-env -> enclosing eval-env -> global.
-            if (!frame.FrameStrict && chunk.HasDirectEval)
+            // Allocate before closures capture the store, so they see later eval
+            // declarations. Direct eval instead shares its caller's store.
+            if (!frame.FrameStrict && chunk.HasDirectEval && !isDirectEval)
             {
                 frame.FrameVarStore = new EvalVarStore { Parent = frameVarStore, FunctionDepth = chunk.FunctionDepth };
             }

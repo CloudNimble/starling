@@ -69,12 +69,12 @@ public static class TypedArrayCtors
             {
                 var elementLength = AbstractOperations.ToIndex(realm, firstArg);
                 var lenProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
-                    r => FindRealmTypePrototype(r, name));
+                    r => FindRealmTypePrototype(r, name, kind));
                 return JsValue.Object(Allocate(realm, lenProto, kind, elementLength));
             }
 
             var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto,
-                r => FindRealmTypePrototype(r, name));
+                r => FindRealmTypePrototype(r, name, kind));
             return JsValue.Object(Construct(realm, instProto, kind, args));
         }, isConstructor: true);
         ctor.SetPrototypeOf(abstractCtor);
@@ -94,19 +94,10 @@ public static class TypedArrayCtors
 
     /// <summary>§9.1.14 GetPrototypeFromConstructor fallback: the named concrete
     /// prototype from the constructor function's realm.</summary>
-    private static JsObject FindRealmTypePrototype(JsRealm realm, string name)
+    private static JsObject FindRealmTypePrototype(JsRealm realm, string name, JsTypedArrayKind kind)
     {
-        var ctorV = realm.GlobalObject.Get(name);
-        if (ctorV.IsObject)
-        {
-            var protoV = ctorV.AsObject.Get("prototype");
-            if (protoV.IsObject)
-            {
-                return protoV.AsObject;
-            }
-        }
-
-        return realm.ObjectPrototype;
+        ((JsGlobalObject)realm.GlobalObject).EnsureInstalled(name);
+        return IntrinsicCtor(realm, kind).Get("prototype").AsObject;
     }
 
     private static JsTypedArray Construct(JsRealm realm, JsObject proto, JsTypedArrayKind kind, JsValue[] args)

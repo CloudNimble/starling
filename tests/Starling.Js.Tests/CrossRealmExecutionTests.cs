@@ -167,6 +167,15 @@ public class CrossRealmExecutionTests
                 !== other[name].prototype)
               .map(([name]) => name).join();
             """).AsString.Should().BeEmpty("each constructor must take new.target's function realm");
+
+        RunIn(host, """
+            function Ordinary() {}
+            class Base {}
+            var native = other.Object.bind(null);
+            var proxy = new Proxy(native, {});
+            [Ordinary, Base].flatMap(ctor => [native, proxy, C].map(nt =>
+              Object.getPrototypeOf(Reflect.construct(ctor, [], nt)) === other.Object.prototype)).join();
+            """).AsString.Should().Be("true,true,true,true,true,true");
     }
 
     /// <summary>A script in one realm can resume an async generator that
@@ -208,6 +217,35 @@ public class CrossRealmExecutionTests
             replaced.ArrayBuffer = 1;
             [shape(untouched), shape(replaced), replaced.ArrayBuffer].join();
             """).AsString.Should().Be("function/function,function/function,1");
+    }
+
+    [TestMethod]
+    [DataRow("Int8Array")]
+    [DataRow("Float64Array")]
+    [DataRow("BigUint64Array")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getprototypefromconstructor", "GetPrototypeFromConstructor")]
+    public void Typed_array_fallback_uses_intrinsics_without_reading_mutated_globals(string name)
+    {
+        var host = new JsRuntime();
+        var foreign = new JsRuntime();
+        host.SetGlobal("other", JsValue.Object(foreign.Global));
+        host.SetGlobal("name", JsValue.String(name));
+
+        RunIn(host, """
+            var C = new other.Function(); C.prototype = null;
+            var ctor = globalThis[name];
+            var initial = Reflect.construct(ctor, [2], C);
+            var intrinsic = Object.getPrototypeOf(initial);
+            var complete = intrinsic === other[name].prototype && initial.length === 2;
+            delete other[name];
+            var deleted = Object.getPrototypeOf(Reflect.construct(ctor, [1], C)) === intrinsic;
+            other[name] = function () {};
+            var replaced = Object.getPrototypeOf(Reflect.construct(ctor, [[]], C)) === intrinsic;
+            var reads = 0;
+            Object.defineProperty(other, name, { get() { reads++; throw 'global read'; } });
+            var accessor = Object.getPrototypeOf(Reflect.construct(ctor, [new ArrayBuffer(8)], C)) === intrinsic;
+            [complete, deleted, replaced, accessor, reads].join();
+            """).AsString.Should().Be("true,true,true,true,0");
     }
 
     /// <summary>Settling a foreign async generator's promise runs in the
