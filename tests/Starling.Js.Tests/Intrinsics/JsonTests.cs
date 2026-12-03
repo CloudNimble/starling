@@ -373,6 +373,16 @@ public class JsonTests
             seen.join();
         ").AsString.Should().Be("a=1.0,0=2e0,1=\"x\",b=undefined,c=undefined,=undefined");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-serializejsonobject", "25.5.4.5 SerializeJSONObject")]
+    [SpecFact]
+    public void Stringify_indents_nested_output_and_omits_undefined_members()
+        => Eval(@"
+            var v = { u: undefined, a: [1, { b: undefined, c: [] }, function () {}], d: {}, f: { g: { h: 'x', i: undefined } }, e: undefined };
+            JSON.stringify(v, null, '-.');
+        ").AsString.Should().Be(
+            "{\n-.\"a\": [\n-.-.1,\n-.-.{\n-.-.-.\"c\": []\n-.-.},\n-.-.null\n-.],\n"
+            + "-.\"d\": {},\n-.\"f\": {\n-.-.\"g\": {\n-.-.-.\"h\": \"x\"\n-.-.}\n-.}\n}");
+
     private static JsValue Eval(string src)
     {
         var program = new JsParser(src).ParseProgram();
