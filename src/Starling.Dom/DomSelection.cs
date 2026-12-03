@@ -32,7 +32,13 @@ public sealed class DomSelection
     /// returned by <c>getRangeAt(0)</c>), or null when the selection is empty.</summary>
     public DomRange? Range => _range;
 
-    public SelectionDirection Direction => _direction;
+    /// <summary>Selection API §3 direction: "forward", "backward" or "none".</summary>
+    public string Direction => _direction switch
+    {
+        SelectionDirection.Forwards => "forward",
+        SelectionDirection.Backwards => "backward",
+        _ => "none",
+    };
 
     public bool IsCollapsed => _range is null || _range.Collapsed;
     public int RangeCount => _range is null ? 0 : 1;
@@ -145,6 +151,9 @@ public sealed class DomSelection
         _direction = SelectionDirection.Directionless;
     }
 
+    /// <summary>Selection API §3 empty: the legacy name of <see cref="RemoveAllRanges"/>.</summary>
+    public void Empty() => RemoveAllRanges();
+
     /// <summary>Selection API §3.2 getRangeAt. The returned Range is the
     /// SAME live object the selection holds — mutating it mutates the selection.</summary>
     public DomRange GetRangeAt(int index)
@@ -178,6 +187,15 @@ public sealed class DomSelection
         _range.SetStart(node, offset);
         _range.SetEnd(node, offset);
         _direction = SelectionDirection.Directionless;
+    }
+
+    /// <summary>Selection API §3 setPosition: the legacy name of <see cref="Collapse"/>.</summary>
+    public void SetPosition(Node? node, int offset) => Collapse(node, offset);
+
+    /// <summary>Selection API §3 modify. Does nothing: a move by character, word
+    /// or line needs layout, which the DOM does not have.</summary>
+    public void Modify(string? alter, string? direction, string? granularity)
+    {
     }
 
     /// <summary>Selection API §3.2 collapseToStart.</summary>
@@ -462,7 +480,7 @@ public sealed class DomSelection
     }
 }
 
-public enum SelectionDirection
+internal enum SelectionDirection
 {
     Directionless,
     Forwards,

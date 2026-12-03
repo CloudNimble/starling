@@ -229,11 +229,10 @@ public static class WindowBinding
         //    crypto.randomUUID. crypto.subtle is intentionally left undefined.
         CryptoBinding.Install(runtime);
 
-        // 10) WPT-02: DOM §4.6 Range + document.createRange().
-        RangeBinding.Install(realm);
-
-        // 11) Selection API §3 — Selection constructor + window/document.getSelection.
-        SelectionBinding.Install(realm);
+        // 10) Interfaces that tools/Starling.IdlGen binds in full: AbstractRange,
+        //     StaticRange, Range and Selection, and their members on Document
+        //     and Window.
+        InterfaceBindings.Install(realm);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
         //    can fetch their src through the same HTTP client + resolve
@@ -522,6 +521,12 @@ public static class WindowBinding
         // context — their URL is "about:blank".
         return "about:blank";
     }
+
+    /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
+    internal static Document AssociatedDocument(JsRealm realm) =>
+        RealmToDocument.TryGetValue(realm, out var document)
+            ? document
+            : throw new InvalidOperationException("WindowBinding.Install has not run for this realm.");
 
     /// <summary>True when the document is the realm's own document or an iframe's
     /// content document — i.e. associated with a browsing context. A document

@@ -156,6 +156,15 @@ public static class Program
 
         Console.WriteLine($"  {"all members",-13} {members.Count,5}");
 
+        string interfaceBindings = EmitInterfaceBindings(idlDir, repoRoot, out var boundMembers);
+        string interfaceBindingsPath = Path.Combine(genDir, "InterfaceBindings.g.cs");
+        File.WriteAllText(interfaceBindingsPath, interfaceBindings);
+        Console.WriteLine($"Wrote {interfaceBindingsPath}");
+        foreach (var group in boundMembers.GroupBy(m => m.Kind).OrderBy(g => g.Key))
+        {
+            Console.WriteLine($"  {group.Key,-14} {group.Count(),5}");
+        }
+
         Console.WriteLine($"Wrote {outPath}");
         Console.WriteLine($"  accessors={stats.Accessors} setters={stats.Setters} methods={stats.Methods} constants={stats.Constants} skipped={stats.SkippedMembers}");
         Console.WriteLine($"Wrote {manifestPath}");
@@ -191,6 +200,13 @@ public static class Program
             Path.Combine(repoRoot, "testdata", "webref", "elements", "html.json"),
             Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Data", "html-obsolete-elements.json"));
         return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), Surface.WindowSurface.Build(docs)).Emit(tags, out members);
+    }
+
+    // The interfaces that the generator binds in full: see InterfaceBindingsEmitter.
+    public static string EmitInterfaceBindings(string idlDir, string repoRoot, out List<BoundMember> members)
+    {
+        var config = InterfaceBindingsConfig.Parse(File.ReadAllText(InterfaceBindingsConfig.RepoPath(repoRoot)));
+        return new InterfaceBindingsEmitter(LoadModel(idlDir), config).Emit(out members);
     }
 
     private static WebIdlModel LoadModel(string idlDir) =>

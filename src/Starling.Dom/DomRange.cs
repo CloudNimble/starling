@@ -13,7 +13,7 @@ namespace Starling.Dom;
 /// <see cref="System.Range"/> and the JS engine's RangeErrorPrototype slot.
 /// The JS-visible name is "Range" — the binding layer installs it under that key.
 /// </remarks>
-public sealed class DomRange
+public sealed class DomRange : IAbstractRange
 {
     // §4.6: A range has a start and an end, both boundary points.
     // A boundary point is a (node, offset) tuple.

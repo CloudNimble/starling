@@ -17,15 +17,16 @@ dotnet run --project tools/Starling.IdlGen -- emit
 - `model` merges partial interfaces and mixins, then lists unresolved includes.
 - `coverage` reports generated members and gaps. `--notes` lists gap members.
   It exits non-zero if the configured per-interface minimums are not met.
-- `emit` writes the binding installers to
-  `src/Starling.Bindings/Generated/CoreDomBindings.g.cs` and the declarative
-  members to `src/Starling.Bindings/Generated/DeclarativeMembers.g.cs`. It also
-  writes the surface manifest to `testdata/webref/core-dom-surface.json`.
+- `emit` writes three files to `src/Starling.Bindings/Generated/`: the binding
+  installers to `CoreDomBindings.g.cs`, the declarative members to
+  `DeclarativeMembers.g.cs` and the interface bindings to
+  `InterfaceBindings.g.cs`. It also writes the surface manifest to
+  `testdata/webref/core-dom-surface.json`.
 - `manifest` writes only the surface manifest. It records member names,
   argument counts, nullability, and property descriptors for binding tests.
 
-The generator maps IDL members to C# members in `Starling.Dom`.
-`Overrides/overrides.json` contains entries for members that need custom binding code. The generator fails if this file is missing. Review generated diffs after `emit`.
+For `CoreDomBindings.g.cs`, the generator maps IDL members to C# members in
+`Starling.Dom` by reflection. `Overrides/overrides.json` contains entries for members that need custom binding code. The generator fails if this file is missing. Review generated diffs after `emit`.
 
 ```bash
 dotnet build src/Starling.Bindings/Starling.Bindings.csproj
@@ -59,6 +60,60 @@ how many members of the surface are in each group.
 - Not generated: an attribute with `[ReflectSetter]`, an enumerated attribute,
   a handler on `body` or `frameset` that forwards to `Window`, and the four
   legacy touch handlers, which a user agent without touch input does not expose.
+
+## Interface bindings
+
+`Emit/InterfaceBindingsEmitter.cs` emits the complete binding of each interface
+in `Data/interface-bindings.json`: the interface object, the prototype chain,
+and each member on the object that Web IDL names. Use this path to bind a new
+interface or to replace a hand-written installer.
+
+For a member, the generated code converts the receiver and the arguments, then
+calls the C# member with the Pascal-case name on the implementation type. For
+example, `Range.setStart(node, offset)` calls `DomRange.SetStart(Node, int)`.
+The C# compiler checks that call. A missing member or a wrong type fails the
+build of `Starling.Bindings`.
+
+Put the behavior of a member in the engine module that owns it:
+
+- as a member of the implementation type, or
+- as a C# `extension` member in a module that the type cannot reference. For
+  example, `Range.createContextualFragment` needs the HTML parser, so it is an
+  extension on `DomRange` in `Starling.Html`.
+
+`Starling.Bindings` holds no behavior. It holds the generated code, the runtime
+(`IdlInterfaces.cs` and `IdlMarshal.cs`) and the escape hatches.
+
+`emit` gives each member one of three kinds and prints the counts:
+
+| Kind | Meaning | Configuration |
+| --- | --- | --- |
+| `Typed` | The generated code calls the C# member | None |
+| `EscapeHatch` | A hand-written `partial` method in `src/Starling.Bindings/InterfaceBindings.cs` binds the operation. Use it only when the member needs the realm or script values | `escapeHatches` |
+| `NotImplemented` | Starling does not expose the member | `notImplemented` |
+
+`emit` fails when it has no conversion for a member that neither list names,
+and when a list names a member that does not exist.
+
+The other configuration keys:
+
+- `interfaces`: each generated interface and its implementation type. A parent
+  comes before its children.
+- `eventTargets`: interfaces that a hand-written installer defines, with their
+  implementation types. A generated member can take or return them.
+- `extensions`: operations that the generator adds to an interface that a
+  hand-written installer defines. `Window` has no implementation type, so its
+  operations are escape hatches.
+- `associatedDocumentConstructors`: interfaces whose constructor gets the
+  associated `Document` of the global object as its first argument.
+- `namespaces`: the namespaces of the implementation types and of their
+  extension members.
+
+The generator converts these types: `boolean`, `unsigned short`,
+`unsigned long`, `short` (as a result), `DOMString`, an interface with an
+implementation type, and a dictionary whose members are all required. It has no
+binding for a writable or static attribute, an overloaded, static or special
+operation, a variadic argument, or an iterable.
 
 ## Whole-surface baseline
 

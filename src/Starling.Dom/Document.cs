@@ -358,6 +358,15 @@ public sealed class Document : Node
 
     public QuirksMode Mode { get; internal set; } = QuirksMode.NoQuirks;
 
+    private DomSelection? _selection;
+
+    /// <summary>Selection API §3: the selection associated with this document.
+    /// Script reaches it only when the document has a browsing context.</summary>
+    public DomSelection Selection => _selection ??= new DomSelection(this);
+
+    /// <summary>DOM §4.5 createRange: a live range at (this, 0).</summary>
+    public DomRange CreateRange() => new(this);
+
     /// <summary>True when this is an HTML document (created by the HTML parser
     /// or <c>createHTMLDocument</c>). False for XML documents created via
     /// <c>implementation.createDocument</c>. Affects name-casing in

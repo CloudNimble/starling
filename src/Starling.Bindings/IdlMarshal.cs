@@ -18,7 +18,7 @@ internal static class IdlMarshal
     /// TypeError (illegal invocation).</summary>
     public static T Receiver<T>(JsRealm realm, JsValue thisV, string iface, string op) where T : class
     {
-        if (DomWrappers.UnwrapAs<T>(thisV) is { } host)
+        if (Unwrap<T>(thisV) is { } host)
         {
             return host;
         }
@@ -38,7 +38,7 @@ internal static class IdlMarshal
                 $"Failed to execute '{op}': {requiredCount} argument{(requiredCount == 1 ? "" : "s")} required, but only {args.Length} present."));
         }
 
-        if (index < args.Length && DomWrappers.UnwrapAs<T>(args[index]) is { } value)
+        if (index < args.Length && Unwrap<T>(args[index]) is { } value)
         {
             return value;
         }
@@ -58,13 +58,78 @@ internal static class IdlMarshal
             return null;
         }
 
-        if (DomWrappers.UnwrapAs<T>(args[index]) is { } value)
+        if (Unwrap<T>(args[index]) is { } value)
         {
             return value;
         }
 
         throw new JsThrow(realm.NewTypeError(
             $"Failed to execute '{op}': parameter {index + 1} is not of type '{typeName}'."));
+    }
+
+    // An event target has its wrapper in DomWrappers. Every other implementation
+    // object has it in IdlInterfaces.
+    private static T? Unwrap<T>(JsValue value)
+        where T : class =>
+        IdlInterfaces.Unwrap<T>(value) ?? DomWrappers.UnwrapAs<T>(value);
+
+    /// <summary>Web IDL §3.7: an operation called with fewer arguments than its
+    /// required count throws a TypeError.</summary>
+    public static void RequireArguments(JsRealm realm, JsValue[] args, int count, string iface, string member)
+    {
+        if (args.Length < count)
+        {
+            throw new JsThrow(realm.NewTypeError(
+                $"Failed to execute '{member}' on '{iface}': {count} argument{(count == 1 ? "" : "s")} required, but only {args.Length} present."));
+        }
+    }
+
+    /// <summary>The argument at <paramref name="index"/>, or undefined when the
+    /// caller passed fewer arguments.</summary>
+    public static JsValue Argument(JsValue[] args, int index) => index < args.Length ? args[index] : JsValue.Undefined;
+
+    /// <summary>Web IDL §3.2.21: converts a value to an interface type.</summary>
+    public static T ToInterface<T>(JsRealm realm, JsValue value, string typeName)
+        where T : class =>
+        Unwrap<T>(value) ?? throw new JsThrow(realm.NewTypeError($"The value is not of type '{typeName}'."));
+
+    /// <summary>Web IDL §3.2.23: null and undefined convert to null.</summary>
+    public static T? ToNullableInterface<T>(JsRealm realm, JsValue value, string typeName)
+        where T : class =>
+        value.IsNullish ? null : ToInterface<T>(realm, value, typeName);
+
+    /// <summary>Web IDL §3.2.10 DOMString.</summary>
+    public static string ToDomString(JsRealm realm, JsValue value) => AbstractOperations.ToStringJs(realm, value);
+
+    /// <summary>Web IDL §3.2.4.7 <c>unsigned long</c>. The result holds the 32
+    /// bits in an <see cref="int"/>, so a value above 2^31 − 1 is negative.</summary>
+    public static int ToUnsignedLong(JsRealm realm, JsValue value) => unchecked((int)AbstractOperations.ToUint32(realm, value));
+
+    /// <summary>Web IDL §3.2.4.5 <c>unsigned short</c>.</summary>
+    public static int ToUnsignedShort(JsRealm realm, JsValue value) => unchecked((ushort)AbstractOperations.ToUint32(realm, value));
+
+    /// <summary>Web IDL §3.2.17: the object that holds the members of a
+    /// dictionary, or null for null and undefined, which give a dictionary with
+    /// no member.</summary>
+    public static JsObject? ToDictionary(JsRealm realm, JsValue value, string typeName)
+    {
+        if (value.IsNullish)
+        {
+            return null;
+        }
+
+        return value.IsObject
+            ? value.AsObject
+            : throw new JsThrow(realm.NewTypeError($"The value is not of type '{typeName}'."));
+    }
+
+    /// <summary>Web IDL §3.2.17: reads a required dictionary member.</summary>
+    public static JsValue RequiredMember(JsRealm realm, JsObject? dictionary, string typeName, string member)
+    {
+        var value = dictionary?.Get(member) ?? JsValue.Undefined;
+        return value.IsUndefined
+            ? throw new JsThrow(realm.NewTypeError($"Failed to read the '{member}' property from '{typeName}': Required member is undefined."))
+            : value;
     }
 
     /// <summary>Wrap a DOM object as a JS value, preserving wrapper identity, or
