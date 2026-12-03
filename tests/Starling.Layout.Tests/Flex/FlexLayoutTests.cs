@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Spec;
 namespace Starling.Layout.Tests.Flex;
 
 /// <summary>
@@ -311,6 +312,72 @@ public sealed class FlexLayoutTests
         // gap as minimum: distance between adjacent items >= 10px.
         (items[1].Frame.X - (items[0].Frame.X + items[0].Frame.Width))
             .Should().BeGreaterThanOrEqualTo(10);
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    public void Item_margins_offset_the_item_and_count_in_the_outer_main_size()
+    {
+        // Outer sizes: 8 + 100 + 12 and 20 + 50, so B starts at 140. With
+        // flex-end the 190px of outer size leaves 410px of free space.
+        var root = Layout("""
+            <body><div id="c" style="display:flex; width:600px; height:40px">
+              <div style="width:100px; height:40px; margin:0 12px 0 8px"></div>
+              <div style="width:50px; height:40px; margin-left:20px"></div>
+            </div>
+            <div id="e" style="display:flex; width:600px; height:40px; justify-content:flex-end">
+              <div id="e1" style="width:100px; height:40px; margin:0 12px 0 8px"></div>
+              <div id="e2" style="width:50px; height:40px; margin-left:20px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var items = FlexChildren(root);
+        items[0].Frame.X.Should().BeApproximately(8, 0.5);
+        items[1].Frame.X.Should().BeApproximately(140, 0.5);
+        FindBox(root, b => b.Element?.Id == "e1")!.Frame.X.Should().BeApproximately(418, 0.5);
+        FindBox(root, b => b.Element?.Id == "e2")!.Frame.X.Should().BeApproximately(550, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-flex", section: "9.7")]
+    public void Item_margins_reduce_free_space_and_the_stretched_cross_size()
+    {
+        // 300 - 10 - 30 = 260px for a growing item; stretch fills 40 - 5 - 7.
+        var root = Layout("""
+            <body><div id="c" style="display:flex; width:300px; height:40px">
+              <div style="flex:1; margin:5px 30px 7px 10px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var item = FlexChildren(root)[0];
+        item.Frame.X.Should().BeApproximately(10, 0.5);
+        item.Frame.Width.Should().BeApproximately(260, 0.5);
+        item.Frame.Y.Should().BeApproximately(5, 0.5);
+        item.Frame.Height.Should().BeApproximately(28, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#align-items-property", section: "8.3")]
+    public void Centered_item_aligns_its_margin_box_in_the_line()
+    {
+        // Margin box is 10 + 10 = 20 tall in a 40px line: it starts at 10, so
+        // the border box starts at 20. Column direction uses the same margins.
+        var root = Layout("""
+            <body><div id="c" style="display:flex; width:300px; height:40px; align-items:center">
+              <div style="width:10px; height:10px; margin-top:10px"></div>
+            </div>
+            <div style="display:flex; flex-direction:column; width:300px">
+              <div id="k1" style="height:10px; margin:4px 0 6px 3px"></div>
+              <div id="k2" style="height:10px; margin-top:5px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        FlexChildren(root)[0].Frame.Y.Should().BeApproximately(20, 0.5);
+        var k1 = FindBox(root, b => b.Element?.Id == "k1")!;
+        var k2 = FindBox(root, b => b.Element?.Id == "k2")!;
+        k1.Frame.X.Should().BeApproximately(3, 0.5);
+        k1.Frame.Width.Should().BeApproximately(297, 0.5);
+        k2.Frame.Y.Should().BeApproximately(k1.Frame.Y + 10 + 6 + 5, 0.5);
     }
 
     [TestMethod]

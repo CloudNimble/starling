@@ -368,8 +368,8 @@ internal sealed class PositionLayout
         // box's own padding + border added back — without that, a padded
         // positioned box lost its padding from the frame (and the content
         // width subtraction below removed it a second time).
-        var widthResolved = BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true);
-        var heightResolved = BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true);
+        var widthResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true);
+        var heightResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true), horizontal: false);
         if (widthResolved is { } wr)
         {
             widthResolved = wr + box.Padding.Horizontal + box.Border.Horizontal;

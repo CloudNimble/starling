@@ -124,6 +124,21 @@ public sealed class FormControlLayoutTests
     }
 
     [TestMethod]
+    public void Hidden_attribute_removes_file_input_box_but_keeps_visible_control()
+    {
+        // Google's homepage has <input type="file" hidden> beside the search
+        // box. HTML §15.3.1 gives [hidden] display:none, so it has no box.
+        var root = Layout(
+            "<body><input type=\"file\" hidden><input type=\"text\"></body>",
+            new Size(800, 600));
+        var inputs = AllBoxes(root)
+            .Where(b => b.Element is { LocalName: "input" })
+            .Select(b => b.Element!.GetAttribute("type"))
+            .ToList();
+        inputs.Should().Equal("text");
+    }
+
+    [TestMethod]
     public void Textarea_renders_live_value_or_placeholder()
     {
         var document = HtmlParser.Parse("<body><textarea id=\"message\" placeholder=\"Message\"></textarea></body>");
@@ -148,6 +163,94 @@ public sealed class FormControlLayoutTests
     }
 
     // ---------------------------------------------------------------- helpers
+
+    [TestMethod]
+    [DataRow("", "Go")]
+    [DataRow("display:block", "<span id=\"m\">Go</span>")]
+    [DataRow("display:block", "<div id=\"m\">Go</div>")]
+    [DataRow("float:left", "<div id=\"m\">Go</div>")]
+    [DataRow("flex-item", "<div id=\"m\" style=\"display:flex\"><span>AI Mode</span></div>")]
+    public void Button_centers_shorter_content_in_its_block_axis(string display, string content)
+    {
+        // HTML §15.5.13: the anonymous button content box is centered in a
+        // taller button. The expected offset comes from the same button laid
+        // out at its natural height.
+        var natural = ButtonAndMarker(display, content, "").Button.Frame.Height;
+        var (button, marker) = ButtonAndMarker(display, content, "height:40px");
+
+        button.Frame.Height.Should().BeApproximately(40, 0.5);
+        natural.Should().BeLessThan(40);
+        OffsetInButton(button, marker).Should().BeApproximately((40 - natural) / 2, 0.5);
+    }
+
+    [TestMethod]
+    [DataRow("display:flex; align-items:flex-start; height:40px", "<div id=\"m\">Go</div>")]
+    [DataRow("display:grid; align-items:start; height:40px", "<div id=\"m\">Go</div>")]
+    [DataRow("display:block; width:20px; height:20px", "<div id=\"m\">wrapped long label</div>")]
+    public void Button_keeps_author_alignment_and_overflowing_content_at_the_top(string style, string content)
+    {
+        var (button, marker) = ButtonAndMarker("", content, style);
+        OffsetInButton(button, marker).Should().BeApproximately(0, 0.5);
+    }
+
+    [TestMethod]
+    public void Non_button_box_does_not_center_its_content()
+    {
+        var root = Layout(
+            "<body><div id=\"b\" style=\"display:inline-block; height:40px; line-height:20px\"><div id=\"m\">Go</div></div></body>",
+            new Size(800, 600));
+        OffsetInButton(ById(root, "b"), ById(root, "m")).Should().BeApproximately(0, 0.5);
+    }
+
+    private static (Box.Box Button, Box.Box Marker) ButtonAndMarker(string display, string content, string size)
+    {
+        var buttonStyle = $"border:0; padding:0; line-height:20px; {(display == "flex-item" ? "" : display)}; {size}";
+        var html = $"<button id=\"b\" style=\"{buttonStyle}\">{content}</button>";
+        if (display == "flex-item")
+        {
+            html = $"<div style=\"display:flex; height:60px; align-items:center\">{html}</div>";
+        }
+
+        var root = Layout($"<body>{html}</body>", new Size(800, 600));
+        var button = ById(root, "b");
+        return (button, AllBoxes(button).FirstOrDefault(b => b.Element?.Id == "m") ?? button.Children.OfType<TextBox>().First());
+    }
+
+    // The marker's top edge in the button's content box, composed the way the
+    // painter composes parent-relative frames. An inline marker has no frame
+    // of its own: its first text fragment is rooted at the nearest block.
+    private static double OffsetInButton(Box.Box button, Box.Box marker)
+    {
+        Box.Box from = marker;
+        double y;
+        if (marker is TextBox or InlineBox { Kind: BoxKind.Inline })
+        {
+            y = AllBoxes(marker).OfType<TextBox>().First(t => t.Fragments.Count > 0).Fragments[0].Y;
+            while (from != button && from is TextBox or InlineBox)
+            {
+                from = from.Parent!;
+            }
+
+            if (from == button)
+            {
+                return y;
+            }
+        }
+        else
+        {
+            y = 0;
+        }
+
+        for (var b = from; b != button; b = b.Parent!)
+        {
+            y += b.Frame.Y + (b == from ? 0 : b.Padding.Top + b.Border.Top);
+        }
+
+        return y;
+    }
+
+    private static Box.Box ById(Box.Box root, string id)
+        => AllBoxes(root).First(b => b.Element?.Id == id);
 
     private static Box.Box? FindBox(Box.Box root, string localName)
     {

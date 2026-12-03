@@ -97,90 +97,87 @@ internal static class IntrinsicSizes
     }
 
     /// <summary>
-    /// Rightmost content edge reached inside <paramref name="box"/> after a
-    /// measure-mode probe, in the box's content-box space. Mirrors the flex
-    /// shrink-to-fit walk: only real content counts — text fragments, replaced
-    /// boxes, atomic inline-blocks, and fixed-width block children — because
-    /// auto-width block frames are sized to the probe width and would report
-    /// the probe width back as content. A flex container's content lives on
-    /// its item frames (per-item main-axis offsets the text walk can't see),
-    /// so it reads those directly.
+    /// Rightmost margin edge of the content inside <paramref name="box"/>
+    /// after a measure-mode probe, in the box's content-box space. Only real
+    /// content counts — text fragments, replaced boxes, atomic inlines, and
+    /// fixed-width block children — because auto-width block frames are sized
+    /// to the probe width and would report the probe width back as content.
+    /// A flex container's content lives on its item frames (per-item
+    /// main-axis offsets the text walk can't see), so it reads those
+    /// directly. Out-of-flow boxes contribute nothing (CSS Sizing 3 §5).
     /// </summary>
-    internal static double ContentExtent(Box.Box box)
+    internal static double ContentExtent(Box.Box box) => Walk(box, inInline: false);
+
+    // inInline: below a non-atomic inline box. Inline layout flattens a block
+    // there into the surrounding line (block-in-inline) and never gives it a
+    // frame, so its content is rooted at the formatting context like text.
+    private static double Walk(Box.Box box, bool inInline)
     {
-        if (box.Kind != BoxKind.AnonymousBlock && BlockLayout.IsFlexContainer(box.Style))
-        {
-            double itemMax = 0;
-            foreach (var item in box.Children)
-            {
-                itemMax = Math.Max(itemMax, item.Frame.X + item.Frame.Width);
-            }
-
-            return itemMax;
-        }
-
-        return WalkContent(box);
-
-        // Extent of the content INSIDE node, in node's content-box space.
         // Text fragments carry coordinates rooted at their inline formatting
         // context (the nearest block container), so descending into a block
         // child must add that child's content origin (frame X + left border +
         // left padding) and, on the way out, its right edges — otherwise a
-        // padded descendant under-reports (Chromium counts the padding in
-        // max-content). Auto-width block FRAMES stay excluded: they are sized
-        // to the probe width and would report the probe width back.
-        static double WalkContent(Box.Box node)
+        // padded descendant under-reports (Chromium counts the padding and
+        // margins in max-content). Auto-width block FRAMES stay excluded:
+        // they are sized to the probe width and would report it back.
+        double max = 0;
+        var flex = !inInline && box.Kind != BoxKind.AnonymousBlock && BlockLayout.IsFlexContainer(box.Style);
+        foreach (var child in box.Children)
         {
-            double max = 0;
-            foreach (var child in node.Children)
+            if (child is not TextBox && BlockLayout.IsOutOfFlow(child.Style))
             {
-                switch (child)
-                {
-                    case TextBox tb:
-                        foreach (var frag in tb.Fragments)
-                        {
-                            // A collapsible space that trails a line hangs in
-                            // this engine instead of being removed (CSS Text 3
-                            // §4.1.1 line-end trimming); it is not content, so
-                            // it must not widen the measured extent (a
-                            // zero-width min-content probe would otherwise
-                            // report longest-word + space).
-                            if (string.IsNullOrWhiteSpace(frag.Text))
-                            {
-                                continue;
-                            }
-
-                            max = Math.Max(max, frag.X + frag.Width);
-                        }
-                        break;
-                    case ImageBox img:
-                        max = Math.Max(max, img.Frame.X + img.Frame.Width);
-                        break;
-                    case InlineBox ib when
-                        ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline-block" }:
-                        max = Math.Max(max, ib.Frame.X + ib.Frame.Width);
-                        break;
-                    case BlockBox bb when bb.Style?.Get(PropertyId.Width) is CssLength:
-                        // A block child with a fixed (length) width keeps that
-                        // width under any probe, so its border-box frame is
-                        // real content extent.
-                        max = Math.Max(max, bb.Frame.X + bb.Frame.Width);
-                        break;
-                    case BlockBox bb:
-                        max = Math.Max(
-                            max,
-                            bb.Frame.X + bb.Border.Left + bb.Padding.Left
-                                + WalkContent(bb)
-                                + bb.Padding.Right + bb.Border.Right);
-                        break;
-                    default:
-                        // Non-atomic inline boxes: their text fragments are
-                        // already rooted at this formatting context's origin.
-                        max = Math.Max(max, WalkContent(child));
-                        break;
-                }
+                continue;
             }
-            return max;
+
+            switch (child)
+            {
+                case { } item when flex:
+                    max = Math.Max(max, item.Frame.X + item.Frame.Width + item.Margin.Right);
+                    break;
+                case TextBox tb:
+                    foreach (var frag in tb.Fragments)
+                    {
+                        // A collapsible space that trails a line hangs in
+                        // this engine instead of being removed (CSS Text 3
+                        // §4.1.1 line-end trimming); it is not content, so
+                        // it must not widen the measured extent (a
+                        // zero-width min-content probe would otherwise
+                        // report longest-word + space).
+                        if (string.IsNullOrWhiteSpace(frag.Text))
+                        {
+                            continue;
+                        }
+
+                        max = Math.Max(max, frag.X + frag.Width);
+                    }
+                    break;
+                case ImageBox img:
+                    max = Math.Max(max, img.Frame.X + img.Frame.Width + img.Margin.Right);
+                    break;
+                case InlineBox ib when
+                    ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline-block" or "inline-flex" or "inline-grid" }:
+                    max = Math.Max(max, ib.Frame.X + ib.Frame.Width + ib.Margin.Right);
+                    break;
+                case BlockBox bb when !inInline && bb.Style?.Get(PropertyId.Width) is CssLength:
+                    // A block child with a fixed (length) width keeps that
+                    // width under any probe, so its border-box frame is
+                    // real content extent.
+                    max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
+                    break;
+                case BlockBox bb when !inInline:
+                    max = Math.Max(
+                        max,
+                        bb.Frame.X + bb.Border.Left + bb.Padding.Left
+                            + Walk(bb, inInline: false)
+                            + bb.Padding.Right + bb.Border.Right + bb.Margin.Right);
+                    break;
+                default:
+                    // Non-atomic inline boxes: their text fragments are
+                    // already rooted at this formatting context's origin.
+                    max = Math.Max(max, Walk(child, inInline: true));
+                    break;
+            }
         }
+        return max;
     }
 }

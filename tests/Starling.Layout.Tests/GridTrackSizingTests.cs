@@ -277,6 +277,58 @@ public sealed class GridTrackSizingTests
         b.Frame.Width.Should().Be(300);
     }
 
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#algo-content", section: "12.5")]
+    public void Centered_flex_item_content_contributes_its_width_not_its_measurement_offset()
+    {
+        // Each flex item centers its children inside the max-content measurement
+        // box. Its contribution is the children's extent (120px), not how far
+        // the centered children sit from the start of that box.
+        var root = Layout("""
+            <body style="margin:0">
+            <main style="display:grid; width:600px; justify-items:center">
+              <div id="mark" style="grid-area:1/1; width:60px; height:20px"></div>
+              <div id="column" style="grid-area:1/1; display:flex; flex-direction:column; align-items:center">
+                <b style="width:120px; height:10px"></b>
+              </div>
+            </main>
+            <main style="display:grid; justify-items:center">
+              <div id="row" style="display:flex; justify-content:center">
+                <b style="width:50px; height:10px"></b><b style="width:70px; height:10px"></b>
+              </div>
+            </main>
+            </body>
+            """, new Size(1280, 600));
+
+        ById(root, "mark")!.Frame.X.Should().Be(270, "(600 - 60) / 2");
+        var column = ById(root, "column")!;
+        column.Frame.Width.Should().Be(120);
+        column.Frame.X.Should().Be(240);
+        var row = ById(root, "row")!;
+        row.Frame.Width.Should().Be(120, "a row's items and the space between them all count");
+        row.Frame.X.Should().Be(580, "(1280 - 120) / 2");
+    }
+
+    [TestMethod]
+    [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#box-sizing", section: "3.3")]
+    public void Percentage_height_of_grid_area_honors_box_sizing()
+    {
+        // 50% of the 120px row is 60px. With border-box that is the border box
+        // and max-height:42px caps the border box; content-box adds the 14px
+        // of padding and border. Expected values were measured in Chromium.
+        var root = Layout("""
+            <body style="margin:0"><div style="display:grid; grid-template-rows:120px; grid-template-columns:100px 100px 100px">
+              <div id="border" style="box-sizing:border-box; height:50%; padding:5px 0; border:2px solid"></div>
+              <div id="capped" style="box-sizing:border-box; height:50%; max-height:42px; padding:5px 0; border:2px solid"></div>
+              <div id="content" style="height:50%; padding:5px 0; border:2px solid"></div>
+            </div></body>
+            """, new Size(1000, 600));
+
+        ById(root, "border")!.Frame.Height.Should().Be(60);
+        ById(root, "capped")!.Frame.Height.Should().Be(42);
+        ById(root, "content")!.Frame.Height.Should().Be(74);
+    }
+
     private static Box.Box? ById(Box.Box root, string id)
         => FindBox(root, b => b.Element?.GetAttribute("id") == id);
 
