@@ -38,15 +38,15 @@ public class Test262Tests
     // Each is the measured rate when it was last set. A fall in the passing
     // count is a regression to fix, not a reason to lower a floor.
     // 0 = report-only.
-    private const double LanguageFloor = 99.45d;
+    private const double LanguageFloor = 99.99d;
 
-    private const double BuiltInsFloor = 80.27d;
+    private const double BuiltInsFloor = 99.99d;
 
-    private const double Intl402Floor = 33.23d;
+    private const double Intl402Floor = 100d;
 
     private const double AnnexBFloor = 100d;
 
-    private const double StagingFloor = 95.78d;
+    private const double StagingFloor = 99.28d;
 
     [TestMethod]
     public void Conformance_default_scope() =>

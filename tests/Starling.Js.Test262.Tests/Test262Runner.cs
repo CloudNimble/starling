@@ -52,24 +52,10 @@ public sealed class Test262Runner
         _timeoutMs = timeoutMs;
     }
 
-    /// <summary>Test262 <c>features</c> tags that fall outside our targeted
-    /// ECMAScript level (ES2024 / ES15): post-ES2024 proposals (ES2025+ and
-    /// Stage-3 proposals) and explicitly out-of-scope ECMA-402 (Intl)
-    /// features. An ES2024-conformant engine
-    /// is not expected to implement these, so they are skipped rather than
-    /// counted as failures. Kept deliberately conservative — only features that
-    /// are unambiguously beyond ES2024.</summary>
-    internal static readonly HashSet<string> OutOfScopeFeatures = new(StringComparer.Ordinal)
-    {
-        // Stage-3 proposals (not in any published edition):
-        "decorators",
-        "Temporal",
-        "import-attributes",
-
-        // ECMA-402 (Intl) is outside this runner's scope:
-        "Intl.DurationFormat",
-        "Intl-enumeration",
-    };
+    /// <summary>Test262 <c>features</c> tags whose files are skipped. Empty:
+    /// every feature in the pinned corpus runs, including Stage 3 proposals and
+    /// ECMA-402.</summary>
+    internal static readonly HashSet<string> OutOfScopeFeatures = new(StringComparer.Ordinal);
 
     /// <summary>Tags from <see cref="OutOfScopeFeatures"/> to run anyway, read
     /// from <c>STARLING_TEST262_UNSKIP</c> (comma-separated).</summary>
@@ -128,11 +114,6 @@ public sealed class Test262Runner
         var meta = ParseMetadata(source);
         var rel = Path.GetRelativePath(_root, path);
 
-        // Skip tests that require a feature outside our targeted spec level
-        // (ES2024 / ES15). These are post-ES2024 proposals or explicitly
-        // out-of-scope subsystems — an
-        // ES2024 engine is not expected to pass them, so counting them would
-        // understate conformance against the targeted surface.
         foreach (var f in meta.Features)
         {
             if (OutOfScopeFeatures.Contains(f) && !UnskippedFeatures.Contains(f))

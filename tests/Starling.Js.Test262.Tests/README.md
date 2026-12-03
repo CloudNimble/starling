@@ -22,10 +22,13 @@ a full failure dump in `failures-<bucket>.txt`. Bucket tests keep floors
 in `Test262Tests.cs`, each set to the measured rate. A floor of 0 means report-only. Set
 `STARLING_TEST262_ZERO=1` to fail on any failed or timed-out scenario.
 
-Tests tagged with features in `OutOfScopeFeatures` (`Test262Runner.cs`) are
-skipped, not run. A skipped file counts one skipped scenario for each mode it
-would run in. The pass rate divides the passing scenarios by every scenario in
-the scope, skipped ones included, so a skip lowers the rate like a failure.
+The target is the whole pinned corpus, not one ECMAScript edition. Every
+feature tag runs: ES2025 and later, Stage 3 proposals such as Temporal,
+ShadowRealm and decorators, and ECMA-402. The skip set (`OutOfScopeFeatures` in
+`Test262Runner.cs`) is empty. If a tag is added to it, each skipped file counts
+one skipped scenario for each mode it would run in. The pass rate divides the
+passing scenarios by every scenario in the scope, skipped ones included, so a
+skip lowers the rate like a failure.
 
 The parent test process runs files through child worker processes by default.
 Set `STARLING_TEST262_WORKERS=0` for serial in-process debugging, or set a
@@ -59,9 +62,8 @@ STARLING_TEST262_DIRS=language/statements/for-of \
 `STARLING_TEST262_FLOOR`, `STARLING_TEST262_WORKERS`, and
 `STARLING_TEST262_ZERO` work on every run.
 
-To measure a feature in the out-of-scope skip set (`OutOfScopeFeatures` in
-`Test262Runner.cs`) without editing it, list its tags in
-`STARLING_TEST262_UNSKIP`, for example `STARLING_TEST262_UNSKIP=Temporal`.
+`STARLING_TEST262_UNSKIP` runs listed tags from the skip set anyway. A tag that
+is not in the skip set fails the run.
 
 ## Reading results
 
