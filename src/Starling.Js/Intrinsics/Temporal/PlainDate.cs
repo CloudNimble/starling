@@ -33,7 +33,7 @@ internal static class TemporalPlainDate
                 throw TemporalBuiltins.RangeError(realm, "date is outside the representable range");
             }
 
-            var prototype = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, intrinsics.PlainDatePrototype,
+            var prototype = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, intrinsics.PlainDatePrototype,
                 r => TemporalIntrinsics.For(r).PlainDatePrototype);
             return JsValue.Object(Create(realm, date, calendar, prototype));
         }, out var proto);

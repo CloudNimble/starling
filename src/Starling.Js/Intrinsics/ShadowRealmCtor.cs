@@ -24,7 +24,7 @@ public static class ShadowRealmCtor
                     throw new JsThrow(realm.NewTypeError("Constructor ShadowRealm requires 'new'"));
                 }
 
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto);
                 // §3.1.1 step 3 — the new realm is in the caller's agent, so
                 // it shares the Symbol.for registry.
                 var child = realm.OwnerRuntime!.CreateRuntimeInSameAgent();

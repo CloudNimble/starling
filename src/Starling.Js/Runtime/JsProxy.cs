@@ -74,6 +74,12 @@ public sealed class JsProxy : JsObject
         return (t, h);
     }
 
+    /// <summary>The target, or a TypeError of <paramref name="realm"/> when the
+    /// proxy is revoked. Callers pass the running built-in's realm, which the
+    /// active VM does not track for native constructs.</summary>
+    internal JsObject LiveTarget(string op, JsRealm realm)
+        => Target ?? throw new JsThrow(realm.NewTypeError($"Cannot perform '{op}' on a proxy that has been revoked"));
+
     private JsValue GetTrap(JsObject handler, string name)
     {
         var vm = _realm.ActiveVm;

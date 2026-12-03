@@ -263,7 +263,7 @@ public static class GeneratorIntrinsics
             // GetPrototypeFromConstructor(newTarget, fallbackProto).
             if (fn.IsObject)
             {
-                var instProto = IntrinsicHelpers.NewTargetPrototype(realm.ActiveVm, newTarget, proto, protoSelector);
+                var instProto = IntrinsicHelpers.NewTargetPrototype(realm, newTarget, proto, protoSelector);
                 if (!ReferenceEquals(instProto, proto))
                 {
                     fn.AsObject.SetPrototypeOf(instProto);
