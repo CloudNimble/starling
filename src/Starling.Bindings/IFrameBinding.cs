@@ -57,6 +57,7 @@ public static class IFrameBinding
 
     private sealed record ParentEnv(
         JsRealm Realm,
+        Js.Hosting.WindowState State,
         StarlingHttpClient? Http,
         string DocumentUrl,
         ILoggerFactory LoggerFactory)
@@ -67,11 +68,11 @@ public static class IFrameBinding
     /// <summary>Register the parent realm's environment so subframes can
     /// resolve relative URLs and reuse the parent's HTTP client.</summary>
     public static void RegisterParent(
-        JsRealm parentRealm, string documentUrl,
+        JsRealm parentRealm, string documentUrl, Js.Hosting.WindowState state,
         StarlingHttpClient? http, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(parentRealm);
-        var env = new ParentEnv(parentRealm, http, documentUrl ?? "about:blank", loggerFactory ?? NullLoggerFactory.Instance);
+        var env = new ParentEnv(parentRealm, state, http, documentUrl, loggerFactory ?? NullLoggerFactory.Instance);
         Parents.AddOrUpdate(parentRealm, env);
     }
 
@@ -163,7 +164,7 @@ public static class IFrameBinding
             return ctx.WindowObject;
         }
 
-        var parent = Parents.TryGetValue(parentRealm, out var p) ? p : new ParentEnv(parentRealm, null, "about:blank", NullLoggerFactory.Instance);
+        var parent = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         EnsureRuntime(ctx, parent);
         return ctx.WindowObject!;
     }
@@ -176,8 +177,8 @@ public static class IFrameBinding
         }
 
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, ctx.Document, new WindowInstallOptions(
-            DocumentUrl: ctx.DocumentUrl,
+        var state = parent.State.ForFrame(ctx.DocumentUrl);
+        WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
             HttpClient: parent.Http));
         ctx.Runtime = runtime;
         ctx.WindowObject = runtime.Global;
@@ -187,7 +188,7 @@ public static class IFrameBinding
         // resolves its src and reuses the same HTTP client. The child's own
         // document URL is the resolution base, so callers up the tree don't
         // bleed.
-        RegisterParent(runtime.Realm, ctx.DocumentUrl, parent.Http, parent.LoggerFactory);
+        RegisterParent(runtime.Realm, ctx.DocumentUrl, state, parent.Http, parent.LoggerFactory);
     }
 
     private static void WireFrameWindow(BrowsingContext ctx, ParentEnv parent)
@@ -232,7 +233,7 @@ public static class IFrameBinding
             return;
         }
 
-        var parentEnv = Parents.TryGetValue(parentRealm, out var p) ? p : new ParentEnv(parentRealm, null, "about:blank", NullLoggerFactory.Instance);
+        var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var ctx = EnsureContext(frame);
         var resolved = ResolveUrl(parentEnv.DocumentUrl, src);
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
@@ -391,7 +392,7 @@ public static class IFrameBinding
             return;
         }
 
-        var parentEnv = Parents.TryGetValue(parentRealm, out var p) ? p : new ParentEnv(parentRealm, null, "about:blank", NullLoggerFactory.Instance);
+        var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         if (parentEnv.Http is null)
         {
             return; // no HTTP client → nothing to fetch through

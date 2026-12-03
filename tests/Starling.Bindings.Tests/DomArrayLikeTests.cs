@@ -174,7 +174,7 @@ public sealed class DomArrayLikeTests
         doc.AppendChild(html);
         html.AppendChild(body);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions());
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
         return (runtime, doc);
     }
 
@@ -184,8 +184,7 @@ public sealed class DomArrayLikeTests
         doc.AppendChild(doc.CreateElement("html"));
         var runtime = new JsRuntime();
         var client = new StarlingHttpClient();
-        WindowBinding.Install(runtime, doc, new WindowInstallOptions(
-            DocumentUrl: "http://localhost/", HttpClient: client));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("http://localhost/"), new WindowInstallOptions(HttpClient: client));
         return runtime;
     }
 
