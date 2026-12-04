@@ -2,11 +2,9 @@
 #pragma once
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <condition_variable>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -19,6 +17,7 @@
 
 #include "starling.h"
 
+// Device pixels, as starling_render writes them.
 struct Frame {
     std::vector<uint8_t> rgba;
     int32_t width = 0;
@@ -37,40 +36,55 @@ struct PageStatus {
     bool has_page = false;
 };
 
+// Coordinates and sizes are CSS pixels. `button` is a STARLING_BUTTON_* and `modifiers` are STARLING_MODIFIER_* bits.
 struct Navigate { std::string url; };
 struct Back {};
 struct Forward {};
 struct Reload {};
-struct Click { double x, y; };
+struct PointerDown { double x, y; int32_t button; uint32_t modifiers; };
+struct PointerUp { double x, y; int32_t button; uint32_t modifiers; };
 struct PointerMove { double x, y; };
 struct Scroll { double x, y, delta_x, delta_y; };
+// Fails until a page has loaded, so post it only after that.
 struct Resize { int32_t width, height; };
+struct DeviceScale { double device_pixels_per_css_pixel; };
 struct TypeText { std::string utf8; };
-struct PressKey { const char *dom_key; };
+struct PressKey { const char *dom_key; uint32_t modifiers; };
 struct Advance {};
-using Request = std::variant<Navigate, Back, Forward, Reload, Click, PointerMove, Scroll, Resize, TypeText, PressKey, Advance>;
+using Request = std::variant<Navigate, Back, Forward, Reload, PointerDown, PointerUp, PointerMove, Scroll, Resize,
+                             DeviceScale, TypeText, PressKey, Advance>;
 
-// Owns the session on one thread, because every Starling call blocks.
+// Runs the session's calls on one thread, because every Starling call blocks.
 class Engine {
 public:
-    Engine(int32_t width, int32_t height) : worker_([this, width, height] { run(width, height); }) {}
+    Engine(int32_t width, int32_t height) : session_(starling_session_create(width, height)) {
+        if (!session_) {
+            // A failed create has no session to ask, so this is the one read of the calling thread's error.
+            const char *error = starling_last_error();
+            status_.error = error ? error : "unknown error";
+            return;
+        }
+        worker_ = std::thread([this] { run(); });
+    }
 
     ~Engine() {
+        if (!session_) {
+            return;
+        }
         {
             std::lock_guard lock(mutex_);
             stop_ = true;
         }
         wake_.notify_one();
-        // A load can start between the flag and the first stop, so keep stopping until the worker is out.
-        while (!worker_done_) {
-            stop_load();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        worker_.join();
+        // Destroy cancels the load in flight and waits for the worker's call. A call the worker starts later fails.
         starling_session_destroy(session_);
+        worker_.join();
     }
 
     void post(Request request) {
+        if (!session_) {
+            return;
+        }
         {
             std::lock_guard lock(mutex_);
             if (const auto *navigate = std::get_if<Navigate>(&request)) {
@@ -90,20 +104,16 @@ public:
         wake_.notify_one();
     }
 
-    // Cancels the load in flight. This is the one session call made off the worker thread.
-    void stop_load() {
-        if (starling_session *session = session_) {
-            stop_requested_ = true;
-            starling_stop(session);
-        }
-    }
+    // Cancels the load in flight. Unlike the other session calls, this one runs on the caller's thread.
+    void stop_load() { starling_stop(session_); }
 
     bool idle() {
         std::lock_guard lock(mutex_);
         return queue_.empty() && !busy_;
     }
 
-    // Seconds to wait between timer ticks. It grows while the page paints the same frame.
+    // Seconds to wait between timer ticks. A tick lays the page out again even when nothing changed, so the wait
+    // grows while ticks bring no new frame.
     double advance_interval() {
         std::lock_guard lock(mutex_);
         return advance_interval_;
@@ -138,6 +148,10 @@ private:
             *resize = std::get<Resize>(next);
             return true;
         }
+        if (auto *scale = std::get_if<DeviceScale>(&last)) {
+            *scale = std::get<DeviceScale>(next);
+            return true;
+        }
         if (auto *scroll = std::get_if<Scroll>(&last)) {
             const Scroll &more = std::get<Scroll>(next);
             *scroll = Scroll{more.x, more.y, scroll->delta_x + more.delta_x, scroll->delta_y + more.delta_y};
@@ -157,19 +171,8 @@ private:
         status_.error.clear();
     }
 
-    void run(int32_t width, int32_t height) {
-        starling_session *session = starling_session_create(width, height);
-        if (!session) {
-            std::lock_guard lock(mutex_);
-            status_.error = last_error();
-            worker_done_ = true;
-            return;
-        }
-        session_ = session;
-
+    void run() {
         Frame frame;
-        applied_ = wanted_ = Resize{width, height};
-        frame_bytes_ = static_cast<size_t>(width) * height * 4;
         for (;;) {
             std::deque<Request> batch;
             {
@@ -185,34 +188,37 @@ private:
 
             for (const Request &request : batch) {
                 if (stopping()) {
-                    break;
+                    return;
                 }
-                std::visit([&](const auto &r) { apply(session, r); }, request);
+                std::visit([this](const auto &r) { apply(r); }, request);
             }
-            publish_page_state(session);
+            if (stopping()) {
+                return;
+            }
+            publish_page_state();
 
-            // One render covers the whole batch.
-            if (page_loaded_ && render(session, frame)) {
-                const size_t bytes = static_cast<size_t>(frame.width) * frame.height * 4;
-                const bool repeated = frame.width == shown_width_ && frame.height == shown_height_ &&
-                                      std::equal(shown_.begin(), shown_.end(), frame.rgba.begin());
-                if (!repeated) {
-                    shown_.assign(frame.rgba.begin(), frame.rgba.begin() + bytes);
-                    shown_width_ = frame.width;
-                    shown_height_ = frame.height;
+            // One render covers the whole batch. The engine can call a frame stale that paints the same pixels,
+            // so only a frame that differs from the one shown counts as new.
+            const int32_t stale = starling_needs_render(session_);
+            bool changed = false;
+            if (check("needs_render", stale < 0 ? -1 : 0) && stale == 1 && render(frame)) {
+                changed = frame.width != shown_.width || frame.height != shown_.height || frame.rgba != shown_.rgba;
+                if (changed) {
+                    shown_ = frame;
                 }
+            }
+            {
                 std::lock_guard lock(mutex_);
-                if (repeated) {
-                    advance_interval_ = std::min(advance_interval_ * 2, kIdleInterval);
-                } else {
+                if (changed) {
                     advance_interval_ = kActiveInterval;
                     std::swap(frame, ready_);
                     frame_ready_ = true;
+                } else {
+                    advance_interval_ = std::min(advance_interval_ * 2, kIdleInterval);
                 }
             }
             glfwPostEmptyEvent();
         }
-        worker_done_ = true;
     }
 
     bool stopping() {
@@ -220,73 +226,50 @@ private:
         return stop_;
     }
 
-    void apply(starling_session *session, const Navigate &r) {
-        stop_requested_ = false;
-        end_load(session, starling_navigate(session, r.url.c_str()));
+    void apply(const Navigate &r) { end_load(starling_navigate(session_, r.url.c_str())); }
+    void apply(const Back &) { end_load(starling_back(session_)); }
+    void apply(const Forward &) { end_load(starling_forward(session_)); }
+    void apply(const Reload &) { end_load(starling_reload(session_)); }
+
+    void apply(const PointerDown &r) {
+        check("pointer_down", starling_pointer_down(session_, r.x, r.y, r.button, r.modifiers));
     }
 
-    void apply(starling_session *session, const Back &) {
-        stop_requested_ = false;
-        end_load(session, starling_back(session));
+    void apply(const PointerUp &r) {
+        check("pointer_up", starling_pointer_up(session_, r.x, r.y, r.button, r.modifiers));
     }
 
-    void apply(starling_session *session, const Forward &) {
-        stop_requested_ = false;
-        end_load(session, starling_forward(session));
+    void apply(const PointerMove &r) { check("pointer_move", starling_pointer_move(session_, r.x, r.y)); }
+
+    void apply(const Scroll &r) { check("scroll", starling_scroll(session_, r.x, r.y, r.delta_x, r.delta_y)); }
+
+    void apply(const Resize &r) { check("resize", starling_resize(session_, r.width, r.height)); }
+
+    void apply(const DeviceScale &r) {
+        check("set_device_scale", starling_set_device_scale(session_, r.device_pixels_per_css_pixel));
     }
 
-    void apply(starling_session *session, const Reload &) {
-        stop_requested_ = false;
-        end_load(session, starling_reload(session));
-    }
-
-    void apply(starling_session *session, const Click &r) {
-        check("click", starling_click(session, r.x, r.y));
-    }
-
-    void apply(starling_session *session, const PointerMove &r) {
-        check("pointer_move", starling_pointer_move(session, r.x, r.y));
-    }
-
-    void apply(starling_session *session, const Scroll &r) {
-        check("scroll", starling_scroll(session, r.x, r.y, r.delta_x, r.delta_y));
-    }
-
-    void apply(starling_session *session, const Resize &r) {
-        wanted_ = r;
-        fit_viewport(session);
-    }
-
-    // A session with no page rejects a resize, so the wanted size is applied again after each load.
-    void fit_viewport(starling_session *session) {
-        if (!page_loaded_ || (wanted_.width == applied_.width && wanted_.height == applied_.height)) {
-            return;
-        }
-        if (check("resize", starling_resize(session, wanted_.width, wanted_.height))) {
-            applied_ = wanted_;
-            frame_bytes_ = static_cast<size_t>(wanted_.width) * wanted_.height * 4;
+    void apply(const TypeText &r) {
+        // The host forwards every typed character, so typing with no text control focused is routine.
+        if (starling_type_text(session_, r.utf8.c_str()) != 0 &&
+            starling_session_error_code(session_) != STARLING_ERROR_NO_TEXT_FOCUS) {
+            std::fprintf(stderr, "type_text: %s\n", session_error().c_str());
         }
     }
 
-    void apply(starling_session *session, const TypeText &r) {
-        // Typing with no focused text control fails by contract. That is not worth a log line.
-        starling_type_text(session, r.utf8.c_str());
+    void apply(const PressKey &r) {
+        check("press_key", starling_press_key_with_modifiers(session_, r.dom_key, r.modifiers));
     }
 
-    void apply(starling_session *session, const PressKey &r) {
-        check("press_key", starling_press_key(session, r.dom_key));
-    }
+    void apply(const Advance &) { check("advance", starling_advance(session_)); }
 
-    void apply(starling_session *session, const Advance &) {
-        check("advance", starling_advance(session));
-    }
-
-    void end_load(starling_session *session, int32_t result) {
-        // A load the user stopped fails by design, so it shows no error.
-        const bool stopped = stop_requested_.exchange(false);
-        std::string error = result == 0 || stopped ? std::string() : last_error();
+    void end_load(int32_t result) {
+        // The session keeps its last failure after a later success, so read it only when this load failed.
+        std::string error;
+        if (result != 0 && starling_session_error_code(session_) != STARLING_ERROR_STOPPED) {
+            error = session_error();
+        }
         page_loaded_ = page_loaded_ || result == 0;
-        fit_viewport(session);
         std::lock_guard lock(mutex_);
         loads_queued_--;
         status_.loading = loads_queued_ > 0;
@@ -294,11 +277,11 @@ private:
         status_.has_page = page_loaded_;
     }
 
-    void publish_page_state(starling_session *session) {
-        std::string url = read_text(session, starling_url);
-        std::string title = read_text(session, starling_title);
-        const bool can_go_back = starling_can_go_back(session) == 1;
-        const bool can_go_forward = starling_can_go_forward(session) == 1;
+    void publish_page_state() {
+        std::string url = read_text(starling_url);
+        std::string title = read_text(starling_title);
+        const bool can_go_back = starling_can_go_back(session_) == 1;
+        const bool can_go_forward = starling_can_go_forward(session_) == 1;
 
         std::lock_guard lock(mutex_);
         status_.title = std::move(title);
@@ -312,15 +295,15 @@ private:
 
     using TextCall = int32_t (*)(starling_session *, char *, size_t, size_t *);
 
-    static std::string read_text(starling_session *session, TextCall call) {
+    std::string read_text(TextCall call) {
         std::string text(256, '\0');
         size_t length = 0;
-        if (call(session, text.data(), text.size(), &length) != 0) {
+        if (call(session_, text.data(), text.size(), &length) != 0) {
             if (length < text.size()) {
                 return {};
             }
             text.resize(length + 1);
-            if (call(session, text.data(), text.size(), &length) != 0) {
+            if (call(session_, text.data(), text.size(), &length) != 0) {
                 return {};
             }
         }
@@ -328,37 +311,26 @@ private:
         return text;
     }
 
-    bool render(starling_session *session, Frame &frame) {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            // A render into a short buffer paints and then fails, so size the buffer first.
-            if (frame.rgba.size() < frame_bytes_) {
-                frame.rgba.resize(frame_bytes_);
-            }
-            if (starling_render(session, frame.rgba.data(), frame.rgba.size(), &frame.width, &frame.height) == 0) {
-                return true;
-            }
-            size_t needed = static_cast<size_t>(frame.width) * frame.height * 4;
-            if (needed <= frame.rgba.size()) {
-                break;
-            }
-            frame_bytes_ = needed;
+    bool render(Frame &frame) {
+        int32_t width = 0;
+        int32_t height = 0;
+        if (!check("frame_size", starling_frame_size(session_, &width, &height))) {
+            return false;
         }
-        std::fprintf(stderr, "render: %s\n", last_error().c_str());
-        return false;
+        frame.rgba.resize(static_cast<size_t>(width) * height * 4);
+        return check("render",
+                     starling_render(session_, frame.rgba.data(), frame.rgba.size(), &frame.width, &frame.height));
     }
 
-    static bool check(const char *call, int32_t result) {
+    // Reads the failure at once: the next failed call on the session replaces it.
+    bool check(const char *call, int32_t result) {
         if (result != 0) {
-            std::fprintf(stderr, "%s: %s\n", call, last_error().c_str());
+            std::fprintf(stderr, "%s: %s\n", call, session_error().c_str());
         }
         return result == 0;
     }
 
-    // The error text belongs to the calling thread, so read it on the worker.
-    static std::string last_error() {
-        const char *error = starling_last_error();
-        return error ? error : "unknown error";
-    }
+    std::string session_error() { return read_text(starling_session_error); }
 
     std::mutex mutex_;
     std::condition_variable wake_;
@@ -369,21 +341,15 @@ private:
     bool frame_ready_ = false;
     bool busy_ = true;
     bool stop_ = false;
-    std::atomic<starling_session *> session_{nullptr};
-    std::atomic<bool> stop_requested_{false};
-    std::atomic<bool> worker_done_{false};
 
     static constexpr double kActiveInterval = 1.0 / 30.0;
     static constexpr double kIdleInterval = 1.0;
     double advance_interval_ = kActiveInterval;
 
+    // NULL when the session could not be created. Then no worker runs.
+    starling_session *const session_;
     // Worker-thread state.
-    std::vector<uint8_t> shown_;
-    int32_t shown_width_ = 0;
-    int32_t shown_height_ = 0;
-    Resize wanted_{0, 0};
-    Resize applied_{0, 0};
+    Frame shown_;
     bool page_loaded_ = false;
-    size_t frame_bytes_ = 0;
     std::thread worker_;
 };

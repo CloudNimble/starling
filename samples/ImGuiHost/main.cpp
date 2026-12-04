@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -62,6 +63,17 @@ constexpr float kGeistHeightPerEm = 1.3f;
 
 constexpr double kWheelStepCssPixels = 40.0;
 
+struct PointerButton {
+    ImGuiMouseButton mouse;
+    int32_t button;
+};
+
+constexpr PointerButton kPointerButtons[] = {
+    {ImGuiMouseButton_Left, STARLING_BUTTON_PRIMARY},
+    {ImGuiMouseButton_Right, STARLING_BUTTON_SECONDARY},
+    {ImGuiMouseButton_Middle, STARLING_BUTTON_MIDDLE},
+};
+
 struct KeyName {
     ImGuiKey key;
     const char *dom_key;
@@ -91,6 +103,25 @@ float ui_scale(GLFWwindow *window) {
         return 1;
     }
     return content_x * static_cast<float>(window_width) / static_cast<float>(framebuffer_width);
+}
+
+// Framebuffer pixels per layout unit.
+float framebuffer_scale(GLFWwindow *window) {
+    int window_width = 0, window_height = 0, framebuffer_width = 0, framebuffer_height = 0;
+    glfwGetWindowSize(window, &window_width, &window_height);
+    glfwGetFramebufferSize(window, &framebuffer_width, &framebuffer_height);
+    if (window_width <= 0 || framebuffer_width <= 0) {
+        return 1;
+    }
+    return static_cast<float>(framebuffer_width) / static_cast<float>(window_width);
+}
+
+uint32_t held_modifiers(const ImGuiIO &io) {
+    // Dear ImGui swaps Control and Command on macOS. The page gets the keys as the keyboard labels them.
+    const bool control = io.ConfigMacOSXBehaviors ? io.KeySuper : io.KeyCtrl;
+    const bool meta = io.ConfigMacOSXBehaviors ? io.KeyCtrl : io.KeySuper;
+    return (io.KeyShift ? STARLING_MODIFIER_SHIFT : 0) | (control ? STARLING_MODIFIER_CONTROL : 0) |
+           (io.KeyAlt ? STARLING_MODIFIER_ALT : 0) | (meta ? STARLING_MODIFIER_META : 0);
 }
 
 ImFont *load_font(const char *file) {
@@ -381,15 +412,23 @@ int main(int argc, char **argv) {
     int32_t texture_height = 0;
 
     {
-        int32_t page_width = 1024;
-        int32_t page_height = 720;
+        // A session takes no resize before its first load, so it starts at the page area's size in CSS pixels.
+        int window_width = 0;
+        int window_height = 0;
+        glfwGetWindowSize(window, &window_width, &window_height);
+        const float start_scale = ui_scale(window);
+        int32_t page_width = std::max(1, static_cast<int32_t>(window_width / start_scale));
+        int32_t page_height = std::max(1, static_cast<int32_t>(window_height / start_scale - kToolbarHeight));
+        double device_scale = start_scale * framebuffer_scale(window);
         Engine engine(page_width, page_height);
+        engine.post(DeviceScale{device_scale});
         if (!start_url.empty()) {
             engine.post(Navigate{start_url});
         }
 
         Frame frame;
         ImVec2 pointer(-1, -1);
+        bool pointer_held[std::size(kPointerButtons)] = {};
         std::string window_title;
         double last_advance = 0;
         while (!glfwWindowShouldClose(window)) {
@@ -413,6 +452,12 @@ int main(int argc, char **argv) {
             ImGui::NewFrame();
 
             const float scale = ui_scale(window);
+            const float texels_per_unit = framebuffer_scale(window);
+            if (const double device = scale * texels_per_unit; device != device_scale) {
+                device_scale = device;
+                engine.post(DeviceScale{device});
+            }
+            const uint32_t modifiers = held_modifiers(io);
             ImGui::SetNextWindowPos(ImVec2(0, 0));
             ImGui::SetNextWindowSize(io.DisplaySize);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -455,46 +500,61 @@ int main(int argc, char **argv) {
 
             float page_top = kToolbarHeight * scale;
             page_top += error_row(chrome, status.error, page_top, io.DisplaySize.x, scale);
+            // The image maps one texel to one framebuffer pixel only from a whole-pixel origin.
+            page_top = std::ceil(page_top * texels_per_unit) / texels_per_unit;
 
             const ImVec2 shown(io.DisplaySize.x, io.DisplaySize.y - page_top);
             const int32_t width = static_cast<int32_t>(shown.x / scale);
             const int32_t height = static_cast<int32_t>(shown.y / scale);
-            if (width > 0 && height > 0 && (width != page_width || height != page_height)) {
+            if (status.has_page && width > 0 && height > 0 && (width != page_width || height != page_height)) {
                 page_width = width;
                 page_height = height;
                 engine.post(Resize{width, height});
             }
 
+            bool hovered = false;
             if (status.has_page && texture_width > 0 && width > 0 && height > 0) {
                 ImGui::SetCursorScreenPos(ImVec2(0, page_top));
-                ImGui::Image(static_cast<ImTextureID>(texture), shown);
-                if (ImGui::IsItemHovered()) {
-                    const ImVec2 at(io.MousePos.x / scale, (io.MousePos.y - page_top) / scale);
-                    if (at.x != pointer.x || at.y != pointer.y) {
-                        pointer = at;
-                        engine.post(PointerMove{at.x, at.y});
-                    }
-                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                        engine.post(Click{at.x, at.y});
-                    }
-                    if (io.MouseWheel != 0 || io.MouseWheelH != 0) {
-                        engine.post(Scroll{at.x, at.y, -io.MouseWheelH * kWheelStepCssPixels,
-                                           -io.MouseWheel * kWheelStepCssPixels});
-                    }
-                }
+                ImGui::Image(static_cast<ImTextureID>(texture),
+                             ImVec2(texture_width / texels_per_unit, texture_height / texels_per_unit));
+                hovered = ImGui::IsItemHovered();
+            }
 
-                if (page_has_keyboard) {
-                    std::string text;
-                    for (ImWchar c : io.InputQueueCharacters) {
-                        append_utf8(text, c);
-                    }
-                    if (!text.empty()) {
-                        engine.post(TypeText{std::move(text)});
-                    }
-                    for (const KeyName &entry : kKeys) {
-                        if (ImGui::IsKeyPressed(entry.key)) {
-                            engine.post(PressKey{entry.dom_key});
-                        }
+            // A held button keeps the pointer on the page, so a drag that leaves the image still ends there.
+            const bool held = std::any_of(std::begin(pointer_held), std::end(pointer_held), [](bool b) { return b; });
+            if ((hovered || held) && ImGui::IsMousePosValid()) {
+                const ImVec2 at(io.MousePos.x / scale, (io.MousePos.y - page_top) / scale);
+                if (at.x != pointer.x || at.y != pointer.y) {
+                    pointer = at;
+                    engine.post(PointerMove{at.x, at.y});
+                }
+            }
+            for (size_t i = 0; i < std::size(kPointerButtons); i++) {
+                const PointerButton &entry = kPointerButtons[i];
+                if (hovered && ImGui::IsMouseClicked(entry.mouse)) {
+                    pointer_held[i] = true;
+                    engine.post(PointerDown{pointer.x, pointer.y, entry.button, modifiers});
+                } else if (pointer_held[i] && ImGui::IsMouseReleased(entry.mouse)) {
+                    pointer_held[i] = false;
+                    engine.post(PointerUp{pointer.x, pointer.y, entry.button, modifiers});
+                }
+            }
+            if (hovered && (io.MouseWheel != 0 || io.MouseWheelH != 0)) {
+                engine.post(Scroll{pointer.x, pointer.y, -io.MouseWheelH * kWheelStepCssPixels,
+                                   -io.MouseWheel * kWheelStepCssPixels});
+            }
+
+            if (status.has_page && page_has_keyboard) {
+                std::string text;
+                for (ImWchar c : io.InputQueueCharacters) {
+                    append_utf8(text, c);
+                }
+                if (!text.empty()) {
+                    engine.post(TypeText{std::move(text)});
+                }
+                for (const KeyName &entry : kKeys) {
+                    if (ImGui::IsKeyPressed(entry.key)) {
+                        engine.post(PressKey{entry.dom_key, modifiers});
                     }
                 }
             }
@@ -502,7 +562,7 @@ int main(int argc, char **argv) {
             ImGui::PopStyleColor();
             ImGui::PopStyleVar(3);
 
-            // The engine reports no pending work, so the host polls. Skip a tick while the worker is behind.
+            // The engine reports no pending timers, so the host polls. Skip a tick while the worker is behind.
             const double now = glfwGetTime();
             if (status.has_page && now - last_advance >= engine.advance_interval() && engine.idle()) {
                 last_advance = now;
