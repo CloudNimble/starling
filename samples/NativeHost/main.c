@@ -1,8 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+#include <arpa/inet.h>
 #include <dlfcn.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -24,11 +28,19 @@ static struct {
     int32_t (*pointer_move)(starling_session *, double, double);
     int32_t (*type_text)(starling_session *, const char *);
     int32_t (*press_key)(starling_session *, const char *);
+    int32_t (*back)(starling_session *);
+    int32_t (*forward)(starling_session *);
+    int32_t (*reload)(starling_session *);
+    void (*stop)(starling_session *);
+    int32_t (*can_go_back)(starling_session *);
+    int32_t (*can_go_forward)(starling_session *);
+    int32_t (*url)(starling_session *, char *, size_t, size_t *);
+    int32_t (*title)(starling_session *, char *, size_t, size_t *);
     const char *(*last_error)(void);
 } api;
 
 static starling_session *s;
-static uint8_t *before, *after;
+static uint8_t *first, *before, *after;
 static int32_t w, h;
 static const char *out_dir;
 static int failures;
@@ -98,6 +110,71 @@ static void expect_region_change(const char *step, int x0, int y0, int x1, int y
     memcpy(before, after, CAPACITY);
 }
 
+/* Sizes the buffer with a zero-capacity call, reads the text, and checks that it ends with `suffix`. */
+static void expect_text(const char *step, int32_t (*read)(starling_session *, char *, size_t, size_t *),
+                        const char *suffix) {
+    size_t length = 0;
+    if (read(s, NULL, 0, &length) != -1) {
+        printf("%-12s zero-capacity call did not fail\n", step);
+        failures++;
+    }
+    char *text = malloc(length + 1);
+    check(read(s, text, length + 1, &length), step);
+    size_t n = strlen(suffix);
+    int ok = strlen(text) == length && length >= n && strcmp(text + length - n, suffix) == 0;
+    printf("%-12s \"%s\"%s\n", step, text, ok ? "" : " WRONG");
+    failures += !ok;
+    free(text);
+}
+
+static void expect_flag(const char *step, int32_t value, int32_t expected) {
+    printf("%-12s %d%s\n", step, value, value == expected ? "" : " WRONG");
+    failures += value != expected;
+}
+
+static struct {
+    char url[64];
+    int32_t status;
+    char error[256];
+    atomic_int done;
+} hung;
+
+static void *navigate_hung(void *unused) {
+    (void)unused;
+    hung.status = api.navigate(s, hung.url);
+    if (hung.status != 0) {
+        snprintf(hung.error, sizeof hung.error, "%s", api.last_error());
+    }
+    atomic_store(&hung.done, 1);
+    return NULL;
+}
+
+/* Navigates to a local socket that accepts connections but never answers, then stops the load from this thread. */
+static void expect_stop(void) {
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    socklen_t size = sizeof addr;
+    if (listener < 0 || bind(listener, (struct sockaddr *)&addr, size) != 0 || listen(listener, 4) != 0
+        || getsockname(listener, (struct sockaddr *)&addr, &size) != 0) {
+        perror("listen");
+        exit(1);
+    }
+    snprintf(hung.url, sizeof hung.url, "http://127.0.0.1:%d/", ntohs(addr.sin_port));
+
+    pthread_t thread;
+    pthread_create(&thread, NULL, navigate_hung, NULL);
+    usleep(500 * 1000);
+    int blocked = !atomic_load(&hung.done);
+    double stopped = now_ms();
+    api.stop(s);
+    pthread_join(thread, NULL);
+    close(listener);
+    int ok = blocked && hung.status == -1;
+    printf("%-12s blocked %d, returned %d after %.0f ms (%s)%s\n", "stop", blocked, hung.status,
+           now_ms() - stopped, hung.error, ok ? "" : " WRONG");
+    failures += !ok;
+}
+
 #define LOAD(name) \
     if (!(*(void **)&api.name = dlsym(lib, "starling_" #name))) { \
         fprintf(stderr, "missing export starling_%s\n", #name); return 1; }
@@ -116,16 +193,50 @@ int main(int argc, char **argv) {
     if (!(*(void **)&api.destroy = dlsym(lib, "starling_session_destroy"))) { return 1; }
     LOAD(navigate) LOAD(click) LOAD(render) LOAD(advance) LOAD(resize)
     LOAD(scroll) LOAD(pointer_move) LOAD(type_text) LOAD(press_key) LOAD(last_error)
+    LOAD(back) LOAD(forward) LOAD(reload) LOAD(stop) LOAD(can_go_back) LOAD(can_go_forward) LOAD(url) LOAD(title)
 
     s = api.create(WIDTH, HEIGHT);
     if (!s) { fprintf(stderr, "create: %s\n", api.last_error()); return 1; }
+    first = malloc(CAPACITY);
     before = malloc(CAPACITY);
     after = malloc(CAPACITY);
+
+    char empty[1];
+    size_t length = 1;
+    int ok = api.url(s, empty, 1, &length) == 0 && length == 0 && empty[0] == 0
+             && api.title(s, empty, 1, &length) == 0 && length == 0;
+    printf("%-12s url and title empty before load%s\n", "no page", ok ? "" : " WRONG");
+    failures += !ok;
 
     check(api.navigate(s, argv[2]), "navigate");
     render_into(before);
     printf("first frame after %.1f ms\n", now_ms() - start);
     if (write_frame("native", before)) { return 1; }
+    memcpy(first, before, CAPACITY);
+
+    expect_text("url", api.url, "/page.html");
+    expect_text("title", api.title, "Native host test");
+    expect_flag("can_go_back", api.can_go_back(s), 0);
+    check(api.click(s, 505, 386), "click link");
+    expect_text("url", api.url, "/page2.html");
+    expect_text("title", api.title, "Second page");
+    expect_flag("can_go_back", api.can_go_back(s), 1);
+
+    check(api.back(s), "back");
+    render_into(after);
+    int same = memcmp(first, after, CAPACITY) == 0;
+    printf("%-12s frame %s the first frame\n", "back", same ? "matches" : "DIFFERS FROM");
+    failures += !same;
+    expect_flag("can_go_fwd", api.can_go_forward(s), 1);
+    check(api.forward(s), "forward");
+    expect_text("forward", api.url, "/page2.html");
+    check(api.reload(s), "reload");
+    expect_text("reload", api.url, "/page2.html");
+    check(api.back(s), "back");
+
+    expect_stop();
+    expect_text("after stop", api.url, "/page.html");
+    render_into(before);
 
     /* Each step below triggers one page handler or engine behaviour, then checks the frame. */
     check(api.click(s, 40, 290), "click");
@@ -156,6 +267,7 @@ int main(int argc, char **argv) {
     failures += !(w == 640 && h == 480);
 
     api.destroy(s);
+    free(first);
     free(before);
     free(after);
     if (failures) {

@@ -10,8 +10,9 @@ extern "C" {
 #endif
 
 /*
- * One live page. Calls block until the engine finishes. Use a session from one thread at a time.
- * Every int32_t call returns 0, or -1 on failure with starling_last_error set.
+ * One live page. Calls block until the engine finishes. Use a session from one thread at a time,
+ * except starling_stop. Every int32_t call returns 0, or -1 on failure with starling_last_error set,
+ * unless its comment says otherwise.
  */
 typedef struct starling_session starling_session;
 
@@ -23,6 +24,30 @@ void starling_session_destroy(starling_session *session);
 
 /* Loads an http, https or file URL (UTF-8). */
 int32_t starling_navigate(starling_session *session, const char *url);
+
+/* Loads the previous or next history entry, or reloads the current one. */
+int32_t starling_back(starling_session *session);
+int32_t starling_forward(starling_session *session);
+int32_t starling_reload(starling_session *session);
+
+/*
+ * Cancels the navigate, back, forward or reload in flight, which then returns -1. Does nothing when none is
+ * in flight. Safe to call from another thread while that call blocks, but not during or after
+ * starling_session_destroy. The previous page stays loaded.
+ */
+void starling_stop(starling_session *session);
+
+/* Returns 1 or 0, or -1 on failure. */
+int32_t starling_can_go_back(starling_session *session);
+int32_t starling_can_go_forward(starling_session *session);
+
+/*
+ * Write the current URL or document title as UTF-8 with a terminating NUL. Always write the byte count
+ * without the NUL to length, so a call with capacity 0 sizes the buffer. Return -1 when capacity is too
+ * small. Before the first load, both are the empty string.
+ */
+int32_t starling_url(starling_session *session, char *buffer, size_t capacity, size_t *length);
+int32_t starling_title(starling_session *session, char *buffer, size_t capacity, size_t *length);
 
 /* Clicks at viewport CSS pixel (x, y). */
 int32_t starling_click(starling_session *session, double x, double y);

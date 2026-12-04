@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using Starling.Common;
 using Starling.Engine;
 
 namespace Starling.Native;
@@ -21,8 +23,8 @@ public static unsafe class NativeExports
         try
         {
             WasmtimeResolver.Register();
-            var session = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
-            return GCHandle.ToIntPtr(GCHandle.Alloc(session));
+            var page = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
+            return GCHandle.ToIntPtr(GCHandle.Alloc(new NativeSession(page)));
         }
         catch (Exception ex)
         {
@@ -42,9 +44,9 @@ public static unsafe class NativeExports
         try
         {
             var handle = GCHandle.FromIntPtr(session);
-            var page = (PageSession)handle.Target!;
+            var native = (NativeSession)handle.Target!;
             handle.Free();
-            page.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            native.Page.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {
@@ -55,25 +57,57 @@ public static unsafe class NativeExports
     [UnmanagedCallersOnly(EntryPoint = "starling_navigate")]
     public static int Navigate(IntPtr session, byte* url)
     {
+        var text = Marshal.PtrToStringUTF8((IntPtr)url);
+        return text is null ? Fail("url is NULL.") : Load(session, (page, ct) => page.NavigateAsync(text, ct));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_back")]
+    public static int Back(IntPtr session)
+        => Load(session, static (page, ct) => page.BackAsync(ct));
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_forward")]
+    public static int Forward(IntPtr session)
+        => Load(session, static (page, ct) => page.ForwardAsync(ct));
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_reload")]
+    public static int Reload(IntPtr session)
+        => Load(session, static (page, ct) => page.ReloadAsync(ct));
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_stop")]
+    public static void Stop(IntPtr session)
+    {
         try
         {
-            var text = Marshal.PtrToStringUTF8((IntPtr)url)
-                ?? throw new ArgumentNullException(nameof(url));
-            var result = Get(session).NavigateAsync(text).GetAwaiter().GetResult();
-            return result.IsErr ? Fail(result.Error.Message) : Ok;
+            Get(session).Stop();
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            SetError(ex.GetBaseException().Message);
         }
     }
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_can_go_back")]
+    public static int CanGoBack(IntPtr session)
+        => ReadState(session, static (state, _, _, _) => state.CanGoBack ? 1 : 0, null, 0, null);
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_can_go_forward")]
+    public static int CanGoForward(IntPtr session)
+        => ReadState(session, static (state, _, _, _) => state.CanGoForward ? 1 : 0, null, 0, null);
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_url")]
+    public static int Url(IntPtr session, byte* buffer, nuint capacity, nuint* length)
+        => ReadState(session, static (state, b, c, l) => WriteText(state.Url ?? "", b, c, l), buffer, capacity, length);
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_title")]
+    public static int Title(IntPtr session, byte* buffer, nuint capacity, nuint* length)
+        => ReadState(session, static (state, b, c, l) => WriteText(state.Title ?? "", b, c, l), buffer, capacity, length);
 
     [UnmanagedCallersOnly(EntryPoint = "starling_click")]
     public static int Click(IntPtr session, double x, double y)
     {
         try
         {
-            var result = Get(session).ClickAsync(x, y).GetAwaiter().GetResult();
+            var result = Get(session).Page.ClickAsync(x, y).GetAwaiter().GetResult();
             return result.IsErr ? Fail(result.Error.Message) : Ok;
         }
         catch (Exception ex)
@@ -117,7 +151,7 @@ public static unsafe class NativeExports
     {
         try
         {
-            using var frame = Get(session).RenderAsync().GetAwaiter().GetResult();
+            using var frame = Get(session).Page.RenderAsync().GetAwaiter().GetResult();
             *width = frame.Width;
             *height = frame.Height;
             if ((nuint)frame.Rgba.Length > capacity)
@@ -141,7 +175,7 @@ public static unsafe class NativeExports
     {
         try
         {
-            call(Get(session)).GetAwaiter().GetResult();
+            call(Get(session).Page).GetAwaiter().GetResult();
             return Ok;
         }
         catch (Exception ex)
@@ -150,14 +184,57 @@ public static unsafe class NativeExports
         }
     }
 
-    private static PageSession Get(IntPtr session)
+    private static int Load(IntPtr session,
+        Func<PageSession, CancellationToken, Task<Result<PageState, RenderError>>> load)
+    {
+        try
+        {
+            var result = Get(session).Load(load);
+            return result.IsErr ? Fail(result.Error.Message) : Ok;
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.GetBaseException().Message);
+        }
+    }
+
+    private delegate int StateReader(PageState state, byte* buffer, nuint capacity, nuint* length);
+
+    private static int ReadState(IntPtr session, StateReader read, byte* buffer, nuint capacity, nuint* length)
+    {
+        try
+        {
+            var state = Get(session).Page.GetStateAsync().GetAwaiter().GetResult();
+            return read(state, buffer, capacity, length);
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.GetBaseException().Message);
+        }
+    }
+
+    private static int WriteText(string text, byte* buffer, nuint capacity, nuint* length)
+    {
+        var count = Encoding.UTF8.GetByteCount(text);
+        *length = (nuint)count;
+        if ((nuint)count >= capacity)
+        {
+            return Fail($"Buffer holds {capacity} bytes; the text needs {count + 1} with its NUL.");
+        }
+
+        Encoding.UTF8.GetBytes(text, new Span<byte>(buffer, count));
+        buffer[count] = 0;
+        return Ok;
+    }
+
+    private static NativeSession Get(IntPtr session)
     {
         if (session == IntPtr.Zero)
         {
             throw new ArgumentNullException(nameof(session));
         }
 
-        return (PageSession)GCHandle.FromIntPtr(session).Target!;
+        return (NativeSession)GCHandle.FromIntPtr(session).Target!;
     }
 
     private static int Fail(string message)
