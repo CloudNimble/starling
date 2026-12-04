@@ -105,8 +105,6 @@ actor EngineSession {
     private let queue = DispatchSerialQueue(label: "starling.session")
     private nonisolated(unsafe) let handle: OpaquePointer
     private var scale = 1.0
-    /// The engine rejects a resize before the first page, so the size waits for one.
-    private var resizeAwaitingPage: Input?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
@@ -136,14 +134,6 @@ actor EngineSession {
                 case .stopped: .stopped
                 default: .failed(failure?.description ?? "")
                 }
-                if failure == nil, let resize = resizeAwaitingPage {
-                    resizeAwaitingPage = nil
-                    if apply(resize) != 0 {
-                        errors.append(EngineError(code: .other, description: "\(resize): \(lastFailure())"))
-                    }
-                }
-            } else if case .resize = input, failure?.code == .noPage {
-                resizeAwaitingPage = input
             } else if let failure, !EngineSession.isRoutine(failure, of: input) {
                 errors.append(EngineError(code: failure.code, description: "\(input): \(failure)"))
             }
