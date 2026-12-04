@@ -19,12 +19,12 @@ public static unsafe partial class NativeExports
         var value = Marshal.PtrToStringUTF8((IntPtr)key);
         if (value is null)
         {
-            return Fail("key is NULL.");
+            return Fail(session, "key is NULL.");
         }
 
         if (ReadModifiers(modifiers) is not { } held)
         {
-            return FailModifiers(modifiers);
+            return FailModifiers(session, modifiers);
         }
 
         return Run(session, page => page.PressKeyAsync(value, held.Shift, held.Control, held.Alt, held.Meta));
@@ -35,12 +35,12 @@ public static unsafe partial class NativeExports
     {
         if (ReadButton(button) is not { } mouse)
         {
-            return FailButton(button);
+            return FailButton(session, button);
         }
 
         if (ReadModifiers(modifiers) is not { } held)
         {
-            return FailModifiers(modifiers);
+            return FailModifiers(session, modifiers);
         }
 
         return Run(session, page => page.MouseDownAsync(x, y, mouse, held.Shift, held.Control, held.Alt, held.Meta));
@@ -51,12 +51,12 @@ public static unsafe partial class NativeExports
     {
         if (ReadButton(button) is not { } mouse)
         {
-            return FailButton(button);
+            return FailButton(session, button);
         }
 
         if (ReadModifiers(modifiers) is not { } held)
         {
-            return FailModifiers(modifiers);
+            return FailModifiers(session, modifiers);
         }
 
         try
@@ -64,11 +64,11 @@ public static unsafe partial class NativeExports
             var result = Get(session).Page
                 .MouseUpAsync(x, y, mouse, held.Shift, held.Control, held.Alt, held.Meta)
                 .GetAwaiter().GetResult();
-            return result.IsErr ? Fail(result.Error.Message) : Ok;
+            return result.IsErr ? Fail(session, result.Error.Message) : Ok;
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -81,9 +81,11 @@ public static unsafe partial class NativeExports
             : new Modifiers((bits & ModifierShift) != 0, (bits & ModifierControl) != 0,
                 (bits & ModifierAlt) != 0, (bits & ModifierMeta) != 0);
 
-    private static int FailButton(int button) => Fail($"button {button} is not a STARLING_BUTTON_* value.");
+    private static int FailButton(IntPtr session, int button)
+        => Fail(session, $"button {button} is not a STARLING_BUTTON_* value.");
 
-    private static int FailModifiers(uint bits) => Fail($"modifiers 0x{bits:x} has bits outside STARLING_MODIFIER_*.");
+    private static int FailModifiers(IntPtr session, uint bits)
+        => Fail(session, $"modifiers 0x{bits:x} has bits outside STARLING_MODIFIER_*.");
 
     private readonly record struct Modifiers(bool Shift, bool Control, bool Alt, bool Meta);
 }

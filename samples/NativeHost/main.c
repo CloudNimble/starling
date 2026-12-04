@@ -140,6 +140,8 @@ static void expect_flag(const char *step, int32_t value, int32_t expected) {
     failures += value != expected;
 }
 
+static void expect_session_error(const char *step, int32_t status, int32_t code, const char *part);
+
 /* Checks the dirty flag, device scale and frame size on the current page, which must be 640x480 and freshly rendered. */
 static void expect_frame_pipeline(void) {
     expect_flag("needs_render", api.needs_render(s), 0);
@@ -150,14 +152,15 @@ static void expect_frame_pipeline(void) {
     expect_flag("scrolled", api.needs_render(s), 1);
     int32_t short_w = 0, short_h = 0;
     int32_t status = api.render(s, after, 16, &short_w, &short_h);
-    int ok = status == -1 && short_w == 640 && short_h == 480;
+    int ok = status == -1 && short_w == 640 && short_h == 480
+             && api.session_error_code(s) == STARLING_ERROR_BUFFER_TOO_SMALL;
     printf("%-12s returned %d with %dx%d%s\n", "short render", status, short_w, short_h, ok ? "" : " WRONG");
     failures += !ok;
     expect_flag("still dirty", api.needs_render(s), 1);
     render_into(before);
     expect_flag("rendered", api.needs_render(s), 0);
 
-    expect_flag("scale 0", api.set_device_scale(s, 0), -1);
+    expect_session_error("scale 0", api.set_device_scale(s, 0), STARLING_ERROR_OTHER, "scale");
     check(api.set_device_scale(s, 2), "set_device_scale");
     expect_flag("scale dirty", api.needs_render(s), 1);
     int32_t fw = 0, fh = 0;
@@ -208,6 +211,15 @@ static char *session_error_text(void) {
     char *text = malloc(length + 1);
     check(api.session_error(s, text, length + 1, &length), "session_error");
     return text;
+}
+
+/* A failed call must leave its own text on the session, not an earlier failure's. */
+static void expect_session_error(const char *step, int32_t status, int32_t code, const char *part) {
+    char *text = session_error_text();
+    int ok = status == -1 && api.session_error_code(s) == code && strstr(text, part) != NULL;
+    printf("%-12s returned %d, code %d, \"%s\"%s\n", step, status, api.session_error_code(s), text, ok ? "" : " WRONG");
+    failures += !ok;
+    free(text);
 }
 
 static struct {
@@ -429,13 +441,13 @@ int main(int argc, char **argv) {
     /* The page writes what it saw into the title. Focus is in #field, which follows #toggle in tab order. */
     check(api.press_key_with_modifiers(s, "Tab", STARLING_MODIFIER_SHIFT), "press_key_with_modifiers");
     expect_text("shift+tab", api.title, "Tab shift to toggle");
-    expect_flag("bad modifier", api.press_key_with_modifiers(s, "Tab", 16), -1);
+    expect_session_error("bad modifier", api.press_key_with_modifiers(s, "Tab", 16), STARLING_ERROR_OTHER, "modifiers");
 
     check(api.pointer_down(s, 40, 400, STARLING_BUTTON_PRIMARY, 0), "pointer_down");
     check(api.pointer_move(s, 60, 420), "pointer_move held");
     check(api.pointer_up(s, 70, 425, STARLING_BUTTON_PRIMARY, STARLING_MODIFIER_SHIFT), "pointer_up");
     expect_text("drag", api.title, "Drag held 1, clicks 1, shift");
-    expect_flag("bad button", api.pointer_down(s, 40, 400, 3, 0), -1);
+    expect_session_error("bad button", api.pointer_down(s, 40, 400, 3, 0), STARLING_ERROR_OTHER, "button");
     render_into(before);
 
     check(api.scroll(s, 400, 300, 0, 100), "scroll");

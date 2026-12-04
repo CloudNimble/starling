@@ -15,7 +15,7 @@ public static unsafe partial class NativeExports
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -31,7 +31,7 @@ public static unsafe partial class NativeExports
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -44,7 +44,7 @@ public static unsafe partial class NativeExports
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 }

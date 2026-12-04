@@ -171,7 +171,8 @@ public static unsafe partial class NativeExports
             if (needed > capacity)
             {
                 // Fail before painting, so a short buffer neither costs a paint nor marks the frame as delivered.
-                return Fail($"Buffer holds {capacity} bytes; the frame needs {needed}.");
+                return Fail(session, new NativeFailure(
+                    NativeErrorCode.BufferTooSmall, $"Buffer holds {capacity} bytes; the frame needs {needed}."));
             }
 
             using var frame = page.RenderAsync().GetAwaiter().GetResult();
