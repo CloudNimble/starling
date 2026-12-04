@@ -225,7 +225,7 @@ public static class FetchBinding
                 var input = args.Length > 0 ? args[0] : JsValue.Undefined;
                 var init = args.Length > 1 ? args[1] : JsValue.Undefined;
                 var req = PrepareRequest(realm, input, init, document)();
-                return StartFetch(runtime, client, req);
+                return StartFetch(runtime, client, req, document);
             }
             catch (JsThrow ex)
             {
@@ -239,14 +239,14 @@ public static class FetchBinding
 
     /// <summary>Kick off the actual HTTP request on the thread pool and return
     /// a JS Promise that settles on the next microtask drain.</summary>
-    private static JsValue StartFetch(JsRuntime runtime, StarlingHttpClient client, FetchRequest req)
+    private static JsValue StartFetch(JsRuntime runtime, StarlingHttpClient client, FetchRequest req, Document document)
     {
         var realm = runtime.Realm;
         return MakePromise(realm, (resolve, reject) =>
         {
             req.TryConsume();
 
-            if (TryStartFileFetch(runtime, req, resolve, reject))
+            if (TryStartFileFetch(runtime, req, document, resolve, reject))
             {
                 return;
             }
@@ -331,12 +331,25 @@ public static class FetchBinding
         });
     }
 
-    private static bool TryStartFileFetch(JsRuntime runtime, FetchRequest req, JsValue resolve, JsValue reject)
+    private static bool TryStartFileFetch(JsRuntime runtime, FetchRequest req, Document document, JsValue resolve, JsValue reject)
     {
         var realm = runtime.Realm;
         if (!Uri.TryCreate(req.Url, UriKind.Absolute, out var uri) || uri.Scheme != "file")
         {
             return false;
+        }
+
+        // Fetch §4.2 scheme fetch leaves file: URLs to the implementation. Only a
+        // page that was itself loaded from a file may read local files; any
+        // other origin gets a network error.
+        if (!WindowBinding.UrlFor(realm, document).StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+            {
+                var err = realm.NewTypeError($"Failed to fetch: {req.Url} is a local file and the page is not");
+                AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { err });
+            }));
+            return true;
         }
 
         if (!req.Method.Equals("GET", StringComparison.OrdinalIgnoreCase)
@@ -396,7 +409,7 @@ public static class FetchBinding
     // Building requests / responses
     // =====================================================================
 
-    internal static Func<FetchRequest> PrepareRequest(JsRealm realm, JsValue input, JsValue init, Document? document)
+    internal static Func<FetchRequest> PrepareRequest(JsRealm realm, JsValue input, JsValue init, Document document)
     {
         var existing = IdlInterfaces.Unwrap<FetchRequest>(input);
         string url = existing?.Url ?? IdlMarshal.ToUsvString(realm, input);
@@ -431,7 +444,7 @@ public static class FetchBinding
 
             var request = new FetchRequest
             {
-                Url = FetchRequest.ResolveUrl(url, document is null ? null : WindowBinding.UrlForDocumentOrNull(document)),
+                Url = FetchRequest.ResolveUrl(url, NodeBindings.DocumentBaseUri(realm, document)),
                 Method = method,
                 Headers = headers,
                 BodyBytes = body,

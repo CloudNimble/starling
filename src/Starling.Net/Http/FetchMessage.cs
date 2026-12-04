@@ -70,14 +70,11 @@ public sealed class FetchRequest : FetchMessage
         get; init;
     }
 
-    public static string ResolveUrl(string input, string? baseUrl)
+    public static string ResolveUrl(string input, string baseUrl)
     {
-        if (Uri.TryCreate(input, UriKind.Absolute, out var absolute))
-        {
-            return absolute.ToString();
-        }
-
-        return baseUrl is not null && Uri.TryCreate(new Uri(baseUrl), input, out var combined) ? combined.ToString() : input;
+        var parent = Starling.Url.UrlParser.Parse(baseUrl).Match(url => url, _ => (Starling.Url.Url?)null);
+        var parsed = Starling.Url.UrlParser.Parse(input, parent);
+        return parsed.IsOk ? parsed.Value.ToString() : input;
     }
 
     public HttpRequest? ToWire()

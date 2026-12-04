@@ -277,6 +277,7 @@ public sealed class WindowDocumentTests
     }
 
     [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#frozen-base-url", "4.2.3 frozen base URL: parse href relative to the document URL")]
     public void Node_base_uri_honors_first_base_href()
     {
         var (runtime, _) = BuildEnv("https://example.com/app/index.html");
@@ -286,6 +287,10 @@ public sealed class WindowDocumentTests
             document.body.appendChild(base);
             result = document.baseURI;
             """).AsString.Should().Be("https://example.com/app/assets/");
+        Eval(runtime, """
+            base.setAttribute('href', '/static/');
+            result = document.baseURI;
+            """).AsString.Should().Be("https://example.com/static/");
     }
 
     [TestMethod]

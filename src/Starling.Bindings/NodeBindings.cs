@@ -523,15 +523,11 @@ public static class NodeBindings
                 continue;
             }
 
-            if (Uri.TryCreate(href, UriKind.Absolute, out var absolute))
+            var parent = Starling.Url.UrlParser.Parse(documentUrl).Match(url => url, _ => (Starling.Url.Url?)null);
+            var resolved = Starling.Url.UrlParser.Parse(href, parent);
+            if (resolved.IsOk)
             {
-                return absolute.ToString();
-            }
-
-            if (Uri.TryCreate(documentUrl, UriKind.Absolute, out var baseUri)
-                && Uri.TryCreate(baseUri, href, out var resolved))
-            {
-                return resolved.ToString();
+                return resolved.Value.ToString();
             }
 
             break;

@@ -227,6 +227,64 @@ public sealed class FetchTests
     }
 
     [TestMethod]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#dom-request", "Request constructor: parse input with the API base URL")]
+    public async Task Fetch_and_request_resolve_relative_urls_against_the_document_base_url()
+    {
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            using var w = new StreamWriter(ctx.Response.OutputStream, new UTF8Encoding(false));
+            w.Write(ctx.Request.RawUrl);
+        });
+        var env = NewEnv($"{server.BaseUrl}/app/page.html");
+        Eval(env.Runtime, """
+            globalThis.rootRelative = null;
+            globalThis.pathRelative = null;
+            fetch('/data?x=1').then(function (r) { return r.text(); }).then(
+                function (t) { globalThis.rootRelative = t; },
+                function (e) { globalThis.rootRelative = 'rejected: ' + e.message; });
+            fetch('rel').then(function (r) { return r.text(); }).then(
+                function (t) { globalThis.pathRelative = t; },
+                function (e) { globalThis.pathRelative = 'rejected: ' + e.message; });
+            globalThis.requestUrl = new Request('/x').url;
+            """);
+
+        await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("rootRelative").IsString && env.Runtime.GetGlobal("pathRelative").IsString);
+
+        env.Runtime.GetGlobal("rootRelative").AsString.Should().Be("/data?x=1");
+        env.Runtime.GetGlobal("pathRelative").AsString.Should().Be("/app/rel");
+        env.Runtime.GetGlobal("requestUrl").AsString.Should().Be($"{server.BaseUrl}/x");
+    }
+
+    [TestMethod]
+    [Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#scheme-fetch", "4.2 Scheme fetch: file URLs return a network error when in doubt")]
+    public async Task Fetch_file_url_from_http_page_rejects_with_TypeError()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"starling_fetch_{Guid.NewGuid():N}.txt");
+        try
+        {
+            File.WriteAllText(path, "local secret");
+            var fileUrl = new Uri(path).AbsoluteUri;
+            var env = NewEnv("http://127.0.0.1:1/page.html");
+            Eval(env.Runtime, $$"""
+                globalThis.outcomes = [];
+                function settle(o) { outcomes.push(o); globalThis.joined = outcomes.length === 2 ? outcomes.join() : null; }
+                function record(r) { return r.text().then(function (t) { settle('read: ' + t); }); }
+                function reject(e) { settle(e.name); }
+                fetch('{{fileUrl}}').then(record, reject);
+                fetch(new Request('{{fileUrl}}')).then(record, reject);
+                """);
+
+            await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("joined").IsString);
+
+            env.Runtime.GetGlobal("joined").AsString.Should().Be("TypeError,TypeError");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
     public async Task Response_body_can_only_be_read_once()
     {
         await using var server = await LocalServer.Start(ctx =>
