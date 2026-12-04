@@ -427,17 +427,34 @@ public sealed class DisplayListBuilder
     }
 
     /// <summary>
-    /// Paints <paramref name="box"/>'s children in paint order. With a scroll
-    /// model attached (<see cref="_stickyShifts"/> non-null), sticky children
-    /// are hoisted to paint AFTER their in-flow siblings — CSS 2.1 Appendix E:
-    /// positioned descendants with <c>z-index: auto</c> paint above the
-    /// in-flow layer, which is what keeps a stuck header visible over the
-    /// content that scrolls under it. Without a scroll model the loop is the
-    /// plain tree-order walk, byte-identical to the pre-WP5 painter.
+    /// Paints <paramref name="box"/>'s children in CSS 2.2 Appendix E order:
+    /// negative z-index, in-flow boxes, positioned boxes with z-index auto or
+    /// 0 in tree order, then positive z-index ascending. z-index applies to
+    /// positioned boxes and to flex and grid items (CSS Flexbox §4.3). Only
+    /// siblings are reordered: a positioned descendant of an in-flow child
+    /// paints with that child.
     /// </summary>
     private void VisitChildren(Box box, DisplayList list, double contentOriginX, double contentOriginY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
     {
-        if (_stickyShifts is null)
+        var itemsStack = EffectiveStyle(box, styleOverride) is { } parentStyle && IsFlexOrGridContainer(parentStyle);
+        List<(int Layer, int ZIndex, Box Child)>? ordered = null;
+        for (var i = 0; i < box.Children.Count; i++)
+        {
+            var child = box.Children[i];
+            var (layer, zIndex) = PaintLayer(child, itemsStack, styleOverride);
+            if (ordered is null && layer != InFlowLayer)
+            {
+                ordered = new List<(int, int, Box)>(box.Children.Count);
+                for (var j = 0; j < i; j++)
+                {
+                    ordered.Add((InFlowLayer, 0, box.Children[j]));
+                }
+            }
+
+            ordered?.Add((layer, zIndex, child));
+        }
+
+        if (ordered is null)
         {
             foreach (var child in box.Children)
             {
@@ -447,29 +464,38 @@ public sealed class DisplayListBuilder
             return;
         }
 
-        var anySticky = false;
-        foreach (var child in box.Children)
+        // List.Sort is not stable; OrderBy keeps tree order within a layer.
+        foreach (var (_, _, child) in ordered.OrderBy(o => o.Layer).ThenBy(o => o.ZIndex))
         {
-            if (child.Element is not null && IsStickyPositioned(child, styleOverride))
-            {
-                anySticky = true;
-                continue;
-            }
             Visit(child, list, contentOriginX, contentOriginY, current, cull, styleOverride, images, slice);
         }
-        if (!anySticky)
+    }
+
+    private const int InFlowLayer = 1;
+
+    /// <summary>The Appendix E layer of <paramref name="child"/> among its
+    /// siblings (0 negative, 1 in-flow, 2 positioned or z-index 0, 3 positive)
+    /// and its z-index.</summary>
+    private static (int Layer, int ZIndex) PaintLayer(Box child, bool itemsStack, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        if (child.Element is null || EffectiveStyle(child, styleOverride) is not { } style)
         {
-            return;
+            return (InFlowLayer, 0);
         }
 
-        foreach (var child in box.Children)
+        var positioned = style.Get(PropertyId.Position) is CssKeyword { Name: var position }
+            && !position.Equals("static", StringComparison.OrdinalIgnoreCase);
+        if ((positioned || itemsStack) && style.Get(PropertyId.ZIndex) is CssNumber { Value: var z })
         {
-            if (child.Element is not null && IsStickyPositioned(child, styleOverride))
-            {
-                Visit(child, list, contentOriginX, contentOriginY, current, cull, styleOverride, images, slice);
-            }
+            var zIndex = (int)z;
+            return (zIndex < 0 ? 0 : zIndex == 0 ? 2 : 3, zIndex);
         }
+
+        return (positioned ? 2 : InFlowLayer, 0);
     }
+
+    private static bool IsFlexOrGridContainer(ComputedStyle style)
+        => style.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" };
 
     /// <summary>
     /// Adds <paramref name="item"/> to <paramref name="list"/> unless culling is

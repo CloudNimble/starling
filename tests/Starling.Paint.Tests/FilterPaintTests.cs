@@ -225,6 +225,24 @@ public sealed class FilterPaintTests
 
     [TestMethod]
     [Spec("css-filter-effects-2", "https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty", section: "6")]
+    public void Backdrop_blur_reads_only_the_backdrop_inside_the_border_box()
+    {
+        // Chrome: a black box just right of a blurred element does not darken
+        // the element's white backdrop, even 2px from the shared edge.
+        var list = new PaintList();
+        list.Add(new FillRect(new LayoutRect(100, 10, 60, 40), CssColor.Black, FillRectPixelAlignment.Preserve));
+        list.Add(new DrawBackdropFilter(
+            new LayoutRect(20, 10, 80, 40),
+            CornerRadii.None,
+            new[] { new FilterFunction(FilterFunctionKind.Blur, 20) }));
+
+        using var bmp = Render(list, 200, 80);
+
+        bmp.GetPixel(98, 30).R.Should().Be(255);
+    }
+
+    [TestMethod]
+    [Spec("css-filter-effects-2", "https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty", section: "6")]
     public void Backdrop_filter_clips_the_patch_to_the_rounded_border_box()
     {
         var list = new PaintList();

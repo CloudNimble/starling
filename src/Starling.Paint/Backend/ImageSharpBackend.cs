@@ -3927,10 +3927,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
     }
 
     /// <summary>
-    /// Snapshots the canvas region under the backdrop item's border box
-    /// (expanded by the chain's blur halo so the Gaussian has real neighbours
-    /// at the edge), runs the filter chain over the patch, and draws it back
-    /// clipped to the rounded border box. The element's own background /
+    /// Snapshots the canvas region under the backdrop item's border box, runs
+    /// the filter chain over the patch, and draws it back clipped to the
+    /// rounded border box. The backdrop is read only inside the border box
+    /// (Filter Effects 2 §6): the blur repeats its edge pixels, so content
+    /// next to the element does not bleed in, as in Chrome. The element's own background /
     /// content items follow in the next segment and paint over the patch.
     /// </summary>
     private static void ApplyBackdropFilterCpu(Image<Rgba32> image, DrawBackdropFilter backdrop, Matrix2D current, float scale)
@@ -3946,13 +3947,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         }
 
         // Device-space AABB of the border box under the current transform,
-        // padded by the blur halo, clamped to the canvas.
+        // clamped to the canvas.
         var aabb = TransformedAabb(backdrop.Bounds, current);
-        var pad = FilterFunction.HaloPadding(backdrop.Filters);
-        var x0 = Math.Max(0, (int)Math.Floor((aabb.X - pad) * scale));
-        var y0 = Math.Max(0, (int)Math.Floor((aabb.Y - pad) * scale));
-        var x1 = Math.Min(image.Width, (int)Math.Ceiling((aabb.Right + pad) * scale));
-        var y1 = Math.Min(image.Height, (int)Math.Ceiling((aabb.Bottom + pad) * scale));
+        var x0 = Math.Max(0, (int)Math.Floor(aabb.X * scale));
+        var y0 = Math.Max(0, (int)Math.Floor(aabb.Y * scale));
+        var x1 = Math.Min(image.Width, (int)Math.Ceiling(aabb.Right * scale));
+        var y1 = Math.Min(image.Height, (int)Math.Ceiling(aabb.Bottom * scale));
         if (x1 <= x0 || y1 <= y0)
         {
             return;
@@ -3968,8 +3968,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
 
         // Keep only the pixels inside the (rounded) border box: transform the
         // CSS-px path to device pixels, shift it into patch-local coords, and
-        // zero the alpha outside it. The padded margin thus feeds the Gaussian
-        // but never paints back.
+        // zero the alpha outside it.
         var clipPath = BuildClipPath(backdrop.Bounds, backdrop.Radii)
             .Transform(ToCanvasMatrix(current, scale))
             .Translate(-x0, -y0);
