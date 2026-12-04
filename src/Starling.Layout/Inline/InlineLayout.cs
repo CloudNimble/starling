@@ -1360,7 +1360,7 @@ internal sealed class InlineLayout
         };
     }
 
-    private void ResolveAtomicBoxModel(InlineBox box, double containerWidth)
+    private void ResolveAtomicBoxModel(Box.Box box, double containerWidth)
     {
         var basis = Block.IntrinsicSizes.PercentageBasis(containerWidth);
         box.Margin = new Edges(
@@ -1490,14 +1490,20 @@ internal sealed class InlineLayout
         ref double cursorY,
         ref double currentLineHeight)
     {
+        // CSS 2.2 §9.4.2: an inline replaced box's margins, borders and
+        // padding take inline space like an inline-block's.
+        ResolveAtomicBoxModel(image, availableWidth);
         var (width, height) = ResolveReplacedSize(image, availableWidth);
+        var outerWidth = width + image.Padding.Horizontal + image.Border.Horizontal;
+        var outerHeight = height + image.Padding.Vertical + image.Border.Vertical;
 
         // Wrap to the next line if this image won't fit and the current line
         // already has content. An image wider than the container stays on its
         // own line and overflows — matching the simple v1 "no overflow break"
         // behaviour of text. AlignLinesVertically sets the frame's Y and the
         // line's height.
-        if (cursorX > LineLeft && cursorX + width > LineRight)
+        var marginWidth = outerWidth + image.Margin.Horizontal;
+        if (cursorX > LineLeft && cursorX + marginWidth > LineRight)
         {
             BreakLine(ref cursorY, ref currentLineHeight, strutLineHeight);
             cursorX = LineLeft;
@@ -1505,12 +1511,12 @@ internal sealed class InlineLayout
 
         if (cursorX <= LineLeft)
         {
-            FitLine(width, ref cursorX, ref cursorY);
+            FitLine(marginWidth, ref cursorX, ref cursorY);
         }
 
-        image.Frame = new Rect(cursorX, cursorY, width, height);
+        image.Frame = new Rect(cursorX + image.Margin.Left, cursorY, outerWidth, outerHeight);
         placedImages.Add(image);
-        cursorX += width;
+        cursorX += marginWidth;
     }
 
     /// <summary>
@@ -1552,8 +1558,7 @@ internal sealed class InlineLayout
         // (css-sizing-3 §5.2.1), so the box contributes its natural size.
         var basis = Block.IntrinsicSizes.PercentageBasis(availableWidth);
         // Under box-sizing:border-box these lengths size the border box
-        // (css-sizing-3 §5.1); only a block-level replaced box has resolved
-        // padding and border here.
+        // (css-sizing-3 §5.1), so the caller resolves padding and border first.
         var specW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true), horizontal: true);
         // CSS 2.1 §10.5: a percentage height resolves against the containing
         // block's definite height and is auto without one.
@@ -1749,7 +1754,7 @@ internal sealed class InlineLayout
         }
         foreach (var image in placedImages)
         {
-            var key = LineAt(lineSpans, image.Frame.Y);
+            var key = LineAt(lineSpans, image.Frame.Y - image.Margin.Top);
             if (!lines.TryGetValue(key, out var line))
             {
                 line = ([], [], [], 0);
@@ -2163,10 +2168,13 @@ internal sealed class InlineLayout
         return Align(box, containerStyle, line, marginHeight, ascent, box.Margin.Top);
     }
 
-    /// <summary>The alignment of replaced inline <paramref name="image"/>: its
-    /// bottom edge is its baseline (CSS 2.1 §10.8.1).</summary>
+    /// <summary>The alignment of replaced inline <paramref name="image"/>: the
+    /// bottom edge of its margin box is its baseline (CSS 2.2 §10.8.1).</summary>
     private AlignedItem AlignReplaced(ImageBox image, ComputedStyle? containerStyle, int line)
-        => Align(image, containerStyle, line, image.Frame.Height, image.Frame.Height, 0);
+    {
+        var marginHeight = image.Frame.Height + image.Margin.Vertical;
+        return Align(image, containerStyle, line, marginHeight, marginHeight, image.Margin.Top);
+    }
 
     /// <summary>
     /// Resolves <c>vertical-align</c> (CSS 2.1 §10.8.1, css-inline-3 §4) for a
