@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Js.Bytecode;
+using Starling.Js.Intrinsics;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Spec;
@@ -383,6 +384,53 @@ public class FunctionTests
             out.push(Function('a, b // c', 'return a + b')(1, 2));
             out.join()
         ").AsString.Should().Be("SyntaxError,SyntaxError,SyntaxError,SyntaxError,3");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-newobjectenvironment", "9.1.2.3 NewObjectEnvironment")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler", "8.1.8.1")]
+    [SpecFact]
+    public void Scoped_function_resolves_names_through_its_scope_objects_innermost_last()
+    {
+        var rt = new JsRuntime();
+        Run(rt, """
+            var outer = { a: 'outer-a', b: 'outer-b', hidden: 'outer-hidden' };
+            var inner = { a: 'inner-a', hidden: 'inner-hidden' };
+            inner[Symbol.unscopables] = { hidden: true };
+            var g = 'global-g';
+            """);
+        var outer = rt.GetGlobal("outer").AsObject;
+        var inner = rt.GetGlobal("inner").AsObject;
+        var fn = FunctionCtor.CreateScopedFunction(rt.Realm, "onclick", "event",
+            "return [a, b, hidden, g, event, this.tag, typeof arguments].join();", [outer, inner], "page.html");
+
+        var thisArg = new JsObject(rt.Realm.ObjectPrototype);
+        thisArg.Set("tag", JsValue.String("this-tag"));
+        var result = rt.WithActiveVm(vm => AbstractOperations.Call(vm, JsValue.Object(fn), JsValue.Object(thisArg),
+            [JsValue.String("ev")]));
+
+        result.AsString.Should().Be("inner-a,outer-b,outer-hidden,global-g,ev,this-tag,object");
+        fn.Get("name").AsString.Should().Be("onclick");
+        fn.Get("length").AsNumber.Should().Be(1);
+        fn.SourceText.Should().Be("function onclick(event) {\nreturn [a, b, hidden, g, event, this.tag, typeof arguments].join();\n}");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#getting-the-current-value-of-the-event-handler", "8.1.8.1")]
+    [SpecFact]
+    public void Scoped_function_rejects_a_body_that_does_not_parse_on_its_own()
+    {
+        var rt = new JsRuntime();
+        foreach (var body in new[] { "}); (function () {", "return (", "}" })
+        {
+            var act = () => FunctionCtor.CreateScopedFunction(rt.Realm, "onload", "event", body, [], "page.html");
+            act.Should().Throw<JsThrow>().Which.Value.AsObject.Get("name").AsString.Should().Be("SyntaxError");
+        }
+    }
+
+    private static JsValue Run(JsRuntime rt, string src)
+    {
+        var program = new JsParser(src).ParseProgram();
+        var chunk = JsCompiler.CompileForEval(program);
+        return new JsVm(rt).Run(chunk);
     }
 
     private static JsValue Run(string src)

@@ -304,14 +304,35 @@ public sealed class ModuleLoader
     /// dependencies. Returns the registered record when the (URL, type) pair
     /// is already loaded.</summary>
     private ModuleRecord LoadModule(string specifier, ModuleType type, string? referrer)
+        => LoadModule(new ModuleKey(ResolveOrThrow(specifier, referrer), type));
+
+    /// <summary>Fetches, parses and registers the JavaScript module at the
+    /// absolute <paramref name="url"/> without its dependencies, and does not
+    /// link or evaluate it, so a later import reuses the record (HTML
+    /// §8.1.4.2 "fetch a modulepreload module script graph"). The URL bypasses
+    /// the import map. Returns false when the fetch or the parse fails; a
+    /// failed parse is not registered.</summary>
+    public bool Preload(string url)
     {
-        var key = new ModuleKey(ResolveOrThrow(specifier, referrer), type);
+        try
+        {
+            LoadModule(new ModuleKey(url, ModuleType.JavaScript));
+            return true;
+        }
+        catch (Exception ex) when (ex is JsThrow or Parse.JsParseException)
+        {
+            return false;
+        }
+    }
+
+    private ModuleRecord LoadModule(ModuleKey key)
+    {
         if (_registry.TryGetValue(key, out var existing))
         {
             return existing;
         }
 
-        var record = type switch
+        var record = key.Type switch
         {
             ModuleType.JavaScript => CreateSourceTextModule(key.Url, FetchSourceOrThrow(key.Url)),
             ModuleType.Json => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, FetchSourceOrThrow(key.Url))),

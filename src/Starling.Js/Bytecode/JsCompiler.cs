@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
 using Starling.Js.Runtime;
@@ -17,7 +18,51 @@ namespace Starling.Js.Bytecode;
 public sealed partial class JsCompiler
 {
     private readonly ChunkBuilder _b = new();
-    private readonly List<Dictionary<string, int>> _scopes = [new()];
+    private readonly List<ScopeFrame> _scopes = [new()];
+
+    /// <summary>One frame of <see cref="_scopes"/>: binding name → local slot.
+    /// It also answers the reverse question, which name a slot is bound under,
+    /// without scanning the frame on every upvalue access.</summary>
+    private sealed class ScopeFrame
+    {
+        private readonly Dictionary<string, int> _slots = [];
+
+        /// <summary>Slot → the first name bound to it in insertion order.
+        /// Rebuilt after a write, so it always matches a scan of
+        /// <see cref="_slots"/>.</summary>
+        private Dictionary<int, string>? _names;
+
+        public int this[string name]
+        {
+            set
+            {
+                _slots[name] = value;
+                _names = null;
+            }
+        }
+
+        public Dictionary<string, int>.ValueCollection Values => _slots.Values;
+
+        public bool ContainsKey(string name) => _slots.ContainsKey(name);
+
+        public bool TryGetValue(string name, out int slot) => _slots.TryGetValue(name, out slot);
+
+        public Dictionary<string, int>.Enumerator GetEnumerator() => _slots.GetEnumerator();
+
+        public bool TryGetName(int slot, [NotNullWhen(true)] out string? name)
+        {
+            if (_names is null)
+            {
+                _names = [];
+                foreach (var (bound, boundSlot) in _slots)
+                {
+                    _names.TryAdd(boundSlot, bound);
+                }
+            }
+
+            return _names.TryGetValue(slot, out name);
+        }
+    }
 
     /// <summary>TDZ — names in each <see cref="_scopes"/> frame that are
     /// lexical bindings (<c>let</c>/<c>const</c>/<c>class</c>) and therefore
@@ -106,6 +151,10 @@ public sealed partial class JsCompiler
     /// Declaration sites use this to decide whether the slot needs
     /// <see cref="Starling.Js.Runtime.Cell"/> storage.</summary>
     private HashSet<string> _capturedNames = new(StringComparer.Ordinal);
+
+    /// <summary>Capture analysis shared with the parent compiler, so nested
+    /// functions reuse the free names computed for their enclosing functions.</summary>
+    private readonly CaptureAnalysis _captureAnalysis;
 
     /// <summary>Captured names that <see cref="RunCaptureAnalysisForScript"/>
     /// removed because they bind globally at script top.</summary>
@@ -297,6 +346,7 @@ public sealed partial class JsCompiler
     private JsCompiler(JsCompiler? parent)
     {
         _parent = parent;
+        _captureAnalysis = parent?._captureAnalysis ?? new();
         _b.FunctionDepth = parent is null ? 0 : parent._b.FunctionDepth + 1;
         // A limit reached before the body's first statement, such as too many
         // hoisted locals, is reported at the function itself.
@@ -513,12 +563,9 @@ public sealed partial class JsCompiler
     {
         for (var i = _scopes.Count - 1; i >= 0; i--)
         {
-            foreach (var binding in _scopes[i])
+            if (_scopes[i].TryGetName(slot, out var name))
             {
-                if (binding.Value == slot)
-                {
-                    return _constScopes[i].Contains(binding.Key);
-                }
+                return _constScopes[i].Contains(name);
             }
         }
 
@@ -529,12 +576,9 @@ public sealed partial class JsCompiler
     {
         for (var i = _scopes.Count - 1; i >= 0; i--)
         {
-            foreach (var binding in _scopes[i])
+            if (_scopes[i].TryGetName(slot, out var name))
             {
-                if (binding.Value == slot)
-                {
-                    return _lexicalScopes[i].Contains(binding.Key);
-                }
+                return _lexicalScopes[i].Contains(name);
             }
         }
 
@@ -542,22 +586,7 @@ public sealed partial class JsCompiler
     }
 
     private string? ModuleBindingNameForUpvalue(int upIdx)
-    {
-        if (_moduleBindingUpvalues is null)
-        {
-            return null;
-        }
-
-        foreach (var binding in _moduleBindingUpvalues)
-        {
-            if (binding.Value == upIdx)
-            {
-                return binding.Key;
-            }
-        }
-
-        return null;
-    }
+        => _moduleBindingNames is not null && _moduleBindingNames.TryGetValue(upIdx, out var name) ? name : null;
 
     /// <summary>TDZ — is this resolved upvalue a lexical binding? This follows
     /// the upvalue descriptor chain rather than the source name, so a function
@@ -655,7 +684,7 @@ public sealed partial class JsCompiler
         // vars stay global-object properties, so their names must NOT be
         // preallocated as frame cells — a cell would shadow the global binding
         // the initializer writes.
-        var captured = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        var captured = c._captureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
         if (!program.Strict)
         {
             foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(program))
@@ -730,7 +759,7 @@ public sealed partial class JsCompiler
             c._privateScopes.Push(new Dictionary<string, string>(privateNameScope, StringComparer.Ordinal));
         }
 
-        c._capturedNames = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        c._capturedNames = c._captureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
         c.EmitProgram(program, keepLastExpression: true);
         return c._b.Build(name);
     }
@@ -747,7 +776,7 @@ public sealed partial class JsCompiler
     /// stripped so no cell shadows the global binding.</summary>
     private void RunCaptureAnalysisForScript(Program program)
     {
-        var captured = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        var captured = _captureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
         var globalNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var vn in Parse.JsParser.EvalVarDeclaredNames(program))
         {
@@ -775,7 +804,7 @@ public sealed partial class JsCompiler
     /// can pick the right opcode.</summary>
     private void RunCaptureAnalysisForFunction(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
-        _capturedNames = CaptureAnalysis.Compute(parameters, body);
+        _capturedNames = _captureAnalysis.Compute(parameters, body);
         _nestedEvalSeesAll = _capturedNames.Contains("eval");
         _evalVarsMayShadow = (_parent is not null && _parent._evalVarsMayShadow)
             || (!_b.IsStrict && CaptureAnalysis.ReferencesFreeName("eval", parameters, body));

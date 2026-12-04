@@ -46,6 +46,10 @@ public sealed partial class JsCompiler
     /// resolve module bindings as upvalues (cells) rather than globals.</summary>
     private Dictionary<string, int>? _moduleBindingUpvalues;
 
+    /// <summary>The inverse of <see cref="_moduleBindingUpvalues"/>: upvalue
+    /// index → module binding name.</summary>
+    private Dictionary<int, string>? _moduleBindingNames;
+
     /// <summary>TDZ — module top-level binding names that are <em>lexical</em>
     /// (<c>let</c>/<c>const</c>/<c>class</c> and every imported binding). Reads
     /// and pre-init writes of these go through the TDZ-checked upvalue opcodes so
@@ -72,6 +76,7 @@ public sealed partial class JsCompiler
         var c = new JsCompiler(parent: root)
         {
             _moduleBindingUpvalues = new(StringComparer.Ordinal),
+            _moduleBindingNames = [],
             _moduleLexicalBindings = new(StringComparer.Ordinal),
             _moduleImmutableBindings = new(StringComparer.Ordinal),
         };
@@ -103,9 +108,10 @@ public sealed partial class JsCompiler
 
         // A `var` nested in a top-level block or loop head is also a module
         // binding (VarDeclaredNames), not a global.
+        var localNameSet = new HashSet<string>(localNames, StringComparer.Ordinal);
         foreach (var varName in Parse.JsParser.EvalVarDeclaredNames(program))
         {
-            if (!localNames.Contains(varName))
+            if (localNameSet.Add(varName))
             {
                 localNames.Add(varName);
             }
@@ -129,7 +135,7 @@ public sealed partial class JsCompiler
         // Box locals that nested functions capture (block lexicals, catch
         // parameters, class inner names). Top-level and imported names already
         // live in module cells, so strip them as the script path strips globals.
-        _capturedNames = CaptureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
+        _capturedNames = _captureAnalysis.Compute(Array.Empty<Expression>(), program.Body);
         _scriptGlobalCapturedNames = new HashSet<string>(_capturedNames, StringComparer.Ordinal);
         _scriptGlobalCapturedNames.IntersectWith(_moduleBindingUpvalues!.Keys);
         _capturedNames.ExceptWith(_moduleBindingUpvalues!.Keys);
@@ -496,6 +502,7 @@ public sealed partial class JsCompiler
 
         var idx = order.Count;
         _moduleBindingUpvalues[name] = idx;
+        _moduleBindingNames![idx] = name;
         _upvalues.Add(new UpvalueRef(IsLocalCapture: false, Index: idx));
         _upvalueByName[name] = idx;
         if (isLexical)
@@ -755,7 +762,8 @@ public sealed partial class JsCompiler
         IReadOnlyList<Statement> body, List<string> names,
         HashSet<string> lexical, HashSet<string> immutableConst)
     {
-        void Add(string n) { if (!names.Contains(n)) { names.Add(n); } }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void Add(string n) { if (seen.Add(n)) { names.Add(n); } }
         void AddLex(string n) { Add(n); lexical.Add(n); }
         void AddConst(string n) { AddLex(n); immutableConst.Add(n); }
 

@@ -14,7 +14,9 @@ dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 
 `PaintBench` measures display-list build, not raster. The JS suite compares
 cold runs with prepared scripts, and times parse alone and parse plus compile. Its vendored workloads have
-[source notes](Starling.JsEngineBench/Scripts/README.md). The HTML suite
+[source notes](Starling.JsEngineBench/Scripts/README.md). `ModuleCompileBench`
+parses and compiles generated modules at two sizes. Linear front-end work takes
+about four times as long at the larger size. The HTML suite
 compares Starling with AngleSharp on the same inputs.
 
 BenchmarkDotNet writes reports to `BenchmarkDotNet.Artifacts/` in the working

@@ -53,6 +53,16 @@ public sealed partial class JsRealm
     /// promise (late <c>.catch</c>).</summary>
     public Action<JsPromise>? OnRejectionHandled { get; set; }
 
+    /// <summary>Host hook for HTML "notify about rejected promises": receives
+    /// the promises still rejected without a handler at the end of a microtask
+    /// checkpoint. When set, the host reports them and the runtime writes
+    /// nothing to the console.</summary>
+    public Action<IReadOnlyList<JsPromise>>? NotifyRejectedPromises { get; set; }
+
+    /// <summary>Host hook for a handler attached to a rejected promise that was
+    /// already passed to <see cref="NotifyRejectedPromises"/>.</summary>
+    public Action<JsPromise>? NotifyRejectionHandled { get; set; }
+
     /// <summary>Host hook that maps a .NET exception escaping a native binding
     /// delegate to a JS error value (e.g. a DOM-layer exception to a JS
     /// DOMException), or null when the host does not recognize it. The native
@@ -245,6 +255,7 @@ public sealed partial class JsRealm
     public JsObject? CommentPrototype { get; set; }
     public JsObject? ProcessingInstructionPrototype { get; set; }
     public JsObject? DocumentFragmentPrototype { get; set; }
+    public JsObject? ShadowRootPrototype { get; set; }
     public JsObject? DocumentTypePrototype { get; set; }
     public JsObject? ElementPrototype { get; set; }
 

@@ -7814,6 +7814,12 @@ public sealed class JsThrow : Exception
     }
 
     public JsValue Value { get; }
+
+    /// <summary>Source name, line and column of the innermost frame that the
+    /// throw unwound, or null when the VM recorded no frame with a line.</summary>
+    public (string Source, int Line, int Column)? Location =>
+        StackFrames is [{ Line: int line } frame, ..] ? (frame.SourceName, line, frame.Column ?? 0) : null;
+
     internal List<JsStackFrame> StackFrames { get; } = [];
     internal bool GeneratedStackAttached { get; set; }
 

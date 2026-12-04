@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Starling.Js.Ast;
 using Starling.Js.Lex;
 
@@ -21,10 +22,20 @@ namespace Starling.Js.Bytecode;
 /// compiler then consults the set at declaration sites (params + var/let
 /// decls + function-decl hoists) and either marks the slot as a cell or
 /// leaves it as a plain slot. Non-captured locals stay fast — no boxing.
+/// One instance serves every compiler of a script or module, so the free
+/// names of each nested function are computed once.
 /// </para>
 /// </remarks>
-internal static class CaptureAnalysis
+internal sealed class CaptureAnalysis
 {
+    /// <summary>The free names of each nested function, keyed by the identity
+    /// of its parameter list and body. A function's free names depend only on
+    /// that source, so one instance shared by every compiler of a script or
+    /// module walks each function body once instead of once per enclosing
+    /// function.</summary>
+    private readonly Dictionary<(object Params, object Body), HashSet<string>> _freeNames =
+        new(FunctionKeyComparer.Instance);
+
     /// <summary>Given the parameters and statements of one function body
     /// (or the top-level script), return the set of identifier names that
     /// are referenced from inside any nested function or class member —
@@ -36,7 +47,7 @@ internal static class CaptureAnalysis
     /// that the static walker conservatively conflated; the runtime cost
     /// is a single extra indirection per access, never a correctness bug.
     /// </remarks>
-    public static HashSet<string> Compute(
+    public HashSet<string> Compute(
         IReadOnlyList<Expression> parameters,
         IReadOnlyList<Statement> body)
     {
@@ -897,7 +908,7 @@ internal static class CaptureAnalysis
 
         switch (s)
         {
-            case BlockStatement b: return b.Body.Any(x => RefStmt(name, x));
+            case BlockStatement b: return RefAny(name, b.Body);
             case ExpressionStatement es: return RefExpr(name, es.Expression);
             case ReturnStatement r: return RefExpr(name, r.Argument);
             case ThrowStatement t: return RefExpr(name, t.Argument);
@@ -954,7 +965,7 @@ internal static class CaptureAnalysis
                         return true;
                     }
 
-                    if (c.Consequent.Any(x => RefStmt(name, x)))
+                    if (RefAny(name, c.Consequent))
                     {
                         return true;
                     }
@@ -966,7 +977,7 @@ internal static class CaptureAnalysis
                     return true;
                 }
 
-                if (tr.Handler is not null && tr.Handler.Body.Body.Any(x => RefStmt(name, x)))
+                if (tr.Handler is not null && RefAny(name, tr.Handler.Body.Body))
                 {
                     return true;
                 }
@@ -975,11 +986,19 @@ internal static class CaptureAnalysis
             case LabeledStatement ls: return RefStmt(name, ls.Body);
             case WithStatement ws: return RefExpr(name, ws.Object) || RefStmt(name, ws.Body);
             case VariableDeclaration vd:
-                return vd.Declarations.Any(d => RefExpr(name, d.Init));
+                foreach (var d in vd.Declarations)
+                {
+                    if (RefExpr(name, d.Init))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             // A nested ordinary function / class declaration establishes its
             // own `arguments` — do not descend.
             case FunctionDeclaration: return false;
-            case ClassDeclaration cd: return ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(e => RefExpr(name, e));
+            case ClassDeclaration cd: return RefAnyClassOuter(name, cd.BaseClass, cd.Decorators, cd.Body);
             default: return false;
         }
     }
@@ -1007,10 +1026,10 @@ internal static class CaptureAnalysis
             case MemberExpression m:
                 return RefExpr(name, m.Object) || (m.Computed && RefExpr(name, m.Property));
             case CallExpression call:
-                return RefExpr(name, call.Callee) || call.Arguments.Any(x => RefExpr(name, x));
+                return RefExpr(name, call.Callee) || RefAny(name, call.Arguments);
             case NewExpression ne:
-                return RefExpr(name, ne.Callee) || ne.Arguments.Any(x => RefExpr(name, x));
-            case ArrayExpression aex: return aex.Elements.Any(x => RefExpr(name, x));
+                return RefExpr(name, ne.Callee) || RefAny(name, ne.Arguments);
+            case ArrayExpression aex: return RefAny(name, aex.Elements);
             case ObjectExpression oe:
                 foreach (var prop in oe.Properties)
                 {
@@ -1025,26 +1044,26 @@ internal static class CaptureAnalysis
                     }
                 }
                 return false;
-            case SequenceExpression seq: return seq.Expressions.Any(x => RefExpr(name, x));
-            case TemplateLiteral tpl: return tpl.Expressions.Any(x => RefExpr(name, x));
+            case SequenceExpression seq: return RefAny(name, seq.Expressions);
+            case TemplateLiteral tpl: return RefAny(name, tpl.Expressions);
             case TaggedTemplateExpression tte: return RefExpr(name, tte.Tag) || RefExpr(name, tte.Quasi);
             case SpreadElement sp: return RefExpr(name, sp.Argument);
             // Arrows inherit the enclosing `arguments` — descend into them.
             case ArrowFunctionExpression arrow:
-                if (arrow.Params.Any(x => RefExpr(name, x)))
+                if (RefAny(name, arrow.Params))
                 {
                     return true;
                 }
 
                 return arrow.Body switch
                 {
-                    BlockStatement block => block.Body.Any(x => RefStmt(name, x)),
+                    BlockStatement block => RefAny(name, block.Body),
                     Expression expr => RefExpr(name, expr),
                     _ => false,
                 };
             // Ordinary nested function expressions have their own `arguments`.
             case FunctionExpression: return false;
-            case ClassExpression cls: return ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(e => RefExpr(name, e));
+            case ClassExpression cls: return RefAnyClassOuter(name, cls.BaseClass, cls.Decorators, cls.Body);
             case ArrayPattern arrp:
                 foreach (var el in arrp.Elements)
                 {
@@ -1082,11 +1101,53 @@ internal static class CaptureAnalysis
                 }
                 return op.Rest is not null && RefExpr(name, op.Rest.Argument);
             case SuperPropertyExpression sp2: return sp2.Computed && RefExpr(name, sp2.Property);
-            case SuperCallExpression scx: return scx.Arguments.Any(x => RefExpr(name, x));
+            case SuperCallExpression scx: return RefAny(name, scx.Arguments);
             case YieldExpression yld: return RefExpr(name, yld.Argument);
             case AwaitExpression aw: return RefExpr(name, aw.Argument);
             default: return false;
         }
+    }
+
+    // RefStmt and RefExpr run once per AST node. Indexed loops here avoid the
+    // closure over `name` and the boxed enumerator that LINQ Any allocates.
+    private static bool RefAny(string name, IReadOnlyList<Statement> statements)
+    {
+        for (var i = 0; i < statements.Count; i++)
+        {
+            if (RefStmt(name, statements[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool RefAny(string name, IReadOnlyList<Expression?> expressions)
+    {
+        for (var i = 0; i < expressions.Count; i++)
+        {
+            if (RefExpr(name, expressions[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool RefAnyClassOuter(string name, Expression? baseClass, IReadOnlyList<Expression> decorators,
+        ClassBody body)
+    {
+        foreach (var e in ClassOuterExpressions(baseClass, decorators, body))
+        {
+            if (RefExpr(name, e))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ----------------------------------------------------------------------
@@ -1096,7 +1157,7 @@ internal static class CaptureAnalysis
     // declarations from the free-name set.
     // ----------------------------------------------------------------------
 
-    private static void WalkStatementInOuter(Statement? s, HashSet<string> captured)
+    private void WalkStatementInOuter(Statement? s, HashSet<string> captured)
     {
         Parse.NestingGuard.Ensure(s);
         if (s is null)
@@ -1239,7 +1300,7 @@ internal static class CaptureAnalysis
         }
     }
 
-    private static void WalkExpressionInOuter(Expression? e, HashSet<string> captured)
+    private void WalkExpressionInOuter(Expression? e, HashSet<string> captured)
     {
         Parse.NestingGuard.Ensure(e);
         if (e is null)
@@ -1410,11 +1471,31 @@ internal static class CaptureAnalysis
     // candidate captured-name for the outer.
     // ----------------------------------------------------------------------
 
-    private static void AddFreeNames(
+    private void AddFreeNames(
         IReadOnlyList<Expression> parameters,
         IReadOnlyList<Statement> body,
         HashSet<string> outerCaptured)
+        => outerCaptured.UnionWith(FreeNames(parameters, body));
+
+    /// <summary>The names a nested function references that its own
+    /// parameters and declarations do not bind. Computed once per function and
+    /// cached; callers must not change the returned set.</summary>
+    private HashSet<string> FreeNames(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
+        // An expression-bodied arrow or a field initializer gets a new wrapper
+        // statement on every walk, so key it by the wrapped expression.
+        object bodyKey = body switch
+        {
+            [ReturnStatement { Argument: { } argument }] => argument,
+            [ExpressionStatement { Expression: var expression }] => expression,
+            _ => body,
+        };
+        if (_freeNames.TryGetValue((parameters, bodyKey), out var cached))
+        {
+            return cached;
+        }
+
+        var free = new HashSet<string>(StringComparer.Ordinal);
         var scopes = new Stack<HashSet<string>>();
         scopes.Push(new HashSet<string>(StringComparer.Ordinal));
         // Declare parameter bindings + hoisted function decls + var decls at
@@ -1438,19 +1519,21 @@ internal static class CaptureAnalysis
         }
 
         // Walk inner body: any free identifier whose name isn't covered by
-        // any active scope frame goes into outerCaptured.
+        // any active scope frame is free in this function.
         foreach (var s in body)
         {
-            InnerStatement(s, scopes, outerCaptured);
+            InnerStatement(s, scopes, free);
         }
 
         foreach (var p in parameters)
         {
             // Walk default-value expressions for params (the param identifier
             // itself is bound; defaults can reference earlier params).
-            InnerExpression(p, scopes, outerCaptured);
+            InnerExpression(p, scopes, free);
         }
-        scopes.Pop();
+
+        _freeNames.Add((parameters, bodyKey), free);
+        return free;
     }
 
     /// <summary>The heritage and every decorator of a class: the expressions
@@ -1486,7 +1569,7 @@ internal static class CaptureAnalysis
         }
     }
 
-    private static void AddClassBodyFreeNames(ClassBody body, HashSet<string> outerCaptured)
+    private void AddClassBodyFreeNames(ClassBody body, HashSet<string> outerCaptured)
     {
         if (body.Constructor is not null)
         {
@@ -1685,7 +1768,7 @@ internal static class CaptureAnalysis
         }
     }
 
-    private static void InnerStatement(Statement? s, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    private void InnerStatement(Statement? s, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
     {
         Parse.NestingGuard.Ensure(s);
         if (s is null)
@@ -1896,7 +1979,7 @@ internal static class CaptureAnalysis
         }
     }
 
-    private static void InnerExpression(Expression? e, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    private void InnerExpression(Expression? e, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
     {
         Parse.NestingGuard.Ensure(e);
         if (e is null)
@@ -2075,51 +2158,28 @@ internal static class CaptureAnalysis
         }
     }
 
-    /// <summary>A nested-nested function: push a fresh scope frame seeded
-    /// with the nested function's own bindings (params + var/let hoists +
-    /// inner function decls), then walk its body. Any free identifier still
-    /// not resolved against any active scope frame escapes all the way up
-    /// to <paramref name="outerCaptured"/>, which is the set we'll
-    /// intersect with the outermost function's declarations.</summary>
-    private static void InnerNestedFunctionFreeNames(
+    /// <summary>A nested-nested function: its free names that no active scope
+    /// frame binds escape all the way up to <paramref name="outerCaptured"/>,
+    /// which is the set we'll intersect with the outermost function's
+    /// declarations. The enclosing frames do not change while the nested
+    /// function is walked, so filtering its cached free names by them gives the
+    /// same result as walking it with those frames below its own.</summary>
+    private void InnerNestedFunctionFreeNames(
         IReadOnlyList<Expression> parameters,
         IReadOnlyList<Statement> body,
         Stack<HashSet<string>> scopes,
         HashSet<string> outerCaptured)
     {
-        scopes.Push(new HashSet<string>(StringComparer.Ordinal));
-        foreach (var p in parameters)
+        foreach (var name in FreeNames(parameters, body))
         {
-            AddBindingNames(p, scopes.Peek());
-        }
-
-        foreach (var s in body)
-        {
-            if (Parse.JsParser.Unlabel(s) is FunctionDeclaration fd)
+            if (!IsBoundIn(scopes, name))
             {
-                scopes.Peek().Add(fd.Name.Name);
+                outerCaptured.Add(name);
             }
         }
-
-        foreach (var s in body)
-        {
-            CollectVarHoistedBindings(s, scopes.Peek());
-        }
-
-        foreach (var s in body)
-        {
-            InnerStatement(s, scopes, outerCaptured);
-        }
-
-        foreach (var p in parameters)
-        {
-            InnerExpression(p, scopes, outerCaptured);
-        }
-
-        scopes.Pop();
     }
 
-    private static void InnerClassBody(ClassBody body, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    private void InnerClassBody(ClassBody body, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
     {
         if (body.Constructor is not null)
         {
@@ -2166,5 +2226,16 @@ internal static class CaptureAnalysis
         }
 
         return false;
+    }
+
+    private sealed class FunctionKeyComparer : IEqualityComparer<(object Params, object Body)>
+    {
+        public static readonly FunctionKeyComparer Instance = new();
+
+        public bool Equals((object Params, object Body) x, (object Params, object Body) y)
+            => ReferenceEquals(x.Params, y.Params) && ReferenceEquals(x.Body, y.Body);
+
+        public int GetHashCode((object Params, object Body) key)
+            => HashCode.Combine(RuntimeHelpers.GetHashCode(key.Params), RuntimeHelpers.GetHashCode(key.Body));
     }
 }

@@ -30,6 +30,7 @@ Other recent library additions are present: `Array.fromAsync`, the iterator help
 ## Host responsibilities
 
 - Implement `IModuleHost` to resolve and fetch modules. Implement `FetchBytes` to allow bytes modules.
+- Apply specifier rules in `IModuleHost.Resolve`; the engine has none of its own. A null result is a `TypeError`. Page sessions resolve through the document's import maps, which inline `<script type="importmap">` elements supply. There, a bare specifier that no rule maps is a `TypeError` and is not fetched. `import.meta.resolve` is not implemented.
 - Set `CanBlock` only for an agent that may block its thread, such as a worker. A page's main agent must not block.
 - Set `EnqueueTimeoutJob` to run positive finite `Atomics.waitAsync` timeouts on the host's event loop.
 - Supply the IANA time zone data that `TimeZoneInfo` reads. Temporal sees only the zones that the host has.

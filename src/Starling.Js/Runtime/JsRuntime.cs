@@ -206,7 +206,13 @@ public sealed partial class JsRuntime
         // through the console sink. Without this, a page whose boot chain
         // dies inside a promise callback fails completely silently.
         Realm.OnUnhandledRejection = p => _pendingUnhandledRejections.Add(p);
-        Realm.OnRejectionHandled = p => _pendingUnhandledRejections.Remove(p);
+        Realm.OnRejectionHandled = p =>
+        {
+            if (!_pendingUnhandledRejections.Remove(p))
+            {
+                Realm.NotifyRejectionHandled?.Invoke(p);
+            }
+        };
     }
 
     /// <summary>Rejected-without-handler promises awaiting the end-of-drain
@@ -226,15 +232,21 @@ public sealed partial class JsRuntime
         }
         // Swap-out before reporting: the sink may run JS-adjacent code; new
         // rejections recorded while reporting belong to the next flush.
-        var batch = _pendingUnhandledRejections.ToArray();
+        var batch = _pendingUnhandledRejections.FindAll(p => p.State == PromiseState.Rejected && !p.IsHandled);
         _pendingUnhandledRejections.Clear();
+        if (batch.Count == 0)
+        {
+            return;
+        }
+
+        if (Realm.NotifyRejectedPromises is { } notify)
+        {
+            notify(batch);
+            return;
+        }
+
         foreach (var promise in batch)
         {
-            if (promise.State != PromiseState.Rejected || promise.IsHandled)
-            {
-                continue;
-            }
-
             Realm.ConsoleSink(ConsoleLevel.Error,
                 $"Uncaught (in promise) {DescribeRejectionReason(promise.Result)}");
         }
@@ -269,7 +281,7 @@ public sealed partial class JsRuntime
     /// <c>stack</c> when present (attached during throw unwinding), else
     /// "name: message" for error-shaped objects (a constructed-but-never-thrown
     /// Error has no stack), else the value's string form.</summary>
-    private static string DescribeRejectionReason(JsValue reason)
+    public static string DescribeRejectionReason(JsValue reason)
     {
         if (reason.IsObject)
         {

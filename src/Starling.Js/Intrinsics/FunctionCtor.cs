@@ -1,5 +1,6 @@
 using System.Text;
 using Starling.Js.Ast;
+using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 
@@ -135,6 +136,62 @@ public static class FunctionCtor
                 PropertyDescriptor.Data(JsValue.String("anonymous"), writable: false, enumerable: false, configurable: true));
         }
 
+        return fn;
+    }
+
+    /// <summary>Compiles <paramref name="body"/> as the FunctionBody of an
+    /// ordinary function with the comma-separated <paramref name="parameters"/>.
+    /// Its scope is the realm's global environment, then one object environment
+    /// per entry of <paramref name="scopes"/>, outermost first, each with
+    /// <c>with</c> semantics (§9.1.2.3 NewObjectEnvironment with
+    /// withEnvironment true, so <c>@@unscopables</c> applies). The function's
+    /// <c>name</c> is <paramref name="name"/>, but its body has no binding for it.
+    /// Throws a <see cref="JsThrow"/> holding a SyntaxError when the parameters
+    /// or the body do not parse on their own.</summary>
+    public static JsFunction CreateScopedFunction(JsRealm realm, string name, string parameters, string body,
+        ReadOnlySpan<JsObject> scopes, string sourceName)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(body);
+        CheckDynamicFunctionParts(realm, "function", parameters, body);
+
+        // The outer function receives the scope objects as its arguments and
+        // enters one `with` per object. Reading them through `arguments` keeps
+        // the wrapper from adding a named binding the body could see.
+        var source = new StringBuilder("(function () {\n");
+        for (var i = 0; i < scopes.Length; i++)
+        {
+            source.Append("with (arguments[").Append(i).Append("]) ");
+        }
+
+        source.Append("return function (").Append(parameters).Append("\n) {\n").Append(body).Append("\n};\n})");
+        Chunk chunk;
+        try
+        {
+            chunk = JsCompiler.CompileForEval(new JsParser(source.ToString()).ParseProgram(), sourceName);
+        }
+        catch (JsParseException ex)
+        {
+            throw new JsThrow(realm.NewSyntaxError(ex.Message));
+        }
+
+        var scopeArgs = new JsValue[scopes.Length];
+        for (var i = 0; i < scopes.Length; i++)
+        {
+            scopeArgs[i] = JsValue.Object(scopes[i]);
+        }
+
+        JsValue Create(JsVm vm) => AbstractOperations.Call(vm, vm.RunEval(chunk), JsValue.Undefined, scopeArgs);
+        var created = realm.ActiveVm is { } active
+            ? Create(active)
+            : realm.OwnerRuntime?.WithActiveVm(Create)
+                ?? throw new JsThrow(realm.NewTypeError("Creating a function requires an execution context"));
+        var fn = (JsFunction)created.AsObject;
+        fn.SourceText = "function " + name + "(" + parameters + ") {\n" + body + "\n}";
+        fn.DefineOwnProperty("name",
+            PropertyDescriptor.Data(JsValue.String(name), writable: false, enumerable: false, configurable: true));
         return fn;
     }
 
