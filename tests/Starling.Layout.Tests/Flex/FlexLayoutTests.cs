@@ -430,6 +430,28 @@ public sealed class FlexLayoutTests
     }
 
     [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-line-break", section: "9.3")]
+    public void Percentage_flex_basis_resolves_against_the_container_and_wraps_onto_its_own_line()
+    {
+        // The 100% basis is 600px, so with its 42px of padding and border the
+        // item cannot join the first line and fills the second line alone.
+        var root = Layout("""
+            <body><div id="c" style="display:flex; flex-wrap:wrap; gap:16px; width:600px">
+              <div style="flex:1 1 100px; height:40px"></div>
+              <div style="flex:1 1 100px; height:40px"></div>
+              <div style="flex:1 1 100px; height:40px"></div>
+              <div id="w" style="flex:1 1 100%; height:40px; padding:0 20px; border:1px solid"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var wide = FindBox(root, b => b.Element?.Id == "w")!;
+        wide.Frame.X.Should().BeApproximately(0, 0.5);
+        wide.Frame.Y.Should().BeApproximately(56, 0.5);
+        wide.Frame.Width.Should().BeApproximately(600, 0.5);
+    }
+
+    [TestMethod]
     public void Nowrap_keeps_overflowing_items_on_a_single_line()
     {
         // Without flex-wrap (and with shrink disabled) the items overflow on one

@@ -138,7 +138,7 @@ internal sealed class FlexLayout
             var child = children[i];
             ResolveBoxModel(child, containerWidth);
             var itemProps = FlexParser.ParseItem(child.Style);
-            var basis = ResolveBasis(child, itemProps.Basis, props, containerWidth, explicitHeight);
+            var basis = ResolveBasis(child, itemProps.Basis, props, containerWidth, explicitHeight, mainIsDefinite);
             var minMain = ResolveMinMainSize(child, props, containerWidth, explicitHeight, basis);
             var maxMain = ResolveMaxMainSize(child, props, containerWidth, explicitHeight);
             items[i] = new Item
@@ -735,15 +735,27 @@ internal sealed class FlexLayout
     /// at "infinite" width using a block measurement pass — the same
     /// max-content trick the inline-block sub-pass uses.
     /// </summary>
-    private double ResolveBasis(Box.Box child, double? parsedBasis, FlexContainerProps props, double containerWidth, double? containerHeight)
+    private double ResolveBasis(Box.Box child, double? parsedBasis, FlexContainerProps props, double containerWidth, double? containerHeight, bool mainIsDefinite)
     {
         if (BlockLayout.ContentBoxSize(child, parsedBasis, props.IsRow) is { } basis)
         {
             return Math.Max(0, basis);
         }
 
-        var mainProperty = props.IsRow ? PropertyId.Width : PropertyId.Height;
         var mainBasis = props.IsRow ? containerWidth : (containerHeight ?? _viewport.Height);
+
+        // A percentage flex-basis resolves against the container's inner main
+        // size. Against an indefinite main size it behaves as `content`
+        // (CSS Flexbox §7.2.3), so it falls through to the content size.
+        if (mainIsDefinite
+            && child.Style?.Get(PropertyId.FlexBasis) is CssPercentage or CssCalc
+            && BlockLayout.ContentBoxSize(
+                child, BlockLayout.ResolveLength(child.Style, PropertyId.FlexBasis, mainBasis, _viewport), props.IsRow) is { } percentBasis)
+        {
+            return Math.Max(0, percentBasis);
+        }
+
+        var mainProperty = props.IsRow ? PropertyId.Width : PropertyId.Height;
         var explicitMain = BlockLayout.ContentBoxSize(
             child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.IsRow);
         if (explicitMain is { } main)

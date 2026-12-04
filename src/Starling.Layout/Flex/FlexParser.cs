@@ -119,10 +119,8 @@ internal static class FlexParser
             CssKeyword { Name: "content" } => null,
             CssLength len => BlockLayout.ToPx(len),
             CssNumber n => n.Value,
-            // Percentage flex-basis is resolved at layout time against the
-            // container's main size, not parsed up front; surface a sentinel
-            // (negative => percentage handled separately) is overkill here —
-            // route through layout-time ResolveBasis for percentage support.
+            // Percentages and calc() need the container's main size, so
+            // FlexLayout.ResolveBasis resolves them at layout time.
             _ => null,
         };
     }
