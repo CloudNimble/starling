@@ -35,7 +35,7 @@ The host displays or encodes those pixels. `RenderAsync` always uses CPU paint, 
 | Read URL, title, viewport, scroll and history | `GetStateAsync` |
 | Change viewport | `ResizeAsync` |
 | Scroll the page or the container at a point | `ScrollToAsync`, `ScrollAsync` |
-| Send input | `MoveAsync`, `ClickAsync`, `FocusAsync`, `TypeTextAsync`, `PressKeyAsync` |
+| Send input | `MoveAsync`, `ClickAsync`, `MouseDownAsync`, `MouseUpAsync`, `FocusAsync`, `TypeTextAsync`, `PressKeyAsync` |
 | Read elements, CSS or accessibility | `QueryAsync`, `GetComputedStyleAsync`, `GetAccessibilityTreeAsync` |
 | Read diagnostics | `GetConsoleAsync`, `GetNetworkAsync` |
 | Run timers, scroll events and animation frames | `AdvanceAsync` |
@@ -67,7 +67,7 @@ During loading, the engine drains script jobs and waits for pending `fetch`, XML
 
 ## Current limits
 
-This API exposes the engine's current behavior, not full browser compatibility. Input supports mouse events, focus, text edits, Backspace, Delete and link navigation. Tab traversal, caret navigation, checkbox activation, form submission, touch and input-method composition are not yet wired into the session. It does not fetch new image or stylesheet resources after load. Animated GIFs show their first frame only.
+This API exposes the engine's current behavior, not full browser compatibility. Input supports mouse events with held buttons and modifier keys, focus, Tab and Shift+Tab focus traversal, text edits, Backspace, Delete and link navigation. `TypeTextAsync` fires `beforeinput` and `input` only. `PressKeyAsync` with one character also fires `keydown` and `keyup`. Mouse moves carry no modifier keys. Only a primary button release over the pressed element fires `click`; `auxclick`, `contextmenu`, pointer events and drag text selection are not dispatched. Caret navigation, checkbox activation, form submission, touch and input-method composition are not yet wired into the session. It does not fetch new image or stylesheet resources after load. Animated GIFs show their first frame only.
 
 Input and frame advances currently rebuild layout. This keeps paint, hit testing and script geometry together, but is not a performance target for large pages.
 

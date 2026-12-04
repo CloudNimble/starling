@@ -269,7 +269,11 @@ public static class EventTargetBinding
 
         var mouseEvProto = new JsObject(uiEvProto);
         realm.MouseEventPrototype = mouseEvProto;
-        DefineAccessor(realm, mouseEvProto, "buttons", (t, _) => InitNum(t, "buttons"));
+        // Script-built events keep their init value; engine-dispatched input has no init dictionary.
+        DefineAccessor(realm, mouseEvProto, "buttons", (t, _) =>
+            InitMember(t, "buttons", JsValue.Undefined) is { IsUndefined: false } init
+                ? JsValue.Number(JsValue.ToNumber(init))
+                : JsValue.Number(t.IsObject && t.AsObject is JsEventWrapper { HostEvent: MouseEvent mouse } ? mouse.Buttons : 0));
         DefineSubtypeCtor(realm, mouseEvProto, "MouseEvent", (type, init) => new MouseEvent(type, ReadInit(init))
         {
             ClientX = NumOf(init, "clientX"),

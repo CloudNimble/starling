@@ -54,6 +54,18 @@
         document.getElementById('key').classList.add('on');
       }
     });
+    document.addEventListener('keyup', function (e) {
+      if (e.key === 'Tab') {
+        document.title = 'Tab' + (e.shiftKey ? ' shift' : '') + ' to ' + document.activeElement.id;
+      }
+    });
+    var held = 0, clicks = 0;
+    document.addEventListener('mousedown', function () { held = 0; });
+    document.addEventListener('mousemove', function (e) { held = held || e.buttons; });
+    document.getElementById('hover').addEventListener('click', function (e) {
+      clicks++;
+      document.title = 'Drag held ' + held + ', clicks ' + clicks + (e.shiftKey ? ', shift' : '');
+    });
   </script>
 </body>
 </html>

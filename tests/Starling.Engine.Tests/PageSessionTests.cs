@@ -140,6 +140,129 @@ public sealed class PageSessionTests
         (await session.GetConsoleAsync()).Should().Contain(e => e.Message.Contains("button clicked"));
     }
 
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-inputevents")]
+    public async Task Typed_text_fires_input_events_and_no_key_events()
+    {
+        using var files = new Pages();
+        var url = files.Write("typed.html", """
+            <input id=q><p id=log></p>
+            <script>
+            var q = document.getElementById('q'), log = [];
+            ['keydown', 'keyup', 'beforeinput', 'input'].forEach(function (type) {
+              q.addEventListener(type, function (e) {
+                log.push(type + ':' + (e.key || e.data));
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#q");
+
+        await session.TypeTextAsync("ab");
+        await session.PressKeyAsync("c");
+
+        (await session.QueryAsync("#log")).Single().Text
+            .Should().Be("beforeinput:ab input:ab keydown:c beforeinput:c input:c keyup:c");
+        (await session.QueryAsync("#q")).Single().Value.Should().Be("abc");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-keyboardevent-shiftkey")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation")]
+    public async Task Key_presses_carry_modifiers_and_tab_moves_focus_in_sequential_order()
+    {
+        using var files = new Pages();
+        var url = files.Write("tab.html", """
+            <input id=a><input id=hidden type=hidden><button id=b disabled>B</button><a id=c href=next.html>C</a>
+            <div id=skip tabindex=-1>skip</div><textarea id=d></textarea><span id=first tabindex=2>F</span><p id=log></p><p id=focus></p>
+            <script>
+            var log = [];
+            document.addEventListener('keydown', function (e) {
+              log.push(e.key + ':' + [e.shiftKey, e.ctrlKey, e.altKey, e.metaKey].map(Number).join(''));
+              document.getElementById('log').textContent = log.join(' ');
+              if (e.key === 'Tab' && e.ctrlKey) { e.preventDefault(); }
+            });
+            document.addEventListener('keyup', function () {
+              document.getElementById('focus').textContent = document.activeElement.id;
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        async Task<string> FocusedAfter(bool shift)
+        {
+            await session.PressKeyAsync("Tab", shift: shift);
+            return (await session.QueryAsync("#focus")).Single().Text;
+        }
+
+        (await FocusedAfter(shift: false)).Should().Be("first");
+        (await FocusedAfter(shift: false)).Should().Be("a");
+        (await FocusedAfter(shift: false)).Should().Be("c");
+        (await FocusedAfter(shift: false)).Should().Be("d");
+        (await FocusedAfter(shift: true)).Should().Be("c");
+        (await FocusedAfter(shift: true)).Should().Be("a");
+        (await FocusedAfter(shift: true)).Should().Be("first");
+        (await FocusedAfter(shift: true)).Should().Be("d");
+        await session.PressKeyAsync("a", ctrl: true, alt: true, meta: true);
+        (await session.QueryAsync("#d")).Single().Value.Should().BeEmpty();
+        await session.PressKeyAsync("Tab", ctrl: true);
+        (await session.QueryAsync("#focus")).Single().Text.Should().Be("d");
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "Tab:0000 Tab:0000 Tab:0000 Tab:0000 Tab:1000 Tab:1000 Tab:1000 Tab:1000 a:0111 Tab:0100");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-mouseevent-event-order")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-mouseevent-buttons")]
+    public async Task Mouse_down_move_and_up_over_one_element_report_held_buttons_and_click_once()
+    {
+        using var files = new Pages();
+        var url = files.Write("drag.html", """
+            <style>html,body{margin:0}div{width:100px;height:50px}</style>
+            <div id=one></div><div id=two></div><p id=log></p>
+            <script>
+            var log = [];
+            ['mousedown', 'mousemove', 'mouseup', 'click'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                log.push(type + '@' + e.target.id + ':' + e.button + '/' + e.buttons + '/'
+                  + [e.shiftKey, e.ctrlKey, e.altKey, e.metaKey].map(Number).join(''));
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MouseDownAsync(10, 10, MouseButton.Primary, shift: true);
+        await session.MoveAsync(60, 20);
+        await session.MouseDownAsync(10, 60, MouseButton.Secondary);
+        await session.MoveAsync(70, 30);
+        await session.MouseUpAsync(70, 30, MouseButton.Secondary);
+        (await session.MouseUpAsync(80, 40, MouseButton.Primary, ctrl: true)).IsOk.Should().BeTrue();
+        await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        await session.MouseUpAsync(10, 60, MouseButton.Primary);
+        await session.MouseDownAsync(10, 60, MouseButton.Auxiliary, alt: true, meta: true);
+        await session.MouseUpAsync(10, 60, MouseButton.Auxiliary);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
+            "mousedown@one:0/1/1000",
+            "mousemove@one:0/1/0000",
+            "mousedown@two:2/3/0000",
+            "mousemove@one:0/3/0000",
+            "mouseup@one:2/1/0000",
+            "mouseup@one:0/0/0100",
+            "click@one:0/0/0100",
+            "mousedown@one:0/1/0000",
+            "mouseup@two:0/0/0000",
+            "mousedown@two:1/4/0011",
+            "mouseup@two:1/0/0000"));
+    }
+
     [TestMethod]
     public async Task Cpu_frame_and_hit_testing_use_the_same_scrolled_viewport()
     {

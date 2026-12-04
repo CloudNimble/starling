@@ -28,6 +28,9 @@ static struct {
     int32_t (*pointer_move)(starling_session *, double, double);
     int32_t (*type_text)(starling_session *, const char *);
     int32_t (*press_key)(starling_session *, const char *);
+    int32_t (*press_key_with_modifiers)(starling_session *, const char *, uint32_t);
+    int32_t (*pointer_down)(starling_session *, double, double, int32_t, uint32_t);
+    int32_t (*pointer_up)(starling_session *, double, double, int32_t, uint32_t);
     int32_t (*back)(starling_session *);
     int32_t (*forward)(starling_session *);
     int32_t (*reload)(starling_session *);
@@ -252,6 +255,7 @@ int main(int argc, char **argv) {
     LOAD(scroll) LOAD(pointer_move) LOAD(type_text) LOAD(press_key) LOAD(last_error)
     LOAD(back) LOAD(forward) LOAD(reload) LOAD(stop) LOAD(can_go_back) LOAD(can_go_forward) LOAD(url) LOAD(title)
     LOAD(set_device_scale) LOAD(frame_size) LOAD(needs_render)
+    LOAD(press_key_with_modifiers) LOAD(pointer_down) LOAD(pointer_up)
 
     s = api.create(WIDTH, HEIGHT);
     if (!s) { fprintf(stderr, "create: %s\n", api.last_error()); return 1; }
@@ -315,6 +319,18 @@ int main(int argc, char **argv) {
     check(api.advance(s), "advance");
     expect_pixel_change("advance", 214, 408);
     if (write_frame("native-input", before)) { return 1; }
+
+    /* The page writes what it saw into the title. Focus is in #field, which follows #toggle in tab order. */
+    check(api.press_key_with_modifiers(s, "Tab", STARLING_MODIFIER_SHIFT), "press_key_with_modifiers");
+    expect_text("shift+tab", api.title, "Tab shift to toggle");
+    expect_flag("bad modifier", api.press_key_with_modifiers(s, "Tab", 16), -1);
+
+    check(api.pointer_down(s, 40, 400, STARLING_BUTTON_PRIMARY, 0), "pointer_down");
+    check(api.pointer_move(s, 60, 420), "pointer_move held");
+    check(api.pointer_up(s, 70, 425, STARLING_BUTTON_PRIMARY, STARLING_MODIFIER_SHIFT), "pointer_up");
+    expect_text("drag", api.title, "Drag held 1, clicks 1, shift");
+    expect_flag("bad button", api.pointer_down(s, 40, 400, 3, 0), -1);
+    render_into(before);
 
     check(api.scroll(s, 400, 300, 0, 100), "scroll");
     expect_pixel_change("scroll", 54, 480);
