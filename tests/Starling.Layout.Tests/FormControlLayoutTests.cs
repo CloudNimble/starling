@@ -104,6 +104,36 @@ public sealed class FormControlLayoutTests
     }
 
     [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#form-controls", section: "15.3.11")]
+    public void Checkbox_and_radio_take_chrome_ua_margins()
+    {
+        // Chrome: checkbox margin 3px 3px 3px 4px, radio 3px 3px 0 5px.
+        var root = Layout(
+            """<body style="margin:0"><p style="margin:0"><input id=check type=checkbox><input id=radio type=radio></p></body>""",
+            new Size(800, 600));
+
+        ById(root, "check").Frame.X.Should().Be(4);
+        ById(root, "radio").Frame.X.Should().Be(4 + 13 + 3 + 5);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#propdef-vertical-align", section: "10.8.1")]
+    [DataRow("checkbox")]
+    [DataRow("radio")]
+    public void Check_control_border_box_bottom_sits_on_the_baseline(string type)
+    {
+        // A 16px/30px line has its baseline at 12.8 + floor((30 - 19.2) / 2)
+        // = 17.8. Chrome puts the 13px border box's bottom there; the bottom
+        // margin hangs below the baseline.
+        var root = Layout(
+            $"""<body style="margin:0"><p id=p style="margin:0;font:16px/30px serif">x<input id=c type={type}></p></body>""",
+            new Size(800, 600));
+
+        ById(root, "c").Frame.Y.Should().BeApproximately(17.8 - 13, 0.01);
+        ById(root, "p").Frame.Height.Should().Be(30);
+    }
+
+    [TestMethod]
     [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#button-layout", section: "15.5.4")]
     [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#valdef-width-fit-content", section: "3.2")]
     public void Blockified_button_takes_its_fit_content_width()

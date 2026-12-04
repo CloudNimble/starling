@@ -1942,6 +1942,15 @@ internal sealed class InlineLayout
             return Align(box, containerStyle, line, marginHeight, marginHeight, box.Margin.Top);
         }
 
+        // Chrome puts a checkbox's or radio's border-box bottom on the
+        // baseline, so its bottom margin hangs below it.
+        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+            && input.GetAttribute("type")?.Trim() is { } type
+            && (type.Equals("checkbox", StringComparison.OrdinalIgnoreCase) || type.Equals("radio", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Align(box, containerStyle, line, marginHeight, box.Margin.Top + box.Frame.Height, box.Margin.Top);
+        }
+
         var flexOrGrid = Block.BlockLayout.IsFlexContainer(box.Style) || Block.BlockLayout.IsGridContainer(box.Style);
         if (!Block.IntrinsicSizes.HasLayoutContainment(box) && flexOrGrid)
         {

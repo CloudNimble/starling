@@ -100,7 +100,7 @@ public sealed class FormControlChromeTests
         // UA sheet: 13px content box + 1px border each side = 15px border box
         // at (20,20), so the control's centre is (27.5, 27.5).
         using var bmp = Render(
-            "<body><input type=\"radio\" checked style=\"position:absolute;left:20px;top:20px;color:#ff0000\"></body>");
+            "<body><input type=\"radio\" checked style=\"position:absolute;left:20px;top:20px;margin:0;color:#ff0000\"></body>");
 
         var extent = RedExtent(bmp);
         extent.Should().NotBeNull("the checked radio paints a currentColor dot");
