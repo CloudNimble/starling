@@ -37,7 +37,7 @@ public sealed partial class PageSession : IAsyncDisposable
     public PageSession(RenderOptions? options = null, ILoggerFactory? loggerFactory = null)
     {
         _options = options ?? new RenderOptions(new ViewportSize(800, 600), 16);
-        ValidateViewport(_options.Viewport);
+        ValidateFrame(_options.Viewport, _options.DeviceScaleFactor);
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
         var cookies = new CookieJar();
         StarlingHttpClient NewClient() => new(new StarlingHttpClientOptions
@@ -68,7 +68,7 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<PageState> ResizeAsync(ViewportSize viewport, CancellationToken ct = default)
         => ReadAsync(() =>
         {
-            ValidateViewport(viewport);
+            ValidateFrame(viewport, _options.DeviceScaleFactor);
             RequirePage();
             _options = _options with { Viewport = viewport };
             Relayout();
@@ -96,14 +96,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }, ct);
 
     public Task<RenderedBitmap> RenderAsync(CancellationToken ct = default)
-        => ReadAsync(() =>
-        {
-            var page = RequirePage();
-            var scroll = page.ScrollState.Root;
-            return _painter.PaintCpuViewport(page.Root,
-                new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
-                page.Images, page.WebFonts, page.ScrollState);
-        }, ct);
+        => ReadAsync(PaintFrame, ct);
 
     public Task<IReadOnlyList<PageElement>> QueryAsync(string selector, CancellationToken ct = default)
         => ReadAsync<IReadOnlyList<PageElement>>(() => Query(selector).Select(el => new PageElement(

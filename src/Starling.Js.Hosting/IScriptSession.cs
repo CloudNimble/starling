@@ -62,6 +62,9 @@ public sealed record ScriptSessionOptions(
     /// <inheritdoc cref="ViewportWidth"/>
     public int ViewportHeight { get; init; }
 
+    /// <summary>Device pixels per CSS pixel, exposed as <c>window.devicePixelRatio</c>.</summary>
+    public double DevicePixelRatio { get; init; } = 1;
+
     /// <summary>Cancellation observed by the backend's JS execution path so a
     /// user-visible Stop interrupts mid-script. Starling.Js checks it from the
     /// VM dispatch loop. Defaults to <see cref="CancellationToken.None"/> for
@@ -174,6 +177,9 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Update the viewport exposed to scripts and dispatch a window resize event.</summary>
     void Resize(int width, int height) { }
+
+    /// <summary>Update <c>window.devicePixelRatio</c>.</summary>
+    void SetDevicePixelRatio(double ratio) { }
 
     /// <summary>Advance the simulated event loop to fire any timers + one rAF
     /// frame due within <paramref name="elapsedMs"/> real milliseconds of the

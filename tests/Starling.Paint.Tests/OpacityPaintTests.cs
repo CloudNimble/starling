@@ -26,7 +26,7 @@ public sealed class OpacityPaintTests
         var document = HtmlParser.Parse($"<body style='margin:0;background:#fff'>{body}</body>");
         var root = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance)
             .LayoutDocument(document, new LayoutSize(200, 100));
-        return new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100));
+        return new Painter().PaintCpuViewport(root, new LayoutRect(0, 0, 200, 100), 1f);
     }
 
     private static (int R, int G, int B) Pixel(RenderedBitmap bmp, int x, int y)

@@ -93,7 +93,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             // Back performance.now() with the simulated loop clock so it shares a
             // timeline with rAF timestamps / setTimeout — page animations that ease
             // on (rafTimestamp - performance.now()) then progress correctly.
-            MonotonicTimeMs: () => _loop.NowMilliseconds));
+            MonotonicTimeMs: () => _loop.NowMilliseconds)
+        {
+            DevicePixelRatio = options.DevicePixelRatio,
+        });
 
         // setTimeout / setInterval / rAF ride the same simulated WebEventLoop
         // clock; PumpOnce advances it.
@@ -457,6 +460,9 @@ internal sealed class StarlingScriptSession : IScriptSession
             EventTargetBinding.ResolveHost(JsValue.Object(global))?.DispatchEvent(new Event("resize"));
         });
     }
+
+    public void SetDevicePixelRatio(double ratio)
+        => _runtime.WithActiveVm(() => _runtime.Realm.GlobalObject.Set("devicePixelRatio", JsValue.Number(ratio)));
 
     public bool DispatchScrollEvents(IReadOnlyList<Element> scrolledElements, bool documentScrolled)
     {

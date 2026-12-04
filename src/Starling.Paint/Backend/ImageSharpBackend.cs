@@ -100,8 +100,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
             throw new ArgumentException("Scale must be positive.", nameof(scale));
         }
 
-        var width = (int)Math.Ceiling(viewport.Width * scale);
-        var height = (int)Math.Ceiling(viewport.Height * scale);
+        var width = DeviceExtent(viewport.Width, scale);
+        var height = DeviceExtent(viewport.Height, scale);
 
         // viewport.X/Y is the page-coordinate scroll offset of the visible
         // region: a page-coord item at (viewport.X, viewport.Y) must land at
@@ -124,6 +124,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
             ? RenderWebGpu(list, width, height, scale, viewportTransform, opaqueBackground)
             : RenderCpu(list, width, height, scale, viewportTransform, opaqueBackground);
     }
+
+    /// <summary>Device pixels covering <paramref name="length"/> CSS pixels at <paramref name="scale"/>, rounded up.</summary>
+    internal static int DeviceExtent(double length, float scale) => (int)Math.Ceiling(length * scale);
 
     public RenderedBitmap RenderSmallBitmap(PaintList list, LayoutRect viewport, float scale, bool opaqueBackground)
     {
