@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Spec;
 namespace Starling.Layout.Tests;
 
 /// <summary>
@@ -37,6 +38,28 @@ public sealed class FloatLayoutTests
         // Both floats sit on the same horizontal band — same y, advancing x.
         a.Frame.Y.Should().BeApproximately(b.Frame.Y, 0.5);
         b.Frame.X.Should().BeApproximately(a.Frame.X + 60, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#float-width", section: "10.3.5")]
+    [DataRow("", "<div style='width:50px; height:5px'></div>", 400d, 50d)]
+    [DataRow("padding:3px", "<div style='width:14px; height:5px'></div>", 400d, 20d)]
+    [DataRow("min-width:120px", "<div style='width:10px; height:5px'></div>", 400d, 120d)]
+    [DataRow("", "<div style='width:50px; height:5px'></div><div style='width:90px; height:5px'></div>", 60d, 90d)]
+    [DataRow("", "<div style='display:inline-block; width:40px; height:5px'></div> <div style='display:inline-block; width:40px; height:5px'></div>", 60d, 60d)]
+    [DataRow("display:flex", "<div style='flex:1'><div style='width:30px; height:10px'></div></div>", 400d, 30d)]
+    [DataRow("display:grid", "<div style='width:30px; height:10px'></div>", 400d, 30d)]
+    public void Auto_width_float_shrinks_to_fit(string floatStyle, string content, double containerWidth, double expected)
+    {
+        // Chrome: an auto-width float is as wide as its content, capped by
+        // the containing block but not below its min-content width.
+        var root = Layout($$"""
+            <body style="margin:0"><div style="width:{{containerWidth}}px">
+              <div id="f" style="float:left; {{floatStyle}}">{{content}}</div>
+            </div></body>
+            """, new Size(800, 600));
+
+        FindById(root, "f")!.Frame.Width.Should().BeApproximately(expected, 0.5);
     }
 
     [TestMethod]

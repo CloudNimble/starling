@@ -1092,7 +1092,7 @@ internal sealed class FlexLayout
             foreach (var item in items)
             {
                 ResolveBoxModel(item, containerWidth);
-                sum += ItemNaturalWidth(item, containerWidth, isRow: true)
+                sum += ItemNaturalWidth(item, props, containerWidth)
                        + item.Padding.Horizontal + item.Border.Horizontal
                        + item.Margin.Horizontal;
             }
@@ -1106,7 +1106,7 @@ internal sealed class FlexLayout
         foreach (var item in items)
         {
             ResolveBoxModel(item, containerWidth);
-            var outer = ItemNaturalWidth(item, containerWidth, isRow: false)
+            var outer = ItemNaturalWidth(item, props, containerWidth)
                         + item.Padding.Horizontal + item.Border.Horizontal
                         + item.Margin.Horizontal;
             if (outer > max)
@@ -1180,12 +1180,13 @@ internal sealed class FlexLayout
     /// <summary>
     /// A single flex item's natural (max-content) inner width: its explicit
     /// <c>width</c>, else <see cref="NaturalWidth"/> for the content size. In
-    /// a row a <c>flex-basis</c> length caps it when the item cannot grow and
-    /// floors it when the item cannot shrink (css-flexbox-1 §9.9.1). In a
-    /// column the basis sizes the height, so it does not apply. min-width and
-    /// max-width clamp the result (css-sizing-3 §5.1).
+    /// a row a <c>flex-basis</c> length caps it when the item cannot grow, but
+    /// not below its minimum main size, and floors it when the item cannot
+    /// shrink (css-flexbox-1 §9.9.1, §4.5). In a column the basis sizes the
+    /// height, so it does not apply. min-width and max-width clamp the result
+    /// (css-sizing-3 §5.1).
     /// </summary>
-    private double ItemNaturalWidth(Box.Box item, double containerWidth, bool isRow)
+    private double ItemNaturalWidth(Box.Box item, FlexContainerProps props, double containerWidth)
     {
         if (item.Style is null)
         {
@@ -1196,12 +1197,13 @@ internal sealed class FlexLayout
             item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, IntrinsicSizes.PercentageBasis(containerWidth), _viewport, allowAuto: true), horizontal: true);
         var width = Math.Max(0, explicitWidth ?? NaturalWidth(item, containerWidth));
         var itemProps = FlexParser.ParseItem(item.Style);
-        if (isRow && BlockLayout.ContentBoxSize(item, itemProps.Basis, horizontal: true) is { } basis)
+        if (props.IsRow && BlockLayout.ContentBoxSize(item, itemProps.Basis, horizontal: true) is { } basis)
         {
             basis = Math.Max(0, basis);
             if (itemProps.Grow == 0)
             {
-                width = Math.Min(width, basis);
+                var minMain = ResolveMinMainSize(item, props, containerWidth, containerHeight: null, basis);
+                width = Math.Min(width, double.IsNaN(minMain) ? basis : Math.Max(basis, minMain));
             }
 
             if (itemProps.Shrink == 0)

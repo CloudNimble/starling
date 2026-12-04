@@ -741,6 +741,23 @@ public sealed class FlexLayoutTests
         label.Frame.Height.Should().BeApproximately(20, 0.5);
     }
 
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#intrinsic-main-sizes", section: "9.9.1")]
+    [DataRow("<div style='flex:1 1 100px'><div style='width:30px; height:10px'></div></div>", 30d)]
+    [DataRow("<div style='flex:0 0 auto; width:70px; height:5px'></div><div style='flex:1 1 40px; width:10px; height:5px'></div>", 80d)]
+    [DataRow("<div style='flex:0 1 10px'><div style='width:30px; height:10px'></div></div>", 30d)]
+    [DataRow("<div style='flex:0 0 50px'><div style='width:30px; height:10px'></div></div><div><div style='width:30px; height:10px'></div></div>", 80d)]
+    [DataRow("<div style='flex:1; max-width:12px'><div style='width:30px; height:10px'></div></div>", 12d)]
+    public void Inline_flex_container_is_as_wide_as_its_items_max_content_contributions(string items, double expected)
+    {
+        // Chrome: a flex basis caps an item's max-content width only when the
+        // item cannot grow and floors it only when the item cannot shrink; the
+        // automatic minimum keeps a 10px basis from cutting 30px of content.
+        var root = Layout($"""<body style="margin:0"><div style="width:400px"><div id="c" style="display:inline-flex">{items}</div></div></body>""", new Size(800, 600));
+
+        FindBox(root, b => b.Element?.GetAttribute("id") == "c")!.Frame.Width.Should().BeApproximately(expected, 0.5);
+    }
+
     // ---------- helpers ----------
 
     private static List<Box.Box> FlexChildren(Box.Box root)

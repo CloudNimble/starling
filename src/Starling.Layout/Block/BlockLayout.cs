@@ -330,6 +330,19 @@ internal sealed class BlockLayout
             : null;
     }
 
+    private double? FloatFitContentWidth(Box.Box child, double containerWidth)
+    {
+        if (HasExplicitWidth(child.Style) || child is ImageBox || Inline.InlineLayout.IsSingleLineInput(child.Element))
+        {
+            return null;
+        }
+
+        var available = IntrinsicSizes.IsProbe(containerWidth)
+            ? containerWidth
+            : Math.Max(0, containerWidth - child.Margin.Horizontal - child.Border.Horizontal - child.Padding.Horizontal);
+        return FitContentWidth(child, available, containerWidth);
+    }
+
     private void LayoutFloat(Box.Box child, double containerWidth, double? containerHeight, FloatContext floats, string side, double startY)
     {
         // Floats use the regular block sizing path (specified width, intrinsic
@@ -343,9 +356,11 @@ internal sealed class BlockLayout
 
         ResolveBoxModel(child, containerWidth);
         var explicitHeight = ClampedHeight(child, containerHeight);
-        // Floats stretch instead of shrinking to fit, but an inline-size-contained
-        // float has its empty fit-content width (css-contain-2 §3.2).
-        var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight) ?? IntrinsicSizes.ContainedWidth(child));
+        // An auto-width float shrinks to fit (CSS 2.1 §10.3.5); an
+        // inline-size-contained one has its empty fit-content width
+        // (css-contain-2 §3.2). Replaced boxes and text fields keep their
+        // intrinsic widths.
+        var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight) ?? IntrinsicSizes.ContainedWidth(child) ?? FloatFitContentWidth(child, containerWidth));
         var childContentHeight = LayoutContents(child, width, explicitHeight, measure: false, reuseHeight: false);
         var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure: false, reuseHeight: false);
         CenterButtonContent(child, resolvedHeight, childContentHeight);

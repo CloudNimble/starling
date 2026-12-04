@@ -892,11 +892,9 @@ internal sealed class InlineLayout
         if (Block.BlockLayout.IsFlexContainer(box.Style))
         {
             // display:inline-flex — an atomic inline whose contents lay out as
-            // a flex container, shrunk-to-fit. Mirror the two-pass approach of
-            // the BFC path: lay flex out at "infinite" main size (grow=0 keeps
-            // items at their flex base size) to read the max-content width from
-            // the placed item frames, clamp to the space left on the line, then
-            // re-run flex at that width so descendants settle.
+            // a flex container, shrunk-to-fit: its structural max-content
+            // width (css-flexbox-1 §9.9.1), clamped to the space left on the
+            // line, then flex runs at that width so descendants settle.
             var viewport = _viewport ?? new Size(availableWidth, 0);
             var explicitInner = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, Block.IntrinsicSizes.PercentageBasis(availableWidth)), horizontal: true);
             double subWidth;
@@ -910,11 +908,9 @@ internal sealed class InlineLayout
             }
             else
             {
-                const double measureWidth = 1_000_000d;
                 var measureBlock = new Block.BlockLayout(_measurer, viewport);
                 var measureFlex = new Starling.Layout.Flex.FlexLayout(measureBlock, viewport);
-                measureFlex.Layout(box, measureWidth, null);
-                var maxContent = Block.IntrinsicSizes.ContentExtent(box);
+                var maxContent = measureFlex.NaturalWidth(box, availableWidth);
                 subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => measureFlex.Layout(box, 0, null));
             }
 
