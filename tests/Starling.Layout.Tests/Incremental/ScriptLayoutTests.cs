@@ -13,6 +13,7 @@ using Starling.Layout.Incremental;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Layout.Verification;
+using Starling.Spec;
 
 namespace Starling.Layout.Tests.Incremental;
 
@@ -121,6 +122,22 @@ public sealed class ScriptLayoutTests
         Find(relaid, "k").Frame.Width.Should().Be(200);
         session.Style.Compute(document.GetElementById("k")!, context: null).Get(PropertyId.MarginLeft)
             .Should().Be(new CssLength(20, CssLengthUnit.Px), "a script reads computed style from the session's engine");
+        LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
+    }
+
+    [TestMethod]
+    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-lengths", section: "5.1")]
+    public void Inline_style_write_that_resizes_a_container_restyles_a_cq_font_size()
+    {
+        var sheet = CssParser.ParseStyleSheet(".c { container-type: inline-size; } .f { font-size: 5cqw; } .k { width: 2em; height: 1px; }");
+        var document = Parse("<div id=c class=c style=\"width:200px\"><div class=f><div id=k class=k></div></div></div>");
+        var session = new LayoutSession(Engine(sheet));
+        Find(ForScript(session, document), "k").Frame.Width.Should().Be(20);
+
+        document.GetElementById("c")!.SetAttribute("style", "width:400px");
+        var relaid = ForScript(session, document);
+
+        Find(relaid, "k").Frame.Width.Should().Be(40);
         LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
     }
 

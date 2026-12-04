@@ -6,6 +6,7 @@ using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Text;
+using Starling.Spec;
 
 namespace Starling.Layout.Tests;
 
@@ -153,6 +154,18 @@ public sealed class RetainedCascadeTests
 
         document.GetElementById("a")!.SetAttribute("style", "height:5px");
         Width(Relayout(document, sheet), "s").Should().Be(50);
+    }
+
+    [TestMethod]
+    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-lengths", section: "5.1")]
+    public void Container_resize_restyles_a_cq_font_size()
+    {
+        var sheet = CssParser.ParseStyleSheet(".c { container-type: inline-size; } .f { font-size: 5cqw; } .k { width: 2em; height: 1px; }");
+        var document = Parse("<div id=c class=c style=\"width:200px\"><div class=f><div id=k class=k></div></div></div>");
+        Width(Relayout(document, sheet), "k").Should().Be(20);
+
+        document.GetElementById("c")!.SetAttribute("style", "width:400px");
+        Width(Relayout(document, sheet), "k").Should().Be(40);
     }
 
     [TestMethod]

@@ -11,6 +11,7 @@ using Starling.Layout.Box;
 using Starling.Layout.Incremental;
 using Starling.Layout.Text;
 using Starling.Layout.Verification;
+using Starling.Spec;
 
 namespace Starling.Layout.Tests.Incremental;
 
@@ -128,6 +129,24 @@ public sealed class LayoutSessionTests
         var relaid = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
 
         FindById(relaid, "t")!.Frame.Width.Should().Be(150);
+        LayoutVerifier.FindFirstDivergence(relaid, FullRebuildWith(doc, css)).Should().BeNull();
+    }
+
+    [TestMethod]
+    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-lengths", section: "5.1")]
+    public void Resizing_a_query_container_restyles_a_cq_font_size()
+    {
+        var doc = Parse("<body style='margin:0'><div id=c style='width:200px'><div id=f><div id=t></div></div></div></body>");
+        var css = "#c { container-type: inline-size; } #f { font-size: 5cqw; } #t { width: 2em; height: 1px; }";
+        var style = new StyleEngine();
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style);
+        FindById(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null), "t")!.Frame.Width.Should().Be(20);
+
+        doc.GetElementById("c")!.SetAttribute("style", "width:400px");
+        var relaid = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        FindById(relaid, "t")!.Frame.Width.Should().Be(40);
         LayoutVerifier.FindFirstDivergence(relaid, FullRebuildWith(doc, css)).Should().BeNull();
     }
 

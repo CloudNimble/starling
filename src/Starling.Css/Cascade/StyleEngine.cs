@@ -1460,11 +1460,19 @@ public sealed class StyleEngine
             ? ParentFontPx(parentStyle)
             : 16d;
 
-        var fontPx = ResolveFontSizeValue(values[(int)PropertyId.FontSize], parentFontPx);
+        var recordRead = ContainerSizeReads is not null;
+        var container = ResolveContainerSize(element);
+        var fontSize = values[(int)PropertyId.FontSize];
+        if (recordRead && CssCalcResolver.UsesContainerUnits(fontSize))
+        {
+            RecordContainerRead(element, name: null);
+            recordRead = false;
+        }
+
+        var fontPx = ResolveFontSizeValue(fontSize, parentFontPx, container);
         values[(int)PropertyId.FontSize] = new CssLength(fontPx, CssLengthUnit.Px);
 
-        var ctx = BuildResolutionContext(fontPx, values, element);
-        var recordRead = ContainerSizeReads is not null;
+        var ctx = BuildResolutionContext(fontPx, values, container);
 
         foreach (var property in PropertyRegistry.All)
         {
@@ -1483,13 +1491,12 @@ public sealed class StyleEngine
         }
     }
 
-    private CssResolutionContext BuildResolutionContext(double fontPx, CssValue[] values, Element element)
+    private CssResolutionContext BuildResolutionContext(double fontPx, CssValue[] values, (double Width, double Height) container)
     {
         var family = ExtractFontFamily(values);
         var style = ExtractFontStyle(values);
         var weight = ExtractFontWeight(values);
         var metrics = FontMetrics.Resolve(family, fontPx, style, weight, ExtractOpticalSize(values, fontPx));
-        var (containerW, containerH) = ResolveContainerSize(element);
         return CssResolutionContext.Default with
         {
             FontSizePx = fontPx,
@@ -1508,8 +1515,8 @@ public sealed class StyleEngine
             LargeViewportHeightPx = _mediaContext.ViewportHeightPx,
             DynamicViewportWidthPx = _mediaContext.ViewportWidthPx,
             DynamicViewportHeightPx = _mediaContext.ViewportHeightPx,
-            ContainerWidthPx = containerW,
-            ContainerHeightPx = containerH,
+            ContainerWidthPx = container.Width,
+            ContainerHeightPx = container.Height,
         };
     }
 
@@ -1646,7 +1653,9 @@ public sealed class StyleEngine
         return v is CssLength { Unit: CssLengthUnit.Px } len ? len.Value : 16d;
     }
 
-    private double ResolveFontSizeValue(CssValue value, double parentFontPx)
+    // CSS Containment 3 §5.1: cq* units in font-size resolve against the
+    // element's query container, like every other property.
+    private double ResolveFontSizeValue(CssValue value, double parentFontPx, (double Width, double Height) container)
     {
         var ctx = CssResolutionContext.Default with
         {
@@ -1666,6 +1675,8 @@ public sealed class StyleEngine
             LargeViewportHeightPx = _mediaContext.ViewportHeightPx,
             DynamicViewportWidthPx = _mediaContext.ViewportWidthPx,
             DynamicViewportHeightPx = _mediaContext.ViewportHeightPx,
+            ContainerWidthPx = container.Width,
+            ContainerHeightPx = container.Height,
             PercentageBasisPx = parentFontPx,
         };
         var resolved = CssCalcResolver.Resolve(value, ctx);

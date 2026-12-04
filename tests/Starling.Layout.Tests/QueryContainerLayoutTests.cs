@@ -246,6 +246,41 @@ public sealed class QueryContainerLayoutTests
     }
 
     [TestMethod]
+    public void Font_size_in_cq_units_resolves_against_the_container()
+    {
+        // Expected values from Chrome. An element's own font-size resolves
+        // against its nearest ancestor container, not against itself.
+        var root = Layout(
+            """
+            .s { width: 400px; height: 300px; container-type: size; }
+            .i { width: 400px; container-type: inline-size; }
+            .k { width: 1em; height: 1px; }
+            .n { width: 200px; container-type: inline-size; font-size: 10cqw; }
+            .lh { line-height: 2em; font-size: 5cqw; }
+            """,
+            """
+            <div class=s>
+            <div id=w class=k style="font-size:5cqw"></div>
+            <div id=h class=k style="font-size:10cqh"></div>
+            <div id=i class=k style="font-size:5cqi"></div>
+            <div id=b class=k style="font-size:10cqb"></div>
+            <div id=mn class=k style="font-size:10cqmin"></div>
+            <div id=mx class=k style="font-size:10cqmax"></div>
+            <div style="font-size:5cqw"><div id=em style="width:2em;height:1px"></div></div>
+            </div>
+            <div class=i>
+            <div class=n><div id=own class=k></div></div>
+            <div id=lh class=lh>x</div>
+            </div>
+            <div id=none class=k style="font-size:5cqw"></div>
+            """);
+
+        string[] ids = ["w", "h", "i", "b", "mn", "mx", "em", "own", "none"];
+        ids.Select(id => FindBox(root, id)!.Frame.Width).Should().Equal(20d, 30d, 20d, 30d, 30d, 40d, 40d, 40d, 40d);
+        FindBox(root, "lh")!.Frame.Height.Should().Be(40, "line-height 2em follows the 20px container-relative font size");
+    }
+
+    [TestMethod]
     public void Pseudo_element_cq_units_resolve_against_the_container()
     {
         var root = Layout(
