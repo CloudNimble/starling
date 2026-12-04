@@ -352,6 +352,38 @@ public sealed class PageSessionTests
         (await session.BackAsync()).Value.Url.Should().Be(first);
     }
 
+    [TestMethod]
+    public async Task Page_calls_before_a_load_throw_no_page_loaded()
+    {
+        await using var session = new PageSession();
+
+        var render = async () => { using var _ = await session.RenderAsync(); };
+        var type = () => session.TypeTextAsync("x");
+
+        await render.Should().ThrowExactlyAsync<NoPageLoadedException>();
+        await type.Should().ThrowExactlyAsync<NoPageLoadedException>();
+    }
+
+    [TestMethod]
+    [DataRow("<input id=field>", null)]
+    [DataRow("<button id=field>Go</button>", "#field")]
+    public async Task Typing_without_a_focused_text_control_throws_and_keeps_the_page(string body, string? focus)
+    {
+        using var files = new Pages();
+        var url = files.Write("form.html", body);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        if (focus is not null)
+        {
+            await session.FocusAsync(focus);
+        }
+
+        var type = () => session.TypeTextAsync("x");
+
+        await type.Should().ThrowExactlyAsync<NoTextControlFocusedException>();
+        (await session.GetStateAsync()).Url.Should().Be(url);
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-session-" + Guid.NewGuid());

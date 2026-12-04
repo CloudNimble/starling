@@ -201,7 +201,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _history.Entries.ToArray(), _history.Index, _history.CanGoBack, _history.CanGoForward);
     }
 
-    private LaidOutPage RequirePage() => _page ?? throw new InvalidOperationException("No page is loaded.");
+    private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();
 
     private void Relayout()
     {
