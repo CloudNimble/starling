@@ -16,7 +16,9 @@ Release builds validate the Six Labors license in [sixlabors.lic](../sixlabors.l
 
 The key is an assembly-scoped community key, which Six Labors permits in a public repository. It covers two assemblies, `Starling.Paint` and `Starling.Package`, and expires on 2028-03-01. A Release build fails for any other project that references a Six Labors package directly, and for either project if its assembly name changes. Adding an assembly needs a new key from [Six Labors licensing](https://licensing.sixlabors.com/). Do not commit an unrestricted or commercial key.
 
-If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`. Linux image decoding needs libpng, libjpeg and libwebp at runtime. Build and runtime prerequisites are different.
+If a sandbox prevents apphost replacement, add `-p:UseAppHost=false`.
+
+Linux image decoding loads three shared libraries at run time: `libpng16.so.16`, `libturbojpeg.so.0` and `libwebp.so.7`. On Debian 13, install `libpng16-16t64`, `libturbojpeg0` and `libwebp7`. Ubuntu 24.04 names the JPEG package `libturbojpeg`. A system that has only `libjpeg.so` cannot decode JPEG images. The build needs none of these libraries.
 
 Tests use MSTest on Microsoft Testing Platform. See [tests](../tests/README.md) for targeted runs and optional corpora, and [benchmarks](../bench/README.md) for performance checks. Missing upstream corpora can produce inconclusive tests, so a passing run does not establish full coverage.
 

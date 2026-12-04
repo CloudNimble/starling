@@ -6,16 +6,15 @@ namespace Starling.Codecs.Linux;
 /// <summary>
 /// Linux image decoder. Linux ships no single system imaging framework, so this
 /// backend binds one well-known shared library per format — <c>libpng16</c>,
-/// <c>libjpeg</c>/<c>libjpeg-turbo</c>, <c>libwebp</c> — and uses the
+/// <c>libturbojpeg</c>, <c>libwebp</c> — and uses the
 /// magic-byte sniffer to pick which one to call. Each per-codec binding lives
 /// in its own file (<see cref="LibPngDecoder"/>, <see cref="LibJpegDecoder"/>,
 /// <see cref="LibWebpDecoder"/>).
 /// </summary>
 /// <remarks>
 /// The libraries are referenced by soname (<c>libpng16.so.16</c> etc.) so the
-/// runtime resolves whatever the distro packaged. CI installs
-/// <c>libpng16-16 libjpeg-turbo8 libwebp7</c>. Compile-checked on every OS;
-/// runtime-exercised only on the Linux CI leg.
+/// runtime resolves whatever the distro packaged. docs/development.md names
+/// the packages. Compile-checked on every OS.
 /// </remarks>
 [SupportedOSPlatform("linux")]
 internal sealed class LinuxImageDecoder : IImageDecoder

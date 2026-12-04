@@ -21,7 +21,7 @@ using var frame = await page.RenderAsync();
 // frame.Rgba contains top-down RGBA bytes, with frame.Width * 4 bytes per row.
 ```
 
-On Linux, image decoding needs libpng, libjpeg and libwebp at runtime.
+On Linux, image decoding needs libpng, libturbojpeg and libwebp at runtime.
 
 See [page sessions](https://github.com/voltern-org/starling/blob/main/docs/page-session.md) for the full API, ownership rules and current limits.
 

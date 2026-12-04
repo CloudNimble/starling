@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         # Starling.Codecs' Linux decoder tests dlopen these at runtime; the
         # ubuntu runner does not ship libwebp by default.
-        run: sudo apt-get update && sudo apt-get install -y libpng16-16 libjpeg-turbo8 libwebp7
+        run: sudo apt-get update && sudo apt-get install -y libpng16-16 libturbojpeg libwebp7
       - name: Restore (locked)
         run: dotnet restore --locked-mode
       - name: Build

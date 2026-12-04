@@ -14,9 +14,8 @@ namespace Starling.Codecs.Linux;
 /// <see cref="DecodedImage"/> contract.
 /// </summary>
 /// <remarks>
-/// libjpeg-turbo is the default JPEG library on every mainstream Linux distro,
-/// and <c>libturbojpeg.so.0</c> ships in the same package
-/// (<c>libturbojpeg0</c> / <c>libjpeg-turbo</c>). If only the classic
+/// Debian and Ubuntu package <c>libturbojpeg.so.0</c> apart from
+/// <c>libjpeg.so</c>, as <c>libturbojpeg0</c> and <c>libturbojpeg</c>. If only the classic
 /// <c>libjpeg.so.62</c> is present this throws a clear
 /// <see cref="ImageDecodeException"/> rather than attempting the fragile
 /// classic-API bind.
