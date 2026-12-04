@@ -205,6 +205,60 @@ public sealed class GridTrackSizingTests
     }
 
     [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#algo-single-span-items", section: "12.5.1")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#algo-flex-tracks", section: "12.7")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#min-size-auto", section: "6.6")]
+    public void Auto_minimum_rows_in_a_definite_grid_start_from_the_items_minimum_contribution()
+    {
+        // Expected row heights from Chrome: a 20px grid with rows `X 5px`
+        // and a wrapping item 36px tall. With min-height:auto the first row
+        // keeps the content height, flexible or not; with min-height:0,
+        // overflow:hidden or a smaller min-height it takes the 15px left.
+        const string text = "A library for efficient similarity search and clustering of dense vectors.";
+        string[] cases =
+        [
+            "auto|", "auto|min-height:0", "auto|overflow:hidden", "auto|min-height:10px",
+            "minmax(auto,1fr)|", "minmax(auto,1fr)|min-height:0",
+            "1fr|", "1fr|min-height:0", "1fr|overflow:hidden", "1fr|min-height:10px",
+        ];
+        var body = string.Concat(cases.Select((c, i) =>
+            $"""<div class="g" style="grid-template-rows:{c.Split('|')[0]} 5px"><p style="{c.Split('|')[1]}">{text}</p><div id="r{i}"></div></div>"""));
+        var root = Layout(
+            $"""<body style="margin:0; font:10px/1.2 sans-serif">{body}</body>""",
+            new Size(800, 600),
+            ".g { display:grid; width:170px; height:20px; margin-bottom:60px } p { margin:0 }");
+
+        Enumerable.Range(0, cases.Length).Select(i => ById(root, $"r{i}")!.Frame.Y)
+            .Should().Equal(36d, 15d, 15d, 15d, 36d, 15d, 36d, 15d, 15d, 15d);
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#algo-flex-tracks", section: "12.7")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#min-size-auto", section: "6.6")]
+    public void Flexible_column_keeps_the_items_minimum_contribution()
+    {
+        // Expected widths from Chrome: 1fr is minmax(auto, 1fr), so a nowrap
+        // item keeps its line unless min-width or overflow lets it shrink.
+        const string text = "A library for efficient similarity search and clustering of dense vectors.";
+        var root = Layout($$"""
+            <body style="margin:0; font:10px/1.2 sans-serif">
+            <div class="g"><p id="auto" class="nw">{{text}}</p><div></div></div>
+            <div class="g"><p id="zero" class="nw" style="min-width:0">{{text}}</p><div></div></div>
+            <div class="g"><p id="clip" class="nw" style="overflow:hidden">{{text}}</p><div></div></div>
+            <div class="g"><p id="min" class="nw" style="min-width:50px">{{text}}</p><div></div></div>
+            <div class="g" style="grid-template-columns:1fr 1fr"><p id="long" class="nw">{{text}}</p><p id="short" class="nw" style="width:20px">x</p></div>
+            </body>
+            """, new Size(800, 600), ".g { display:grid; width:170px; grid-template-columns:1fr 20px } p { margin:0 } .nw { white-space:nowrap }");
+
+        ById(root, "auto")!.Frame.Width.Should().BeGreaterThan(300, "the automatic minimum keeps the nowrap line whole");
+        string[] shrunk = ["zero", "clip", "min"];
+        shrunk.Select(id => ById(root, id)!.Frame.Width).Should().AllBeEquivalentTo(150d);
+        var longItem = ById(root, "long")!.Frame;
+        ById(root, "short")!.Frame.X.Should().Be(longItem.Width, "the long track is inflexible once its minimum exceeds the fr share");
+        ById(root, "short")!.Frame.Width.Should().Be(20);
+    }
+
+    [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#track-sizing", section: "7.2")]
     public void Track_list_routed_through_a_custom_property_is_honored()
     {

@@ -403,6 +403,28 @@ public sealed class ImageReplacedSizingTests
     }
 
     [SpecFact]
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#replaced-percentage-min-contribution", section: "5.2.2")]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#min-size-auto", section: "6.6")]
+    public void Replaced_grid_item_sized_by_a_percentage_does_not_widen_a_flexible_column()
+    {
+        const string Grid = "display:grid; grid-template-columns:1fr 1fr; width:400px";
+        var root = Layout($"""
+            <body style="margin:0">
+            <div style="{Grid}"><img id="natural" src="a.png"><div></div></div>
+            <div style="{Grid}"><img id="capped" src="a.png" style="max-width:100%"><div></div></div>
+            <div style="{Grid}"><img id="filling" src="a.png" style="width:100%"><div></div></div>
+            <div style="{Grid}"><img id="floored" src="a.png" style="max-width:100%; min-width:300px"><div></div></div>
+            </body>
+            """, intrinsicW: 600, intrinsicH: 120, new Size(800, 600));
+
+        double WidthOf(string id) => FindBox(root, b => b.Element?.Id == id)!.Frame.Width;
+        WidthOf("natural").Should().Be(600, "a natural size is the automatic minimum");
+        WidthOf("capped").Should().Be(200, "a percentage max-width makes the minimum contribution 0");
+        WidthOf("filling").Should().Be(200, "a percentage width makes the minimum contribution 0");
+        WidthOf("floored").Should().Be(300, "a specified min-width is the minimum contribution");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#the-video-element", section: "4.8.9")]
     public void Video_source_track_and_fallback_children_are_not_rendered()
     {

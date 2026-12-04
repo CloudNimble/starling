@@ -200,14 +200,8 @@ internal sealed class GridLayout
                 DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, maxContentW[i] + outside[i], columnGap);
             }
 
-            colSizes = SizeTracks(colTracks, colContrib, colContrib, availableWidth, columnGap, stretchCols);
-
-            // §12.5.1: in a definite grid an auto minimum takes the items'
-            // minimum contributions, not their max-content ones. While the
-            // max-content sizes fit, maximize grows every track to them
-            // anyway, so the minimums are measured only when they overflow.
-            TrackPositions(colSizes, colTracks, columnGap, out var maxContentTotal);
-            if (availableWidth is { } avail && maxContentTotal > avail + 0.5)
+            colSizes = SizeTracks(colTracks, colContrib, autoMinContrib: null, availableWidth, columnGap, stretchCols);
+            if (NeedsMinimumContributions(colTracks, colContrib, colSizes, availableWidth, columnGap))
             {
                 var colMin = new double[numCols];
                 for (var i = 0; i < n; i++)
@@ -259,6 +253,7 @@ internal sealed class GridLayout
 
         SizeColumns();
         var blockContent = new double[n];
+        var hasExplicitH = new bool[n];
         var effA = new Align[n];
         var rowContrib = new double[numRows];
         // A size-contained grid sizes its rows as if it had no items
@@ -277,6 +272,7 @@ internal sealed class GridLayout
             if (explicitH is { } h)
             {
                 blockContent[i] = h;
+                hasExplicitH[i] = true;
             }
             else
             {
@@ -293,7 +289,19 @@ internal sealed class GridLayout
         }
 
         var stretchRows = IsStretchContent(style, PropertyId.AlignContent);
-        var rowSizes = SizeTracks(rowTracks, rowContrib, rowContrib, explicitHeight, rowGap, stretchRows);
+        var rowSizes = SizeTracks(rowTracks, rowContrib, autoMinContrib: null, explicitHeight, rowGap, stretchRows);
+        if (!emptyRows && NeedsMinimumContributions(rowTracks, rowContrib, rowSizes, explicitHeight, rowGap))
+        {
+            var rowMin = new double[numRows];
+            for (var i = 0; i < n; i++)
+            {
+                var minHeight = MinimumContentHeight(items[i], blockContent[i], hasExplicitH[i]);
+                DistributeContribution(rowMin, rowTracks, placements[i].Row, placements[i].RowSpan, minHeight + pad[i].V + items[i].Margin.Vertical, rowGap);
+            }
+
+            rowSizes = SizeTracks(rowTracks, rowContrib, rowMin, explicitHeight, rowGap, stretchRows);
+        }
+
         var rowY = TrackPositions(rowSizes, rowTracks, rowGap, out var totalHeight);
         if (explicitHeight is null && style?.Get(PropertyId.RowGap) is CssPercentage)
         {
@@ -1135,7 +1143,7 @@ internal sealed class GridLayout
     /// its content size for an intrinsic track, and its share of the largest
     /// content size per fr for a flexible track.
     /// </summary>
-    private static double[] SizeTracks(TrackDef[] defs, double[] contrib, double[] autoMinContrib, double? available, double gap, bool stretchAuto)
+    private static double[] SizeTracks(TrackDef[] defs, double[] contrib, double[]? autoMinContrib, double? available, double gap, bool stretchAuto)
     {
         var n = defs.Length;
         var sizes = new double[n];
@@ -1154,9 +1162,15 @@ internal sealed class GridLayout
             double baseSize, limit;
             if (d.MaxKind == SizeKind.Fr)
             {
-                // The fr track's floor: a definite minimum from minmax();
-                // bare fr floors at 0 (auto-min approximated as 0).
-                baseSize = d.MinKind == SizeKind.Px ? d.Min : 0;
+                // The fr track's floor: a definite minimum from minmax(), or
+                // the items' minimum contributions for an auto minimum. The
+                // first pass approximates the auto minimum as 0.
+                baseSize = d.MinKind switch
+                {
+                    SizeKind.Px => d.Min,
+                    SizeKind.Auto when autoMinContrib is not null => autoMinContrib[i],
+                    _ => 0,
+                };
                 limit = double.PositiveInfinity;
                 totalFr += d.Max;
             }
@@ -1171,7 +1185,7 @@ internal sealed class GridLayout
                 baseSize = d.MinKind switch
                 {
                     SizeKind.Px => d.Min,
-                    SizeKind.Auto => autoMinContrib[i],
+                    SizeKind.Auto when autoMinContrib is not null => autoMinContrib[i],
                     _ => contrib[i],
                 };
                 limit = d.MaxKind == SizeKind.Px ? d.Max : contrib[i];
@@ -1635,6 +1649,61 @@ internal sealed class GridLayout
     }
 
     /// <summary>
+    /// §12.5.1/§12.7: in a definite grid an auto minimum takes the items'
+    /// minimum contributions. The first pass approximates them by the
+    /// max-content contributions for intrinsic tracks and by 0 for flexible
+    /// ones. That pass is exact unless the tracks overflow the grid or a
+    /// flexible track ends up below an item's max-content contribution, so
+    /// only then are the minimums measured.
+    /// </summary>
+    private static bool NeedsMinimumContributions(TrackDef[] defs, double[] contrib, double[] sizes, double? available, double gap)
+    {
+        if (available is not { } avail)
+        {
+            return false;
+        }
+
+        TrackPositions(sizes, defs, gap, out var total);
+        if (total > avail + 0.5)
+        {
+            return true;
+        }
+
+        for (var i = 0; i < defs.Length; i++)
+        {
+            if (!defs[i].Collapsed && defs[i].MaxKind == SizeKind.Fr && defs[i].MinKind == SizeKind.Auto && contrib[i] > sizes[i] + 0.5)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Content-box height behind an item's minimum contribution (css-grid-2
+    /// §6.6): a fixed height, a specified min-height, 0 for a scroll
+    /// container, otherwise its content height.
+    /// </summary>
+    private double MinimumContentHeight(Box.Box item, double contentHeight, bool explicitHeight)
+    {
+        var style = item.Style;
+        if (explicitHeight || item.Kind == BoxKind.AnonymousBlock || style is null)
+        {
+            return contentHeight;
+        }
+
+        if (style.Get(PropertyId.MinHeight) is not CssKeyword { Name: "auto" })
+        {
+            // A percentage min-height is cyclic here and resolves against 0.
+            var minHeight = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveHeight(style, PropertyId.MinHeight, null, _viewport, allowAuto: true), horizontal: false);
+            return Math.Max(0, minHeight ?? 0);
+        }
+
+        return style.Get(PropertyId.OverflowY) is CssKeyword { Name: "hidden" or "scroll" or "auto" } ? 0 : contentHeight;
+    }
+
+    /// <summary>
     /// Content-box width behind an item's minimum contribution (css-grid-2
     /// §6.6, §12.5.1): a fixed width, a specified min-width, 0 for a scroll
     /// container, otherwise its min-content width.
@@ -1666,7 +1735,12 @@ internal sealed class GridLayout
 
         if (item is ImageBox)
         {
-            return maxContentWidth;
+            // css-sizing-3 §5.2.2: a replaced element whose width or max-width
+            // is a percentage is compressible, so it contributes no minimum.
+            return style.Get(PropertyId.Width) is CssPercentage or CssCalc
+                || style.Get(PropertyId.MaxWidth) is CssPercentage or CssCalc
+                ? 0
+                : maxContentWidth;
         }
 
         _block.LayoutItem(item, 0d, null, measure: true);
