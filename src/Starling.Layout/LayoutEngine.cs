@@ -158,7 +158,7 @@ public sealed class LayoutEngine
         Activity.Current?.SetTag("layout.viewport_width", viewport.Width);
         Activity.Current?.SetTag("layout.viewport_height", viewport.Height);
 
-        return QueryContainers.Layout(_style, cache => LayoutPass(document, viewport, nowMs, cache));
+        return QueryContainers.Layout(document, _style, cache => LayoutPass(document, viewport, nowMs, cache));
     }
 
     private BlockBox LayoutPass(Document document, Size viewport, double? nowMs, CascadeCache cache)

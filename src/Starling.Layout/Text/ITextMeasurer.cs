@@ -86,17 +86,16 @@ public sealed record FontSpec(
 
     public override int GetHashCode()
     {
+        // Measurement caches hash a spec on every shaped word, so only the
+        // first family is hashed; Equals still compares the whole list.
         var hash = new HashCode();
         hash.Add(Bold);
         hash.Add(Italic);
-        foreach (var f in Families)
+        hash.Add(Families.Count);
+        hash.Add(Variations.Count);
+        if (Families.Count > 0)
         {
-            hash.Add(f, StringComparer.Ordinal);
-        }
-
-        foreach (var v in Variations)
-        {
-            hash.Add(v);
+            hash.Add(Families[0], StringComparer.Ordinal);
         }
 
         return hash.ToHashCode();

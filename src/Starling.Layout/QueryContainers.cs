@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
@@ -21,21 +22,31 @@ internal static class QueryContainers
     // on an outer container's units. Deeper chains keep the last measured sizes.
     private const int MaxPasses = 4;
 
+    // The sizes the last layout of each document converged on. Script-forced
+    // layouts rebuild the document many times with the same container sizes.
+    private static readonly ConditionalWeakTable<Document, Dictionary<Element, (double Width, double? Height)>> s_converged = new();
+
     /// <summary>Run <paramref name="layoutPass"/> (style, box tree, layout) until the
-    /// measured container sizes match the sizes it was styled with. Each pass gets
-    /// the previous pass's styles, minus those that read a container size the new
-    /// measurements change and their descendants. A pass in which no style would
-    /// change is skipped. Leaves <see cref="StyleEngine.ContainerSizeLookup"/> set to
-    /// the final sizes.</summary>
-    public static BlockBox Layout(StyleEngine style, Func<CascadeCache, BlockBox> layoutPass)
+    /// measured container sizes match the sizes it was styled with. The first pass
+    /// uses the sizes the last layout of <paramref name="document"/> converged on;
+    /// it ends the loop only if layout measures those sizes again. Each later pass
+    /// gets the previous pass's styles, minus those that read a container size the
+    /// new measurements change and their descendants. A pass in which no style
+    /// would change is skipped. Leaves <see cref="StyleEngine.ContainerSizeLookup"/>
+    /// set to the final sizes.</summary>
+    /// <remarks>Size containment keeps a container's size independent of its
+    /// content, so the sizes form layers that settle in one order and a verified
+    /// start returns the sizes a layout without one converges on.</remarks>
+    public static BlockBox Layout(Document document, StyleEngine style, Func<CascadeCache, BlockBox> layoutPass)
     {
-        style.ContainerSizeLookup = null;
         var reads = NewReads();
         style.ContainerSizeReads = reads;
         var cache = new CascadeCache();
+        s_converged.TryGetValue(document, out var used);
+        style.ContainerSizeLookup = used is null ? null : Lookup(used);
+        var converged = false;
         try
         {
-            Dictionary<Element, (double Width, double? Height)>? used = null;
             var root = layoutPass(cache);
             for (var pass = 1; pass < MaxPasses; pass++)
             {
@@ -47,18 +58,29 @@ internal static class QueryContainers
 
                 if (used is not null && SameSizes(used, measured))
                 {
+                    converged = true;
                     break;
                 }
 
                 used = measured;
-                style.ContainerSizeLookup = el => measured.TryGetValue(el, out var size) ? size : null;
+                style.ContainerSizeLookup = Lookup(measured);
                 if (!Invalidate(style, cache, ref reads))
                 {
+                    converged = true;
                     break;
                 }
 
                 style.ContainerSizeReads = reads;
                 root = layoutPass(cache);
+            }
+
+            if (converged && used is not null)
+            {
+                s_converged.AddOrUpdate(document, used);
+            }
+            else
+            {
+                s_converged.Remove(document);
             }
 
             return root;
@@ -68,6 +90,10 @@ internal static class QueryContainers
             style.ContainerSizeReads = null;
         }
     }
+
+    private static Func<Element, (double Width, double? Height)?> Lookup(
+        Dictionary<Element, (double Width, double? Height)> sizes)
+        => el => sizes.TryGetValue(el, out var size) ? size : null;
 
     private static ConcurrentDictionary<ComputedStyle, (Element Element, double Width, double Height)> NewReads()
         => new(ReferenceEqualityComparer.Instance);

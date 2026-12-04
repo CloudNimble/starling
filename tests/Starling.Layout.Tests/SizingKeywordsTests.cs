@@ -336,6 +336,57 @@ public sealed class SizingKeywordsTests
         FindBoxById(root, "float")!.Frame.Width.Should().Be(100, "a right float contributes its own width, not its offset");
     }
 
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#max-content", section: "4.1")]
+    [Spec("css2", "https://www.w3.org/TR/CSS2/visudet.html#inline-width", section: "10.3.1")]
+    [TestMethod]
+    public void Inline_box_padding_and_border_count_on_both_edges_of_intrinsic_widths()
+    {
+        const string pad = "padding:0 12px; border:2px solid";
+        var root = Layout(
+            $"""
+            <body style="margin:0">
+              <div style="display:flex"><div id="flex"><span style="{pad}">flex item text</span></div><div>next</div></div>
+              <div style="position:relative"><div id="abs" style="position:absolute"><span style="{pad}">abs two words</span></div></div>
+              <div id="min" style="width:min-content"><span style="{pad}">mm content</span></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        FindBoxById(root, "flex")!.Frame.Width.Should().BeApproximately(TextWidth("flex item text") + 28, 0.01);
+        FindBoxById(root, "abs")!.Frame.Width.Should().BeApproximately(TextWidth("abs two words") + 28, 0.01);
+
+        // min-content: "mm" carries the start edge and "content" the end edge.
+        FindBoxById(root, "min")!.Frame.Width.Should().BeApproximately(TextWidth("content") + 14, 0.01);
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/visudet.html#inlineblock-width", section: "10.3.9")]
+    [Spec("css-display-3", "https://www.w3.org/TR/css-display-3/#inline-formatting-context", section: "2")]
+    [TestMethod]
+    public void Inline_block_lays_out_text_inside_nested_inline_elements()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0">
+              <div><span id="n1" style="display:inline-block"><span>plain nested</span></span></div>
+              <div><span id="n3" style="display:inline-block">text <em>then em</em></span></div>
+              <div><button id="n4" style="font-size:16px"><span>Button span</span></button></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        FindBoxById(root, "n1")!.Frame.Width.Should().BeApproximately(TextWidth("plain nested"), 0.01);
+        FindBoxById(root, "n3")!.Frame.Width.Should().BeApproximately(TextWidth("text then em"), 0.01);
+        var button = FindBoxById(root, "n4")!;
+        (button.Frame.Width - button.Padding.Horizontal - button.Border.Horizontal)
+            .Should().BeApproximately(TextWidth("Button span"), 0.01);
+        Texts(button).Should().Equal("Button", " ", "span");
+    }
+
+    private static List<string> Texts(Box.Box box)
+        => box is TextBox tb
+            ? [.. tb.Fragments.Select(f => f.Text)]
+            : [.. box.Children.SelectMany(Texts)];
+
     // ---- helpers ------------------------------------------------------------
 
     private static DecodedImage MakeImage()

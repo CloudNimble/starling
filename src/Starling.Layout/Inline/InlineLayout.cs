@@ -151,6 +151,7 @@ internal sealed class InlineLayout
                 else if (edge.Box.Metrics is { } metrics)
                 {
                     cursorX += metrics.Padding.Right + metrics.Border.Right;
+                    edge.Box.EndEdgeX = cursorX;
                 }
 
                 continue;
@@ -2095,38 +2096,19 @@ internal sealed class InlineLayout
     }
 
     /// <summary>
-    /// True if any direct (or indirectly-nested via plain inline spans) child
-    /// is something the text-only <see cref="LayoutAtomicContent"/> path
-    /// cannot place: a nested inline-block, a replaced inline (<c>&lt;img&gt;</c>),
-    /// or a <c>&lt;br&gt;</c>. Bare inline spans wrapping such children also
-    /// count — those flatten into the same inline formatting context as their
-    /// contents. We deliberately do NOT count plain inline <c>&lt;span&gt;</c>s
-    /// that contain only text: the text-only path handles them via the
-    /// container's direct TextBox children, and the box tree builder normally
-    /// produces text children at the inline-block level for void content like
-    /// <c>&lt;input&gt;</c>.
+    /// True if any child is something the text-only
+    /// <see cref="LayoutAtomicContent"/> path cannot place, which reads only
+    /// direct text children: a replaced inline (<c>&lt;img&gt;</c>) or any
+    /// inline element, including a plain <c>&lt;span&gt;</c> whose text
+    /// shares the atomic inline's formatting context.
     /// </summary>
     private static bool HasNonTextInlineChild(Box.Box box)
     {
         foreach (var child in box.Children)
         {
-            switch (child)
+            if (child is ImageBox or InlineBox)
             {
-                case ImageBox:
-                    return true;
-                case InlineBox ib when IsLineBreak(ib):
-                    return true;
-                case InlineBox ib when IsAtomicInline(ib):
-                    return true;
-                case InlineBox ib:
-                    // A wrapper inline (e.g. <span>) recurses; treat its
-                    // subtree as part of this inline-block's IFC.
-                    if (HasNonTextInlineChild(ib))
-                    {
-                        return true;
-                    }
-
-                    break;
+                return true;
             }
         }
         return false;

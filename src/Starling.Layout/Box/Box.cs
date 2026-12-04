@@ -217,6 +217,11 @@ public sealed class InlineBox : Box
     /// an atomic inline and until inline layout places the box.
     /// </summary>
     public InlineBoxMetrics? Metrics { get; internal set; }
+
+    /// <summary>The outer edge of a <c>display:inline</c> box's end padding and
+    /// border, in its inline formatting context's coordinates before line
+    /// alignment.</summary>
+    internal double EndEdgeX { get; set; }
 }
 
 /// <summary>

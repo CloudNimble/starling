@@ -133,6 +133,41 @@ public sealed class QueryContainerLayoutTests
     }
 
     [TestMethod]
+    public void Relayout_after_a_container_resize_matches_a_fresh_layout()
+    {
+        // Each script-forced layout of a document uses a new style engine. The
+        // second layout must not answer with the container sizes of the first.
+        const string css = """
+            .outer { container-type: inline-size; }
+            .inner { width: 50cqw; container-type: inline-size; }
+            .n { width: 50cqw; height: 10px; }
+            @container (max-width: 250px) { .n { height: 30px; } }
+            """;
+        var document = HtmlParser.Parse(
+            "<body style=\"margin:0\"><div id=o class=outer style=\"width:400px\"><div class=inner><div id=n class=n></div></div></div></body>");
+        var first = FindBox(LayoutAgain(css, document), "n")!.Frame;
+        (first.Width, first.Height).Should().Be((100d, 30d));
+
+        document.GetElementById("o")!.SetAttribute("style", "width:600px");
+        var second = FindBox(LayoutAgain(css, document), "n")!.Frame;
+        (second.Width, second.Height).Should().Be((150d, 10d), "the 300px inner container no longer matches max-width: 250px");
+
+        document.GetElementById("o")!.SetAttribute("style", "width:400px");
+        var third = FindBox(LayoutAgain(css, document), "n")!.Frame;
+        (third.Width, third.Height).Should().Be((100d, 30d));
+    }
+
+    private static BlockBox LayoutAgain(string css, Starling.Dom.Document document)
+    {
+        var style = new StyleEngine
+        {
+            MediaContext = new MediaContext(ViewportWidthPx: Viewport.Width, ViewportHeightPx: Viewport.Height),
+        };
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        return new LayoutEngine(style).LayoutDocument(document, Viewport);
+    }
+
+    [TestMethod]
     public void Identical_subtrees_in_containers_of_different_sizes_resolve_separately()
     {
         // The second and third containers share one computed style, so their

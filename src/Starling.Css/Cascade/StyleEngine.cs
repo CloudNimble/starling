@@ -841,16 +841,36 @@ public sealed class StyleEngine
         }
 
         elementsStyled++;
-        var validation = sharingKey is null ? null : new List<SelectorValidationResult>();
+        var validation = sharingKey is null ? null : RentValidationList();
         var computed = Compute(element, parentStyle, tree, context, validation);
         cache?.Set(element, computed);
         if (sharingKey is { } key)
         {
             cache!.SetSharedEntry(
                 key,
-                new SharedStyleEntry(computed, validation));
+                new SharedStyleEntry(computed, validation!.ToArray()));
+            ReturnValidationList(validation);
         }
         return computed;
+    }
+
+    // An element records hundreds of candidate selectors. Growing a fresh list
+    // to that size per element dominated the cascade, so each thread fills one
+    // reused list and the shared entry keeps an exact-size copy.
+    [ThreadStatic]
+    private static List<SelectorValidationResult>? t_validationScratch;
+
+    private static List<SelectorValidationResult> RentValidationList()
+    {
+        var list = t_validationScratch ?? new List<SelectorValidationResult>();
+        t_validationScratch = null;
+        return list;
+    }
+
+    private static void ReturnValidationList(List<SelectorValidationResult> list)
+    {
+        list.Clear();
+        t_validationScratch = list;
     }
 
     // A style that resolved cq* units against its element's query container

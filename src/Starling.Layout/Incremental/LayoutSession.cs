@@ -281,7 +281,7 @@ public sealed class LayoutSession
     private void FullBuild(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort)
     {
         _viewport = viewport;
-        QueryContainers.Layout(_style, cache =>
+        QueryContainers.Layout(document, _style, cache =>
         {
             _elementMap.Clear();
             _textMap.Clear();

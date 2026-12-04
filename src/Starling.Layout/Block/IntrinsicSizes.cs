@@ -328,6 +328,16 @@ internal static class IntrinsicSizes
                     // Non-atomic inline boxes: their text fragments are
                     // already rooted at this formatting context's origin.
                     max = Math.Max(max, Walk(child, inInline: true));
+
+                    // End padding and border follow the last fragment. A box
+                    // without them ends at its last ink, as a trailing space
+                    // is not content.
+                    if (child is InlineBox { Metrics: { } metrics } inline
+                        && metrics.Padding.Right + metrics.Border.Right > 0)
+                    {
+                        max = Math.Max(max, inline.EndEdgeX);
+                    }
+
                     break;
             }
         }
