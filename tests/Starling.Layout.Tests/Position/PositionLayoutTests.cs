@@ -322,6 +322,121 @@ public sealed class PositionLayoutTests
         }
     }
 
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#min-max-widths", section: "10.4")]
+    public void Absolutely_positioned_width_is_clamped_by_min_and_max_width()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:300px; height:200px">
+              <div id="ref" style="position:absolute; left:10px; top:0">max-width wraps text</div>
+              <div id="max" style="position:absolute; left:10px; top:40px; max-width:60px">max-width wraps text</div>
+              <div id="min" style="position:absolute; left:10px; top:120px; min-width:150px">min</div>
+              <div id="both" style="position:absolute; left:10px; top:160px; width:200px; max-width:80px">w</div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var reference = ById(root, "ref")!.Frame;
+        var max = ById(root, "max")!.Frame;
+
+        reference.Width.Should().BeGreaterThan(60);
+        max.Width.Should().BeApproximately(60, 0.5);
+        max.Height.Should().BeGreaterThan(reference.Height, "the text wraps at the max-width");
+        ById(root, "min")!.Frame.Width.Should().BeApproximately(150, 0.5);
+        ById(root, "both")!.Frame.Width.Should().BeApproximately(80, 0.5, "max-width clamps an explicit width too");
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#abspos-items", section: "4.1")]
+    public void Absolutely_positioned_flex_container_lays_its_items_in_a_row()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:300px; height:200px">
+              <div id="auto" style="position:absolute; left:10px; top:5px; display:flex; gap:8px"><div id="a1">flex</div><div id="a2">row</div></div>
+              <div id="sized" style="position:absolute; left:10px; top:60px; display:flex; gap:8px; width:200px"><div id="s1">flex</div><div id="s2">row</div></div>
+              <span id="inline" style="position:absolute; left:10px; top:120px; display:inline-flex; gap:8px"><span id="i1">flex</span><span id="i2">row</span></span>
+            </div></body>
+            """, new Size(800, 600));
+
+        foreach (var (container, first, second) in new[] { ("auto", "a1", "a2"), ("sized", "s1", "s2"), ("inline", "i1", "i2") })
+        {
+            var one = ById(root, first)!.Frame;
+            var two = ById(root, second)!.Frame;
+            two.Y.Should().BeApproximately(one.Y, 0.5, $"#{container} is a row");
+            two.X.Should().BeApproximately(one.Right + 8, 0.5, $"#{container} keeps the 8px gap");
+            ById(root, container)!.Frame.Height.Should().BeApproximately(one.Height, 0.5, $"#{container} is one line tall");
+        }
+
+        ById(root, "auto")!.Frame.Width.Should().BeApproximately(ById(root, "a2")!.Frame.Right, 0.5, "the row's max-content width includes the gap");
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/box.html#border-properties", section: "8.5")]
+    public void Absolutely_positioned_border_adds_to_the_frame()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:300px; height:200px">
+              <div id="abs" style="position:absolute; left:10px; top:5px; width:100px; border:3px solid #036">abs border</div>
+              <div id="flow" style="width:100px; border:3px solid #036">abs border</div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var abs = ById(root, "abs")!;
+        var flow = ById(root, "flow")!;
+
+        abs.Border.Left.Should().Be(3);
+        abs.Frame.Width.Should().BeApproximately(106, 0.5);
+        abs.Frame.Height.Should().BeApproximately(flow.Frame.Height, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#abs-non-replaced-width", section: "10.3.7")]
+    public void Absolutely_positioned_inline_with_auto_left_starts_at_its_place_in_the_line()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:300px; height:200px">lead text <span id="abs" style="position:absolute; top:30px">static</span></div></body>
+            """, new Size(800, 600));
+
+        var lead = (TextBox)FindBox(root, static b => b is TextBox t && t.Text.StartsWith("lead", StringComparison.Ordinal))!;
+        var leadEnd = DocumentRectOf(lead).X + lead.Fragments.Max(static f => f.X + f.Width);
+
+        leadEnd.Should().BeGreaterThan(20);
+        DocumentRectOf(ById(root, "abs")!).X.Should().BeApproximately(leadEnd, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/canvas.html#attr-canvas-width", section: "4.12.5")]
+    public void Canvas_is_sized_by_its_width_and_height_attributes()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:400px; height:300px">
+              <canvas id="abs" style="position:absolute; left:10px; top:10px" width="50" height="30"></canvas>
+              <canvas id="flow" width="50" height="30"></canvas><canvas id="default"></canvas>
+            </div></body>
+            """, new Size(800, 600));
+
+        ById(root, "abs")!.Frame.Should().Be(new Rect(10, 10, 50, 30));
+        ById(root, "flow")!.Frame.Should().Match<Rect>(r => r.Width == 50 && r.Height == 30);
+        ById(root, "default")!.Frame.Should().Match<Rect>(r => r.Width == 300 && r.Height == 150);
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget", section: "15.5.15")]
+    public void Absolutely_positioned_text_input_keeps_its_size_attribute_width()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:400px; height:300px">
+              <input id="flow" value="input"><input id="abs" style="position:absolute; left:10px; top:40px" value="input">
+            </div></body>
+            """, new Size(800, 600));
+
+        var flow = ById(root, "flow")!.Frame;
+        var abs = ById(root, "abs")!.Frame;
+
+        flow.Width.Should().BeGreaterThan(100, "an input is 20 columns wide by default");
+        abs.Width.Should().BeApproximately(flow.Width, 0.5);
+        abs.Height.Should().BeApproximately(flow.Height, 0.5);
+    }
+
     // ----- helpers ------------------------------------------------------
 
     private static Box.Box? ById(Box.Box root, string id)

@@ -88,6 +88,22 @@ public sealed class ImageReplacedSizingTests
     }
 
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#abs-replaced-width", section: "10.3.8")]
+    public void Absolutely_positioned_img_with_auto_size_takes_its_intrinsic_size()
+    {
+        var auto = FindImage(Layout(
+            """<body style="margin:0"><div style="position:relative"><img src="x.png" style="position:absolute; left:10px; top:10px"></div></body>""",
+            intrinsicW: 40, intrinsicH: 20, new Size(800, 600)));
+        var byHeight = FindImage(Layout(
+            """<body style="margin:0"><div style="position:relative"><img src="x.png" style="position:absolute; left:10px; top:10px; height:10px"></div></body>""",
+            intrinsicW: 40, intrinsicH: 20, new Size(800, 600)));
+
+        auto.Frame.Should().Be(new Rect(10, 10, 40, 20));
+        byHeight.Frame.Width.Should().Be(20, "the width follows the ratio of a set height");
+        byHeight.Frame.Height.Should().Be(10);
+    }
+
+    [TestMethod]
     public void Img_without_css_uses_intrinsic_dimensions()
     {
         // Sanity: no author CSS, the box keeps the intrinsic 200×100.

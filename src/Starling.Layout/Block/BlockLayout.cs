@@ -381,6 +381,23 @@ internal sealed class BlockLayout
             || string.Equals(name, "fixed", StringComparison.OrdinalIgnoreCase);
     }
 
+    internal double InputSizeWidth(Box.Box box) => _inline.InputSizeWidth(box);
+
+    internal (double Width, double Height) ReplacedSize(ImageBox image, double availableWidth)
+        => _inline.ResolveReplacedSize(image, availableWidth);
+
+    /// <summary>
+    /// True for an absolutely positioned box whose specified display is
+    /// inline-level. Its box is blockified, but its static position is its
+    /// place in the line (CSS 2.1 §10.3.7), so it stays in the inline content
+    /// of its parent.
+    /// </summary>
+    internal static bool IsInlineLevelOutOfFlow(Box.Box box)
+        => box is not TextBox
+            && IsOutOfFlow(box.Style)
+            && box.Style!.Get(PropertyId.Display) is CssKeyword { Name: var display }
+            && display.StartsWith("inline", StringComparison.OrdinalIgnoreCase);
+
     private void LayoutBlock(Box.Box child, double containerWidth, double? containerHeight, ref double cursorY, ref double prevBottomMargin, ref bool first, bool measure = false, bool reuseHeight = false)
     {
         // Incremental reuse: a clean subtree laid out under the same constraint
@@ -752,6 +769,18 @@ internal sealed class BlockLayout
         {
             tentative = available;
         }
+
+        return ClampWidth(box, tentative, available, containerWidth);
+    }
+
+    /// <summary>
+    /// CSS 2.1 §10.4: clamp a tentative content width by <c>max-width</c>,
+    /// then <c>min-width</c>, so the minimum wins. <paramref name="available"/>
+    /// is the stretch size a <c>fit-content</c> bound uses.
+    /// </summary>
+    internal double ClampWidth(Box.Box box, double tentative, double available, double containerWidth)
+    {
+        var basis = IntrinsicSizes.PercentageBasis(containerWidth);
 
         // max-width: `none` (the initial value) is a no-op; any concrete length,
         // percentage, or intrinsic keyword clamps the tentative width down.

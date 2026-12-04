@@ -113,6 +113,15 @@ internal sealed class InlineLayout
                 {
                     savedLine = (cursorX, cursorY, currentLineHeight, firstLine);
                 }
+
+                if (oof.Begin && outOfFlowDepth == 1)
+                {
+                    // CSS 2.1 §10.3.7 / §10.6.4: the static position is where
+                    // the box would sit in this line. Plain inline ancestors
+                    // share this formatting context's coordinates.
+                    oof.Box.StaticX = cursorX;
+                    oof.Box.StaticY = cursorY;
+                }
                 else if (!oof.Begin && --outOfFlowDepth == 0)
                 {
                     (cursorX, cursorY, currentLineHeight, firstLine) = savedLine;
@@ -1004,23 +1013,24 @@ internal sealed class InlineLayout
         // We approximate "average character width" with the advance of the
         // "0" glyph (a fair proxy for the CSS `ch` unit), which keeps the
         // sizing in line with what browsers settle on for proportional fonts.
-        var cols = ResolveInputSizeCols(box.Element);
-        if (cols > 0)
-        {
-            var charWidth = _measurer.MeasureWidth("0", fontSize, spec);
-            if (charWidth <= 0)
-            {
-                charWidth = fontSize * 0.5;
-            }
+        return Math.Max(width, InputSizeWidth(box));
+    }
 
-            var minWidth = cols * charWidth;
-            if (minWidth > width)
-            {
-                width = minWidth;
-            }
+    /// <summary>
+    /// The content width that an <c>&lt;input&gt;</c>'s <c>size</c> attribute
+    /// asks for, or 0 when the element does not honor <c>size</c>.
+    /// </summary>
+    internal double InputSizeWidth(Box.Box box)
+    {
+        var cols = ResolveInputSizeCols(box.Element);
+        if (cols == 0)
+        {
+            return 0;
         }
 
-        return width;
+        var fontSize = ResolveFontSize(box.Style);
+        var charWidth = _measurer.MeasureWidth("0", fontSize, ResolveFontSpec(box.Style));
+        return cols * (charWidth > 0 ? charWidth : fontSize * 0.5);
     }
 
     /// <summary>
@@ -1882,11 +1892,7 @@ internal sealed class InlineLayout
     /// <summary>Brackets the runs of an absolutely positioned box. Its
     /// content still lays out here, at its static position, but it adds
     /// nothing to the line (CSS 2.1 §9.4.2).</summary>
-    private sealed record OutOfFlowRun(bool Begin) : InlineRun
-    {
-        public static readonly OutOfFlowRun Start = new(true);
-        public static readonly OutOfFlowRun End = new(false);
-    }
+    private sealed record OutOfFlowRun(Box.Box Box, bool Begin) : InlineRun;
 
     private static void Flatten(Box.Box box, List<InlineRun> runs)
     {
@@ -1897,7 +1903,7 @@ internal sealed class InlineLayout
             var outOfFlow = child is not TextBox && Block.BlockLayout.IsOutOfFlow(child.Style);
             if (outOfFlow)
             {
-                runs.Add(OutOfFlowRun.Start);
+                runs.Add(new OutOfFlowRun(child, Begin: true));
             }
 
             switch (child)
@@ -1926,7 +1932,7 @@ internal sealed class InlineLayout
 
             if (outOfFlow)
             {
-                runs.Add(OutOfFlowRun.End);
+                runs.Add(new OutOfFlowRun(child, Begin: false));
             }
         }
     }
@@ -1965,7 +1971,7 @@ internal sealed class InlineLayout
     {
         foreach (var child in box.Children)
         {
-            if (child.Kind is BoxKind.BlockContainer or BoxKind.AnonymousBlock)
+            if (child.Kind is BoxKind.BlockContainer or BoxKind.AnonymousBlock && !Block.BlockLayout.IsInlineLevelOutOfFlow(child))
             {
                 return true;
             }

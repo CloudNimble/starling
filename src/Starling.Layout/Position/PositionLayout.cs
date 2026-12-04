@@ -369,7 +369,14 @@ internal sealed class PositionLayout
         // positioned box lost its padding from the frame (and the content
         // width subtraction below removed it a second time).
         var widthResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
-            ?? ShrinkToFitWidth(box, props, cbDocRect, staticDocX);
+            ?? (box is Box.ImageBox image
+                ? _block.ReplacedSize(image, cbDocRect.Width).Width
+                : ShrinkToFitWidth(box, props, cbDocRect, staticDocX));
+        var availableWidth = System.Math.Max(0, cbDocRect.Width - box.Margin.Horizontal - box.Padding.Horizontal - box.Border.Horizontal);
+        if (widthResolved is { } tentativeWidth)
+        {
+            widthResolved = _block.ClampWidth(box, tentativeWidth, availableWidth, cbDocRect.Width);
+        }
         var heightResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true), horizontal: false);
         if (widthResolved is { } wr)
         {
@@ -394,13 +401,27 @@ internal sealed class PositionLayout
             outerInsets: box.Padding.Horizontal + box.Border.Horizontal,
             staticStart: staticDocX);
 
-        // Default height: lay out children at the resolved width and use
-        // their consumed height (block formatting context for descendants).
-        // For now, lay out children at the chosen content width to get a
-        // natural height even when `height: auto` and no bottom inset.
+        // CSS 2.1 §10.4: a width that the insets alone set is clamped too.
+        var insetContentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
+        if (widthResolved is null && _block.ClampWidth(box, insetContentWidth, insetContentWidth, cbDocRect.Width) is var clamped
+            && clamped != insetContentWidth)
+        {
+            (left, right, usedWidth) = ResolveAxis(
+                startInset: props.Left,
+                endInset: props.Right,
+                cbStart: cbDocRect.X,
+                cbExtent: cbDocRect.Width,
+                explicitSize: clamped + box.Padding.Horizontal + box.Border.Horizontal,
+                startMargin: box.Margin.Left,
+                endMargin: box.Margin.Right,
+                outerInsets: box.Padding.Horizontal + box.Border.Horizontal,
+                staticStart: staticDocX);
+        }
+
+        // Lay the contents out at the used width in the formatting context the
+        // box establishes (block, flex or grid) for its natural height.
         var contentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-        var naturalHeight = _block.LayoutChildren(box, contentWidth);
-        naturalHeight = IntrinsicSizes.ContainedHeight(box) ?? naturalHeight;
+        var naturalHeight = _block.LayoutItem(box, contentWidth, containerHeight: null);
 
         // CSS 2.1 §10.6.5 — a replaced element (e.g. <img>) with height:auto takes
         // its height from the intrinsic ratio at the used width, NOT from the
@@ -465,7 +486,7 @@ internal sealed class PositionLayout
     /// min(max(min-content, available), max-content). The available width
     /// excludes the set inset, or the static position when both are auto.
     /// Returns null when both insets are set, so the insets size the box, and
-    /// for a replaced box.
+    /// for a replaced box, which takes its replaced size (§10.3.8).
     /// </summary>
     private double? ShrinkToFitWidth(Box.Box box, PositionedProps props, Rect cbDocRect, double staticDocX)
     {
@@ -479,7 +500,10 @@ internal sealed class PositionLayout
         var start = left ?? (right is null ? staticDocX - cbDocRect.X : 0);
         var available = cbDocRect.Width - start - (right ?? 0)
             - box.Margin.Horizontal - box.Padding.Horizontal - box.Border.Horizontal;
-        return _block.FitContentWidth(box, System.Math.Max(0, available), cbDocRect.Width);
+        // A text input's size attribute sets its intrinsic width (HTML §15.5.15).
+        return System.Math.Max(
+            _block.FitContentWidth(box, System.Math.Max(0, available), cbDocRect.Width),
+            _block.InputSizeWidth(box));
     }
 
     /// <summary>
@@ -588,9 +612,10 @@ internal sealed class PositionLayout
             BlockLayout.ResolveLength(box.Style, PropertyId.PaddingBottom, containerWidth, _viewport) ?? 0,
             BlockLayout.ResolveLength(box.Style, PropertyId.PaddingLeft, containerWidth, _viewport) ?? 0);
 
-        // Border resolution is left at zero for the positioned scope — the
-        // flex path uses the same simplification. Borders on positioned
-        // elements can land alongside flex border support.
-        box.Border = Edges.Zero;
+        box.Border = new Edges(
+            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),
+            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle, _viewport),
+            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, _viewport),
+            BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, _viewport));
     }
 }

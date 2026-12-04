@@ -257,6 +257,11 @@ internal sealed class BoxTreeBuilder
             BuildVideo(element, elementStyle, parentBox);
             return;
         }
+        if (string.Equals(element.LocalName, "canvas", StringComparison.OrdinalIgnoreCase))
+        {
+            BuildCanvas(element, elementStyle, parentBox);
+            return;
+        }
         // inline-flex / inline-grid are inline-LEVEL but establish a flex/grid
         // formatting context internally: they place as atomic inlines in their
         // parent's line box (shrink-to-fit), so they're InlineBoxes here. When
@@ -634,9 +639,12 @@ internal sealed class BoxTreeBuilder
         SplitInlinesAroundBlocks(parent);
         var newChildren = new List<Box.Box>();
         AnonymousBlockBox? bucket = null;
+        // Flex and grid items are blockified, so no out-of-flow child joins an item.
+        var inlineContext = !EstablishesFlexOrGridItems(parent.Style);
         foreach (var child in parent.Children)
         {
-            var isInline = child.Kind is BoxKind.Inline or BoxKind.Text or BoxKind.Replaced;
+            var isInline = child.Kind is BoxKind.Inline or BoxKind.Text or BoxKind.Replaced
+                || (inlineContext && Block.BlockLayout.IsInlineLevelOutOfFlow(child));
             if (isInline)
             {
                 // An anonymous wrapper inherits only inherited (text) properties
@@ -823,7 +831,7 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in parent.Children)
         {
-            if (child.Kind is BoxKind.BlockContainer or BoxKind.AnonymousBlock)
+            if (child.Kind is BoxKind.BlockContainer or BoxKind.AnonymousBlock && !Block.BlockLayout.IsInlineLevelOutOfFlow(child))
             {
                 return true;
             }
@@ -959,6 +967,26 @@ internal sealed class BoxTreeBuilder
         if (_elementMap is not null)
         {
             _elementMap[video] = box;
+        }
+
+        parentBox.AppendChild(box);
+    }
+
+    /// <summary>
+    /// Build a <c>&lt;canvas&gt;</c> as a replaced <see cref="ImageBox"/> whose
+    /// natural size is its <c>width</c> and <c>height</c> attributes, 300 by
+    /// 150 by default (HTML §4.12.5). Its bitmap is not drawn and its
+    /// children are fallback content, so they get no boxes.
+    /// </summary>
+    private void BuildCanvas(Element canvas, ComputedStyle style, Box.Box parentBox)
+    {
+        var width = ParseDimensionAttribute(canvas.GetAttribute("width")) ?? 300;
+        var height = ParseDimensionAttribute(canvas.GetAttribute("height")) ?? 150;
+        var box = new ImageBox(style, canvas, width, height, source: null);
+        box.Hints = StackingContextResolver.Resolve(box, style);
+        if (_elementMap is not null)
+        {
+            _elementMap[canvas] = box;
         }
 
         parentBox.AppendChild(box);
