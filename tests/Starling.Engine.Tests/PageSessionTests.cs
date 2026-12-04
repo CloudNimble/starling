@@ -140,23 +140,26 @@ public sealed class PageSessionTests
         (await session.GetConsoleAsync()).Should().Contain(e => e.Message.Contains("button clicked"));
     }
 
+    private const string KeyLogScript = """
+        <p id=log></p>
+        <script>
+        var log = [];
+        ['keydown', 'keyup', 'beforeinput', 'input'].forEach(function (type) {
+          document.addEventListener(type, function (e) {
+            log.push(type + ':' + (e.key || e.data) + '@' + (e.target.id || e.target.localName));
+            document.getElementById('log').textContent = log.join(' ');
+          });
+        });
+        </script>
+        """;
+
     [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-keyboard-event-order")]
     [Spec("ui-events", "https://w3c.github.io/uievents/#events-inputevents")]
-    public async Task Typed_text_fires_input_events_and_no_key_events()
+    public async Task Typed_text_fires_keydown_input_and_keyup_for_each_character()
     {
         using var files = new Pages();
-        var url = files.Write("typed.html", """
-            <input id=q><p id=log></p>
-            <script>
-            var q = document.getElementById('q'), log = [];
-            ['keydown', 'keyup', 'beforeinput', 'input'].forEach(function (type) {
-              q.addEventListener(type, function (e) {
-                log.push(type + ':' + (e.key || e.data));
-                document.getElementById('log').textContent = log.join(' ');
-              });
-            });
-            </script>
-            """);
+        var url = files.Write("typed.html", "<input id=q>" + KeyLogScript);
         await using var session = new PageSession();
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
         await session.FocusAsync("#q");
@@ -164,9 +167,53 @@ public sealed class PageSessionTests
         await session.TypeTextAsync("ab");
         await session.PressKeyAsync("c");
 
-        (await session.QueryAsync("#log")).Single().Text
-            .Should().Be("beforeinput:ab input:ab keydown:c beforeinput:c input:c keyup:c");
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "keydown:a@q beforeinput:a@q input:a@q keyup:a@q keydown:b@q beforeinput:b@q input:b@q keyup:b@q "
+            + "keydown:c@q beforeinput:c@q input:c@q keyup:c@q");
         (await session.QueryAsync("#q")).Single().Value.Should().Be("abc");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#event-type-keydown")]
+    public async Task Preventing_keydown_blocks_that_typed_character()
+    {
+        using var files = new Pages();
+        var url = files.Write("blocked.html", """
+            <input id=q>
+            <script>
+            document.getElementById('q').addEventListener('keydown', function (e) { if (e.key === 'b') e.preventDefault(); });
+            </script>
+            """ + KeyLogScript);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#q");
+
+        await session.TypeTextAsync("abc");
+
+        (await session.QueryAsync("#q")).Single().Value.Should().Be("ac");
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "keydown:a@q beforeinput:a@q input:a@q keyup:a@q keydown:b@q keyup:b@q "
+            + "keydown:c@q beforeinput:c@q input:c@q keyup:c@q");
+    }
+
+    [SpecFact]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-keyboardevent-key")]
+    public async Task A_typed_or_pressed_character_outside_ascii_is_one_key()
+    {
+        using var files = new Pages();
+        var url = files.Write("composed.html", "<input id=q>" + KeyLogScript);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#q");
+
+        await session.TypeTextAsync("å\U0001F600");
+        await session.PressKeyAsync("\U0001F601");
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "keydown:å@q beforeinput:å@q input:å@q keyup:å@q "
+            + "keydown:\U0001F600@q beforeinput:\U0001F600@q input:\U0001F600@q keyup:\U0001F600@q "
+            + "keydown:\U0001F601@q beforeinput:\U0001F601@q input:\U0001F601@q keyup:\U0001F601@q");
+        (await session.QueryAsync("#q")).Single().Value.Should().Be("å\U0001F600\U0001F601");
     }
 
     [SpecFact]
@@ -505,6 +552,27 @@ public sealed class PageSessionTests
 
         await type.Should().ThrowExactlyAsync<NoTextControlFocusedException>();
         (await session.GetStateAsync()).Url.Should().Be(url);
+    }
+
+    [TestMethod]
+    [DataRow(null, "body")]
+    [DataRow("#go", "go")]
+    public async Task Typing_without_a_focused_text_control_still_sends_the_keys(string? focus, string target)
+    {
+        using var files = new Pages();
+        var url = files.Write("shortcut.html", "<button id=go>Go</button>" + KeyLogScript);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        if (focus is not null)
+        {
+            await session.FocusAsync(focus);
+        }
+
+        var type = () => session.TypeTextAsync("jk");
+
+        await type.Should().ThrowExactlyAsync<NoTextControlFocusedException>();
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            $"keydown:j@{target} keyup:j@{target} keydown:k@{target} keyup:k@{target}");
     }
 
     [TestMethod]

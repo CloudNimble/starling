@@ -449,6 +449,10 @@ int main(int argc, char **argv) {
     check(api.type_text(s, "Hello"), "type_text");
     expect_region_change("type_text", 264, 378, 470, 420);
 
+    /* The page writes the key of a keydown on #field into the title. */
+    check(api.type_text(s, "\xc3\xa5"), "type_text composed");
+    expect_text("typed key", api.title, "Typed key \xc3\xa5");
+
     usleep(300 * 1000);
     check(api.advance(s), "advance");
     expect_pixel_change("advance", 214, 408);

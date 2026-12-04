@@ -125,19 +125,39 @@ public sealed partial class PageSession
             return ReleaseAsync(target, pointer, button == MouseButton.Primary && target == pressed, ct);
         }, ct);
 
+    /// <summary>
+    /// Types <paramref name="text"/> one character at a time, a surrogate pair counting as one. Each character
+    /// fires <c>keydown</c> on the focused element, or the body when none has focus, then inserts into a focused
+    /// text control with <c>beforeinput</c> and <c>input</c> unless <c>keydown</c> was cancelled, then fires
+    /// <c>keyup</c>. A character goes to the element focused before its <c>keydown</c>. Empty text fires nothing.
+    /// </summary>
+    /// <exception cref="NoTextControlFocusedException">
+    /// A character found no focused text control, or the text is empty and none has focus. The key events of
+    /// every character have fired by then.
+    /// </exception>
     public Task<PageState> TypeTextAsync(string text, CancellationToken ct = default)
         => ReadAsync(() =>
         {
             ArgumentNullException.ThrowIfNull(text);
-            var target = RequirePage().Document.FocusedElement
-                ?? throw new NoTextControlFocusedException("No element is focused.");
-            if (!HtmlFormControls.IsTextControl(target))
+            var document = RequirePage().Document;
+            var missing = text.Length == 0 ? NoTextControl(document.FocusedElement) : null;
+            for (var index = 0; index < text.Length;)
             {
-                throw new NoTextControlFocusedException("The focused element is not a text control.");
+                var length = char.IsSurrogatePair(text, index) ? 2 : 1;
+                var character = text.Substring(index, length);
+                index += length;
+                var key = new KeyInput(character, Shift: false, Ctrl: false, Alt: false, Meta: false);
+                missing ??= NoTextControl(document.FocusedElement);
+                var (target, cancelled) = KeyDown(document, key);
+                if (!cancelled && target is Element control && HtmlFormControls.IsTextControl(control))
+                {
+                    EditText(control, character, "insertText");
+                }
+                Dispatch(target, key.Create("keyup"));
             }
-            EditText(target, text, "insertText");
+            // Key handlers may have changed the page, so lay out before reporting the failure.
             Relayout();
-            return State();
+            return missing is null ? State() : throw missing;
         }, ct);
 
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
@@ -146,12 +166,9 @@ public sealed partial class PageSession
         {
             ArgumentException.ThrowIfNullOrEmpty(key);
             var page = RequirePage();
-            EventTarget target = page.Document.FocusedElement ?? (EventTarget)page.Document;
-            KeyboardEvent Key(string type) => new(type, new EventInit(Bubbles: true, Cancelable: true))
-            { Key = key, ShiftKey = shift, CtrlKey = ctrl, AltKey = alt, MetaKey = meta };
-            var down = Key("keydown");
-            Dispatch(target, down);
-            if (!down.DefaultPrevented && target is Element el && HtmlFormControls.IsTextControl(el)
+            var input = new KeyInput(key, shift, ctrl, alt, meta);
+            var (target, cancelled) = KeyDown(page.Document, input);
+            if (!cancelled && target is Element el && HtmlFormControls.IsTextControl(el)
                 && !ctrl && !alt && !meta)
             {
                 if (key == "Backspace")
@@ -162,7 +179,7 @@ public sealed partial class PageSession
                 {
                     EditText(el, "", "deleteContentForward");
                 }
-                else if (key.Length == 1)
+                else if (key.Length == 1 || (key.Length == 2 && char.IsSurrogatePair(key, 0)))
                 {
                     EditText(el, key, "insertText");
                 }
@@ -171,14 +188,45 @@ public sealed partial class PageSession
                     EditText(el, "\n", "insertLineBreak");
                 }
             }
-            if (!down.DefaultPrevented && key == "Tab" && !ctrl && !alt && !meta)
+            if (!cancelled && key == "Tab" && !ctrl && !alt && !meta)
             {
                 MoveFocus(page.Document, backward: shift);
             }
-            Dispatch(target, Key("keyup"));
+            Dispatch(target, input.Create("keyup"));
             Relayout();
             return State();
         }, ct);
+
+    private (EventTarget Target, bool Cancelled) KeyDown(Document document, KeyInput key)
+    {
+        var target = KeyTarget(document);
+        var down = key.Create("keydown");
+        Dispatch(target, down);
+        return (target, down.DefaultPrevented);
+    }
+
+    // [UI Events] A key event targets the focused element, or the body element when nothing has focus.
+    private static EventTarget KeyTarget(Document document)
+        => document.FocusedElement ?? document.Body ?? (EventTarget)document;
+
+    private static NoTextControlFocusedException? NoTextControl(Element? focused) => focused switch
+    {
+        null => new NoTextControlFocusedException("No element is focused."),
+        _ when HtmlFormControls.IsTextControl(focused) => null,
+        _ => new NoTextControlFocusedException("The focused element is not a text control."),
+    };
+
+    private readonly record struct KeyInput(string Key, bool Shift, bool Ctrl, bool Alt, bool Meta)
+    {
+        public KeyboardEvent Create(string type) => new(type, new EventInit(Bubbles: true, Cancelable: true))
+        {
+            Key = Key,
+            ShiftKey = Shift,
+            CtrlKey = Ctrl,
+            AltKey = Alt,
+            MetaKey = Meta,
+        };
+    }
 
     private async Task<Result<PageState, RenderError>> ClickElementAsync(Element? target, double x, double y, CancellationToken ct)
     {

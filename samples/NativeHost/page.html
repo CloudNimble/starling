@@ -59,6 +59,11 @@
         document.title = 'Tab' + (e.shiftKey ? ' shift' : '') + ' to ' + document.activeElement.id;
       }
     });
+    document.getElementById('field').addEventListener('keydown', function (e) {
+      if (e.key === '\u00e5') {
+        document.title = 'Typed key ' + e.key;
+      }
+    });
     var held = 0, clicks = 0;
     document.addEventListener('mousedown', function () { held = 0; });
     document.addEventListener('mousemove', function (e) { held = held || e.buttons; });

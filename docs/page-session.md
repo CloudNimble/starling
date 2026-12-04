@@ -47,6 +47,8 @@ Coordinates use viewport CSS pixels. Frames use device pixels: the viewport size
 
 `NeedsRenderAsync` returns false only when `RenderAsync` would repeat the last frame. It compares the document, its DOM mutation count, scroll offsets, focus, hover target, viewport, scale, web fonts and, while an animation or transition runs, the frame time against their values at the last render. A host loop can call `AdvanceAsync`, then render only when `NeedsRenderAsync` is true. `ScrollToAsync` uses absolute document offsets. Selector clicks target the first match and send mouse events at `(0, 0)` without scrolling it into view. Use coordinate clicks to test hit targets.
 
+`TypeTextAsync` types one character at a time, and a surrogate pair is one character. Each character fires `keydown` with `key` set to that character, then `beforeinput` and `input` for the insertion, then `keyup`. `PressKeyAsync` with one character fires the same events and can hold modifiers. Key events target the focused element, or the body when nothing has focus. A page that cancels `keydown` blocks that character's insertion. With no text control focused, the page still gets `keydown` and `keyup`, and `TypeTextAsync` then throws.
+
 `ResizeAsync` and `SetDeviceScaleAsync` work before the first navigation. The first page then loads with that viewport and scale, and `GetStateAsync` and `GetFrameSizeAsync` report them at once.
 
 There is no background frame loop. Call `AdvanceAsync()` from the host loop to use elapsed time, or pass an increasing millisecond timestamp for controlled tests. Time starts at zero after each navigation. Rendering does not advance time.
@@ -60,7 +62,7 @@ During loading, the engine drains script jobs and waits for pending `fetch`, XML
 - Scripts see the whole top-level history length. Script traversal to another document and `history.go(0)` do nothing. Frames have separate histories; their entries do not contribute to the top-level history length.
 - Both `localStorage` and `sessionStorage` survive same-origin document loads in a `PageSession`. A separate `PageSession` gets separate stores. Frames use the host's stores for their own origin. Neither store persists to disk or dispatches `storage` events.
 - Storage belongs to the engine instance; sharing a `CookieJar` between `BrowserSession` instances does not share storage. Direct `StarlingEngine` renders share local storage but start a new session store and history per render.
-- Navigation errors return `Result<PageState, RenderError>`. Cancellation throws `OperationCanceledException`. Bad arguments and missing targets throw exceptions. A call that requires a page before one is loaded throws `NoPageLoadedException`. `TypeTextAsync` throws `NoTextControlFocusedException` when no text control has focus. Both derive from `InvalidOperationException`.
+- Navigation errors return `Result<PageState, RenderError>`. Cancellation throws `OperationCanceledException`. Bad arguments and missing targets throw exceptions. A call that requires a page before one is loaded throws `NoPageLoadedException`. `TypeTextAsync` throws `NoTextControlFocusedException` when no text control has focus, after it has sent the key events. Both derive from `InvalidOperationException`.
 - Cancellation stops waiting for a session and cancels network loading. Synchronous script, layout and paint work cannot be interrupted mid-call.
 - A navigation token no longer controls the live page once navigation returns.
 - `DisposeAsync` waits for the active call, releases the page and rejects later calls. It does not cancel that active call.
@@ -69,7 +71,7 @@ During loading, the engine drains script jobs and waits for pending `fetch`, XML
 
 ## Current limits
 
-This API exposes the engine's current behavior, not full browser compatibility. Input supports mouse events with held buttons and modifier keys, focus, Tab and Shift+Tab focus traversal, text edits, Backspace, Delete and link navigation. `TypeTextAsync` fires `beforeinput` and `input` only. `PressKeyAsync` with one character also fires `keydown` and `keyup`. Mouse moves carry no modifier keys. Only a primary button release over the pressed element fires `click`; `auxclick`, `contextmenu`, pointer events and drag text selection are not dispatched. Caret navigation, checkbox activation, form submission, touch and input-method composition are not yet wired into the session. It does not fetch new image or stylesheet resources after load. Animated GIFs show their first frame only.
+This API exposes the engine's current behavior, not full browser compatibility. Input supports mouse events with held buttons and modifier keys, focus, Tab and Shift+Tab focus traversal, text edits, Backspace, Delete and link navigation. Mouse moves carry no modifier keys. Only a primary button release over the pressed element fires `click`; `auxclick`, `contextmenu`, pointer events and drag text selection are not dispatched. Caret navigation, checkbox activation, form submission, touch and input-method composition are not yet wired into the session. It does not fetch new image or stylesheet resources after load. Animated GIFs show their first frame only.
 
 Input and frame advances currently rebuild layout. This keeps paint, hit testing and script geometry together, but is not a performance target for large pages.
 

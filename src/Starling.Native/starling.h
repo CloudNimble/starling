@@ -72,10 +72,17 @@ int32_t starling_scroll(starling_session *session, double x, double y, double de
 /* Moves the pointer to viewport point (x, y), dispatching mouseover, mouseout and mousemove. */
 int32_t starling_pointer_move(starling_session *session, double x, double y);
 
-/* Inserts UTF-8 text into the focused text control. Fails when no text control has focus. */
+/*
+ * Types UTF-8 text one character (Unicode code point) at a time. Each character fires keydown with key set to
+ * that character and no modifiers, on the focused element, or the body when none has focus. Unless keydown is
+ * cancelled, it then inserts into a focused text control, which fires beforeinput and input. Then it fires keyup.
+ * A character goes to the element focused before its keydown, even when a handler moves focus.
+ * Fails with STARLING_ERROR_NO_TEXT_FOCUS when a character found no focused text control, after the key events
+ * of every character have fired. A focused text control that cancels keydown or is read-only is not a failure.
+ */
 int32_t starling_type_text(starling_session *session, const char *text);
 
-/* Presses a DOM key name such as "Enter" or "Backspace" (UTF-8) on the focused element, or the document. No modifiers. */
+/* Presses a DOM key name such as "Enter" or "Backspace" (UTF-8) on the focused element, or the body. No modifiers. */
 int32_t starling_press_key(starling_session *session, const char *key);
 
 /* Modifier keys held during a key press or pointer button call. Combine them with |. */
@@ -90,11 +97,10 @@ int32_t starling_press_key(starling_session *session, const char *key);
 #define STARLING_BUTTON_SECONDARY 2
 
 /*
- * Presses a DOM key name (UTF-8) on the focused element, or the document, with the modifiers held. keydown and
+ * Presses a DOM key name (UTF-8) on the focused element, or the body, with the modifiers held. keydown and
  * keyup carry shiftKey, ctrlKey, altKey and metaKey. Unless keydown is cancelled: Tab moves focus forward and
  * Shift+Tab backward, without Control, Alt or Meta; a one-character key inserts into a focused text control,
- * without Control, Alt or Meta. starling_type_text fires no keydown or keyup; send each character here to get
- * them. Fails on a NULL key or a modifier bit outside STARLING_MODIFIER_*. Same thread rule as every session call.
+ * without Control, Alt or Meta. Fails on a NULL key or a modifier bit outside STARLING_MODIFIER_*. Same thread rule as every session call.
  */
 int32_t starling_press_key_with_modifiers(starling_session *session, const char *key, uint32_t modifiers);
 
@@ -152,7 +158,7 @@ const char *starling_last_error(void);
 #define STARLING_ERROR_OTHER 1            /* Any failure not listed below. */
 #define STARLING_ERROR_STOPPED 2          /* starling_stop cancelled the load. */
 #define STARLING_ERROR_NO_PAGE 3          /* The call needs a page and none has loaded. */
-#define STARLING_ERROR_NO_TEXT_FOCUS 4    /* starling_type_text found no focused text control. */
+#define STARLING_ERROR_NO_TEXT_FOCUS 4    /* starling_type_text sent its key events but found no focused text control. */
 #define STARLING_ERROR_BUFFER_TOO_SMALL 5 /* The buffer passed to starling_url, starling_title or starling_render was too small. */
 
 /*
