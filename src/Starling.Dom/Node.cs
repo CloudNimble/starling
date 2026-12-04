@@ -721,7 +721,7 @@ public abstract class Node : EventTarget
             DomRange.OnChildInserted(this, child);
         }
 
-        var childAffectsLayout = !IsLayoutInvariantElement(child);
+        var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: childAffectsLayout);
         if (childAffectsLayout)
         {
@@ -831,7 +831,7 @@ public abstract class Node : EventTarget
         NextSibling = null;
         // Cache before nulling refs above? We already read `this` after the
         // unhook, so call the lookup now while the type is known.
-        var removedAffectsLayout = !IsLayoutInvariantElement(this);
+        var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
         {
@@ -1023,6 +1023,7 @@ public abstract class Node : EventTarget
             if (affectsLayout)
             {
                 document.BumpLayoutInvalidationVersion();
+                document.BumpRenderInvalidationVersion();
             }
         }
         else
@@ -1030,6 +1031,12 @@ public abstract class Node : EventTarget
             ParentNode?.OnTreeMutated(affectsLayout);
         }
     }
+
+    /// <summary>True for a node that produces no box and holds none: an element from
+    /// <see cref="IsLayoutInvariantElement"/> in a document where layout has built no box for one.
+    /// A stylesheet can give such an element a <c>display</c> value, and then its content paints.</summary>
+    internal static bool NeverRenders(Node n)
+        => IsLayoutInvariantElement(n) && n.OwnerDocument is not { UnrenderedElementsHaveBoxes: true };
 
     /// <summary>An element that never produces a box and contributes no
     /// stylesheet rules: <c>script</c>, <c>meta</c>, <c>title</c>, <c>base</c>,

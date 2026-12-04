@@ -56,6 +56,7 @@ internal sealed class EngineAnimationHost : IAnimationHost
         if (_byId.TryGetValue(id, out var i))
         {
             i.ScriptPlay();
+            _engine.NoteScriptChange();
         }
     }
     public void Pause(int id)
@@ -63,6 +64,7 @@ internal sealed class EngineAnimationHost : IAnimationHost
         if (_byId.TryGetValue(id, out var i))
         {
             i.ScriptPause();
+            _engine.NoteScriptChange();
         }
     }
     public void Cancel(int id)
@@ -70,6 +72,7 @@ internal sealed class EngineAnimationHost : IAnimationHost
         if (_byId.TryGetValue(id, out var i))
         {
             i.ScriptCancel();
+            _engine.NoteScriptChange();
         }
     }
     public void Finish(int id)
@@ -77,6 +80,7 @@ internal sealed class EngineAnimationHost : IAnimationHost
         if (_byId.TryGetValue(id, out var i))
         {
             i.ScriptFinish();
+            _engine.NoteScriptChange();
         }
     }
 
@@ -86,6 +90,7 @@ internal sealed class EngineAnimationHost : IAnimationHost
         if (_byId.TryGetValue(id, out var i))
         {
             i.ScriptSetCurrentTime(ms);
+            _engine.NoteScriptChange();
         }
     }
 
@@ -95,6 +100,7 @@ internal sealed class EngineAnimationHost : IAnimationHost
         if (_byId.TryGetValue(id, out var i))
         {
             i.ScriptSetPlaybackRate(rate);
+            _engine.NoteScriptChange();
         }
     }
 

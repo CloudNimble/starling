@@ -34,9 +34,10 @@ public sealed partial class PageSession
 
     /// <summary>
     /// False only when the next <see cref="RenderAsync"/> would return the same pixels as the last one.
-    /// True after a navigation, resize, scale change, scroll, focus or hover change, DOM change, or while
-    /// an animation or transition runs. A script that runs every frame without changing the DOM leaves
-    /// it false. False before any page has loaded.
+    /// True after a navigation, resize, scale change, scroll, focus or hover change, DOM change outside
+    /// unrendered elements such as <c>title</c> and <c>script</c>, or while an animation or transition
+    /// runs. A script that runs every frame without such a change leaves it false. False before any
+    /// page has loaded.
     /// </summary>
     public Task<bool> NeedsRenderAsync(CancellationToken ct = default)
         => ReadAsync(() => CurrentFrameInputs() != _renderedInputs, ct);
@@ -71,7 +72,7 @@ public sealed partial class PageSession
         return new FrameInputs
         {
             Document = page.Document,
-            DomVersion = page.Document.MutationVersion,
+            DomVersion = page.Document.RenderInvalidationVersion,
             Scroll = page.ScrollState,
             ScrollVersion = page.ScrollState.OffsetVersion,
             Focused = page.Document.FocusedElement,
@@ -80,6 +81,7 @@ public sealed partial class PageSession
             Scale = _options.DeviceScaleFactor,
             FontVersion = page.WebFonts.Version,
             AnimationTimeMs = _engine.HasActiveAnimations(page) ? _frameTimeMs : null,
+            ScriptAnimationVersion = page.Style.AnimationEngine.ScriptChangeVersion,
         };
     }
 
@@ -123,6 +125,8 @@ public sealed partial class PageSession
 
         // Null when nothing animates, so a frame painted mid-animation stays stale until one at rest is painted.
         public required long? AnimationTimeMs { get; init; }
+
+        public required int ScriptAnimationVersion { get; init; }
     }
 }
 

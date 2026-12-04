@@ -34,6 +34,26 @@ public sealed class Document : Node
 
     internal void BumpLayoutInvalidationVersion() => LayoutInvalidationVersion++;
 
+    /// <summary>Advances on every mutation that can change a rendered frame: any attribute
+    /// write, since <c>attr()</c> can read any attribute, and any structural or text change
+    /// outside a <c>title</c>, <c>script</c> or similar element that has no box.</summary>
+    public int RenderInvalidationVersion { get; private set; }
+
+    internal void BumpRenderInvalidationVersion() => RenderInvalidationVersion++;
+
+    /// <summary>True once layout has built a box for a <c>title</c>, <c>script</c> or other element
+    /// that has none by default. From then on a mutation inside one counts as a rendering change.</summary>
+    public bool UnrenderedElementsHaveBoxes { get; private set; }
+
+    /// <summary>Layout calls this for each element it builds a box for.</summary>
+    public void NoteBoxBuilt(Element element)
+    {
+        if (!UnrenderedElementsHaveBoxes && IsLayoutInvariantElement(element))
+        {
+            UnrenderedElementsHaveBoxes = true;
+        }
+    }
+
     // ---- Per-frame layout-mutation batch (incremental layout) ----------------
     //
     // When RecordLayoutMutations is on, every layout-relevant DOM change appends

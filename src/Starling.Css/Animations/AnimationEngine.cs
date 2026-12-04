@@ -87,6 +87,13 @@ public sealed class AnimationEngine
         }
     }
 
+    /// <summary>Advances when script adds, removes or controls an animation. A paused, finished or
+    /// cancelled script animation changes what paints with no DOM mutation and nothing in flight.</summary>
+    public int ScriptChangeVersion { get; private set; }
+
+    /// <summary>Records a script playback change made on an <see cref="AnimationInstance"/>.</summary>
+    public void NoteScriptChange() => ScriptChangeVersion++;
+
     /// <summary>Total in-flight animation instances across all elements; for tests.</summary>
     public int ActiveCount
     {
@@ -177,6 +184,7 @@ public sealed class AnimationEngine
         }
 
         list.Add(new ScriptAnimation(inst, rule));
+        ScriptChangeVersion++;
         return inst;
     }
 
@@ -187,6 +195,7 @@ public sealed class AnimationEngine
         {
             if (list.RemoveAll(s => ReferenceEquals(s.Instance, instance)) > 0)
             {
+                ScriptChangeVersion++;
                 if (list.Count == 0)
                 {
                     _scriptActive.Remove(el);

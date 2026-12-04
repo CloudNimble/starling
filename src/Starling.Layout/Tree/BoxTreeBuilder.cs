@@ -132,6 +132,7 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
+        element.OwnerDocument?.NoteBoxBuilt(element);
         if (display == "contents")
         {
             BuildChildren(element, elementStyle, parentBox, cache);

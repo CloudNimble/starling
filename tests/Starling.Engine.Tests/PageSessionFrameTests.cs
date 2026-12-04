@@ -209,7 +209,9 @@ public sealed class PageSessionFrameTests
     [DataRow("requestAnimationFrame(tick);", "box.style.backgroundColor = 'rgb(255, 0, 0)';")]
     [DataRow("requestAnimationFrame(tick);", "box.className = 'box';")]
     [DataRow("requestAnimationFrame(tick);", "box.getBoundingClientRect();")]
+    [DataRow("requestAnimationFrame(tick);", "document.title = 'tick ' + ticks;")]
     [DataRow("setTimeout(tick, 16);", "")]
+    [DataRow("setTimeout(tick, 16);", "document.title = 'tick ' + ticks;")]
     [DataRow("setTimeout(tick, 16);", "box.style.backgroundColor = 'rgb(255, 0, 0)';")]
     public async Task Script_loop_that_changes_no_pixels_stays_clean(string schedule, string work)
     {
@@ -352,6 +354,68 @@ public sealed class PageSessionFrameTests
     }
 
     [TestMethod]
+    [DataRow("box.animate([{backgroundColor:'rgb(0, 0, 255)'},{backgroundColor:'rgb(0, 0, 255)'}], {duration:0, fill:'forwards'});")]
+    [DataRow("held.cancel();")]
+    [DataRow("paused.currentTime = 1000;")]
+    [DataRow("paused.finish();")]
+    public async Task Script_animation_change_from_a_timer_reaches_the_next_frame(string change)
+    {
+        using var files = new Pages();
+        var url = files.Write("script-animation.html", $$"""
+            <style>body{margin:0}div{width:40px;height:40px;background-color:rgb(255,0,0)}</style>
+            <div id=box></div><div id=other></div><div id=third></div>
+            <script>
+            var box = document.getElementById('box');
+            var blue = [{backgroundColor:'rgb(0, 0, 255)'},{backgroundColor:'rgb(0, 0, 255)'}];
+            var fade = [{backgroundColor:'rgb(255, 0, 0)'},{backgroundColor:'rgb(0, 0, 255)'}];
+            var held = document.getElementById('other').animate(blue, {duration:10, fill:'forwards'});
+            var paused = document.getElementById('third').animate(fade, {duration:1000, fill:'forwards'});
+            paused.pause();
+            document.addEventListener('click', function(){
+              setTimeout(function(){ {{change}} }, 100);
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 130), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(200);
+        await session.ClickAsync(60, 10);
+        using var before = await session.RenderAsync();
+
+        await session.AdvanceAsync(250);
+        (await session.NeedsRenderAsync()).Should().BeFalse("the timer has not run");
+        await session.AdvanceAsync(350);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the change is visible");
+    }
+
+    [TestMethod]
+    public async Task Title_change_reaches_the_next_frame_when_a_stylesheet_displays_the_title()
+    {
+        using var files = new Pages();
+        var url = files.Write("shown-title.html", """
+            <style>title{display:block}</style><title>a</title><p id=text>text</p>
+            <script>document.addEventListener('click', function(){
+              setTimeout(function(){ document.title = 'a much longer title'; }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(10);
+        (await session.ClickAsync("#text")).IsOk.Should().BeTrue();
+        using var before = await session.RenderAsync();
+
+        await session.AdvanceAsync(200);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the title text is on screen");
+    }
+
+    [TestMethod]
     public async Task Animation_without_keyframes_stays_clean()
     {
         using var files = new Pages();
@@ -418,6 +482,8 @@ public sealed class PageSessionFrameTests
     [DataRow("document.getElementById('pic').setAttribute('alt', 'a much longer replacement text');")]
     [DataRow("document.getElementById('field').value = 'typed by script';")]
     [DataRow("document.getElementById('check').checked = true;")]
+    [DataRow("document.getElementById('radio').checked = true;")]
+    [DataRow("document.getElementById('field').disabled = true;")]
     [DataRow("document.getElementById('field').focus();")]
     [DataRow("window.scrollTo(0, 30);")]
     [DataRow("document.getElementById('scroller').scrollTop = 30;")]
@@ -432,10 +498,10 @@ public sealed class PageSessionFrameTests
         var url = files.Write("change.html", $$"""
             <style>#box{width:40px;height:40px;background-color:rgb(255,0,0)}
             body{margin:0;height:400px}.blue{background-color:rgb(0,0,255) !important}
-            input:focus{outline:4px solid rgb(0,0,255)}a:link{color:rgb(255,0,0)}
+            input:focus{outline:4px solid rgb(0,0,255)}input:disabled{outline:4px solid rgb(0,255,0)}a:link{color:rgb(255,0,0)}
             #label::after{content:attr(data-label)}</style>
             <div id=box></div><p id=label></p><a id=link href="https://example.com/">link</a>
-            <input id=field><input id=check type=checkbox><img id=pic alt=x src="missing.png">
+            <input id=field><input id=check type=checkbox><input id=radio type=radio name=group><img id=pic alt=x src="missing.png">
             <textarea id=area></textarea><select id=choice><option>one<option>two</select>
             <details id=more><summary>more</summary><p>detail</p></details>
             <div id=scroller style="width:60px;height:30px;overflow:auto"><p>a</p><p>b</p><p>c</p><p>d</p></div>
