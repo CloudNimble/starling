@@ -107,6 +107,15 @@ public sealed class CalcEvaluatorTests
     }
 
     [TestMethod]
+    [Spec("css-values-4", "https://drafts.csswg.org/css-values-4/#comp-func", section: "10.2")]
+    public void Comparison_mixing_percentage_and_length_remains_symbolic()
+    {
+        ParseSingle("clamp(24px, 10%, 60px)").Should().BeOfType<CssCalc>();
+        ParseSingle("max(24px, min(10%, 60px))").Should().BeOfType<CssCalc>();
+        ParseSingle("min(10%, 20%)").Should().BeOfType<CssPercentage>().Which.Value.Should().Be(10);
+    }
+
+    [TestMethod]
     public void Round_default_strategy_is_nearest()
     {
         ParseSingle("round(2.7, 1)").Should().BeOfType<CssNumber>().Which.Value.Should().Be(3);

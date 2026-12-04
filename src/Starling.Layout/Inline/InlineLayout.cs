@@ -1076,7 +1076,7 @@ internal sealed class InlineLayout
             if (child is TextBox tb)
             {
                 tb.Fragments.Clear();
-                var text = NormalizeWhitespace(tb.Text);
+                var text = TextTransformer.Apply(NormalizeWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
                 if (text.Length == 0)
                 {
                     continue;

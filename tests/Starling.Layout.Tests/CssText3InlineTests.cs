@@ -179,6 +179,24 @@ public sealed class CssText3InlineTests
         words.Should().Contain("World");
     }
 
+    [TestMethod]
+    [Spec("css-text-3", "https://drafts.csswg.org/css-text-3/#text-transform-property", section: "2.1")]
+    public void TextTransform_applies_to_button_text_including_inherit()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0"><ul style="text-transform:uppercase">
+            <li><button style="text-transform:inherit">Manage cookies</button></li>
+            <li><button style="text-transform:lowercase">PLAIN</button></li>
+            </ul></body>
+            """,
+            new Size(2000, 600));
+
+        var texts = Fragments(root).Where(f => !string.IsNullOrWhiteSpace(f.Text)).Select(f => f.Text).ToList();
+        texts.Should().Contain("MANAGE COOKIES");
+        texts.Should().Contain("plain");
+    }
+
     // ---- letter-spacing / word-spacing ------------------------------------
 
     [TestMethod]

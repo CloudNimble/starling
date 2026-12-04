@@ -188,6 +188,33 @@ public class CssCalcResolverTests
     }
 
     [TestMethod]
+    [Spec("css-values-4", "https://drafts.csswg.org/css-values-4/#comp-func", section: "10.2")]
+    public void Comparison_mixing_percentage_and_length_waits_for_the_basis()
+    {
+        // clamp(24px, 10%, 60px) and max(24px, min(10%, 60px)).
+        var clamp = new CssCalc(new CalcFunction(
+            "clamp",
+            [new CalcLength(24, CssLengthUnit.Px), new CalcPercentage(10), new CalcLength(60, CssLengthUnit.Px)],
+            NumericType.Length));
+        var nested = new CssCalc(new CalcFunction(
+            "max",
+            [
+                new CalcLength(24, CssLengthUnit.Px),
+                new CalcFunction("min", [new CalcPercentage(10), new CalcLength(60, CssLengthUnit.Px)], NumericType.Length),
+            ],
+            NumericType.Length));
+        var noBasis = CssResolutionContext.Default with { PercentageBasisPx = double.NaN };
+
+        foreach (var value in new[] { clamp, nested })
+        {
+            var computed = CssCalcResolver.Resolve(value, noBasis);
+            computed.Should().BeOfType<CssCalc>("the percentage is not known until layout");
+            CssCalcResolver.Resolve(computed, Ctx(pctBasis: 512)).Should().BeOfType<CssLength>().Which.Value.Should().BeApproximately(51.2, 0.001);
+            CssCalcResolver.Resolve(computed, Ctx(pctBasis: 100)).Should().BeOfType<CssLength>().Which.Value.Should().Be(24);
+        }
+    }
+
+    [TestMethod]
     public void Resolve_non_length_value_returns_input()
     {
         var v = new CssNumber(42);

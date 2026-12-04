@@ -71,7 +71,7 @@ public static class CalcEvaluator
             throw new FormatException($"{name}() requires at least one argument");
         }
 
-        if (args.All(IsAbsoluteLiteral))
+        if (CanFold(args))
         {
             var values = args.Select(GetAbsoluteValue).ToArray();
             var unit = GetPreferredUnit(args);
@@ -88,7 +88,7 @@ public static class CalcEvaluator
             throw new FormatException("clamp() requires 3 arguments");
         }
 
-        if (args.All(IsAbsoluteLiteral))
+        if (CanFold(args))
         {
             var lo = GetAbsoluteValue(args[0]);
             var v = GetAbsoluteValue(args[1]);
@@ -118,7 +118,7 @@ public static class CalcEvaluator
             throw new FormatException("round() requires 2 numeric arguments");
         }
 
-        if (args.All(IsAbsoluteLiteral))
+        if (CanFold(args))
         {
             var a = GetAbsoluteValue(args[0]);
             var b = GetAbsoluteValue(args[1]);
@@ -147,7 +147,7 @@ public static class CalcEvaluator
             throw new FormatException(name + "() requires 2 arguments");
         }
 
-        if (args.All(IsAbsoluteLiteral))
+        if (CanFold(args))
         {
             var a = GetAbsoluteValue(args[0]);
             var b = GetAbsoluteValue(args[1]);
@@ -593,6 +593,12 @@ public static class CalcEvaluator
     }
 
     // ----------- Helpers -----------
+
+    // A percentage has no basis at parse time, so it folds only with other
+    // percentages, never with a length.
+    private static bool CanFold(List<CalcNode> args)
+        => args.All(IsAbsoluteLiteral)
+           && (!args.Any(a => a is CalcPercentage) || args.All(a => a is CalcPercentage));
 
     private static bool IsAbsoluteLiteral(CalcNode n) => n switch
     {

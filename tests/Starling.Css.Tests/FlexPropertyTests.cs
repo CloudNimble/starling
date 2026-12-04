@@ -87,6 +87,18 @@ public sealed class FlexPropertyTests
     }
 
     [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-flow-property", section: "5.3")]
+    public void Flex_flow_shorthand_resets_the_omitted_longhand_to_its_initial_value()
+    {
+        var wrapOnly = Expand("flex-flow: wrap;");
+        wrapOnly.Single(d => d.Id == PropertyId.FlexDirection).Value.Should().Be(new CssKeyword("row"));
+        wrapOnly.Single(d => d.Id == PropertyId.FlexWrap).Value.Should().Be(new CssKeyword("wrap"));
+
+        var directionOnly = Expand("flex-flow: column;");
+        directionOnly.Single(d => d.Id == PropertyId.FlexWrap).Value.Should().Be(new CssKeyword("nowrap"));
+    }
+
+    [TestMethod]
     public void Gap_shorthand_sets_row_and_column_gap()
     {
         var decls = Expand("gap: 8px 16px;");

@@ -1622,22 +1622,36 @@ public static class PropertyRegistry
     private static bool IsBasisValue(CssValue value)
         => value is CssLength or CssPercentage or CssKeyword { Name: "auto" or "content" or "min-content" or "max-content" or "fit-content" } or CssFunctionValue { Name: "fit-content" or "calc" };
 
+    // A shorthand sets every longhand; an omitted one takes its initial value
+    // (CSS Cascade 5 §2, css-flexbox-1 §5.3).
     private static IEnumerable<PropertyDeclaration> ExpandFlexFlow(List<CssValue> values, bool important)
     {
+        if (values is [CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" } global])
+        {
+            yield return new PropertyDeclaration(PropertyId.FlexDirection, global, important);
+            yield return new PropertyDeclaration(PropertyId.FlexWrap, global, important);
+            yield break;
+        }
+
+        CssValue direction = new CssKeyword("row");
+        CssValue wrap = new CssKeyword("nowrap");
         foreach (var v in values)
         {
             if (v is CssKeyword k)
             {
                 if (k.Name is "row" or "row-reverse" or "column" or "column-reverse")
                 {
-                    yield return new PropertyDeclaration(PropertyId.FlexDirection, v, important);
+                    direction = v;
                 }
                 else if (k.Name is "nowrap" or "wrap" or "wrap-reverse")
                 {
-                    yield return new PropertyDeclaration(PropertyId.FlexWrap, v, important);
+                    wrap = v;
                 }
             }
         }
+
+        yield return new PropertyDeclaration(PropertyId.FlexDirection, direction, important);
+        yield return new PropertyDeclaration(PropertyId.FlexWrap, wrap, important);
     }
 
     private static IEnumerable<PropertyDeclaration> ExpandSlashPair(

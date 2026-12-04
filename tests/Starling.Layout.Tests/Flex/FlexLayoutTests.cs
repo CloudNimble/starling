@@ -581,6 +581,27 @@ public sealed class FlexLayoutTests
         ById("wmid").Frame.Y.Should().BeApproximately(24, 0.5, "align-content: normal stretches the line into the clamped size");
     }
 
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    public void Column_item_content_height_is_measured_at_its_used_width()
+    {
+        // Each item's text wraps to two 10px lines at its 60px used width and
+        // fits one line at the 400px container width.
+        var root = Layout("""
+            <body style="margin:0; font:10px/10px monospace">
+              <div id="c1" style="display:flex; flex-direction:column; width:400px"><p id="p1" style="margin:0; max-width:60px">aaaa aaaa aaaa aaaa</p></div>
+              <div id="c2" style="display:flex; flex-direction:column; width:400px"><p id="p2" style="margin:0 0 0 340px">aaaa aaaa aaaa aaaa</p></div>
+              <div id="c3" style="display:flex; flex-direction:column; width:400px"><p id="p3" style="margin:0; padding-left:340px">aaaa aaaa aaaa aaaa</p></div>
+            </body>
+            """, new Size(800, 600));
+
+        Box.Box ById(string id) => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
+        ById("p1").Frame.Height.Should().BeApproximately(20, 0.5, "max-width caps the width the text wraps in");
+        ById("c1").Frame.Height.Should().BeApproximately(20, 0.5);
+        ById("p2").Frame.Height.Should().BeApproximately(20, 0.5, "the margin narrows the stretched width");
+        ById("p3").Frame.Height.Should().BeApproximately(20, 0.5, "the padding narrows the content width");
+    }
+
     // ---------- helpers ----------
 
     private static List<Box.Box> FlexChildren(Box.Box root)

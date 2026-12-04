@@ -131,7 +131,10 @@ public static class CssCalcResolver
         var name = f.Name.StartsWith("round-") ? "round" : f.Name;
         var strategy = f.Name.StartsWith("round-") ? f.Name["round-".Length..] : "nearest";
 
-        if (!args.All(IsLiteralOrFolded))
+        // A percentage without a basis cannot be compared with a length, so
+        // such a function stays symbolic until layout gives the basis.
+        if (!args.All(IsLiteralOrFolded)
+            || (args.Any(a => a is CalcPercentage) && !args.All(a => a is CalcPercentage)))
         {
             return f with { Arguments = args };
         }

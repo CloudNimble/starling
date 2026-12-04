@@ -735,7 +735,7 @@ internal sealed class BlockLayout
             ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, _viewport));
     }
 
-    private double ContentWidth(Box.Box box, double containerWidth, double? transferredWidth = null)
+    internal double ContentWidth(Box.Box box, double containerWidth, double? transferredWidth = null)
     {
         // CSS 2.1 §10.4 + css-sizing-3 §5: tentative width is `width` when it
         // resolves — a length/percentage or an intrinsic sizing keyword — else

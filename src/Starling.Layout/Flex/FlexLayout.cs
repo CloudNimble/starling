@@ -924,7 +924,7 @@ internal sealed class FlexLayout
         }
         // Column: the caller consumes only the returned content height, so a
         // clean subtree may replay it (reuseHeight) instead of re-laying.
-        return _block.LayoutItem(child, containerWidth, null, measure: true, reuseHeight: true);
+        return _block.LayoutItem(child, ColumnItemWidth(child, containerWidth), null, measure: true, reuseHeight: true);
     }
 
     /// <summary>
@@ -940,10 +940,18 @@ internal sealed class FlexLayout
         {
             return Math.Min(containerWidth, NaturalWidth(child, containerWidth));
         }
-        // Column direction: measure the child's natural height at the
-        // container width. Return-value-only consumer → replayable.
-        return _block.LayoutItem(child, containerWidth, null, measure: true, reuseHeight: true);
+        // Column direction: measure the child's natural height at its own
+        // content width. Return-value-only consumer → replayable.
+        return _block.LayoutItem(child, ColumnItemWidth(child, containerWidth), null, measure: true, reuseHeight: true);
     }
+
+    // Flexbox §9.2 step 3: a column item's content height depends on the
+    // width it lays out at: the container width less the item's margins,
+    // borders and padding, or its own width, clamped by min/max-width.
+    private double ColumnItemWidth(Box.Box child, double containerWidth)
+        => child.Kind == BoxKind.AnonymousBlock || child.Style is null
+            ? containerWidth
+            : _block.ContentWidth(child, containerWidth);
 
     /// <summary>
     /// The child's natural (max-content) outer width. For a non-flex child this
