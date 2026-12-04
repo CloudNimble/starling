@@ -2,7 +2,7 @@
 
 `main.c` calls the Starling engine through the NativeAOT shared library `libStarling.Native.dylib`. The C interface is in [starling.h](../../src/Starling.Native/starling.h).
 
-The program loads `page.html` and writes the first frame. It then clicks the Toggle button and writes a second frame. Each frame is saved as `.rgba` (raw bytes) and `.ppm`.
+The program loads `page.html` and writes the first frame as `native`. It then calls each input export once and checks the rendered pixels: click, pointer move, key press, typed text, timer advance, scroll and resize. It writes the frame after typing as `native-input`. Each frame is saved as `.rgba` (raw bytes) and `.ppm`. The program exits with 1 if any check sees no change.
 
 ## Build and run on macOS arm64
 

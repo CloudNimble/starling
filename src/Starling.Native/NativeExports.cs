@@ -82,6 +82,36 @@ public static unsafe class NativeExports
         }
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "starling_advance")]
+    public static int Advance(IntPtr session)
+        => Run(session, static page => page.AdvanceAsync());
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_resize")]
+    public static int Resize(IntPtr session, int width, int height)
+        => Run(session, page => page.ResizeAsync(new ViewportSize(width, height)));
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_scroll")]
+    public static int Scroll(IntPtr session, double x, double y, double deltaX, double deltaY)
+        => Run(session, page => page.ScrollAsync(x, y, deltaX, deltaY));
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_pointer_move")]
+    public static int PointerMove(IntPtr session, double x, double y)
+        => Run(session, page => page.MoveAsync(x, y));
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_type_text")]
+    public static int TypeText(IntPtr session, byte* text)
+    {
+        var value = Marshal.PtrToStringUTF8((IntPtr)text);
+        return value is null ? Fail("text is NULL.") : Run(session, page => page.TypeTextAsync(value));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_press_key")]
+    public static int PressKey(IntPtr session, byte* key)
+    {
+        var value = Marshal.PtrToStringUTF8((IntPtr)key);
+        return value is null ? Fail("key is NULL.") : Run(session, page => page.PressKeyAsync(value));
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "starling_render")]
     public static int Render(IntPtr session, byte* buffer, nuint capacity, int* width, int* height)
     {
@@ -106,6 +136,19 @@ public static unsafe class NativeExports
 
     [UnmanagedCallersOnly(EntryPoint = "starling_last_error")]
     public static byte* LastError() => (byte*)t_lastError;
+
+    private static int Run(IntPtr session, Func<PageSession, Task<PageState>> call)
+    {
+        try
+        {
+            call(Get(session)).GetAwaiter().GetResult();
+            return Ok;
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.GetBaseException().Message);
+        }
+    }
 
     private static PageSession Get(IntPtr session)
     {

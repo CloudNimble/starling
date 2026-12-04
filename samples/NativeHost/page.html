@@ -9,12 +9,25 @@
   #status.scripted { color: #2a9d8f; font-weight: bold; }
   #toggle { display: block; margin: 24px; width: 200px; height: 80px; background: #e9c46a; border: 0; }
   #toggle.on { background: #6a4c93; }
+  #row { display: flex; gap: 20px; margin: 24px; }
+  .probe { width: 60px; height: 60px; background: #9e9e9e; }
+  #hover.on { background: #d62828; }
+  #key.on { background: #0077b6; }
+  #timer.on { background: #2a9d8f; }
+  #field { width: 200px; height: 40px; font-size: 24px; }
+  #spacer { height: 1500px; }
 </style>
 </head>
 <body>
   <header><h1>Starling native host</h1></header>
   <div class="card"><p id="status">Script has not run.</p></div>
   <button id="toggle">Toggle</button>
+  <div id="row">
+    <div class="probe" id="hover"></div>
+    <div class="probe" id="key"></div>
+    <div class="probe" id="timer"></div>
+    <input id="field">
+  </div>
   <script>
     var status = document.getElementById('status');
     status.textContent = 'Script ran: ' + (6 * 7) + ' items';
@@ -22,8 +35,22 @@
     var bar = document.createElement('div');
     bar.style.cssText = 'height: 40px; margin: 0 24px; background: linear-gradient(to right, #2a9d8f, #e76f51);';
     document.body.appendChild(bar);
+    var spacer = document.createElement('div');
+    spacer.id = 'spacer';
+    document.body.appendChild(spacer);
     document.getElementById('toggle').addEventListener('click', function () {
       this.classList.toggle('on');
+      setTimeout(function () {
+        document.getElementById('timer').classList.add('on');
+      }, 200);
+    });
+    document.getElementById('hover').addEventListener('mouseover', function () {
+      this.classList.add('on');
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        document.getElementById('key').classList.add('on');
+      }
     });
   </script>
 </body>
