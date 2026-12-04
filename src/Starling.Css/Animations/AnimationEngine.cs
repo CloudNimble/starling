@@ -64,7 +64,8 @@ public sealed class AnimationEngine
             {
                 foreach (var inst in list)
                 {
-                    if (inst.IsInFlight)
+                    // An animation-name with no @keyframes rule creates no animation.
+                    if (inst.IsInFlight && _keyframes.ContainsKey(inst.Name))
                     {
                         return true;
                     }

@@ -85,7 +85,7 @@ public sealed class AnimationCompositor
                 // sampled mid-tween value), so re-feeding the same static
                 // value would look like a change and restart the
                 // transition every frame.
-                if (snap.TryGetValue(prop, out var lastStatic) && Equals(lastStatic, newVal))
+                if (snap.TryGetValue(prop, out var lastStatic) && CssValueEquality.DeepEquals(lastStatic, newVal))
                 {
                     continue;
                 }

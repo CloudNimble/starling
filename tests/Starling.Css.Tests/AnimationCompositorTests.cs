@@ -66,6 +66,53 @@ public sealed class AnimationCompositorTests
     }
 
     [TestMethod]
+    [DataRow("transform", "translateX(10px)")]
+    [DataRow("transform", "translateX(0) scale(1)")]
+    [DataRow("box-shadow", "0 0 4px rgb(0, 0, 0)")]
+    [DataRow("background-image", "linear-gradient(red, blue)")]
+    public void Recomputing_an_unchanged_value_starts_no_transition(string property, string value)
+    {
+        var engine = MakeEngine($"div {{ transition: {property} 1s linear; {property}: {value}; }}");
+        var el = MakeDiv();
+
+        foreach (var nowMs in new double[] { 0, 100, 200 })
+        {
+            engine.TransitionEngine.Tick(nowMs);
+            engine.ComputeWithAnimations(el, nowMs);
+        }
+
+        engine.TransitionEngine.ActiveCount.Should().Be(0);
+    }
+
+    [TestMethod]
+    public void Transform_transition_progresses_and_ends_while_the_cascade_reruns()
+    {
+        var engine = MakeEngine("""
+            div { transition: transform 1s linear; transform: translateX(0px); }
+            div.moved { transform: translateX(100px); }
+        """);
+        var el = MakeDiv();
+        engine.ComputeWithAnimations(el, nowMs: 0);
+        el.SetAttribute("class", "moved");
+        engine.ComputeWithAnimations(el, nowMs: 0);
+
+        engine.TransitionEngine.Tick(250);
+        engine.ComputeWithAnimations(el, nowMs: 250);
+        engine.TransitionEngine.Tick(500);
+        var halfway = engine.ComputeWithAnimations(el, nowMs: 500);
+
+        var translate = ((CssTransform)halfway.Get(PropertyId.Transform)).Functions.Should().ContainSingle()
+            .Which.Should().BeOfType<CssTranslate>().Subject;
+        translate.X.Value.Should().BeApproximately(50, 1e-6);
+
+        engine.TransitionEngine.Tick(1000);
+        engine.ComputeWithAnimations(el, nowMs: 1000);
+        engine.TransitionEngine.Tick(1100);
+        engine.ComputeWithAnimations(el, nowMs: 1100);
+        engine.TransitionEngine.ActiveCount.Should().Be(0);
+    }
+
+    [TestMethod]
     public void Animation_overrides_static_cascade_opacity()
     {
         var engine = MakeEngine("""

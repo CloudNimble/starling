@@ -132,7 +132,7 @@ public sealed class TransitionEngine
             return;
         }
 
-        if (Equals(previous, newValue))
+        if (CssValueEquality.DeepEquals(previous, newValue))
         {
             return;
         }
@@ -191,7 +191,7 @@ public sealed class TransitionEngine
             // settles — the hovered element flickers between its base and target
             // state. Leave the in-flight transition running; only a genuinely new
             // target (below) starts a fresh one (Transitions 1 §3 "reversing").
-            if (Equals(prior.To, newValue))
+            if (CssValueEquality.DeepEquals(prior.To, newValue))
             {
                 return;
             }
