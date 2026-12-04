@@ -272,6 +272,38 @@ public sealed class CssomCascadeTests
             .Be("item:auto zero:0px abs:0px cell:auto pre:0px flex:0px hidden:0px contents:0px via:auto");
     }
 
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-setproperty", section: "6.4.2")]
+    [Spec("css-variables-1", "https://drafts.csswg.org/css-variables-1/#defining-variables", section: "2")]
+    [SpecFact]
+    public async Task Inline_custom_property_names_keep_their_case()
+    {
+        // Custom property names are case-sensitive, so setProperty, a later
+        // edit of another property, and the typed style map must all keep the
+        // name `--Box-Size` that var() looks up.
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, """
+            <!doctype html><html><head><style>.box { display: block; width: var(--Box-Size, 1px); height: 1px }</style></head>
+            <body><div class="box" id="set"></div><div class="box" id="markup" style="--Box-Size: 30px"></div>
+            <div class="box" id="distinct"></div><div class="box" id="typed"></div><p id="out"></p>
+            <script>
+                var set = document.getElementById('set'), markup = document.getElementById('markup');
+                var distinct = document.getElementById('distinct'), typed = document.getElementById('typed');
+                set.style.setProperty('--Box-Size', '20px');
+                markup.style.setProperty('color', 'red');
+                distinct.style.setProperty('--Box-Size', '20px');
+                distinct.style.setProperty('--box-size', '5px');
+                typed.attributeStyleMap.set('--Box-Size', '40px');
+                document.getElementById('out').textContent = [set, markup, distinct, typed].map(function (e) {
+                    return e.id + ':' + getComputedStyle(e).width;
+                }).concat([distinct.style.getPropertyValue('--Box-Size'), distinct.style.getPropertyValue('--box-size'),
+                    typed.attributeStyleMap.get('--Box-Size').toString()]).join(' ');
+            </script></body></html>
+            """);
+
+        page.Document.GetElementById("out")!.TextContent.Should()
+            .Be("set:20px markup:30px distinct:20px typed:40px 20px 5px 40px");
+    }
+
     private static async Task<LaidOutPage> LayOutAsync(StarlingEngine engine, string html)
     {
         var fixture = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.html");

@@ -176,13 +176,13 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string property)
     {
-        var name = property.Trim().ToLowerInvariant();
+        var name = InlineStyleProperties.NormalizeName(property);
         return WrapStyleValue(realm, name, InlineStyleProperties.Get(self, name));
     }
 
     private static partial JsValue StylePropertyMapReadOnlyGet(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string property)
     {
-        var name = property.Trim().ToLowerInvariant();
+        var name = InlineStyleProperties.NormalizeName(property);
         return WrapStyleValue(realm, name, self.GetPropertyValue(name));
     }
 
@@ -200,7 +200,7 @@ internal static partial class HtmlDomBindings
     {
         if (args.Length >= 2)
         {
-            InlineStyleProperties.Set(self, IdlMarshal.ToUsvString(realm, args[0]).Trim().ToLowerInvariant(), NodeBindings.CoerceCssText(realm, args[1]));
+            InlineStyleProperties.Set(self, IdlMarshal.ToUsvString(realm, args[0]), NodeBindings.CoerceCssText(realm, args[1]));
         }
 
         return JsValue.Undefined;
@@ -210,7 +210,7 @@ internal static partial class HtmlDomBindings
     {
         if (args.Length >= 2)
         {
-            var name = IdlMarshal.ToUsvString(realm, args[0]).Trim().ToLowerInvariant();
+            var name = InlineStyleProperties.NormalizeName(IdlMarshal.ToUsvString(realm, args[0]));
             self.AppendStyleProperty(name, NodeBindings.CoerceCssText(realm, args[1]));
         }
 

@@ -25,10 +25,10 @@ public static class InlineStyleProperties
 
         public int InlinePropertyCount => Entries(element).Count;
         public bool HasStyleProperty(string property) => element.GetPropertyValue(property).Length != 0;
-        public string GetPropertyValue(string property) => Get(element, property.Trim().ToLowerInvariant());
-        public void SetProperty(string property, string value, string priority) => Set(element, property.Trim().ToLowerInvariant(), value.Trim());
+        public string GetPropertyValue(string property) => Get(element, property);
+        public void SetProperty(string property, string value, string priority) => Set(element, property, value.Trim());
         public void ClearStyle() => element.RemoveAttribute("style");
-        public void DeleteStyleProperty(string property) => Set(element, property.Trim().ToLowerInvariant(), null);
+        public void DeleteStyleProperty(string property) => Set(element, property, null);
 
         public void AppendStyleProperty(string property, string value)
         {
@@ -38,11 +38,19 @@ public static class InlineStyleProperties
 
         public string RemoveProperty(string property)
         {
-            var name = property.Trim().ToLowerInvariant();
+            var name = NormalizeName(property);
             var old = Get(element, name);
             Set(element, name, null);
             return old;
         }
+    }
+
+    /// <summary>CSSOM lowercases a property name unless it is a custom
+    /// property: custom property names are case-sensitive.</summary>
+    public static string NormalizeName(string property)
+    {
+        var name = property.Trim();
+        return name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
     }
 
     public static List<(string Name, string Value)> Entries(Element element)
@@ -62,13 +70,14 @@ public static class InlineStyleProperties
                 continue;
             }
 
-            list.Add((decl[..colon].Trim().ToLowerInvariant(), decl[(colon + 1)..].Trim()));
+            list.Add((NormalizeName(decl[..colon]), decl[(colon + 1)..].Trim()));
         }
         return list;
     }
 
     public static string Get(Element element, string kebabProp)
     {
+        var name = NormalizeName(kebabProp);
         var styleAttr = element.GetAttribute("style");
         if (string.IsNullOrEmpty(styleAttr))
         {
@@ -83,7 +92,7 @@ public static class InlineStyleProperties
                 continue;
             }
 
-            if (decl.AsSpan(0, colon).Trim().Equals(kebabProp, StringComparison.OrdinalIgnoreCase))
+            if (NormalizeName(decl[..colon]).Equals(name, StringComparison.Ordinal))
             {
                 return decl[(colon + 1)..].Trim();
             }
@@ -95,8 +104,9 @@ public static class InlineStyleProperties
     /// single property in the element's inline style attribute.</summary>
     public static void Set(Element element, string kebabProp, string? value)
     {
+        var name = NormalizeName(kebabProp);
         var styleAttr = element.GetAttribute("style") ?? "";
-        var pairs = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var pairs = new System.Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var decl in styleAttr.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var colon = decl.IndexOf(':');
@@ -105,15 +115,15 @@ public static class InlineStyleProperties
                 continue;
             }
 
-            pairs[decl[..colon].Trim().ToLowerInvariant()] = decl[(colon + 1)..].Trim();
+            pairs[NormalizeName(decl[..colon])] = decl[(colon + 1)..].Trim();
         }
         if (string.IsNullOrEmpty(value))
         {
-            pairs.Remove(kebabProp);
+            pairs.Remove(name);
         }
         else
         {
-            pairs[kebabProp] = value;
+            pairs[name] = value;
         }
         if (pairs.Count == 0)
         {
