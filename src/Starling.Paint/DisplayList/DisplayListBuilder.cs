@@ -2100,6 +2100,18 @@ public sealed class DisplayListBuilder
         var right = box.Border.Right;
         var bottom = box.Border.Bottom;
         var left = box.Border.Left;
+
+        // CSS UI 4 §7.1: a control with native appearance keeps its CSS
+        // border box, and Chrome's native frame draws an inset or outset
+        // border as a 1px line on its outer edge over the background.
+        if (IsNativeFrame(style))
+        {
+            top = Math.Min(top, 1);
+            right = Math.Min(right, 1);
+            bottom = Math.Min(bottom, 1);
+            left = Math.Min(left, 1);
+        }
+
         if (top + right + bottom + left == 0)
         {
             return;
@@ -2182,6 +2194,16 @@ public sealed class DisplayListBuilder
             Emit(list, new FillRect(b, leftColor, FillRectPixelAlignment.Preserve), b, current, cull);
         }
     }
+
+    private static bool IsNativeFrame(ComputedStyle style)
+        => style.Get(PropertyId.Appearance) is CssKeyword { Name: "auto" }
+            && IsInsetOrOutset(style, PropertyId.BorderTopStyle)
+            && IsInsetOrOutset(style, PropertyId.BorderRightStyle)
+            && IsInsetOrOutset(style, PropertyId.BorderBottomStyle)
+            && IsInsetOrOutset(style, PropertyId.BorderLeftStyle);
+
+    private static bool IsInsetOrOutset(ComputedStyle style, PropertyId id)
+        => style.Get(id) is CssKeyword { Name: "inset" or "outset" };
 
     // ---- css-backgrounds-3 §4.2 border styles + CSS UI 4 §3 outline ---------
 

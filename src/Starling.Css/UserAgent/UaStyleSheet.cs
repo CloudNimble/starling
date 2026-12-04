@@ -120,12 +120,10 @@ public static class UaStyleSheet
           font-size: 10pt;
           color: black;
           background-color: white;
-          /* Chrome's text field is 2px inset border plus 1px 2px padding, and
-             its native widget paints a thin border. A 1px border with 2px 3px
-             padding keeps both the edge widths and that look; buttons below
-             do the same against Chrome's 2px border and 1px 6px padding. */
-          border: 1px solid #767676;
-          padding: 2px 3px;
+          /* Chrome's edges. With appearance:auto the painter draws an inset
+             or outset border as a 1px native frame. */
+          border: 2px inset #767676;
+          padding: 1px 2px;
           margin: 0;
           appearance: auto;
         }
@@ -140,7 +138,8 @@ public static class UaStyleSheet
         }
         button, input[type="submit"], input[type="button"], input[type="reset"] {
           background-color: #efefef;
-          padding: 2px 7px;
+          border-style: outset;
+          padding: 1px 6px;
           text-align: center;
         }
         input[type="hidden"] { display: none; }
@@ -151,6 +150,9 @@ public static class UaStyleSheet
           border: none;
         }
         input[type="range"] { margin: 2px; }
+        input[type="color"], input[type="checkbox"], input[type="radio"], select, textarea {
+          border: 1px solid #767676;
+        }
         input[type="color"] {
           width: 50px;
           height: 27px;

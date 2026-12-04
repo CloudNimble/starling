@@ -218,6 +218,21 @@ public sealed class FormControlChromeTests
         CountRed(bmp).Should().Be(0);
     }
 
+    [TestMethod]
+    [Spec("css-ui-4", "https://drafts.csswg.org/css-ui-4/#appearance-switching", section: "7.1")]
+    [DataRow("<input", "", (byte)118, (byte)255)]
+    [DataRow("<button", "Go</button>", (byte)118, (byte)239)]
+    [DataRow("<input", "", (byte)0, (byte)0, "appearance:none; border-color:#000")]
+    public void Native_text_field_and_button_paint_a_thin_frame_in_their_2px_border(string open, string close, byte outer, byte inner, string style = "")
+    {
+        // Chrome: an unstyled field or button paints a 1px #767676 line on
+        // the outer pixel of its 2px border and its background on the inner
+        // one. Without native appearance the whole 2px border paints.
+        using var bmp = Render($"""<body style="margin:0">{open} style="position:absolute; left:10px; top:10px; {style}">{close}</body>""");
+
+        (bmp.GetPixel(10, 20).R, bmp.GetPixel(11, 20).R).Should().Be((outer, inner));
+    }
+
     // ----- display-list emission ----------------------------------------------
 
     private static PaintList BuildList(string html, LayoutSize viewport)

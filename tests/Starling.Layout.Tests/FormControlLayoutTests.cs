@@ -186,6 +186,35 @@ public sealed class FormControlLayoutTests
 
     [TestMethod]
     [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#form-controls", section: "15.3.10")]
+    [DataRow("input", "")]
+    [DataRow("button", "Go")]
+    [DataRow("input type=submit", "")]
+    public void Author_border_replaces_only_the_border_of_a_control(string control, string label)
+    {
+        // Chrome: a text field keeps 1px 2px padding and a button 1px 6px
+        // padding when the author sets border:1px, so the control shrinks by
+        // its 2px UA border less 1px on each side (179x20 to 177x18).
+        var tag = control.Split(' ')[0];
+        var root = Layout(
+            $"""
+            <body style="margin:0">
+            <div><{control} id=ua style="line-height:14px">{label}</div>
+            <div><{control} id=author style="line-height:14px; border:1px solid">{label}</div>
+            </body>
+            """.Replace("</div>", tag == "button" ? "</button></div>" : "</div>"), new Size(800, 600));
+
+        var ua = ById(root, "ua");
+        var author = ById(root, "author");
+        (ua.Border.Left, ua.Padding.Top, author.Padding.Top).Should().Be((2d, 1d, 1d));
+        (ua.Frame.Width - author.Frame.Width).Should().Be(2);
+        if (tag == "input" && !control.Contains("submit", StringComparison.Ordinal))
+        {
+            (ua.Frame.Height, author.Frame.Height).Should().Be((20d, 18d));
+        }
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#form-controls", section: "15.3.10")]
     [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-select-element-2", section: "15.5.16")]
     public void Form_controls_do_not_inherit_line_height_or_spacing()
     {
