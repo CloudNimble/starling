@@ -744,7 +744,9 @@ public sealed class DisplayListBuilder
         CornerRadii clipRadii = CornerRadii.None;
         if (clipsOverflow)
         {
-            var clipRect = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+            // The cull rect is in page coordinates, so map the local clip
+            // through the active transform before tightening it.
+            var clipRect = TransformedAabb(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), current);
             childCull = cull is { } c ? IntersectRect(c, clipRect) : clipRect;
 
             // Include border-radius in the clip so rounded overflow boxes

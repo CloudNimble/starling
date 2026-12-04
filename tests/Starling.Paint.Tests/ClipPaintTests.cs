@@ -7,6 +7,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -323,6 +324,31 @@ public sealed class ClipPaintTests
         bmp.GetPixel(100, 100).Should().Be(
             ((byte)0, (byte)0, (byte)255, (byte)255),
             "after PopClip, draws outside the old clip rect must paint normally");
+    }
+
+    [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-control", section: "3")]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-rendering", section: "6")]
+    [DataRow("transform:translateX(-200px)", "overflow:hidden")]
+    [DataRow("transform:translateX(-200px)", "overflow:clip")]
+    [DataRow("transform:translateX(-200px) rotate(180deg)", "overflow:hidden")]
+    [DataRow("transform:translateX(-200px);overflow:hidden", "")]
+    public void Overflow_clip_under_transformed_ancestor_clips_at_the_transformed_position(string transformStyle, string clipStyle)
+    {
+        // The transform moves the 200x20 box from x=200 to x=0. Chrome paints
+        // all 4000 red pixels at x 0..199; clipping at the untransformed
+        // position paints none of them.
+        var html =
+            "<body style='margin:0;background:#fff'>" +
+            $"<div style='position:absolute;left:200px;top:0;width:200px;height:20px;{transformStyle}'>" +
+            $"<div style='height:20px;{clipStyle}'><div style='height:20px;background:#f00'></div></div>" +
+            "</div></body>";
+
+        using var bmp = new Painter().RenderDocument(HtmlParser.Parse(html), new LayoutSize(400, 40));
+
+        BitmapPixels.CountExact(bmp, 255, 0, 0).Should().Be(4000);
+        bmp.GetPixel(100, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+        bmp.GetPixel(300, 10).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
     }
 
     [TestMethod]
