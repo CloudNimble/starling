@@ -9,7 +9,10 @@
 extern "C" {
 #endif
 
-/* One live page. Calls block until the engine finishes. Use a session from one thread at a time. */
+/*
+ * One live page. Calls block until the engine finishes. Use a session from one thread at a time.
+ * Every int32_t call returns 0, or -1 on failure with starling_last_error set.
+ */
 typedef struct starling_session starling_session;
 
 /* Viewport in CSS pixels. Returns NULL on failure. */
@@ -18,10 +21,10 @@ starling_session *starling_session_create(int32_t width, int32_t height);
 /* Waits for any active call, then frees the session. NULL is ignored. */
 void starling_session_destroy(starling_session *session);
 
-/* Loads an http, https or file URL (UTF-8). Returns 0, or -1 on failure. */
+/* Loads an http, https or file URL (UTF-8). */
 int32_t starling_navigate(starling_session *session, const char *url);
 
-/* Clicks at viewport CSS pixel (x, y). Returns 0, or -1 on failure. */
+/* Clicks at viewport CSS pixel (x, y). */
 int32_t starling_click(starling_session *session, double x, double y);
 
 /* Runs due timers, scroll events and animation frames. Page time is wall-clock time since the last navigation. */
