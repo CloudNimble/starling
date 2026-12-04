@@ -1085,8 +1085,13 @@ internal sealed class BlockLayout
         {
             // A height transferred from a definite width through aspect-ratio
             // is definite (css-sizing-4 §5), so the children's percentage
-            // heights resolve against it (CSS 2.1 §10.5).
-            contentHeight = LayoutChildren(box, width, height, measure, reuseHeight);
+            // heights resolve against it (CSS 2.1 §10.5). That is the ratio
+            // height before the content-based minimum: the minimum (§5.1) is
+            // measured with the percentages resolved, and growing the box to
+            // it does not resolve them again.
+            var ratioHeight = ClampHeight(box, TransferredHeight(box, width, containerHeight, contentHeight: 0)!.Value, containerHeight);
+            contentHeight = LayoutChildren(box, width, ratioHeight, measure, reuseHeight);
+            height = ClampHeight(box, TransferredHeight(box, width, containerHeight, contentHeight)!.Value, containerHeight);
         }
 
         return height;

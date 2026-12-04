@@ -85,6 +85,29 @@ public sealed class SizingKeywordsTests
         FindById(root, "half")!.Frame.Height.Should().Be(50);
     }
 
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum", section: "5.1")]
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    [TestMethod]
+    [DataRow("<div id='c' style='height:100%'>a<br>b<br>c<br>d</div>", 50d, 50d)]
+    [DataRow("<div id='c' style='height:50%'>a<br>b<br>c<br>d</div>", 50d, 25d)]
+    [DataRow("<div id='c' style='height:100%'>a<br>b<br>c<br>d</div><div style='height:10px'></div>", 60d, 50d)]
+    [DataRow("<div id='c' style='height:200%'>a</div>", 100d, 100d)]
+    [DataRow("<div id='c' style='max-height:100%'>a<br>b<br>c<br>d</div>", 50d, 50d)]
+    [DataRow("<div id='c' style='min-height:100%'>a<br>b<br>c<br>d</div>", 80d, 80d)]
+    [DataRow("<div id='c'>a<br>b<br>c<br>d</div>", 80d, 80d)]
+    public void Content_minimum_of_an_aspect_ratio_box_resolves_child_percentages_against_the_ratio_height(string content, double boxHeight, double childHeight)
+    {
+        // Chrome: a 400px-wide 8/1 box has a 50px ratio height. Its children's
+        // percentage heights resolve against 50px, and the content-based
+        // minimum grows the box only past what that layout overflows.
+        var root = Layout(
+            $"""<body style="margin:0; font:16px/20px Arial"><div id="box" style="width:400px; aspect-ratio:8/1">{content}</div></body>""",
+            new Size(800, 600));
+
+        FindById(root, "box")!.Frame.Height.Should().Be(boxHeight);
+        FindById(root, "c")!.Frame.Height.Should().Be(childHeight);
+    }
+
     [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#the-height-property", section: "10.5")]
     [TestMethod]
     public void Img_percentage_height_resolves_against_a_definite_parent_height()

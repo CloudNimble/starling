@@ -1,5 +1,7 @@
 using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Layout.Block;
+using Starling.Layout.Box;
 
 namespace Starling.Layout.Position;
 
@@ -10,7 +12,8 @@ namespace Starling.Layout.Position;
 /// <list type="number">
 ///   <item>Finds the containing block — the nearest positioned ancestor's
 ///   padding box, or the initial containing block (the viewport) when no
-///   positioned ancestor exists, or always the viewport for <c>fixed</c>.</item>
+///   positioned ancestor exists. For <c>fixed</c> only an ancestor with a
+///   transform, filter or containment counts, else the viewport.</item>
 ///   <item>Resolves <c>top</c>/<c>right</c>/<c>bottom</c>/<c>left</c>
 ///   (with percentages against the containing block's content-box size).</item>
 ///   <item>Determines the box's used width/height per CSS 2.1 §10.3.7 +
@@ -202,7 +205,7 @@ internal sealed class PositionLayout
         // padding-box top-left so it can serve as a containing block for
         // any absolutely-positioned descendant. Walk depth-first and keep a
         // stack of (positioned ancestor → padding-box document rect).
-        var ancestorStack = new System.Collections.Generic.Stack<Rect>();
+        var ancestorStack = new System.Collections.Generic.Stack<ContainingBlock>();
         Walk(root, parentContentOriginX: 0, parentContentOriginY: 0, ancestorStack,
             scroller: null, scrollerPadX: 0, scrollerPadY: 0);
     }
@@ -212,7 +215,7 @@ internal sealed class PositionLayout
     // document scroller) and the document-space origin of its padding box —
     // the scrollport origin every sticky constraint is expressed against.
     // Only meaningful when a scroll store is attached.
-    private void Walk(Box.Box box, double parentContentOriginX, double parentContentOriginY, System.Collections.Generic.Stack<Rect> ancestorStack,
+    private void Walk(Box.Box box, double parentContentOriginX, double parentContentOriginY, System.Collections.Generic.Stack<ContainingBlock> ancestorStack,
         Starling.Dom.Element? scroller, double scrollerPadX, double scrollerPadY)
     {
         // box.Frame is the *border-box* rect in parent's content-box coords.
@@ -270,19 +273,23 @@ internal sealed class PositionLayout
         }
 
         // If this box is out-of-flow, position it now. The containing block
-        // is the top-of-stack ancestor for absolute; or the viewport for
-        // fixed.
+        // is the top-of-stack ancestor for absolute. For fixed it is the
+        // nearest ancestor that contains fixed descendants, else the viewport.
+        box.FixedToViewport = false;
         if (props.IsOutOfFlow)
         {
-            Rect cb;
-            if (props.Kind == PositionKind.Fixed)
+            Rect? found = null;
+            foreach (var ancestor in ancestorStack)
             {
-                cb = _initialContainingBlock;
+                if (props.Kind != PositionKind.Fixed || ancestor.ContainsFixed)
+                {
+                    found = ancestor.PaddingBox;
+                    break;
+                }
             }
-            else // Absolute
-            {
-                cb = ancestorStack.Count > 0 ? ancestorStack.Peek() : _initialContainingBlock;
-            }
+
+            box.FixedToViewport = props.Kind == PositionKind.Fixed && found is null;
+            var cb = found ?? _initialContainingBlock;
 
             PlaceAbsoluteOrFixed(box, props, cb, parentContentOriginX, parentContentOriginY,
                 staticDocX: parentContentOriginX + box.StaticX,
@@ -310,11 +317,12 @@ internal sealed class PositionLayout
         }
 
         // Push the padding-box rect for *this* box if it establishes a
-        // containing block for absolute descendants.
-        var pushed = props.IsContainingBlockForAbsolute;
+        // containing block for absolute or fixed descendants.
+        var containsFixed = ContainsFixedDescendants(box);
+        var pushed = props.IsContainingBlockForAbsolute || containsFixed;
         if (pushed)
         {
-            ancestorStack.Push(paddingBoxRect);
+            ancestorStack.Push(new ContainingBlock(paddingBoxRect, containsFixed));
         }
 
         // A scroll container rebinds sticky descendants to itself: they stick
@@ -495,6 +503,61 @@ internal sealed class PositionLayout
             usedWidth,
             usedHeight);
     }
+
+    /// <summary>
+    /// True when <paramref name="box"/> is the containing block for fixed
+    /// descendants as well as absolute ones: a transform, perspective,
+    /// preserve-3d, filter or backdrop filter (css-transforms-1 §2,
+    /// css-transforms-2 §5 and §6, filter-effects-1 §5, filter-effects-2 §3),
+    /// layout or paint containment (css-contain-2 §3.2, §3.4), or a
+    /// <c>will-change</c> naming one of these properties (css-will-change-1 §2).
+    /// Non-atomic inline boxes do not take transforms or containment.
+    /// </summary>
+    private static bool ContainsFixedDescendants(Box.Box box)
+    {
+        if (box.Kind is BoxKind.Text or BoxKind.AnonymousBlock || box.Element is null || box.Style is not { } style)
+        {
+            return false;
+        }
+
+        if (box.Kind == BoxKind.Inline && style.Get(PropertyId.Display) is CssKeyword { Name: "inline" })
+        {
+            return false;
+        }
+
+        return !IsKeyword(style.Get(PropertyId.Transform), "none")
+            || !IsKeyword(style.Get(PropertyId.Translate), "none")
+            || !IsKeyword(style.Get(PropertyId.Scale), "none")
+            || !IsKeyword(style.Get(PropertyId.Rotate), "none")
+            || !IsKeyword(style.Get(PropertyId.Perspective), "none")
+            || IsKeyword(style.Get(PropertyId.TransformStyle), "preserve-3d")
+            || !IsKeyword(style.Get(PropertyId.Filter), "none")
+            || !IsKeyword(style.Get(PropertyId.BackdropFilter), "none")
+            || (IntrinsicSizes.ContainmentApplies(box) && Names(style.Get(PropertyId.Contain), ContainKeywords))
+            || Names(style.Get(PropertyId.WillChange), WillChangeKeywords);
+
+        static bool IsKeyword(CssValue? value, string name)
+            => value is null || value is CssKeyword k && k.Name.Equals(name, System.StringComparison.OrdinalIgnoreCase);
+
+        static bool Names(CssValue? value, System.Collections.Frozen.FrozenSet<string> names) => value switch
+        {
+            CssKeyword k => names.Contains(k.Name),
+            CssValueList list => list.Values.Any(v => v is CssKeyword k && names.Contains(k.Name)),
+            _ => false,
+        };
+    }
+
+    private static readonly System.Collections.Frozen.FrozenSet<string> ContainKeywords =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(["layout", "paint", "strict", "content"], System.StringComparer.OrdinalIgnoreCase);
+
+    private static readonly System.Collections.Frozen.FrozenSet<string> WillChangeKeywords =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(
+            ["transform", "translate", "scale", "rotate", "perspective", "transform-style", "filter", "backdrop-filter", "contain"],
+            System.StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>An ancestor's padding box that positioned descendants resolve
+    /// against, and whether fixed descendants use it too.</summary>
+    private readonly record struct ContainingBlock(Rect PaddingBox, bool ContainsFixed);
 
     /// <summary>
     /// A text box shares the style of the element box that holds it, and that

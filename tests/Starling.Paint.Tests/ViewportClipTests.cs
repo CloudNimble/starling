@@ -8,6 +8,7 @@ using Starling.Layout.Box;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -190,6 +191,28 @@ public sealed class ViewportClipTests
         redRect.Should().NotBeNull("the fixed red bar must survive culling at the scrolled viewport");
         redRect!.Bounds.Y.Should().Be(1000, "fixed-position translation should rebase Y to the viewport origin");
         redRect.Bounds.Height.Should().Be(50);
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#containing-block-for-all-descendants", section: "2")]
+    public void Fixed_box_inside_a_transformed_box_scrolls_with_the_page()
+    {
+        // The transformed box is the fixed bar's containing block, so the bar
+        // stays at page-Y 1100 when the viewport scrolls to 1000.
+        var html = """
+            <body style="margin:0">
+              <div style="height:1100px"></div>
+              <div style="transform:translateX(0);height:100px"><div style="position:fixed;top:0;left:0;width:800px;height:50px;background-color:rgb(255,0,0)"></div></div>
+              <div style="height:3000px"></div>
+            </body>
+            """;
+        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var root = engine.LayoutDocument(HtmlParser.Parse(html), new LayoutSize(800, 600));
+
+        var dl = new DisplayListBuilder().Build(root, new LayoutRect(0, 1000, 800, 600));
+
+        var redRect = dl.Items.OfType<FillRect>().Single(f => f.Color.R == 255 && f.Color.G == 0 && f.Color.B == 0);
+        redRect.Bounds.Y.Should().Be(1100);
     }
 
     [TestMethod]

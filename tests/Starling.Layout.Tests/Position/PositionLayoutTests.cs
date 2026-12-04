@@ -179,6 +179,72 @@ public sealed class PositionLayoutTests
     }
 
     [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#containing-block-for-all-descendants", section: "2")]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#individual-transforms", section: "5")]
+    [Spec("filter-effects-1", "https://www.w3.org/TR/filter-effects-1/#FilterProperty", section: "5")]
+    [Spec("css-contain-2", "https://www.w3.org/TR/css-contain-2/#containment-layout", section: "3.2")]
+    [Spec("css-will-change-1", "https://www.w3.org/TR/css-will-change-1/#will-change", section: "2")]
+    [DataRow("transform:translateX(0)", true)]
+    [DataRow("translate:0", true)]
+    [DataRow("scale:1", true)]
+    [DataRow("rotate:0deg", true)]
+    [DataRow("perspective:100px", true)]
+    [DataRow("transform-style:preserve-3d", true)]
+    [DataRow("filter:blur(0)", true)]
+    [DataRow("backdrop-filter:blur(0)", true)]
+    [DataRow("contain:layout", true)]
+    [DataRow("contain:paint", true)]
+    [DataRow("contain:strict", true)]
+    [DataRow("contain:content", true)]
+    [DataRow("will-change:transform", true)]
+    [DataRow("will-change:filter", true)]
+    [DataRow("will-change:contain", true)]
+    [DataRow("contain:size", false)]
+    [DataRow("container-type:size", false)]
+    [DataRow("will-change:opacity", false)]
+    public void Transform_filter_and_containment_make_the_containing_block_for_fixed_and_absolute_descendants(string style, bool establishes)
+    {
+        // Chrome: the fixed and the absolute child sit at (5, 3) inside the
+        // box at (100, 50) when the property establishes a containing block,
+        // else at (5, 3) in the viewport.
+        var root = Layout($"""
+            <body style="margin:0"><div style="height:50px"></div>
+            <div style="margin-left:100px; width:200px; height:30px; {style}">
+              <div id="f" style="position:fixed; left:5px; top:3px; width:20px; height:10px"></div>
+              <div id="a" style="position:absolute; left:5px; top:3px; width:20px; height:10px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var (x, y) = establishes ? (105d, 53d) : (5d, 3d);
+        foreach (var id in new[] { "f", "a" })
+        {
+            var rect = DocumentRectOf(ById(root, id)!);
+            rect.X.Should().BeApproximately(x, 0.5, $"#{id} with {style}");
+            rect.Y.Should().BeApproximately(y, 0.5, $"#{id} with {style}");
+        }
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#containing-block-for-all-descendants", section: "2")]
+    public void Positioned_box_inside_a_transformed_box_is_the_nearer_containing_block()
+    {
+        // Chrome: an absolute child uses the nearer relative box (x 145); a
+        // fixed child skips it for the transformed box (x 115).
+        var root = Layout("""
+            <body style="margin:0">
+            <div style="margin-left:100px; width:200px; transform:translateX(10px)">
+              <div style="position:relative; margin-left:30px; height:30px">
+                <div id="f" style="position:fixed; left:5px; top:3px; width:20px; height:10px"></div>
+                <div id="a" style="position:absolute; left:5px; top:3px; width:20px; height:10px"></div>
+              </div>
+            </div></body>
+            """, new Size(800, 600));
+
+        DocumentRectOf(ById(root, "f")!).X.Should().BeApproximately(105, 0.5, "layout leaves the 10px translation to paint");
+        DocumentRectOf(ById(root, "a")!).X.Should().BeApproximately(135, 0.5);
+    }
+
+    [TestMethod]
     public void Absolutely_positioned_sibling_is_removed_from_flow_so_subsequent_sibling_stacks_normally()
     {
         // Three children: in-flow 'a' (50 tall), absolute 'pos' (should not
@@ -387,6 +453,34 @@ public sealed class PositionLayoutTests
         }
 
         ById(root, "auto")!.Frame.Width.Should().BeApproximately(ById(root, "a2")!.Frame.Right, 0.5, "the row's max-content width includes the gap");
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#intrinsic-main-sizes", section: "9.9.1")]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#intrinsic-cross-sizes", section: "9.9.2")]
+    [DataRow("flex-direction:column; height:40px", "flex:1; width:20px", 20d)]
+    [DataRow("flex-direction:column", "flex:0 0 50px; width:20px", 20d)]
+    [DataRow("", "flex:1; width:20px", 20d)]
+    [DataRow("", "flex:0 0 50px; width:20px", 50d)]
+    [DataRow("", "flex:0 1 50px; width:20px", 20d)]
+    [DataRow("", "flex:1 0 50px; width:20px", 50d)]
+    [DataRow("", "flex:1 0 10px; width:20px", 20d)]
+    [DataRow("flex-direction:column; height:40px", "flex:1; min-width:20px", 20d)]
+    [DataRow("", "flex:1; min-width:20px", 20d)]
+    [DataRow("", "width:50px; max-width:30px", 30d)]
+    public void Absolutely_positioned_flex_container_shrinks_to_its_items_width(string container, string item, double expected)
+    {
+        // Chrome: a column container's width ignores flex-basis, which sizes
+        // the height. In a row an item's max-content width is capped by its
+        // flex base size when it cannot grow and floored by it when it cannot
+        // shrink. min-width and max-width clamp the width in both.
+        var root = Layout($"""
+            <body style="margin:0"><div style="position:relative; width:300px; height:100px">
+              <div id="c" style="position:absolute; left:0; top:0; display:flex; {container}"><div style="{item}"></div></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        ById(root, "c")!.Frame.Width.Should().BeApproximately(expected, 0.5);
     }
 
     [TestMethod]

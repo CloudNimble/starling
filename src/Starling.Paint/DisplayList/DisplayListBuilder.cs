@@ -293,11 +293,6 @@ public sealed class DisplayListBuilder
            || style.Get(PropertyId.Visibility) is not CssKeyword k
            || k.Name.Equals("visible", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsFixedPositioned(Box box, Func<Box, ComputedStyle?>? styleOverride)
-        => EffectiveStyle(box, styleOverride) is { } style
-           && style.Get(PropertyId.Position) is CssKeyword k
-           && k.Name.Equals("fixed", StringComparison.OrdinalIgnoreCase);
-
     private static bool IsStickyPositioned(Box box, Func<Box, ComputedStyle?>? styleOverride)
         => EffectiveStyle(box, styleOverride) is { } style
            && style.Get(PropertyId.Position) is CssKeyword k
@@ -321,16 +316,16 @@ public sealed class DisplayListBuilder
         var frameX = originX + box.Frame.X;
         var frameY = originY + box.Frame.Y;
 
-        // `position: fixed` anchors the box to the initial containing block (the
-        // viewport). Layout writes the resolved frame in viewport-relative
-        // coordinates — e.g. `inset-block-start: 0` becomes Y=0 in the page —
-        // but when the user scrolls the painter is asked for a viewport whose
+        // `position: fixed` without a transformed, filtered or contained
+        // ancestor anchors the box to the viewport. Layout writes the resolved
+        // frame in viewport-relative coordinates — e.g. `inset-block-start: 0`
+        // becomes Y=0 in the page — but when the user scrolls the painter is asked for a viewport whose
         // page-Y is non-zero. Adding the viewport origin here shifts the entire
         // fixed subtree onto the page coords the painter is sampling, so the
         // box stays glued to the viewport edge regardless of scroll position.
         // Skipped when no viewport is set (full-page screenshots) so headless
         // captures keep their pre-existing "fixed boxes at Y=0" output.
-        if (_hasViewport && IsFixedPositioned(box, styleOverride))
+        if (_hasViewport && box.FixedToViewport)
         {
             frameX += _viewportX;
             frameY += _viewportY;

@@ -3,6 +3,7 @@ using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Box;
+using Starling.Spec;
 using LayoutBox = Starling.Layout.Box.Box;
 
 namespace Starling.Engine.Tests;
@@ -33,6 +34,25 @@ public sealed class BoxHitTesterTests
         fragments.Select(f => f.Text).Should().Contain(" ");
         var space = fragments.First(f => f.Text == " ");
         space.Width.Should().BeGreaterThan(0, "the space fragment must have a positive advance");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#containing-block-for-all-descendants", section: "2")]
+    public void Fixed_box_inside_a_transformed_box_is_hit_where_it_scrolled_to()
+    {
+        // The transformed box is the fixed box's containing block, so with the
+        // page scrolled by 1000 the fixed box is still at page-Y 1100.
+        var root = Layout("""
+            <body style="margin:0">
+              <div style="height:1100px"></div>
+              <div style="transform:translateX(0);height:100px"><div id="bar" style="position:fixed;top:0;left:0;width:800px;height:50px"></div></div>
+              <div style="height:3000px"></div>
+            </body>
+            """, new Size(800, 600));
+
+        var hit = BoxHitTester.HitTest(root, 400, 1120, viewportX: 0, viewportY: 1000, scrollOffsets: null);
+
+        hit.Box?.Element?.GetAttribute("id").Should().Be("bar");
     }
 
     [TestMethod]

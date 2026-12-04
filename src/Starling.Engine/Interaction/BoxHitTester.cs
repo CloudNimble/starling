@@ -136,7 +136,7 @@ public static class BoxHitTester
         // painter rebases them by the viewport origin (= page scroll); the
         // hit-test does the same so a click on the painted-to-viewport box
         // matches its (newly translated) frame.
-        if (IsFixedPositioned(box))
+        if (box.FixedToViewport)
         {
             frameX += viewportX;
             frameY += viewportY;

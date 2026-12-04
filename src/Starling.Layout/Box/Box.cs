@@ -49,6 +49,14 @@ public abstract class Box
     /// </summary>
     internal bool IsInlineSplitPiece;
 
+    /// <summary>
+    /// True for a <c>position: fixed</c> box whose containing block is the
+    /// viewport, so paint and hit testing move it with the scroll position.
+    /// False when an ancestor's transform, filter or containment is its
+    /// containing block. Set by the positioning pass.
+    /// </summary>
+    public bool FixedToViewport { get; internal set; }
+
     public Edges Margin { get; internal set; }
     public Edges Padding { get; internal set; }
     public Edges Border { get; internal set; }

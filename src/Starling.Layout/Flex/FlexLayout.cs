@@ -1092,7 +1092,7 @@ internal sealed class FlexLayout
             foreach (var item in items)
             {
                 ResolveBoxModel(item, containerWidth);
-                sum += ItemNaturalWidth(item, containerWidth)
+                sum += ItemNaturalWidth(item, containerWidth, isRow: true)
                        + item.Padding.Horizontal + item.Border.Horizontal
                        + item.Margin.Horizontal;
             }
@@ -1106,7 +1106,7 @@ internal sealed class FlexLayout
         foreach (var item in items)
         {
             ResolveBoxModel(item, containerWidth);
-            var outer = ItemNaturalWidth(item, containerWidth)
+            var outer = ItemNaturalWidth(item, containerWidth, isRow: false)
                         + item.Padding.Horizontal + item.Border.Horizontal
                         + item.Margin.Horizontal;
             if (outer > max)
@@ -1178,28 +1178,50 @@ internal sealed class FlexLayout
     }
 
     /// <summary>
-    /// A single flex item's natural (max-content) inner width. Honours an
-    /// explicit <c>flex-basis</c> length, then an explicit <c>width</c>, then
-    /// falls back to <see cref="NaturalWidth"/> for the content size.
+    /// A single flex item's natural (max-content) inner width: its explicit
+    /// <c>width</c>, else <see cref="NaturalWidth"/> for the content size. In
+    /// a row a <c>flex-basis</c> length caps it when the item cannot grow and
+    /// floors it when the item cannot shrink (css-flexbox-1 §9.9.1). In a
+    /// column the basis sizes the height, so it does not apply. min-width and
+    /// max-width clamp the result (css-sizing-3 §5.1).
     /// </summary>
-    private double ItemNaturalWidth(Box.Box item, double containerWidth)
+    private double ItemNaturalWidth(Box.Box item, double containerWidth, bool isRow)
     {
-        if (item.Style is not null)
+        if (item.Style is null)
         {
-            var itemProps = FlexParser.ParseItem(item.Style);
-            if (BlockLayout.ContentBoxSize(item, itemProps.Basis, horizontal: true) is { } b)
+            return NaturalWidth(item, containerWidth);
+        }
+
+        var explicitWidth = BlockLayout.ContentBoxSize(
+            item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, IntrinsicSizes.PercentageBasis(containerWidth), _viewport, allowAuto: true), horizontal: true);
+        var width = Math.Max(0, explicitWidth ?? NaturalWidth(item, containerWidth));
+        var itemProps = FlexParser.ParseItem(item.Style);
+        if (isRow && BlockLayout.ContentBoxSize(item, itemProps.Basis, horizontal: true) is { } basis)
+        {
+            basis = Math.Max(0, basis);
+            if (itemProps.Grow == 0)
             {
-                return Math.Max(0, b);
+                width = Math.Min(width, basis);
             }
 
-            var explicitWidth = BlockLayout.ContentBoxSize(
-                item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, IntrinsicSizes.PercentageBasis(containerWidth), _viewport, allowAuto: true), horizontal: true);
-            if (explicitWidth is { } w)
+            if (itemProps.Shrink == 0)
             {
-                return Math.Max(0, w);
+                width = Math.Max(width, basis);
             }
         }
-        return NaturalWidth(item, containerWidth);
+
+        var percentageBasis = IntrinsicSizes.PercentageBasis(containerWidth);
+        if (BlockLayout.ContentBoxSize(item, BlockLayout.ResolveMaxLength(item.Style, PropertyId.MaxWidth, percentageBasis, _viewport), horizontal: true) is { } maxWidth)
+        {
+            width = Math.Min(width, maxWidth);
+        }
+
+        if (BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(item.Style, PropertyId.MinWidth, percentageBasis, _viewport), horizontal: true) is { } minWidth)
+        {
+            width = Math.Max(width, minWidth);
+        }
+
+        return Math.Max(0, width);
     }
 
     /// <summary>Measure the cross-axis natural size of an item that hasn't
