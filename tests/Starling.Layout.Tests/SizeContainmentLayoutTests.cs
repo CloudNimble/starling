@@ -191,6 +191,28 @@ public sealed class SizeContainmentLayoutTests
         Size(root, "dci").Should().Be((800d, 16d));
     }
 
+    [TestMethod]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#containment-layout", section: "3.3")]
+    public void Layout_contained_atomic_inline_sits_on_the_baseline_by_its_bottom_edge()
+    {
+        // The strut has no ascent or descent at font-size 0, so the baseline
+        // sits at the middle of the 20px line.
+        var root = Layout(
+            "div { font-size: 0; line-height: 20px; } span { font-size: 14px; }",
+            """
+            <div id=a><span style="display:inline-flex;height:30px;contain:layout"><span>x</span></span></div>
+            <div id=b><span style="display:inline-block;height:30px;contain:content">x</span></div>
+            <div id=c><span style="display:inline-flex;height:30px"><span>x</span></span></div>
+            <div id=e><span id=ek style="display:inline-block;height:4px;contain:strict"></span></div>
+            """);
+
+        Size(root, "a").Item2.Should().Be(40, "the half line below the baseline adds to the 30px box");
+        Size(root, "b").Item2.Should().Be(40);
+        Size(root, "c").Item2.Should().Be(30, "an uncontained box keeps its text baseline");
+        Size(root, "e").Item2.Should().Be(20);
+        FindBox(root, "ek")!.Frame.Y.Should().Be(6, "the box's bottom edge is on the baseline");
+    }
+
     private static (double, double) Size(Box.Box root, string id)
     {
         var frame = FindBox(root, id)!.Frame;

@@ -174,6 +174,33 @@ internal static class IntrinsicSizes
         return value is CssKeyword { Name: "none" } && BlockLayout.IsGridContainer(box.Style) ? null : IntrinsicSizeOverride(value);
     }
 
+    /// <summary>True when <paramref name="box"/> has layout containment
+    /// (<c>contain: layout | content | strict</c>), so it has no baseline
+    /// for alignment (css-contain-2 §3.3).</summary>
+    internal static bool HasLayoutContainment(Box.Box box)
+    {
+        if (!ContainmentApplies(box))
+        {
+            return false;
+        }
+
+        var value = box.Style!.Get(PropertyId.Contain);
+        if (value is CssValueList list)
+        {
+            foreach (var item in list.Values)
+            {
+                if (item is CssKeyword { Name: "layout" })
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return value is CssKeyword { Name: "layout" or "content" or "strict" };
+    }
+
     /// <summary>True when <paramref name="box"/> has size containment in both
     /// axes, so its block size is computed as if it had no content.</summary>
     internal static bool SizedAsEmpty(Box.Box box) => Contained(box, inlineOnly: false);

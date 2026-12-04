@@ -63,6 +63,8 @@ internal sealed class InlineLayout
         var containerSpec = ResolveFontSpec(container.Style);
         var lineHeight = ResolveLineHeight(container.Style, fontSize, containerSpec);
         var baseline = _measurer.Baseline(fontSize, containerSpec);
+        // CSS 2.2 §10.8.1: the strut's baseline, half-leading below the line top.
+        var strutBaseline = baseline + (lineHeight - _measurer.NormalLineHeight(fontSize, containerSpec)) / 2;
 
         // Collect a flat sequence of inline-formatting items by walking the
         // container's inline subtree. Regular `<span>` wrappers flatten so
@@ -145,7 +147,7 @@ internal sealed class InlineLayout
                         placedImages, ref cursorX, ref cursorY, ref currentLineHeight);
                     break;
                 case AtomicRun atomic:
-                    LayoutAtomic(atomic.Box, availableWidth,
+                    LayoutAtomic(atomic.Box, availableWidth, lineHeight, strutBaseline,
                         placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight);
                     break;
                 case LineBreakRun:
@@ -797,6 +799,8 @@ internal sealed class InlineLayout
     private void LayoutAtomic(
         InlineBox box,
         double availableWidth,
+        double strutLineHeight,
+        double strutBaseline,
         List<InlineBox> placedAtomics,
         ref double cursorX,
         ref double cursorY,
@@ -954,6 +958,19 @@ internal sealed class InlineLayout
 
         var outerWidth = contentWidth + box.Padding.Horizontal + box.Border.Horizontal;
         var outerHeight = contentHeight + box.Padding.Vertical + box.Border.Vertical;
+        var marginHeight = outerHeight + box.Margin.Vertical;
+
+        // Other atomic inlines stay top-aligned. A layout-contained one has no
+        // baseline, so its bottom margin edge sits on the strut's baseline
+        // (css-contain-2 §3.3, CSS 2.2 §10.8.1) and the line also keeps the
+        // strut's part below the baseline.
+        var top = 0d;
+        var lineExtent = marginHeight;
+        if (Block.IntrinsicSizes.HasLayoutContainment(box))
+        {
+            top = Math.Max(0, strutBaseline - marginHeight);
+            lineExtent = Math.Max(strutBaseline, marginHeight) + strutLineHeight - strutBaseline;
+        }
 
         // Wrap to a new line if this atomic doesn't fit and the line already
         // has content. Atomic items never split.
@@ -961,16 +978,16 @@ internal sealed class InlineLayout
         {
             cursorY += currentLineHeight;
             cursorX = 0;
-            currentLineHeight = outerHeight + box.Margin.Vertical;
+            currentLineHeight = lineExtent;
         }
         else
         {
-            currentLineHeight = Math.Max(currentLineHeight, outerHeight + box.Margin.Vertical);
+            currentLineHeight = Math.Max(currentLineHeight, lineExtent);
         }
 
         box.Frame = new Rect(
             cursorX + box.Margin.Left,
-            cursorY + box.Margin.Top,
+            cursorY + top + box.Margin.Top,
             outerWidth,
             outerHeight);
         placedAtomics.Add(box);
