@@ -102,6 +102,19 @@ public sealed class ImageSharpTextMeasurerTests
         measurer.NormalLineHeight(FontSize, FontSpec.Default).Should().BeGreaterThan(0);
     }
 
+    [TestMethod]
+    [DataRow(18d, 24d, 19d)]
+    [DataRow(21d, 28d, 22d)]
+    public void Normal_line_height_sums_whole_pixel_ascent_and_descent(double fontSize, double lineHeight, double baseline)
+    {
+        // Chrome with the bundled Open Sans (ascent 2189, descent 600 per
+        // 2048): at 18px 19.24 + 5.27 gives a 24px line, not 24.51 or 25.
+        using var measurer = new ImageSharpTextMeasurer();
+        var spec = new FontSpec(["Open Sans"], false, false, []);
+
+        (measurer.NormalLineHeight(fontSize, spec), measurer.Baseline(fontSize, spec)).Should().Be((lineHeight, baseline));
+    }
+
     /// <summary>
     /// Regression: when ImageSharpTextMeasurer replaced SkiaTextMeasurer the
     /// per-instance shape cache from commit 499ce3d was dropped. Article-class

@@ -117,13 +117,26 @@ public static class UaStyleSheet
         input, button, select, textarea {
           display: inline-block;
           font-family: sans-serif;
-          font-size: 13px;
+          font-size: 10pt;
           color: black;
           background-color: white;
+          /* Chrome's text field is 2px inset border plus 1px 2px padding, and
+             its native widget paints a thin border. A 1px border with 2px 3px
+             padding keeps both the edge widths and that look; buttons below
+             do the same against Chrome's 2px border and 1px 6px padding. */
           border: 1px solid #767676;
-          padding: 1px 2px;
+          padding: 2px 3px;
           margin: 0;
           appearance: auto;
+        }
+        /* HTML §15.3.10 and §15.5.16: controls do not inherit these. */
+        input, button, select, textarea {
+          letter-spacing: initial;
+          word-spacing: initial;
+          line-height: initial;
+          text-transform: initial;
+          text-indent: initial;
+          text-shadow: initial;
         }
         button, input[type="submit"], input[type="button"], input[type="reset"] {
           background-color: #efefef;
@@ -139,22 +152,13 @@ public static class UaStyleSheet
           box-sizing: border-box;
         }
 
-        /* Without an explicit height an empty `<input>` collapses to 0 because
-           we don't render the platform widget's intrinsic chrome. Force a
-           text-line's worth of min-height so empty fields are still visible;
-           author CSS that sets a real height/min-height wins over this. */
-        input { min-height: 1.2em; }
-
         /* Checkbox / radio widgets: a fixed square hit target (about the 13px
            native size), padding stripped so the glyph geometry the painter
-           draws (check mark / dot) fills the border box predictably. The
-           min-height override beats the text-input rule above via the
-           attribute selector's higher specificity. border-radius:50% turns
-           the radio's border into the outer circle. */
+           draws (check mark / dot) fills the border box predictably.
+           border-radius:50% turns the radio's border into the outer circle. */
         input[type="checkbox"], input[type="radio"] {
           width: 13px;
           height: 13px;
-          min-height: 13px;
           padding: 0;
         }
         input[type="radio"] { border-radius: 50%; }

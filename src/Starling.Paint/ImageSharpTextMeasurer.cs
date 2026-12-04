@@ -142,15 +142,17 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     // SixLabors.Fonts exposes ascender/descender/line-gap in font design units
     // on HorizontalMetrics; scale by (fontSize / UnitsPerEm) to get CSS px.
     // Descender is signed (negative below baseline in OpenType) — abs it so
-    // it composes additively with ascender.
+    // it composes additively with ascender. Each metric is rounded to whole
+    // pixels on its own, as Chrome does, so a normal line box and its
+    // baseline land on the same pixels as Chrome's.
     private static (double Ascent, double Descent, double Leading) ScaledMetrics(Font font)
     {
         var fm = font.FontMetrics;
         var h = fm.HorizontalMetrics;
         var scale = font.Size / fm.UnitsPerEm;
-        var ascent = h.Ascender * scale;
-        var descent = Math.Abs(h.Descender) * scale;
-        var leading = h.LineGap * scale;
+        var ascent = Math.Round(h.Ascender * scale, MidpointRounding.AwayFromZero);
+        var descent = Math.Round(Math.Abs(h.Descender) * scale, MidpointRounding.AwayFromZero);
+        var leading = Math.Round(h.LineGap * scale, MidpointRounding.AwayFromZero);
         return (ascent, descent, leading);
     }
 

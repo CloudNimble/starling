@@ -137,6 +137,51 @@ public sealed class FormControlLayoutTests
     }
 
     [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget", section: "15.5.4")]
+    [DataRow("")]
+    [DataRow("display:block;")]
+    public void Text_input_is_one_line_tall(string display)
+    {
+        // Chrome: a 14px line plus the 3px block edges gives a 20px field,
+        // with or without a value.
+        var root = Layout(
+            $"""
+            <body style="margin:0">
+            <div><input id=empty style="{display}line-height:14px"></div>
+            <div><input id=filled style="{display}line-height:14px" value="abc"></div>
+            </body>
+            """, new Size(800, 600));
+
+        (ById(root, "empty").Frame.Height, ById(root, "filled").Frame.Height).Should().Be((20d, 20d));
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#form-controls", section: "15.3.10")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-select-element-2", section: "15.5.16")]
+    public void Form_controls_do_not_inherit_line_height_or_spacing()
+    {
+        // Chrome: every control computes font-size 13.333px and line-height
+        // normal, so inherited text styles leave a 179x21 input and its
+        // 1px+2px block and 2px+2px inline edges unchanged.
+        var root = Layout(
+            """
+            <body style="margin:0">
+            <p><input id=ref><button id=refbtn>Go</button><select id=refsel><option>a b</option></select></p>
+            <div style="line-height:60px;letter-spacing:5px;word-spacing:9px;text-indent:30px">
+            <input id=input><button id=btn>Go</button><select id=sel><option>a b</option></select>
+            </div>
+            </body>
+            """, new Size(800, 600));
+
+        var input = ById(root, "input");
+        input.Style!.Get(Starling.Css.Properties.PropertyId.FontSize).Should().Be(new Starling.Css.Values.CssLength(40 / 3d, Starling.Css.Values.CssLengthUnit.Px));
+        (input.Padding.Top + input.Border.Top, input.Padding.Left + input.Border.Left).Should().Be((3d, 4d));
+        (input.Frame.Width, input.Frame.Height).Should().Be((ById(root, "ref").Frame.Width, ById(root, "ref").Frame.Height));
+        (ById(root, "btn").Frame.Width, ById(root, "btn").Frame.Height).Should().Be((ById(root, "refbtn").Frame.Width, ById(root, "refbtn").Frame.Height));
+        (ById(root, "sel").Frame.Width, ById(root, "sel").Frame.Height).Should().Be((ById(root, "refsel").Frame.Width, ById(root, "refsel").Frame.Height));
+    }
+
+    [TestMethod]
     public void Larger_size_attribute_widens_the_input()
     {
         var rootDefault = Layout("<body><input type=\"text\"></body>", new Size(2000, 600));
