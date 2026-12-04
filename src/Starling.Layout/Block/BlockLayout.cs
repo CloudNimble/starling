@@ -222,9 +222,7 @@ internal sealed class BlockLayout
             return _inline.LayoutBlockTextControl(parent, containerWidth);
         }
 
-        var cursorY = 0d;
-        var prevBottomMargin = 0d;
-        var first = true;
+        var flow = new BlockFlow(CollapsesTopMarginWithChildren(parent));
         // Every LayoutChildren call gets its own float context — every block
         // is treated as a new BFC for floats, which is a simplification of
         // CSS 2.1 §9.4.1 (BFCs are actually only established by floats,
@@ -254,14 +252,14 @@ internal sealed class BlockLayout
             if (IsOutOfFlow(child.Style))
             {
                 child.StaticX = 0;
-                child.StaticY = cursorY;
+                child.StaticY = flow.PendingY;
                 continue;
             }
 
             var floatSide = GetFloatSide(child.Style);
             if (floatSide is not null)
             {
-                LayoutFloat(child, containerWidth, containerHeight, floats, floatSide, cursorY);
+                LayoutFloat(child, containerWidth, containerHeight, floats, floatSide, flow.Y);
                 continue;
             }
 
@@ -273,25 +271,187 @@ internal sealed class BlockLayout
             if (clearSide is not null)
             {
                 var clearY = floats.ClearY(clearSide);
-                if (clearY > cursorY)
+                if (clearY > flow.PendingY)
                 {
-                    cursorY = clearY;
-                    prevBottomMargin = 0;
+                    flow.Flush();
+                    flow.Y = Math.Max(flow.Y, clearY);
                 }
             }
 
-            LayoutBlock(child, containerWidth, containerHeight, ref cursorY, ref prevBottomMargin, ref first, measure, reuseHeight);
+            LayoutBlock(child, containerWidth, containerHeight, ref flow, measure, reuseHeight);
         }
+
+        // CSS 2.2 §8.3.1: the last child's bottom margin adjoins the parent's
+        // when nothing separates them; with no content at all, every child
+        // margin adjoins the parent's top and bottom margins.
+        parent.ChildMarginsCollapseThrough = false;
+        parent.ChildMarginBottom = default;
+        if (CollapsesBottomMarginWithChildren(parent))
+        {
+            if (flow.AtTop && flow.CollapseTop)
+            {
+                parent.ChildMarginsCollapseThrough = true;
+                flow.Leading = flow.Pending;
+            }
+            else
+            {
+                parent.ChildMarginBottom = flow.Pending;
+            }
+        }
+        else
+        {
+            flow.Flush();
+        }
+
+        parent.ChildMarginTop = flow.Leading;
+
         // Grow the consumed height to enclose any floats that stick past the
         // last in-flow block (§10.6.7). Without this, a float-only container
         // would report zero height even though its floats are visible.
         var floatBottom = floats.MaxFloatBottom();
-        if (floatBottom > cursorY)
+        if (floatBottom > flow.Y)
         {
-            cursorY = floatBottom;
+            flow.Y = floatBottom;
         }
 
-        return cursorY;
+        return flow.Y;
+    }
+
+    /// <summary>
+    /// The block-direction state of one block formatting pass: the cursor and
+    /// the margins collapsed so far but not yet resolved (CSS 2.2 §8.3.1).
+    /// </summary>
+    private struct BlockFlow(bool collapseTop)
+    {
+        /// <summary>The bottom border edge of the last placed in-flow content.</summary>
+        public double Y;
+
+        /// <summary>Adjoining margins after <see cref="Y"/>, not yet resolved.</summary>
+        public MarginStrut Pending;
+
+        /// <summary>True while no content separates the next child from the
+        /// parent's top edge.</summary>
+        public bool AtTop = true;
+
+        /// <summary>True when the parent lets its first child's top margin
+        /// collapse through its top edge.</summary>
+        public readonly bool CollapseTop = collapseTop;
+
+        /// <summary>The margins that passed through the parent's top edge.</summary>
+        public MarginStrut Leading;
+
+        /// <summary>Where the next content starts once the pending margins resolve.</summary>
+        public readonly double PendingY => AtTop && CollapseTop ? Y : Y + Pending.Collapsed;
+
+        /// <summary>Resolves the pending margins: they leave through the
+        /// parent's top edge, or they separate the content.</summary>
+        public void Flush()
+        {
+            if (AtTop && CollapseTop)
+            {
+                Leading = Pending;
+            }
+            else
+            {
+                Y += Pending.Collapsed;
+            }
+
+            Pending = default;
+            AtTop = false;
+        }
+
+        /// <summary>Places an in-flow block of the given border-box height.</summary>
+        public void Place(Box.Box child, double width, double height)
+        {
+            if (child.MarginsCollapseThrough && height == 0)
+            {
+                Pending = Pending.Append(child.CollapsedMarginTop).Append(child.CollapsedMarginBottom);
+                child.Frame = new Rect(child.Margin.Left, PendingY, width, 0);
+                return;
+            }
+
+            Pending = Pending.Append(child.CollapsedMarginTop);
+            Flush();
+            child.Frame = new Rect(child.Margin.Left, Y, width, height);
+            Y += height;
+            Pending = child.CollapsedMarginBottom;
+        }
+
+        /// <summary>Places the line boxes of an anonymous block. An empty one
+        /// leaves the margins around it adjoining.</summary>
+        public void PlaceLines(Box.Box child, double width, double height)
+        {
+            if (height > 0)
+            {
+                Flush();
+            }
+
+            child.Frame = new Rect(0, height > 0 ? Y : PendingY, width, height);
+            Y += height;
+        }
+    }
+
+    /// <summary>
+    /// CSS 2.2 §8.3.1: a block's top margin adjoins its first in-flow child's
+    /// when the block does not establish a block formatting context (§9.4.1)
+    /// and has no top border or padding.
+    /// </summary>
+    private bool CollapsesTopMarginWithChildren(Box.Box box)
+        => IsBlockFlowWithoutFormattingContext(box) && box.Border.Top == 0 && box.Padding.Top == 0;
+
+    /// <summary>
+    /// CSS 2.2 §8.3.1: a block's bottom margin adjoins its last in-flow
+    /// child's when the block does not establish a block formatting context,
+    /// has no bottom border or padding, and an auto height. A min-height that
+    /// raises the height separates them; the caller checks that once the
+    /// height is resolved.
+    /// </summary>
+    private bool CollapsesBottomMarginWithChildren(Box.Box box)
+        => IsBlockFlowWithoutFormattingContext(box)
+            && box.Border.Bottom == 0
+            && box.Padding.Bottom == 0
+            && box.Style!.Get(PropertyId.Height) is CssKeyword { Name: "auto" }
+            && !IntrinsicSizes.TryGetPreferredRatio(box.Style, out _)
+            && IntrinsicSizes.ContainedHeight(box) is null;
+
+    /// <summary>
+    /// True for an in-flow block container in block flow that does not
+    /// establish a block formatting context (CSS 2.2 §9.4.1, css-display-3
+    /// §3, css-contain-2 §3.2, css-conditional-5 §5.1): not the root, a flex
+    /// or grid item, a float, absolutely positioned, a scroll container, a
+    /// flow-root, a contained or query container, a multi-column container,
+    /// or a form control or table part.
+    /// </summary>
+    private static bool IsBlockFlowWithoutFormattingContext(Box.Box box)
+    {
+        if (box is not BlockBox || box.Kind == BoxKind.AnonymousBlock || box.Element is not { } element
+            || box.Style is not { } style || box.Parent is not { } parent
+            || IsFlexContainer(parent.Style) || IsGridContainer(parent.Style)
+            || IsOutOfFlow(style) || GetFloatSide(style) is not null)
+        {
+            return false;
+        }
+
+        if (style.Get(PropertyId.Display) is not CssKeyword { Name: "block" or "list-item" }
+            || element.LocalName is "html" or "button" or "input" or "select" or "textarea" or "fieldset" or "legend"
+                or "table" or "caption" or "thead" or "tbody" or "tfoot" or "tr" or "td" or "th")
+        {
+            return false;
+        }
+
+        return style.Get(PropertyId.OverflowX) is CssKeyword { Name: "visible" or "clip" }
+            && style.Get(PropertyId.OverflowY) is CssKeyword { Name: "visible" or "clip" }
+            && style.Get(PropertyId.ContainerType) is CssKeyword { Name: "normal" }
+            && style.Get(PropertyId.ColumnCount) is CssKeyword { Name: "auto" }
+            && style.Get(PropertyId.ColumnWidth) is CssKeyword { Name: "auto" }
+            && !NamesContainment(style.Get(PropertyId.Contain));
+
+        static bool NamesContainment(CssValue? value) => value switch
+        {
+            CssKeyword { Name: "layout" or "paint" or "strict" or "content" } => true,
+            CssValueList list => list.Values.Any(NamesContainment),
+            _ => false,
+        };
     }
 
     private static string? GetFloatSide(ComputedStyle? style)
@@ -449,7 +609,7 @@ internal sealed class BlockLayout
             && box.Style!.Get(PropertyId.Display) is CssKeyword { Name: var display }
             && display.StartsWith("inline", StringComparison.OrdinalIgnoreCase);
 
-    private void LayoutBlock(Box.Box child, double containerWidth, double? containerHeight, ref double cursorY, ref double prevBottomMargin, ref bool first, bool measure = false, bool reuseHeight = false)
+    private void LayoutBlock(Box.Box child, double containerWidth, double? containerHeight, ref BlockFlow flow, bool measure, bool reuseHeight)
     {
         // Incremental reuse: a clean subtree laid out under the same constraint
         // space keeps its size and its descendants' (parent-relative) geometry,
@@ -472,15 +632,9 @@ internal sealed class BlockLayout
         if (_incremental && measure && reuseHeight && !child.SubtreeDirty
             && child.LaidConstraintMeasure == cs && child.Kind != BoxKind.AnonymousBlock)
         {
-            var mTop = child.Margin.Top;
-            var mCollapse = first ? mTop : Math.Max(0, Math.Max(mTop, prevBottomMargin) - prevBottomMargin);
-            cursorY += mCollapse;
-            first = false;
-            child.Frame = new Rect(child.Margin.Left, cursorY, child.Frame.Width, child.MeasuredHeight);
+            flow.Place(child, child.Frame.Width, child.MeasuredHeight);
             child.RelShiftValid = false; // fresh natural frame — see NoteRelaid
             ForgetFinalLayouts(child);
-            cursorY += child.MeasuredHeight + child.Margin.Bottom;
-            prevBottomMargin = child.Margin.Bottom;
             return;
         }
 
@@ -488,24 +642,15 @@ internal sealed class BlockLayout
         {
             if (child.Kind == BoxKind.AnonymousBlock)
             {
-                child.Frame = new Rect(0, cursorY, containerWidth, child.Frame.Height);
-                cursorY = child.Frame.Bottom;
-                prevBottomMargin = 0;
-                first = false;
+                flow.PlaceLines(child, containerWidth, child.Frame.Height);
                 return;
             }
 
-            var reuseTop = child.Margin.Top;
-            var reuseCollapse = first ? reuseTop : Math.Max(0, Math.Max(reuseTop, prevBottomMargin) - prevBottomMargin);
-            cursorY += reuseCollapse;
-            first = false;
-            child.Frame = new Rect(child.Margin.Left, cursorY, child.Frame.Width, child.Frame.Height);
+            flow.Place(child, child.Frame.Width, child.Frame.Height);
             // This is a NATURAL stack position: a relative/sticky child reused
             // in place must re-derive its shift from it, even when it lands
             // exactly on the previous pass's shifted frame (see NoteRelaid).
             child.RelShiftValid = false;
-            cursorY += child.Frame.Height + child.Margin.Bottom;
-            prevBottomMargin = child.Margin.Bottom;
             return;
         }
 
@@ -519,21 +664,18 @@ internal sealed class BlockLayout
             child.Border = Edges.Zero;
 
             var inlineHeight = _inline.Layout(child, containerWidth, measure, containerHeight);
-            child.Frame = new Rect(0, cursorY, containerWidth, inlineHeight);
-            cursorY = child.Frame.Bottom;
-            prevBottomMargin = 0;
-            first = false;
+            flow.PlaceLines(child, containerWidth, inlineHeight);
             Stamp(child, cs, measure);
             return;
         }
 
         ResolveBoxModel(child, containerWidth);
 
-        // Margin-collapse against previous sibling.
-        var topMargin = child.Margin.Top;
-        var collapseTop = first ? topMargin : Math.Max(0, Math.Max(topMargin, prevBottomMargin) - prevBottomMargin);
-        cursorY += collapseTop;
-        first = false;
+        // Flex, grid and replaced boxes keep their children's margins inside;
+        // block children overwrite these when margins pass through.
+        child.ChildMarginTop = default;
+        child.ChildMarginBottom = default;
+        child.ChildMarginsCollapseThrough = false;
 
         // A block-level replaced box takes its used size from CSS 2.2
         // §10.3.4 and §10.6.2, the same as inline, and auto margins absorb
@@ -542,13 +684,11 @@ internal sealed class BlockLayout
         {
             var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
             ResolveAutoHorizontalMargins(image, containerWidth, imageWidth);
-            image.Frame = new Rect(
-                image.Margin.Left,
-                cursorY,
+            SetCollapsedMargins(image, separatesBottom: true);
+            flow.Place(
+                image,
                 imageWidth + image.Padding.Horizontal + image.Border.Horizontal,
                 imageHeight + image.Padding.Vertical + image.Border.Vertical);
-            cursorY += image.Frame.Height + image.Margin.Bottom;
-            prevBottomMargin = image.Margin.Bottom;
             Stamp(image, cs, measure);
             return;
         }
@@ -574,17 +714,33 @@ internal sealed class BlockLayout
         {
             CenterButtonContent(child, resolvedHeight, childContentHeight);
         }
-        var fullHeight = resolvedHeight + child.Padding.Vertical + child.Border.Vertical;
+        // A min-height or max-height that changed the height separates the
+        // last child's bottom margin from the box's (CSS 2.2 §8.3.1), so that
+        // margin stays inside and the height is resolved again with it.
+        var separatesBottom = explicitHeight is not null || resolvedHeight != childContentHeight;
+        if (separatesBottom && child.ChildMarginBottom != default)
+        {
+            childContentHeight += child.ChildMarginBottom.Collapsed;
+            resolvedHeight = explicitHeight ?? ClampHeight(child, childContentHeight, containerHeight);
+        }
 
-        child.Frame = new Rect(
-            child.Margin.Left,
-            cursorY,
+        SetCollapsedMargins(child, separatesBottom);
+        flow.Place(
+            child,
             width + child.Padding.Horizontal + child.Border.Horizontal,
-            fullHeight);
-
-        cursorY += fullHeight + child.Margin.Bottom;
-        prevBottomMargin = child.Margin.Bottom;
+            resolvedHeight + child.Padding.Vertical + child.Border.Vertical);
         Stamp(child, cs, measure);
+    }
+
+    /// <summary>Combines <paramref name="child"/>'s own margins with the child
+    /// margins that pass through its edges, for its parent's block flow.</summary>
+    private static void SetCollapsedMargins(Box.Box child, bool separatesBottom)
+    {
+        child.CollapsedMarginTop = MarginStrut.Of(child.Margin.Top).Append(child.ChildMarginTop);
+        child.CollapsedMarginBottom = separatesBottom
+            ? MarginStrut.Of(child.Margin.Bottom)
+            : MarginStrut.Of(child.Margin.Bottom).Append(child.ChildMarginBottom);
+        child.MarginsCollapseThrough = child.ChildMarginsCollapseThrough && !separatesBottom;
     }
 
     /// <summary>

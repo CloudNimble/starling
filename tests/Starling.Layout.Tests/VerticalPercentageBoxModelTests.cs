@@ -82,8 +82,16 @@ public sealed class VerticalPercentageBoxModelTests
             </div></body>
             """, new Size(1280, 900));
 
+        // The margin collapses through the parent and body (CSS 2.2 §8.3.1),
+        // so it shows in the document position.
         var m = FindBox(root, b => b.Element?.GetAttribute("id") == "m")!;
-        m.Frame.Y.Should().BeApproximately(40, 0.5);
+        var y = m.Frame.Y;
+        for (var p = m.Parent; p is not null; p = p.Parent)
+        {
+            y += p.Frame.Y + p.Border.Top + p.Padding.Top;
+        }
+
+        y.Should().BeApproximately(40, 0.5);
     }
 
     [SpecFact]

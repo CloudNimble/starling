@@ -74,6 +74,26 @@ public abstract class Box
     internal double StaticX;
     internal double StaticY;
 
+    // ---- Margin collapsing (CSS 2.2 §8.3.1), written by block layout ---------
+
+    /// <summary>The margins of the first and last in-flow children that pass
+    /// through this box's top and bottom edges, set by block layout of its
+    /// children. Empty when the box separates them from its own margins.</summary>
+    internal Block.MarginStrut ChildMarginTop;
+    internal Block.MarginStrut ChildMarginBottom;
+
+    /// <summary>True when no content separates this box's top and bottom
+    /// edges, so the children's margins adjoin both.</summary>
+    internal bool ChildMarginsCollapseThrough;
+
+    /// <summary>This box's own top and bottom margins combined with the
+    /// child margins that pass through its edges, as its parent's block flow
+    /// collapses them; and whether its top and bottom margins adjoin. The
+    /// incremental reuse paths replay them.</summary>
+    internal Block.MarginStrut CollapsedMarginTop;
+    internal Block.MarginStrut CollapsedMarginBottom;
+    internal bool MarginsCollapseThrough;
+
     // ---- Incremental-layout cache (see Starling.Layout.Incremental) ----------
     //
     // These back constraint-space-keyed subtree reuse. They are written only on
