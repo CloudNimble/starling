@@ -1733,10 +1733,11 @@ internal sealed class GridLayout
             return 0;
         }
 
-        if (item is ImageBox)
+        if (item is ImageBox || Inline.InlineLayout.IsTextEntryInput(item.Element))
         {
-            // css-sizing-3 §5.2.2: a replaced element whose width or max-width
-            // is a percentage is compressible, so it contributes no minimum.
+            // css-sizing-3 §5.2.2: a replaced element or text input whose width
+            // or max-width is a percentage is compressible, so it contributes
+            // no minimum.
             return style.Get(PropertyId.Width) is CssPercentage or CssCalc
                 || style.Get(PropertyId.MaxWidth) is CssPercentage or CssCalc
                 ? 0

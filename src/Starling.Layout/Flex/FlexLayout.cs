@@ -945,6 +945,15 @@ internal sealed class FlexLayout
     {
         if (props.IsRow)
         {
+            // css-sizing-3 §5.2.2: a text input whose width or max-width is a
+            // percentage is compressible, so it has no min-content width.
+            if (Inline.InlineLayout.IsTextEntryInput(child.Element)
+                && (child.Style?.Get(PropertyId.Width) is CssPercentage or CssCalc
+                    || child.Style?.Get(PropertyId.MaxWidth) is CssPercentage or CssCalc))
+            {
+                return 0;
+            }
+
             // Min-content width is width-independent and stable while the subtree
             // is unchanged, so a clean item serves it from cache instead of
             // re-laying + re-measuring every descendant. (Column direction below

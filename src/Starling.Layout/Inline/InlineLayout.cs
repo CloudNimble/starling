@@ -1086,7 +1086,7 @@ internal sealed class InlineLayout
     /// <c>&lt;input&gt;</c>'s value/placeholder lives here, as does a
     /// <c>&lt;button&gt;</c>'s label text.
     /// </summary>
-    private double LayoutAtomicContent(InlineBox box, double fontSize, FontSpec spec)
+    private double LayoutAtomicContent(Box.Box box, double fontSize, FontSpec spec)
     {
         var baseline = _measurer.Baseline(fontSize, spec);
         double width = 0;
@@ -1118,6 +1118,33 @@ internal sealed class InlineLayout
         // sizing in line with what browsers settle on for proportional fonts.
         return Math.Max(width, InputSizeWidth(box));
     }
+
+    /// <summary>
+    /// Lays out a blockified text-entry <c>&lt;input&gt;</c>, which stays a
+    /// text-entry widget (HTML §15.5.15): its value or placeholder sits on one
+    /// line, and its content box is one line tall even when empty. Returns the
+    /// content height.
+    /// </summary>
+    internal double LayoutBlockTextControl(Box.Box control, double contentWidth)
+    {
+        var fontSize = ResolveFontSize(control.Style);
+        var spec = ResolveFontSpec(control.Style);
+        var lineHeight = ResolveLineHeight(control.Style, fontSize, spec);
+        foreach (var child in control.Children)
+        {
+            if (child.Kind == BoxKind.AnonymousBlock)
+            {
+                child.Frame = new Rect(0, 0, contentWidth, lineHeight);
+                LayoutAtomicContent(child, fontSize, spec);
+            }
+        }
+
+        LayoutAtomicContent(control, fontSize, spec);
+        return lineHeight;
+    }
+
+    /// <summary>True for an <c>&lt;input&gt;</c> whose <c>size</c> attribute sets its width.</summary>
+    internal static bool IsTextEntryInput(Element? element) => ResolveInputSizeCols(element) > 0;
 
     /// <summary>
     /// The content width that an <c>&lt;input&gt;</c>'s <c>size</c> attribute

@@ -101,6 +101,13 @@ public abstract class Box
     internal double? CachedMaxContentWidth;
 
     /// <summary>
+    /// The min- and max-content width of a blockified text-entry
+    /// <c>&lt;input&gt;</c>: the width its <c>size</c> attribute asks for, not
+    /// the width of its value. Set when the box lays out; null for other boxes.
+    /// </summary>
+    internal double? TextControlWidth;
+
+    /// <summary>
     /// The constraint space and consumed height of this box's last
     /// <em>measurement-mode</em> (intrinsic-sizing) layout. Mirrors
     /// <see cref="LaidConstraint"/> but for the measure pass, which uses a

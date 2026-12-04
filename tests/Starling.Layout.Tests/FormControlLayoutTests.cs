@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Spec;
 namespace Starling.Layout.Tests;
 
 /// <summary>
@@ -27,6 +28,48 @@ public sealed class FormControlLayoutTests
         // Default HTML size=20 → ~10 char-widths at 13px font ≈ 70+ px.
         input!.Frame.Width.Should().BeGreaterThan(40);
         input.Frame.Height.Should().BeGreaterThan(10);
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget", section: "15.5.15")]
+    [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#min-content-zero", section: "5.2.2")]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#min-size-auto", section: "4.5")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#min-size-auto", section: "6.6")]
+    public void Blockified_text_input_keeps_its_intrinsic_size()
+    {
+        // Chrome gives every blockified input the size of the inline one
+        // (179x21 at its UA font): a block, abspos or flex item, a long value
+        // on one line, and the minimum of a 1fr column or a flex:1 item.
+        // min-width:0 and a compressible percentage width give no minimum.
+        var root = Layout(
+            """
+            <body style="margin:0">
+            <p><input id=ref></p>
+            <div style="width:400px"><input id=block style="display:block"></div>
+            <div style="width:400px"><input id=long style="display:block" value="a much longer value than twenty characters typed into the field"></div>
+            <div style="position:relative;width:400px;height:30px"><input id=abs style="position:absolute"></div>
+            <div style="display:flex;width:400px"><input id=flex></div>
+            <div style="display:flex;width:100px"><input id=grow style="flex:1"><div style="width:10px"></div></div>
+            <div style="display:flex;width:100px"><input id=growzero style="flex:1;min-width:0"><div style="width:10px"></div></div>
+            <div style="display:flex;width:100px"><input id=growpct style="flex:1;width:100%"><div style="width:10px"></div></div>
+            <div style="display:grid;width:400px;grid-template-columns:repeat(6,1fr)"><input id=col><div id=colnext></div></div>
+            <div style="display:grid;width:400px;grid-template-columns:repeat(6,1fr)"><input style="width:100%"><div id=pctnext></div></div>
+            <div style="display:grid;width:400px;grid-template-columns:repeat(6,1fr)"><input style="min-width:0"><div id=zeronext></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        var reference = ById(root, "ref").Frame;
+        reference.Width.Should().BeGreaterThan(100);
+        string[] intrinsic = ["block", "long", "abs", "flex", "grow", "col"];
+        intrinsic.Select(id => ById(root, id).Frame.Width).Should().AllBeEquivalentTo(reference.Width);
+        string[] oneLine = ["block", "long", "abs"];
+        oneLine.Select(id => ById(root, id).Frame.Height).Should().AllBeEquivalentTo(reference.Height);
+        ById(root, "growzero").Frame.Width.Should().Be(90);
+        ById(root, "growpct").Frame.Width.Should().Be(90);
+        ById(root, "colnext").Frame.X.Should().Be(reference.Width);
+        ById(root, "colnext").Frame.Width.Should().BeApproximately((400 - reference.Width) / 5, 0.01);
+        ById(root, "pctnext").Frame.X.Should().BeApproximately(400d / 6, 0.01);
+        ById(root, "zeronext").Frame.X.Should().BeApproximately(400d / 6, 0.01);
     }
 
     [TestMethod]

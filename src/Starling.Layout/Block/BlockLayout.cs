@@ -217,6 +217,12 @@ internal sealed class BlockLayout
     /// </summary>
     internal double LayoutChildren(Box.Box parent, double containerWidth, double? containerHeight, bool measure, bool reuseHeight = false)
     {
+        if (parent is not InlineBox && Inline.InlineLayout.IsTextEntryInput(parent.Element))
+        {
+            parent.TextControlWidth = _inline.InputSizeWidth(parent);
+            return _inline.LayoutBlockTextControl(parent, containerWidth);
+        }
+
         var cursorY = 0d;
         var prevBottomMargin = 0d;
         var first = true;
@@ -806,6 +812,12 @@ internal sealed class BlockLayout
         else if (transferredWidth is { } tw)
         {
             tentative = tw;
+        }
+        else if (box is not InlineBox && Inline.InlineLayout.IsTextEntryInput(box.Element))
+        {
+            // A blockified text-entry widget keeps its fit-content width, which
+            // its size attribute sets (HTML §15.5.15).
+            tentative = _inline.InputSizeWidth(box);
         }
         else if (box.Element is { LocalName: "table", Namespace: Starling.Dom.Element.HtmlNamespace })
         {
