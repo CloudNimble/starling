@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <condition_variable>
@@ -94,9 +93,6 @@ public:
                        std::holds_alternative<Reload>(request)) {
                 begin_load();
             }
-            if (!std::holds_alternative<Advance>(request)) {
-                advance_interval_ = kActiveInterval;
-            }
             if (queue_.empty() || !merge(queue_.back(), request)) {
                 queue_.push_back(std::move(request));
             }
@@ -112,12 +108,8 @@ public:
         return queue_.empty() && !busy_;
     }
 
-    // Seconds to wait between timer ticks. A tick lays the page out again even when nothing changed, so the wait
-    // grows while ticks bring no new frame.
-    double advance_interval() {
-        std::lock_guard lock(mutex_);
-        return advance_interval_;
-    }
+    // Seconds between timer ticks.
+    static constexpr double kAdvanceInterval = 1.0 / 30.0;
 
     PageStatus status() {
         std::lock_guard lock(mutex_);
@@ -197,25 +189,12 @@ private:
             }
             publish_page_state();
 
-            // One render covers the whole batch. The engine can call a frame stale that paints the same pixels,
-            // so only a frame that differs from the one shown counts as new.
+            // One render covers the whole batch.
             const int32_t stale = starling_needs_render(session_);
-            bool changed = false;
             if (check("needs_render", stale < 0 ? -1 : 0) && stale == 1 && render(frame)) {
-                changed = frame.width != shown_.width || frame.height != shown_.height || frame.rgba != shown_.rgba;
-                if (changed) {
-                    shown_ = frame;
-                }
-            }
-            {
                 std::lock_guard lock(mutex_);
-                if (changed) {
-                    advance_interval_ = kActiveInterval;
-                    std::swap(frame, ready_);
-                    frame_ready_ = true;
-                } else {
-                    advance_interval_ = std::min(advance_interval_ * 2, kIdleInterval);
-                }
+                std::swap(frame, ready_);
+                frame_ready_ = true;
             }
             glfwPostEmptyEvent();
         }
@@ -342,14 +321,9 @@ private:
     bool busy_ = true;
     bool stop_ = false;
 
-    static constexpr double kActiveInterval = 1.0 / 30.0;
-    static constexpr double kIdleInterval = 1.0;
-    double advance_interval_ = kActiveInterval;
-
     // NULL when the session could not be created. Then no worker runs.
     starling_session *const session_;
     // Worker-thread state.
-    Frame shown_;
     bool page_loaded_ = false;
     std::thread worker_;
 };

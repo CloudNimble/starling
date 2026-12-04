@@ -564,7 +564,7 @@ int main(int argc, char **argv) {
 
             // The engine reports no pending timers, so the host polls. Skip a tick while the worker is behind.
             const double now = glfwGetTime();
-            if (status.has_page && now - last_advance >= engine.advance_interval() && engine.idle()) {
+            if (status.has_page && now - last_advance >= Engine::kAdvanceInterval && engine.idle()) {
                 last_advance = now;
                 engine.post(Advance{});
             }
