@@ -3,14 +3,48 @@ import CStarling
 import Foundation
 
 struct Frame: Sendable {
+    /// Device pixels.
     let width: Int
     let height: Int
+    /// Device pixels per CSS pixel.
+    let scale: Double
     /// Top-down, straight-alpha RGBA, `width * 4` bytes per row.
     let pixels: Data
 }
 
 struct EngineError: Error, CustomStringConvertible {
+    enum Code {
+        case stopped
+        case noPage
+        case noTextFocus
+        case other
+    }
+
+    let code: Code
     let description: String
+}
+
+struct Modifiers: OptionSet, Sendable {
+    let rawValue: UInt32
+
+    static let shift = Modifiers(rawValue: starling_modifier_shift)
+    static let control = Modifiers(rawValue: starling_modifier_control)
+    static let alt = Modifiers(rawValue: starling_modifier_alt)
+    static let meta = Modifiers(rawValue: starling_modifier_meta)
+}
+
+enum PointerButton: Sendable {
+    case primary
+    case middle
+    case secondary
+
+    fileprivate var code: Int32 {
+        switch self {
+        case .primary: STARLING_BUTTON_PRIMARY
+        case .middle: STARLING_BUTTON_MIDDLE
+        case .secondary: STARLING_BUTTON_SECONDARY
+        }
+    }
 }
 
 /// One host event for the page. Points and sizes are in viewport CSS pixels, y down.
@@ -20,13 +54,16 @@ enum Input: Sendable {
     case forward
     case reload
     case resize(width: Int, height: Int)
-    case click(CGPoint)
+    /// Device pixels per CSS pixel.
+    case deviceScale(Double)
+    case pointerDown(CGPoint, PointerButton, Modifiers)
+    case pointerUp(CGPoint, PointerButton, Modifiers)
     case pointerMove(CGPoint)
     /// Positive deltas move the content up and left, as DOM wheel deltas do.
     case scroll(at: CGPoint, deltaX: Double, deltaY: Double)
     case text(String)
-    /// A DOM key name such as `Enter`.
-    case key(String)
+    /// A DOM key name such as `Enter`, or one character.
+    case key(String, Modifiers)
 
     /// Whether the input replaces the page, so a failure belongs in the window, not the log.
     var isLoad: Bool {
@@ -47,12 +84,19 @@ struct PageState: Sendable, Equatable {
     static let noPage = PageState(url: "", title: "", canGoBack: false, canGoForward: false)
 }
 
+enum LoadOutcome: Sendable {
+    case loaded
+    case stopped
+    case failed(String)
+}
+
 struct StepResult: Sendable {
+    /// Nil when the frame on screen is still current.
     let frame: Frame?
     /// Nil when the engine could not report it.
     let state: PageState?
-    /// The failure of the last load in the step, if it failed.
-    let loadFailure: EngineError?
+    /// The outcome of the last load in the step. Nil when the step had no load.
+    let load: LoadOutcome?
     let errors: [EngineError]
 }
 
@@ -60,52 +104,69 @@ struct StepResult: Sendable {
 actor EngineSession {
     private let queue = DispatchSerialQueue(label: "starling.session")
     private nonisolated(unsafe) let handle: OpaquePointer
-    private var capacity: Int
-    /// The engine rejects input, advance and paint until a load succeeds.
-    private var hasPage = false
+    private var scale = 1.0
+    /// The engine rejects a resize before the first page, so the size waits for one.
+    private var resizeAwaitingPage: Input?
 
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     init(width: Int, height: Int) throws {
         guard let handle = starling_session_create(Int32(width), Int32(height)) else {
-            throw EngineSession.lastError()
+            // No session exists to hold the failure, so the engine keeps it for this thread.
+            throw EngineError(
+                code: .other,
+                description: starling_last_error().map { String(cString: $0) } ?? "unknown engine failure")
         }
         self.handle = handle
-        capacity = width * height * 4
     }
 
     deinit {
         starling_session_destroy(handle)
     }
 
-    /// Applies the inputs in order, runs due page work and paints. A failed input does not stop the rest.
+    /// Applies the inputs in order, runs due page work and paints if the frame is stale. A failed input does not stop the rest.
     func step(_ inputs: [Input]) -> StepResult {
         var errors: [EngineError] = []
-        var loadFailure: EngineError?
-        for input in inputs where input.isLoad || hasPage {
-            let failure = apply(input) != 0 ? EngineSession.lastError() : nil
+        var load: LoadOutcome?
+        for input in inputs {
+            let failure = apply(input) == 0 ? nil : lastFailure()
             if input.isLoad {
-                loadFailure = failure
-                hasPage = hasPage || failure == nil
-            } else if let failure {
-                errors.append(EngineError(description: "\(input): \(failure)"))
+                load = switch failure?.code {
+                case nil: .loaded
+                case .stopped: .stopped
+                default: .failed(failure?.description ?? "")
+                }
+                if failure == nil, let resize = resizeAwaitingPage {
+                    resizeAwaitingPage = nil
+                    if apply(resize) != 0 {
+                        errors.append(EngineError(code: .other, description: "\(resize): \(lastFailure())"))
+                    }
+                }
+            } else if case .resize = input, failure?.code == .noPage {
+                resizeAwaitingPage = input
+            } else if let failure, !EngineSession.isRoutine(failure, of: input) {
+                errors.append(EngineError(code: failure.code, description: "\(input): \(failure)"))
             }
         }
-        guard hasPage else {
-            return StepResult(frame: nil, state: .noPage, loadFailure: loadFailure, errors: errors)
-        }
         if starling_advance(handle) != 0 {
-            errors.append(EngineError(description: "advance: \(EngineSession.lastError())"))
+            let failure = lastFailure()
+            if failure.code != .noPage {
+                errors.append(EngineError(code: failure.code, description: "advance: \(failure)"))
+            }
         }
         var state: PageState?
         var frame: Frame?
-        do {
+        do throws(EngineError) {
             state = try readState()
-            frame = try render()
+            switch starling_needs_render(handle) {
+            case 0: break
+            case 1: frame = try render()
+            default: throw lastFailure()
+            }
         } catch {
             errors.append(error)
         }
-        return StepResult(frame: frame, state: state, loadFailure: loadFailure, errors: errors)
+        return StepResult(frame: frame, state: state, load: load, errors: errors)
     }
 
     /// Cancels the load in flight. The engine allows this call from another thread while a load blocks.
@@ -113,30 +174,39 @@ actor EngineSession {
         starling_stop(handle)
     }
 
+    /// Whether a failed input is expected in normal use, so it stays out of the log.
+    private static func isRoutine(_ failure: EngineError, of input: Input) -> Bool {
+        switch (failure.code, input) {
+        // The engine does not record a failed pointer up, so the code read after one is from an earlier call.
+        case (_, .pointerUp): false
+        case (.noPage, _), (.noTextFocus, .text): true
+        default: false
+        }
+    }
+
     private func readState() throws(EngineError) -> PageState {
         let back = starling_can_go_back(handle)
         let forward = starling_can_go_forward(handle)
-        guard back >= 0, forward >= 0 else {
-            throw EngineSession.lastError()
+        guard back >= 0, forward >= 0, let url = readText(starling_url), let title = readText(starling_title) else {
+            throw lastFailure()
         }
-        return PageState(
-            url: try readText(starling_url), title: try readText(starling_title),
-            canGoBack: back == 1, canGoForward: forward == 1)
+        return PageState(url: url, title: title, canGoBack: back == 1, canGoForward: forward == 1)
     }
 
+    /// Nil when the engine call fails with a buffer that is large enough.
     private func readText(
         _ read: (OpaquePointer?, UnsafeMutablePointer<CChar>?, Int, UnsafeMutablePointer<Int>?) -> Int32
-    ) throws(EngineError) -> String {
+    ) -> String? {
         var length = 0
         var buffer = [CChar](repeating: 0, count: 1024)
         if read(handle, &buffer, buffer.count, &length) != 0 {
             // A failed call still reports the length, so one larger buffer is enough.
             guard length >= buffer.count else {
-                throw EngineSession.lastError()
+                return nil
             }
             buffer = [CChar](repeating: 0, count: length + 1)
             guard read(handle, &buffer, buffer.count, &length) == 0 else {
-                throw EngineSession.lastError()
+                return nil
             }
         }
         return String(decoding: buffer.prefix(length).map { UInt8(bitPattern: $0) }, as: UTF8.self)
@@ -145,53 +215,61 @@ actor EngineSession {
     private func apply(_ input: Input) -> Int32 {
         switch input {
         case .navigate(let url):
-            starling_navigate(handle, url)
+            return starling_navigate(handle, url)
         case .back:
-            starling_back(handle)
+            return starling_back(handle)
         case .forward:
-            starling_forward(handle)
+            return starling_forward(handle)
         case .reload:
-            starling_reload(handle)
+            return starling_reload(handle)
         case .resize(let width, let height):
-            starling_resize(handle, Int32(width), Int32(height))
-        case .click(let point):
-            starling_click(handle, point.x, point.y)
+            return starling_resize(handle, Int32(width), Int32(height))
+        case .deviceScale(let newScale):
+            let status = starling_set_device_scale(handle, newScale)
+            if status == 0 {
+                scale = newScale
+            }
+            return status
+        case .pointerDown(let point, let button, let modifiers):
+            return starling_pointer_down(handle, point.x, point.y, button.code, modifiers.rawValue)
+        case .pointerUp(let point, let button, let modifiers):
+            return starling_pointer_up(handle, point.x, point.y, button.code, modifiers.rawValue)
         case .pointerMove(let point):
-            starling_pointer_move(handle, point.x, point.y)
+            return starling_pointer_move(handle, point.x, point.y)
         case .scroll(let point, let deltaX, let deltaY):
-            starling_scroll(handle, point.x, point.y, deltaX, deltaY)
+            return starling_scroll(handle, point.x, point.y, deltaX, deltaY)
         case .text(let text):
-            starling_type_text(handle, text)
-        case .key(let name):
-            starling_press_key(handle, name)
+            return starling_type_text(handle, text)
+        case .key(let name, let modifiers):
+            return starling_press_key_with_modifiers(handle, name, modifiers.rawValue)
         }
     }
 
     private func render() throws(EngineError) -> Frame {
         var width: Int32 = 0
         var height: Int32 = 0
-        // The engine reports the frame size even when the buffer is too small, so one retry is enough.
-        for _ in 0..<2 {
-            var pixels = Data(count: capacity)
-            let status = pixels.withUnsafeMutableBytes { buffer in
-                starling_render(handle, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &width, &height)
-            }
-            let needed = Int(width) * Int(height) * 4
-            if status == 0 {
-                pixels.count = needed
-                return Frame(width: Int(width), height: Int(height), pixels: pixels)
-            }
-            guard needed > capacity else {
-                throw EngineSession.lastError()
-            }
-            capacity = needed
+        guard starling_frame_size(handle, &width, &height) == 0 else {
+            throw lastFailure()
         }
-        throw EngineSession.lastError()
+        var pixels = Data(count: Int(width) * Int(height) * 4)
+        let status = pixels.withUnsafeMutableBytes { buffer in
+            starling_render(handle, buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count, &width, &height)
+        }
+        guard status == 0 else {
+            throw lastFailure()
+        }
+        return Frame(width: Int(width), height: Int(height), scale: scale, pixels: pixels)
     }
 
-    // The engine keeps the last error per thread. Call this before any suspension point,
-    // while still on the thread that made the failing call.
-    private static func lastError() -> EngineError {
-        EngineError(description: starling_last_error().map { String(cString: $0) } ?? "unknown engine failure")
+    /// The session's last failure. The next failed call replaces it, so read it straight after a call returns -1.
+    private func lastFailure() -> EngineError {
+        let code: EngineError.Code = switch starling_session_error_code(handle) {
+        case STARLING_ERROR_STOPPED: .stopped
+        case STARLING_ERROR_NO_PAGE: .noPage
+        case STARLING_ERROR_NO_TEXT_FOCUS: .noTextFocus
+        default: .other
+        }
+        let text = readText(starling_session_error) ?? ""
+        return EngineError(code: code, description: text.isEmpty ? "unknown engine failure" : text)
     }
 }

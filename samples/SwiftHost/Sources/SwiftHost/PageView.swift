@@ -13,12 +13,10 @@ final class PageView: NSView {
     private static let wheelLinePixels = 40.0
 
     private let session: EngineSession
-    private var frameSize = CGSize.zero
     private var pending: [Input] = []
     private var pump: Task<Void, Never>?
     private var lastReport = ""
     private var loadsInFlight = 0
-    private var stopRequested = false
     // Starts equal to what the window shows, so a failed first load leaves the typed address in place.
     private var lastState = PageState.noPage
 
@@ -29,7 +27,10 @@ final class PageView: NSView {
         self.session = session
         super.init(frame: frame)
         wantsLayer = true
-        layer?.contentsGravity = .resize
+        // A frame of the old size stays unscaled at the top left while the view resizes.
+        // The view is flipped, so the layer's bottom is the top of the page.
+        layer?.contentsGravity = .bottomLeft
+        layer?.masksToBounds = true
         layer?.backgroundColor = Theme.bg.cgColor
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
@@ -64,20 +65,13 @@ final class PageView: NSView {
     }
 
     func stop() {
-        guard loadsInFlight > 0 else {
-            return
-        }
-        stopRequested = true
         session.stop()
     }
 
     private func startLoad(_ input: Input) {
-        pending.append(input)
-        // The session may have been created at another size, and the engine rejects a resize with no page.
-        pending.append(.resize(width: max(1, Int(bounds.width)), height: max(1, Int(bounds.height))))
         loadsInFlight += 1
         onLoadStatus(.loading)
-        startPump()
+        enqueue(input)
     }
 
     /// One engine call runs at a time. Inputs that arrive during a slow step wait in `pending`
@@ -98,7 +92,7 @@ final class PageView: NSView {
                     return
                 }
                 self.report(result.errors)
-                self.finishLoads(inputs.count(where: \.isLoad), failure: result.loadFailure)
+                self.finishLoads(inputs.count(where: \.isLoad), outcome: result.load)
                 if let state = result.state, state != self.lastState {
                     self.lastState = state
                     self.onState(state)
@@ -111,7 +105,7 @@ final class PageView: NSView {
         }
     }
 
-    /// A step that keeps failing the same way, such as one with no page loaded, prints once.
+    /// A step that keeps failing the same way prints once.
     private func report(_ errors: [EngineError]) {
         let text = errors.map { "starling: \($0)\n" }.joined()
         if text != lastReport, !text.isEmpty {
@@ -120,12 +114,16 @@ final class PageView: NSView {
         lastReport = text
     }
 
-    private func finishLoads(_ count: Int, failure: EngineError?) {
+    private func finishLoads(_ count: Int, outcome: LoadOutcome?) {
         loadsInFlight -= count
-        if count > 0, loadsInFlight == 0 {
-            // A stopped load fails by design, so it is not an error to show.
-            onLoadStatus(stopRequested ? .idle : failure.map { .failed($0.description) } ?? .idle)
-            stopRequested = false
+        guard loadsInFlight == 0, let outcome else {
+            return
+        }
+        switch outcome {
+        case .loaded, .stopped:
+            onLoadStatus(.idle)
+        case .failed(let message):
+            onLoadStatus(.failed(message))
         }
     }
 
@@ -136,12 +134,9 @@ final class PageView: NSView {
 
     /// Merges an input into the newest pending one of the same kind, so a burst costs one engine call.
     private func enqueue(_ input: Input) {
-        // The engine rejects input before the first navigation.
-        guard pump != nil else {
-            return
-        }
+        defer { startPump() }
         switch (pending.last, input) {
-        case (.pointerMove, .pointerMove), (.resize, .resize):
+        case (.pointerMove, .pointerMove), (.resize, .resize), (.deviceScale, .deviceScale):
             pending[pending.count - 1] = input
         case (.scroll(_, let oldX, let oldY), .scroll(let point, let deltaX, let deltaY)):
             pending[pending.count - 1] = .scroll(at: point, deltaX: oldX + deltaX, deltaY: oldY + deltaY)
@@ -159,9 +154,49 @@ final class PageView: NSView {
         }
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        sendDeviceScale()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        sendDeviceScale()
+    }
+
+    private func sendDeviceScale() {
+        if let window {
+            enqueue(.deviceScale(window.backingScaleFactor))
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        enqueue(.click(enginePoint(event)))
+        enqueue(.pointerDown(enginePoint(event), .primary, Modifiers(event.modifierFlags)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        enqueue(.pointerUp(enginePoint(event), .primary, Modifiers(event.modifierFlags)))
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        enqueue(.pointerDown(enginePoint(event), .secondary, Modifiers(event.modifierFlags)))
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        enqueue(.pointerUp(enginePoint(event), .secondary, Modifiers(event.modifierFlags)))
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == PageView.middleButtonNumber {
+            enqueue(.pointerDown(enginePoint(event), .middle, Modifiers(event.modifierFlags)))
+        }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == PageView.middleButtonNumber {
+            enqueue(.pointerUp(enginePoint(event), .middle, Modifiers(event.modifierFlags)))
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -169,6 +204,14 @@ final class PageView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        enqueue(.pointerMove(enginePoint(event)))
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        enqueue(.pointerMove(enginePoint(event)))
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
         enqueue(.pointerMove(enginePoint(event)))
     }
 
@@ -182,19 +225,31 @@ final class PageView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else {
+        let flags = event.modifierFlags
+        let shortcut = !flags.isDisjoint(with: [.command, .control])
+        // With Command or Control held, `characters` is a control code or empty, not the key's character.
+        let characters = (shortcut ? event.charactersIgnoringModifiers : event.characters) ?? ""
+        if flags.contains(.command), PageView.appKitShortcuts.contains(characters.lowercased()) {
             super.keyDown(with: event)
             return
         }
         if let name = PageView.domKeyNames[event.keyCode] {
-            enqueue(.key(name))
+            enqueue(.key(name, Modifiers(flags)))
             return
         }
-        let text = String(String.UnicodeScalarView((event.characters ?? "").unicodeScalars.filter(PageView.isText)))
-        if !text.isEmpty {
-            enqueue(.text(text))
+        let text = String(String.UnicodeScalarView(characters.unicodeScalars.filter(PageView.isText)))
+        if text.isEmpty {
+            return
         }
+        // The engine inserts no text for a key pressed with Alt held, and Option composes characters on a Mac.
+        let composed = !shortcut && flags.contains(.option)
+        enqueue(text.count == 1 && !composed ? .key(text, Modifiers(flags)) : .text(text))
     }
+
+    /// Quit and Close.
+    private static let appKitShortcuts: Set<String> = ["q", "w"]
+
+    private static let middleButtonNumber = 2
 
     private static let domKeyNames: [UInt16: String] = [
         36: "Enter", 76: "Enter", 48: "Tab", 51: "Backspace", 117: "Delete",
@@ -206,15 +261,9 @@ final class PageView: NSView {
         scalar.value >= 0x20 && scalar.value != 0x7F && !(0xF700...0xF8FF).contains(scalar.value)
     }
 
-    /// Maps a view point to engine CSS pixels. The two differ while a frame of the old size is stretched over a resized view.
+    /// A view point is a CSS pixel, whatever the device scale.
     private func enginePoint(_ event: NSEvent) -> CGPoint {
-        let point = convert(event.locationInWindow, from: nil)
-        guard frameSize.width > 0, frameSize.height > 0, bounds.width > 0, bounds.height > 0 else {
-            return point
-        }
-        return CGPoint(
-            x: point.x * frameSize.width / bounds.width,
-            y: point.y * frameSize.height / bounds.height)
+        convert(event.locationInWindow, from: nil)
     }
 
     private func show(_ frame: Frame) {
@@ -235,7 +284,17 @@ final class PageView: NSView {
         else {
             return
         }
-        frameSize = CGSize(width: frame.width, height: frame.height)
+        layer?.contentsScale = frame.scale
         layer?.contents = image
+    }
+}
+
+private extension Modifiers {
+    init(_ flags: NSEvent.ModifierFlags) {
+        self = []
+        if flags.contains(.shift) { insert(.shift) }
+        if flags.contains(.control) { insert(.control) }
+        if flags.contains(.option) { insert(.alt) }
+        if flags.contains(.command) { insert(.meta) }
     }
 }
