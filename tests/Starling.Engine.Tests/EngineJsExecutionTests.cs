@@ -818,6 +818,31 @@ public sealed class EngineJsExecutionTests
         frames.Should().BeLessThan(100);
     }
 
+    [TestMethod]
+    [DataRow("", DisplayName = "target visible from the start")]
+    [DataRow("requestAnimationFrame(function () { document.getElementById('t').style.display = 'block'; });", DisplayName = "target shown by a frame after a layout")]
+    [DataRow("requestAnimationFrame(function () { document.getElementById('t').style.marginTop = '0'; });", DisplayName = "target moved into view by a frame after a layout")]
+    public async Task Intersection_observer_reports_a_target_in_view_within_the_load(string frame)
+    {
+        var initial = frame.Contains("display", StringComparison.Ordinal) ? "display:none" : frame.Length > 0 ? "margin-top:5000px" : "";
+        var html = $$"""
+            <!doctype html><html><body><p id="out">unseen</p><div id="t" style="height:10px;{{initial}}"></div>
+            <script>
+              new IntersectionObserver(function (entries) {
+                if (entries.some(function (e) { return e.isIntersecting; })) {
+                  document.getElementById('out').textContent = 'seen';
+                }
+              }).observe(document.getElementById('t'));
+              document.body.getBoundingClientRect();
+              {{frame}}
+            </script></body></html>
+            """;
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("seen").And.NotContain("unseen");
+    }
+
     [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#message-channels", "9.4.2 Message channels")]
     [SpecFact]
     public async Task Endless_message_channel_ping_pong_runs_and_then_settles_on_the_budget()

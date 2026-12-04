@@ -91,13 +91,22 @@ public sealed class StyleEngine
     /// <paramref name="name"/> of <paramref name="element"/> changes from
     /// <paramref name="oldValue"/> (null when absent) to its current value,
     /// through selectors alone. An attribute a pseudo-class reads reaches the
-    /// document. Box building and layout read other attributes, such as an
-    /// <c>li</c> element's <c>value</c>, which the caller must handle.</summary>
+    /// document. An <c>attr()</c> value can read any attribute of its element.
+    /// Box building and layout read other attributes, such as an <c>li</c>
+    /// element's <c>value</c>, which the caller must handle.</summary>
     public StyleChangeReach AttributeChangeReach(Element element, string name, string? oldValue)
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(name);
-        return Dependencies.AttributeChangeReach(element, name, oldValue);
+        var reach = Dependencies.AttributeChangeReach(element, name, oldValue);
+        if (reach == StyleChangeReach.None
+            && (_sheetIndexes.Values.Any(index => index.UsesAttr)
+                || element.GetAttribute("style")?.Contains("attr(", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            return StyleChangeReach.Subtree;
+        }
+
+        return reach;
     }
 
     /// <summary>The elements whose style can change through <c>:has()</c> when
@@ -263,6 +272,60 @@ public sealed class StyleEngine
         foreach (var (root, scope) in _shadowScopes)
         {
             if (!inputs.ShadowSheets.TryGetValue(root, out var sheets)
+                || !scope.Sheets.SequenceEqual(sheets, ReferenceEqualityComparer.Instance))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether this engine computes the styles of a new engine with
+    /// the user-agent sheet, <paramref name="media"/>,
+    /// <paramref name="fontMetrics"/>, <paramref name="documentSheets"/> in
+    /// order, and each sheet of <paramref name="shadowSheets"/> added to its
+    /// shadow root in order. False while interaction state is set.</summary>
+    public bool HasSheets(
+        MediaContext media,
+        IFontMetricsProvider fontMetrics,
+        IReadOnlyList<StyleSheet> documentSheets,
+        IReadOnlyList<(StyleSheet Sheet, ShadowRoot Scope)> shadowSheets)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+        ArgumentNullException.ThrowIfNull(fontMetrics);
+        ArgumentNullException.ThrowIfNull(documentSheets);
+        ArgumentNullException.ThrowIfNull(shadowSheets);
+        if (InteractionContext is not null
+            || _mediaContext != media
+            || !SameFontMetrics(FontMetrics, fontMetrics)
+            || _documentSheets.Count != documentSheets.Count + 1
+            || !ReferenceEquals(_documentSheets[0], s_userAgentSheet)
+            || !_documentSheets.Skip(1).SequenceEqual(documentSheets, ReferenceEqualityComparer.Instance))
+        {
+            return false;
+        }
+
+        var scopes = new Dictionary<ShadowRoot, List<StyleSheet>>(ReferenceEqualityComparer.Instance);
+        foreach (var (sheet, scope) in shadowSheets)
+        {
+            if (!scopes.TryGetValue(scope, out var sheets))
+            {
+                sheets = [];
+                scopes.Add(scope, sheets);
+            }
+
+            sheets.Add(sheet);
+        }
+
+        if (scopes.Count != _shadowScopes.Count)
+        {
+            return false;
+        }
+
+        foreach (var (root, sheets) in scopes)
+        {
+            if (!_shadowScopes.TryGetValue(root, out var scope)
                 || !scope.Sheets.SequenceEqual(sheets, ReferenceEqualityComparer.Instance))
             {
                 return false;
@@ -695,6 +758,9 @@ public sealed class StyleEngine
         public IReadOnlyCollection<string> ReferencedAttributes { get; set; } = [];
 
         public SelectorDependencies Dependencies { get; set; } = new();
+
+        /// <summary>A declaration of the sheet calls <c>attr()</c>.</summary>
+        public bool UsesAttr { get; set; }
     }
 
     private static readonly ConditionalWeakTable<StyleSheet, SheetIndex> s_sheetIndexes = new();
@@ -738,6 +804,7 @@ public sealed class StyleEngine
         CollectReferencedAttributes(index, attributes);
         index.ReferencedAttributes = attributes;
         index.Dependencies = SelectorDependencies.Of(index.SelectorLists);
+        index.UsesAttr = UsesAttr(sheet.Rules);
         return index;
     }
 
@@ -748,6 +815,44 @@ public sealed class StyleEngine
 
     private static AtRule? ParseMediaRule(string media)
         => CssParser.ParseStyleSheet($"@media {media} {{}}").Rules is [AtRule { Name: "media" } rule] ? rule : null;
+
+    private static bool UsesAttr(IReadOnlyList<CssRule> rules)
+    {
+        foreach (var rule in rules)
+        {
+            var uses = rule switch
+            {
+                StyleRule style => style.Declarations.Any(d => UsesAttr(d.Value)) || UsesAttr(style.NestedRulesOrEmpty),
+                AtRule at => at.Declarations.Any(d => UsesAttr(d.Value)) || UsesAttr(at.Rules),
+                _ => false,
+            };
+            if (uses)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool UsesAttr(IReadOnlyList<CssComponentValue> values)
+    {
+        foreach (var value in values)
+        {
+            var uses = value switch
+            {
+                CssFunction function => function.Name.Equals("attr", StringComparison.OrdinalIgnoreCase) || UsesAttr(function.Values),
+                CssSimpleBlock block => UsesAttr(block.Values),
+                _ => false,
+            };
+            if (uses)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static void IndexRules(
         SheetIndex index,

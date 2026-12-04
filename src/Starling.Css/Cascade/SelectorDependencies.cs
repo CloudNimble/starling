@@ -16,6 +16,9 @@ public enum StyleChangeReach
     /// <summary>The changed element's parent and the parent's descendants.</summary>
     ParentSubtree,
 
+    /// <summary>No element.</summary>
+    None,
+
     /// <summary>Any element.</summary>
     Document,
 }
@@ -45,6 +48,8 @@ internal sealed class SelectorDependencies
     ];
 
     // Class names compare without case: quirks mode matches them that way.
+    private readonly HashSet<string> _classNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _attributeNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _hasClassNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _hasAttributeNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _siblingClassNames = new(StringComparer.OrdinalIgnoreCase);
@@ -87,6 +92,8 @@ internal sealed class SelectorDependencies
 
     public void UnionWith(SelectorDependencies other)
     {
+        _classNames.UnionWith(other._classNames);
+        _attributeNames.UnionWith(other._attributeNames);
         _hasClassNames.UnionWith(other._hasClassNames);
         _hasAttributeNames.UnionWith(other._hasAttributeNames);
         _siblingClassNames.UnionWith(other._siblingClassNames);
@@ -115,12 +122,14 @@ internal sealed class SelectorDependencies
 
         var inHas = _hasAttributeNames.Contains(name);
         var inSibling = _siblingAttributeNames.Contains(name);
+        var named = _attributeNames.Contains(name);
         var oldTokens = Tokens(oldValue);
         var newTokens = Tokens(element.GetAttribute("class"));
         foreach (var token in oldTokens)
         {
             if (!newTokens.Contains(token))
             {
+                named |= _classNames.Contains(token);
                 inHas |= _hasClassNames.Contains(token);
                 inSibling |= _siblingClassNames.Contains(token);
             }
@@ -130,12 +139,14 @@ internal sealed class SelectorDependencies
         {
             if (!oldTokens.Contains(token))
             {
+                named |= _classNames.Contains(token);
                 inHas |= _hasClassNames.Contains(token);
                 inSibling |= _siblingClassNames.Contains(token);
             }
         }
 
-        return Reach(inHas, inSibling);
+        // A class token no selector names matches nothing.
+        return named ? Reach(inHas, inSibling) : StyleChangeReach.None;
     }
 
     /// <summary>The elements whose style can change through <c>:has()</c>
@@ -435,9 +446,11 @@ internal sealed class SelectorDependencies
             switch (simple)
             {
                 case ClassSelector c:
+                    _classNames.Add(c.ClassName);
                     Add(c.ClassName, has is not null, sibling, _hasClassNames, _siblingClassNames);
                     break;
                 case AttributeSelector attribute:
+                    _attributeNames.Add(attribute.Name);
                     Add(attribute.Name, has is not null, sibling, _hasAttributeNames, _siblingAttributeNames);
                     break;
                 case PseudoClassSelector pseudo:

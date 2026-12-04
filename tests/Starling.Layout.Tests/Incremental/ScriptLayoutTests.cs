@@ -495,6 +495,31 @@ public sealed class ScriptLayoutTests
             "<x-a id=a datetime=a>t</x-a><div id=k class=k></div>",
             d => Get(d, "a").SetAttribute("datetime", "b"));
         yield return Row(
+            "class write that no selector names",
+            Box + ".k { width: 30px; }",
+            "<div id=a class=x><div class=k></div></div><div>after</div>",
+            d => Get(d, "a").SetAttribute("class", "x loaded"));
+        yield return Row(
+            "class write read by attr() in a sheet",
+            ".p::before { content: attr(class); }",
+            "<p><span id=a class=\"p x\">t</span> b</p><div>after</div>",
+            d => Get(d, "a").SetAttribute("class", "p a much longer list"));
+        yield return Row(
+            "class write read by attr() in an inline style",
+            "",
+            "<div style=\"width:100px\"><span id=a class=x style=\"display:inline-block;width:calc(attr(class px, 5px) * 2)\">t</span></div>",
+            d => Get(d, "a").SetAttribute("class", "40"));
+        yield return Row(
+            "class write matched by a class attribute selector",
+            Box + "[class$=ed] .k { width: 30px; }",
+            "<div id=a class=x><div class=k></div></div><div>after</div>",
+            d => Get(d, "a").SetAttribute("class", "x loaded"));
+        yield return Row(
+            "class token removed that a selector names",
+            Box + ".on .k { width: 30px; }",
+            "<div id=a class=\"x on\"><div class=k></div></div><div>after</div>",
+            d => Get(d, "a").SetAttribute("class", "x"));
+        yield return Row(
             "start write on a visible ordered list",
             "li { height: 10px; }",
             "<ol id=a><li>a</li><li>b</li></ol><div>after</div>",

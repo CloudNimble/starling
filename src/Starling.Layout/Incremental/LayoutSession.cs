@@ -407,6 +407,8 @@ public sealed class LayoutSession
             case StyleChangeReach.Subtree:
                 roots.Add(element);
                 return true;
+            case StyleChangeReach.None:
+                return true;
             case StyleChangeReach.ParentSubtree:
                 if (element.ParentNode is { } parent)
                 {

@@ -354,13 +354,18 @@ public sealed class Painter
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(images);
 
+        var fontMetrics = GetOrCreateFontMetrics(webFonts);
         StyleEngine style;
         using (StarlingTelemetry.Span("paint", "style_cascade"))
         {
-            style = CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme);
+            // A new engine for an unchanged document would add the sheets
+            // the session's engine holds.
+            style = session is not null && HoldsDocumentSheets(session.Style, document, viewport, defaultFontSize, externalStylesheet, colorScheme, fontMetrics)
+                ? session.Style
+                : CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme);
         }
 
-        style.FontMetrics = GetOrCreateFontMetrics(webFonts);
+        style.FontMetrics = fontMetrics;
         if (session is null
             || ((session.Style.CaptureRuleInputs() is not { } inputs || !style.HasRuleInputs(inputs))
                 && !session.TryAdoptStyle(style, document)))
@@ -550,6 +555,52 @@ public sealed class Painter
         }
     }
 
+    private static bool HoldsDocumentSheets(
+        StyleEngine style,
+        Document document,
+        LayoutSize viewport,
+        float? defaultFontSize,
+        Func<Element, StyleSheet?>? externalStylesheet,
+        ColorScheme colorScheme,
+        Starling.Css.Values.IFontMetricsProvider fontMetrics)
+    {
+        List<StyleSheet> documentSheets = [];
+        if (defaultFontSize is > 0)
+        {
+            documentSheets.Add(FontSizeSheet(defaultFontSize.Value));
+        }
+
+        List<(StyleSheet Sheet, ShadowRoot Scope)> shadowSheets = [];
+        AddAuthorStylesheets(document, scope: null, externalStylesheet, (sheet, scope) =>
+        {
+            if (scope is null)
+            {
+                documentSheets.Add(sheet);
+            }
+            else
+            {
+                shadowSheets.Add((sheet, scope));
+            }
+        });
+        return style.HasSheets(NewMediaContext(viewport, colorScheme), fontMetrics, documentSheets, shadowSheets);
+    }
+
+    private static MediaContext NewMediaContext(LayoutSize viewport, ColorScheme colorScheme) => MediaContext.Default with
+    {
+        ColorScheme = colorScheme,
+        ViewportWidthPx = viewport.Width,
+        ViewportHeightPx = viewport.Height,
+    };
+
+    // The user-stylesheet override is content-addressable by font size.
+    // Parse once per distinct size and reuse across layouts so repeated
+    // re-layouts during script execution don't re-parse a constant sheet.
+    private static StyleSheet FontSizeSheet(float size) => s_userFontSizeSheetCache.GetOrAdd(
+        size,
+        size => CssParser.ParseStyleSheet(
+            FormattableString.Invariant($"html {{ font-size: {size}px; }}"),
+            StyleOrigin.User));
+
     private StyleEngine CreateStyleEngine(
         Document document,
         LayoutSize viewport,
@@ -569,30 +620,17 @@ public sealed class Painter
         // MediaContext.Default (1024×768) and every page lays out for a fixed
         // screen regardless of the actual window size. Evaluated on every
         // Compute call.
-        style.MediaContext = style.MediaContext with
-        {
-            ColorScheme = colorScheme,
-            ViewportWidthPx = viewport.Width,
-            ViewportHeightPx = viewport.Height,
-        };
+        style.MediaContext = NewMediaContext(viewport, colorScheme);
 
         if (defaultFontSize is > 0)
         {
-            // The user-stylesheet override is content-addressable by font size.
-            // Parse once per distinct size and reuse across layouts so repeated
-            // re-layouts during script execution don't re-parse a constant sheet.
-            var sheet = s_userFontSizeSheetCache.GetOrAdd(
-                defaultFontSize.Value,
-                size => CssParser.ParseStyleSheet(
-                    FormattableString.Invariant($"html {{ font-size: {size}px; }}"),
-                    StyleOrigin.User));
-            style.AddStyleSheet(sheet);
+            style.AddStyleSheet(FontSizeSheet(defaultFontSize.Value));
         }
 
         // Walk the tree in document order so `<style>` and `<link rel=stylesheet>`
         // contribute to the cascade in source order — required by [CSS Cascade
         // 4 §6.3]: tree order is the tiebreaker after origin/importance/specificity.
-        AddAuthorStylesheets(document, scope: null, externalStylesheet, style, loggerFactory);
+        AddAuthorStylesheets(document, scope: null, externalStylesheet, (sheet, scope) => AddScoped(style, sheet, scope));
 
         return style;
     }
@@ -604,7 +642,7 @@ public sealed class Painter
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(style);
         style.ClearAuthorStyleSheets();
-        AddAuthorStylesheets(document, scope: null, externalStylesheet, style, _loggerFactory);
+        AddAuthorStylesheets(document, scope: null, externalStylesheet, (sheet, scope) => AddScoped(style, sheet, scope));
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<float, StyleSheet> s_userFontSizeSheetCache = new();
@@ -615,8 +653,7 @@ public sealed class Painter
         Node node,
         ShadowRoot? scope,
         Func<Element, StyleSheet?>? externalStylesheet,
-        StyleEngine style,
-        ILoggerFactory loggerFactory)
+        Action<StyleSheet, ShadowRoot?> add)
     {
         if (node is Element element)
         {
@@ -636,7 +673,7 @@ public sealed class Painter
                 // its cascade form carries every CSSOM edit.
                 if (element.Sheet is { } sheet)
                 {
-                    AddScoped(style, WithMediaAttribute(sheet.CascadeSheet, element), scope);
+                    add(WithMediaAttribute(sheet.CascadeSheet, element), scope);
                 }
             }
             else if (element.LocalName == "link" && externalStylesheet is not null)
@@ -644,19 +681,19 @@ public sealed class Painter
                 var sheet = externalStylesheet(element);
                 if (sheet is not null)
                 {
-                    AddScoped(style, WithMediaAttribute(sheet, element), scope);
+                    add(WithMediaAttribute(sheet, element), scope);
                 }
             }
 
             if (element.ShadowRoot is { } shadow)
             {
-                AddAuthorStylesheets(shadow, shadow, externalStylesheet, style, loggerFactory);
+                AddAuthorStylesheets(shadow, shadow, externalStylesheet, add);
             }
         }
 
         for (var child = node.FirstChild; child is not null; child = child.NextSibling)
         {
-            AddAuthorStylesheets(child, scope, externalStylesheet, style, loggerFactory);
+            AddAuthorStylesheets(child, scope, externalStylesheet, add);
         }
 
         // CSSOM §6.1.4: adopted sheets follow the root's other author sheets.
@@ -664,7 +701,7 @@ public sealed class Painter
         {
             foreach (var adopted in DocumentOrShadowRoot.GetAdoptedStyleSheets(node))
             {
-                AddScoped(style, adopted.CascadeSheet, node as ShadowRoot);
+                add(adopted.CascadeSheet, node as ShadowRoot);
             }
         }
     }
