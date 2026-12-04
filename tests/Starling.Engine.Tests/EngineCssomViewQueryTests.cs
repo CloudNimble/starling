@@ -99,6 +99,30 @@ public sealed class EngineCssomViewQueryTests
     }
 
     [SpecFact]
+    [Spec("css-values-4", "https://drafts.csswg.org/css-values-4/", "#rem")]
+    public async Task rem_follows_the_root_font_size_after_script_changes_it()
+    {
+        // Chrome's values: 2rem is 40px under a 20px root and 50px after the
+        // script sets 25px, also inside a box with its own font size.
+        var html = @"<!doctype html><html style='font-size:20px'><body style='margin:0'>
+            <div id='a' style='width:2rem;height:1px'></div>
+            <div id='b' style='font-size:10px;width:2rem;height:1px'></div>
+            <div id='g' style='display:grid;grid-template-columns:2rem 1fr;column-gap:1rem;width:300px'><i>x</i><i id='g2'>y</i></div>
+            <p id='out'>?</p>
+            <script>
+                function at() { return ['a', 'b', 'g2'].map(function (id) { var e = document.getElementById(id); return e.offsetLeft + '/' + e.offsetWidth; }).join(','); }
+                var before = at();
+                document.documentElement.style.fontSize = '25px';
+                document.getElementById('out').textContent = 'rem ' + before + ' ' + at();
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("rem 0/40,0/40,60/240 0/50,0/50,75/225");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement", "5")]
     public async Task scrollingElement_in_quirks_mode_is_the_body_unless_the_body_scrolls_on_its_own()
     {

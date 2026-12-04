@@ -5,6 +5,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Spec;
 namespace Starling.Css.Tests;
 
 [TestClass]
@@ -29,11 +30,27 @@ public sealed class StyleEngineResolutionTests
     }
 
     [TestMethod]
+    [Spec("css-values-4", "https://drafts.csswg.org/css-values-4/", "#rem")]
     public void Rem_resolves_against_root_font_size()
     {
-        var (_, el, engine) = Setup("div { font-size: 32px; padding: 1rem; }");
-        var style = engine.Compute(el);
-        style.GetLength(PropertyId.PaddingTop).Should().Be(new CssLength(16, CssLengthUnit.Px));
+        // Chrome: the root's own font-size resolves rem against the initial
+        // 16px; its other properties and every descendant use its computed size.
+        var doc = new Document();
+        var root = doc.CreateElement("html");
+        var child = doc.CreateElement("div");
+        doc.AppendChild(root);
+        root.AppendChild(child);
+        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(
+            "html { font-size: 1.25rem; padding: 1rem; } div { font-size: 32px; padding: 2rem; width: calc(50% + 1rem); }"));
+
+        var rootStyle = engine.Compute(root);
+        var childStyle = engine.Compute(child);
+
+        rootStyle.GetLength(PropertyId.FontSize).Should().Be(new CssLength(20, CssLengthUnit.Px));
+        rootStyle.GetLength(PropertyId.PaddingTop).Should().Be(new CssLength(20, CssLengthUnit.Px));
+        childStyle.GetLength(PropertyId.PaddingTop).Should().Be(new CssLength(40, CssLengthUnit.Px));
+        childStyle.Get(PropertyId.Width).ToString().Should().Contain("20px");
     }
 
     [TestMethod]

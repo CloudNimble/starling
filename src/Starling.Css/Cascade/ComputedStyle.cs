@@ -41,6 +41,10 @@ public sealed class ComputedStyle
 
     public IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> CustomProperties { get; }
 
+    /// <summary>The px value of <c>1rem</c> for this element's descendants:
+    /// the root element's computed font size.</summary>
+    internal double RootFontSizePx { get; init; } = 16d;
+
     public CssValue Get(PropertyId property) => _values[(int)property];
 
     /// <summary>
@@ -104,7 +108,7 @@ public sealed class ComputedStyle
             merged[(int)kv.Key] = kv.Value;
         }
 
-        return new ComputedStyle(merged, CustomProperties);
+        return new ComputedStyle(merged, CustomProperties) { RootFontSizePx = RootFontSizePx };
     }
 
     /// <summary>
@@ -130,7 +134,7 @@ public sealed class ComputedStyle
                 : PropertyRegistry.InitialValue(id);
         }
 
-        return new ComputedStyle(values, CustomProperties);
+        return new ComputedStyle(values, CustomProperties) { RootFontSizePx = RootFontSizePx };
     }
 
     /// <summary>Layout-time used-value resolution. Resolves any remaining
