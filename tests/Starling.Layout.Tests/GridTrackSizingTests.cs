@@ -177,6 +177,34 @@ public sealed class GridTrackSizingTests
     }
 
     [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#algo-single-span-items", section: "12.5.1")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#min-size-auto", section: "6.6")]
+    public void Auto_column_in_a_definite_grid_starts_from_the_items_minimum_contribution()
+    {
+        // Expected widths from Chrome. An auto minimum takes the item's
+        // minimum contribution: its min-width, 0 for a scroll container, or
+        // its min-content width. The track then grows only into free space.
+        const string text = "A library for efficient similarity search and clustering of dense vectors.";
+        var root = Layout($$"""
+            <body style="margin:0; font:10px/1.2 sans-serif">
+            <div class="g"><p id="zero" class="nw" style="min-width:0">{{text}}</p></div>
+            <div class="g"><p id="clip" class="nw" style="overflow:hidden">{{text}}</p></div>
+            <div class="g"><p id="auto" class="nw">{{text}}</p></div>
+            <div class="g"><p id="wrap">{{text}}</p></div>
+            <div class="g"><p id="min" class="nw" style="min-width:200px">{{text}}</p></div>
+            <div class="g" style="grid-template-columns:auto 100px"><p id="beside" class="nw" style="min-width:0">{{text}}</p><p id="fixed">x</p></div>
+            </body>
+            """, new Size(800, 600), ".g { display:grid; width:170px } p { margin:0 } .nw { white-space:nowrap }");
+
+        string[] shrunk = ["zero", "clip", "wrap"];
+        shrunk.Select(id => ById(root, id)!.Frame.Width).Should().AllBeEquivalentTo(170d);
+        ById(root, "auto")!.Frame.Width.Should().BeGreaterThan(300, "the automatic minimum keeps the nowrap line whole");
+        ById(root, "min")!.Frame.Width.Should().Be(200);
+        ById(root, "beside")!.Frame.Width.Should().Be(70);
+        ById(root, "fixed")!.Frame.X.Should().Be(70);
+    }
+
+    [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#track-sizing", section: "7.2")]
     public void Track_list_routed_through_a_custom_property_is_honored()
     {

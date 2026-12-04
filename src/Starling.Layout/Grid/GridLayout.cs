@@ -32,8 +32,9 @@ namespace Starling.Layout.Grid;
 /// alignment (falls back to <c>stretch</c>), <c>auto</c> margins, implicit
 /// tracks before line 1 (negative resolved indices clamp to 0), and
 /// <c>subgrid</c>. <c>fit-content(l)</c> is approximated as
-/// <c>min(max-content, l)</c> (no separate min-content floor). The min-content
-/// contribution of an item is approximated by its max-content size.
+/// <c>min(max-content, l)</c> (no separate min-content floor). Outside an
+/// auto minimum in a definite grid, the min-content contribution of an item
+/// is approximated by its max-content size.
 /// Coordinate convention matches <see cref="BlockLayout"/> / flex: each item's
 /// <see cref="Box.Box.Frame"/> is in the container's content-box space.
 /// </remarks>
@@ -190,15 +191,33 @@ internal sealed class GridLayout
         void SizeColumns()
         {
             var colContrib = new double[numCols];
+            var outside = new double[n];
             for (var i = 0; i < n; i++)
             {
                 // A percentage margin is cyclic here and contributes 0
                 // (css-sizing-3 §5.2.1).
-                var margin = ResolveMargins(items[i], null);
-                DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, maxContentW[i] + pad[i].H + margin.Horizontal, columnGap);
+                outside[i] = pad[i].H + ResolveMargins(items[i], null).Horizontal;
+                DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, maxContentW[i] + outside[i], columnGap);
             }
 
-            colSizes = SizeTracks(colTracks, colContrib, availableWidth, columnGap, stretchCols);
+            colSizes = SizeTracks(colTracks, colContrib, colContrib, availableWidth, columnGap, stretchCols);
+
+            // §12.5.1: in a definite grid an auto minimum takes the items'
+            // minimum contributions, not their max-content ones. While the
+            // max-content sizes fit, maximize grows every track to them
+            // anyway, so the minimums are measured only when they overflow.
+            TrackPositions(colSizes, colTracks, columnGap, out var maxContentTotal);
+            if (availableWidth is { } avail && maxContentTotal > avail + 0.5)
+            {
+                var colMin = new double[numCols];
+                for (var i = 0; i < n; i++)
+                {
+                    DistributeContribution(colMin, colTracks, placements[i].Col, placements[i].ColSpan, MinimumContentWidth(items[i], fixedW[i], maxContentW[i]) + outside[i], columnGap);
+                }
+
+                colSizes = SizeTracks(colTracks, colContrib, colMin, availableWidth, columnGap, stretchCols);
+            }
+
             colX = TrackPositions(colSizes, colTracks, columnGap, out _);
         }
 
@@ -274,7 +293,7 @@ internal sealed class GridLayout
         }
 
         var stretchRows = IsStretchContent(style, PropertyId.AlignContent);
-        var rowSizes = SizeTracks(rowTracks, rowContrib, explicitHeight, rowGap, stretchRows);
+        var rowSizes = SizeTracks(rowTracks, rowContrib, rowContrib, explicitHeight, rowGap, stretchRows);
         var rowY = TrackPositions(rowSizes, rowTracks, rowGap, out var totalHeight);
         if (explicitHeight is null && style?.Get(PropertyId.RowGap) is CssPercentage)
         {
@@ -1116,7 +1135,7 @@ internal sealed class GridLayout
     /// its content size for an intrinsic track, and its share of the largest
     /// content size per fr for a flexible track.
     /// </summary>
-    private static double[] SizeTracks(TrackDef[] defs, double[] contrib, double? available, double gap, bool stretchAuto)
+    private static double[] SizeTracks(TrackDef[] defs, double[] contrib, double[] autoMinContrib, double? available, double gap, bool stretchAuto)
     {
         var n = defs.Length;
         var sizes = new double[n];
@@ -1149,7 +1168,12 @@ internal sealed class GridLayout
             }
             else
             {
-                baseSize = d.MinKind == SizeKind.Px ? d.Min : contrib[i];
+                baseSize = d.MinKind switch
+                {
+                    SizeKind.Px => d.Min,
+                    SizeKind.Auto => autoMinContrib[i],
+                    _ => contrib[i],
+                };
                 limit = d.MaxKind == SizeKind.Px ? d.Max : contrib[i];
                 if (limit < baseSize)
                 {
@@ -1608,6 +1632,45 @@ internal sealed class GridLayout
 
         _block.LayoutItem(item, measureWidth, height, measure: true);
         return UsedContentWidth(item);
+    }
+
+    /// <summary>
+    /// Content-box width behind an item's minimum contribution (css-grid-2
+    /// §6.6, §12.5.1): a fixed width, a specified min-width, 0 for a scroll
+    /// container, otherwise its min-content width.
+    /// </summary>
+    private double MinimumContentWidth(Box.Box item, double? fixedWidth, double maxContentWidth)
+    {
+        if (fixedWidth is { } fixedW)
+        {
+            return fixedW;
+        }
+
+        var style = item.Style;
+        if (item.Kind == BoxKind.AnonymousBlock || style is null)
+        {
+            return maxContentWidth;
+        }
+
+        if (style.Get(PropertyId.MinWidth) is not CssKeyword { Name: "auto" })
+        {
+            // A percentage min-width is cyclic here and resolves against 0.
+            var minWidth = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(style, PropertyId.MinWidth, null, _viewport), horizontal: true);
+            return Math.Max(0, minWidth ?? 0);
+        }
+
+        if (style.Get(PropertyId.OverflowX) is CssKeyword { Name: "hidden" or "scroll" or "auto" })
+        {
+            return 0;
+        }
+
+        if (item is ImageBox)
+        {
+            return maxContentWidth;
+        }
+
+        _block.LayoutItem(item, 0d, null, measure: true);
+        return Math.Min(maxContentWidth, UsedContentWidth(item));
     }
 
     /// <summary>
