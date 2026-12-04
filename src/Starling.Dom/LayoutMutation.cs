@@ -13,7 +13,7 @@ public enum LayoutChangeKind : byte
     TextChanged,
 
     /// <summary>A value change to an attribute the cascade depends on
-    /// (<see cref="Document.IsLayoutRelevantAttribute"/>). The target is the
+    /// (<see cref="Document.AttributeAffectsRendering"/>). The target is the
     /// <see cref="Element"/>.</summary>
     LayoutRelevantAttr,
 

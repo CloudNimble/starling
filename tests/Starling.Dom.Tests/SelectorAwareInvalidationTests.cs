@@ -25,7 +25,7 @@ public sealed class SelectorAwareInvalidationTests
     public void Unreferenced_data_attribute_does_not_invalidate_layout()
     {
         var (doc, div) = MakeTree();
-        Document.IsLayoutRelevantAttribute("data-state").Should().BeFalse("the static heuristic treats data-* as cosmetic");
+        doc.AttributeAffectsRendering(div, "data-state").Should().BeFalse("the engine does not read data-*");
 
         var before = doc.LayoutInvalidationVersion;
         div.SetAttribute("data-state", "open");

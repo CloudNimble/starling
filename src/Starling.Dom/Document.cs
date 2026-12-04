@@ -23,20 +23,16 @@ public sealed class Document : Node
 
     internal void BumpMutationVersion() => MutationVersion++;
 
-    /// <summary>Subset of <see cref="MutationVersion"/> that only advances on
-    /// mutations a built-in style/layout pass would actually care about
-    /// (structural changes, text edits, and value changes to attributes
-    /// flagged by <see cref="IsLayoutRelevantAttribute"/>). Used by the
-    /// layout-cache invalidation check so a hot-path analytics burst that
-    /// only writes <c>data-*</c> / <c>aria-*</c> / framework attributes
-    /// doesn't tear down the cached layout.</summary>
+    /// <summary>Advances when a mutation can change style or layout, so a cached layout is stale:
+    /// a structural or text change outside a <c>title</c>, <c>script</c> or similar element that has
+    /// no box, and a write to an attribute for which <see cref="AttributeAffectsRendering"/> is true.
+    /// Script geometry reads lay out again when it has moved.</summary>
     public int LayoutInvalidationVersion { get; private set; }
 
     internal void BumpLayoutInvalidationVersion() => LayoutInvalidationVersion++;
 
-    /// <summary>Advances on every mutation that can change a rendered frame: any attribute
-    /// write, since <c>attr()</c> can read any attribute, and any structural or text change
-    /// outside a <c>title</c>, <c>script</c> or similar element that has no box.</summary>
+    /// <summary>Advances on every mutation that can change a rendered frame. The same mutations
+    /// advance <see cref="LayoutInvalidationVersion"/>.</summary>
     public int RenderInvalidationVersion { get; private set; }
 
     internal void BumpRenderInvalidationVersion() => RenderInvalidationVersion++;
@@ -459,82 +455,29 @@ public sealed class Document : Node
     }
 
     /// <summary>
-    /// Attribute names that some active stylesheet selects on
-    /// (e.g. <c>[data-state="open"]</c> → <c>data-state</c>). Set by the layout
-    /// pass from the style engine. Selector-aware invalidation (plan §7): a write
-    /// to one of these is layout-relevant even when the static heuristic in
-    /// <see cref="IsLayoutRelevantAttribute"/> would treat it as cosmetic, so
-    /// author CSS keyed on a <c>data-*</c>/<c>aria-*</c> attribute no longer
-    /// misses a recompute when a script flips that attribute. Empty until layout
-    /// runs (the default heuristic still applies).
+    /// Attribute names the document's styles read: every name in an attribute selector or an
+    /// <c>attr()</c> function. The style engine that last styled the document owns the set and adds
+    /// to it as it meets inline styles. Empty until a style engine is built for the document.
     /// </summary>
     public IReadOnlySet<string> StyleReferencedAttributes { get; set; } = EmptyAttributeSet;
 
     private static readonly IReadOnlySet<string> EmptyAttributeSet =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Whether a value change on <paramref name="attrName"/> can shift
-    /// cascade or layout for this document — the static heuristic
-    /// (<see cref="IsLayoutRelevantAttribute"/>) widened by the attributes the
-    /// page's own stylesheets actually select on (<see cref="StyleReferencedAttributes"/>).</summary>
-    public bool IsAttributeLayoutRelevant(string attrName)
-        => IsLayoutRelevantAttribute(attrName) || StyleReferencedAttributes.Contains(attrName);
-
-    /// <summary>True iff a value change on <paramref name="attrName"/> can
-    /// shift cascade or layout for an ordinary HTML page.</summary>
-    /// <remarks>
-    /// <para>Used to suppress <see cref="BumpMutationVersion"/> for
-    /// accessibility / metadata attributes that real pages mutate frequently
-    /// during their analytics passes but that no built-in style targets —
-    /// <c>data-*</c>, <c>aria-*</c>, <c>role</c>, <c>jsname</c>, etc. On
-    /// Google's homepage this turns ~350 of ~500 attribute mutations into
-    /// no-op bumps, which keeps the layout cache valid through the analytics
-    /// noise and skips redundant reflows.</para>
-    /// <para>This is only the static half. A page whose author CSS uses an
-    /// attribute selector (e.g. <c>[role="button"] { … }</c>) AND mutates that
-    /// attribute via script is handled by selector-aware invalidation:
-    /// <see cref="IsAttributeLayoutRelevant"/> also consults
-    /// <see cref="StyleReferencedAttributes"/>, the attributes the page's own
-    /// stylesheets select on. Callers on the invalidation path should use that
-    /// instance method, not this static heuristic alone.</para>
-    /// </remarks>
-    public static bool IsLayoutRelevantAttribute(string attrName)
+    /// <summary>
+    /// True when a write to <paramref name="attributeName"/> on <paramref name="element"/> can change
+    /// computed style, generated content, intrinsic size or painted content. That holds for the
+    /// attributes the engine reads itself, for every attribute inside an inline <c>svg</c>, and for
+    /// the names in <see cref="StyleReferencedAttributes"/>. A write to any other attribute advances
+    /// neither <see cref="LayoutInvalidationVersion"/> nor <see cref="RenderInvalidationVersion"/>.
+    /// </summary>
+    public bool AttributeAffectsRendering(Element element, string attributeName)
     {
-        if (string.IsNullOrEmpty(attrName))
-        {
-            return true;
-        }
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(attributeName);
 
-        if (attrName.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (attrName.StartsWith("aria-", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-        // js* covers Google's framework attributes (jsname, jscontroller,
-        // jsaction, jsslot, jsl, etc.) — present on most modern Google pages
-        // and never targeted by built-in styles.
-        if (attrName.StartsWith("js", StringComparison.OrdinalIgnoreCase)
-            && attrName.Length > 2 && char.IsLower(attrName[2]))
-        {
-            return false;
-        }
-
-        return attrName switch
-        {
-            "role" or "tabindex" or "title" or "alt"
-                or "href" or "target" or "rel" or "download" or "ping"
-                or "for" or "form" or "list" or "autocomplete"
-                or "accesskey" or "contenteditable" or "draggable" or "spellcheck"
-                or "translate" or "autocapitalize" or "enterkeyhint" or "inputmode"
-                or "is" or "slot" or "part" or "exportparts"
-                or "itemid" or "itemprop" or "itemref" or "itemscope" or "itemtype"
-                => false,
-            _ => true,
-        };
+        return RenderingAttributes.IsReadByEngine(element, attributeName)
+            || StyleReferencedAttributes.Contains(attributeName);
     }
 
     /// <summary>

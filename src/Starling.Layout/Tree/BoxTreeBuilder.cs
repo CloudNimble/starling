@@ -48,9 +48,7 @@ internal sealed class BoxTreeBuilder
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        // Selector-aware invalidation (plan §7): tell the document which
-        // attributes its stylesheets select on, so a later script write to a
-        // data-*/aria-* attribute that author CSS targets invalidates layout.
+        // The document decides from this set whether an attribute write invalidates this layout.
         document.StyleReferencedAttributes = _style.ReferencedAttributeNames;
 
         var root = document.DocumentElement;

@@ -420,19 +420,13 @@ public class Element : Node
             }
 
             d.NoteAttributeMutation(attrName);
-            // Always advance MutationVersion — observers, PumpFrame, and live
-            // collections rely on "any DOM change advances this counter". But
-            // LayoutInvalidationVersion only advances for attributes that the
-            // built-in cascade actually depends on. See
-            // Document.IsLayoutRelevantAttribute for the trade-off.
+            // Observers and live collections see every attribute write. Layout and frames
+            // only see the ones that can change what is rendered.
             d.BumpMutationVersion();
-            d.BumpRenderInvalidationVersion();
-            // Selector-aware (plan §7): relevant if the static heuristic says so,
-            // OR some active stylesheet selects on this attribute (so author CSS
-            // keyed on a data-*/aria-* attribute still invalidates on a script write).
-            if (d.IsAttributeLayoutRelevant(attrName))
+            if (d.AttributeAffectsRendering(this, attrName))
             {
                 d.BumpLayoutInvalidationVersion();
+                d.BumpRenderInvalidationVersion();
                 d.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
             }
 

@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+
+namespace Starling.Engine.Tests;
+
+[TestClass]
+public sealed class PageSessionAttributeInvalidationTests
+{
+    [TestMethod]
+    [DataRow("data-count")]
+    [DataRow("data-reactid")]
+    [DataRow("data-state")]
+    [DataRow("aria-valuenow")]
+    [DataRow("jsdata")]
+    [DataRow("x-bookkeeping")]
+    public async Task Timer_writing_an_attribute_nothing_renders_keeps_the_frame_clean(string attribute)
+    {
+        using var files = new Pages();
+        var url = files.Write("bookkeeping.html", $$"""
+            <style>body{margin:0;height:400px}#box{width:40px;height:40px;background:rgb(255,0,0)}#box::after{content:attr(data-other)}
+            [data-unrelated]{color:rgb(0,0,255)}</style>
+            <div id=box>text</div>
+            <script>var n = 0; document.addEventListener('click', function(){
+              setInterval(function(){ document.getElementById('box').setAttribute('{{attribute}}', String(++n)); }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(100, 100);
+        using var before = await session.RenderAsync();
+
+        foreach (var time in new long[] { 150, 250, 350 })
+        {
+            await session.AdvanceAsync(time);
+            (await session.NeedsRenderAsync()).Should().BeFalse($"no rule or engine code reads {attribute}");
+        }
+
+        (await session.QueryAsync("#box")).Single().Html.Should().Contain($"{attribute}=\"3\"");
+        using var after = await session.RenderAsync();
+        after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeTrue();
+    }
+
+    [TestMethod]
+    [DataRow("#box[data-x=\"2\"]{background:rgb(0,0,255)}")]
+    [DataRow("#box[data-x]{background:rgb(0,0,255)}")]
+    [DataRow("#box[data-x^=\"2\"]{background:rgb(0,0,255)}")]
+    [DataRow("#box[data-x$=\"2\"]{background:rgb(0,0,255)}")]
+    [DataRow("#box[data-x*=\"2\"]{background:rgb(0,0,255)}")]
+    [DataRow("#box[data-x~=\"2\"]{background:rgb(0,0,255)}")]
+    [DataRow("#box[data-x|=\"2\"]{background:rgb(0,0,255)}")]
+    [DataRow("#box:not([data-x]){background:rgb(0,0,255)}")]
+    [DataRow("#box:is(p, [data-x]){background:rgb(0,0,255)}")]
+    [DataRow("[data-x] > span{display:block;height:20px;background:rgb(0,0,255)}")]
+    [DataRow("@media (min-width: 1px){#box[data-x]{background:rgb(0,0,255)}}")]
+    [DataRow("#box::after{content:attr(data-x)}")]
+    [DataRow("#box{--label:attr(data-x)}#box::after{content:var(--label)}")]
+    public async Task Timer_writing_an_attribute_a_stylesheet_reads_changes_the_next_frame(string rule)
+    {
+        using var files = new Pages();
+        var url = files.Write("styled.html", $$"""
+            <style>body{margin:0;height:400px}#box{width:80px;height:40px;background:rgb(255,0,0)}{{rule}}</style>
+            <div id=box><span>in</span></div>
+            <script>document.addEventListener('click', function(){
+              setTimeout(function(){ document.getElementById('box').setAttribute('data-x', '2'); }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(100, 100);
+        using var before = await session.RenderAsync();
+
+        await session.AdvanceAsync(150);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the rule reads data-x");
+    }
+
+    [TestMethod]
+    public async Task Inline_style_attr_reference_changes_the_next_frame()
+    {
+        using var files = new Pages();
+        var url = files.Write("inline-attr.html", """
+            <style>body{margin:0;height:400px}#box{height:40px;background:rgb(255,0,0)}</style>
+            <div id=box data-w="20px" style="width:attr(data-w length, 20px)"></div>
+            <script>document.addEventListener('click', function(){
+              setTimeout(function(){ document.getElementById('box').setAttribute('data-w', '90px'); }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(100, 100);
+        using var before = await session.RenderAsync();
+        before.GetPixel(60, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the box starts 20px wide");
+
+        await session.AdvanceAsync(150);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.GetPixel(60, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
+
+    [TestMethod]
+    [DataRow("#box[data-x=\"2\"]{background:rgb(0,0,255)}")]
+    [DataRow("#box::after{content:attr(data-x)}")]
+    public async Task Rule_added_after_earlier_writes_makes_later_writes_change_the_frame(string rule)
+    {
+        using var files = new Pages();
+        var url = files.Write("late-rule.html", $$"""
+            <style>body{margin:0;height:400px}#box{width:80px;height:40px;background:rgb(255,0,0)}</style>
+            <div id=box></div>
+            <script>
+            var box = document.getElementById('box');
+            box.setAttribute('data-x', '1');
+            box.getBoundingClientRect();
+            var sheet = document.createElement('style');
+            sheet.textContent = '{{rule.Replace("\"", "\\\"")}}';
+            document.head.appendChild(sheet);
+            document.addEventListener('click', function(){
+              setTimeout(function(){ box.setAttribute('data-x', '2'); }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(100, 100);
+        using var before = await session.RenderAsync();
+
+        await session.AdvanceAsync(150);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the late rule reads data-x");
+    }
+
+    [TestMethod]
+    [DataRow("content: attr()", "#wrap,#t{display:block;width:60px}#t::after{content:attr(data-x)}", "<span id=t data-x=a></span>",
+        "t.setAttribute('data-x', 'a much longer generated text')")]
+    [DataRow("custom property attr()", "#wrap,#t{display:block;width:60px}#t{--label:attr(data-x)}#t::after{content:var(--label)}", "<span id=t data-x=a></span>",
+        "t.setAttribute('data-x', 'a much longer generated text')")]
+    [DataRow("alt text", "", "<img id=t alt=x>", "t.setAttribute('alt', 'a much longer replacement text')")]
+    [DataRow("aria-label fallback text", "", "<img id=t aria-label=x>",
+        "t.setAttribute('aria-label', 'a much longer replacement text')")]
+    [DataRow("title fallback text", "", "<img id=t title=x>", "t.setAttribute('title', 'a much longer replacement text')")]
+    [DataRow("[title] rule", "#t[title]{padding-left:50px}", "<span id=t>x</span>", "t.setAttribute('title', 'tip')")]
+    [DataRow("[aria-expanded] rule", "#t[aria-expanded=true]{padding-left:50px}", "<span id=t aria-expanded=false>x</span>",
+        "t.setAttribute('aria-expanded', 'true')")]
+    [DataRow(":link", "#t:link{padding-left:50px}", "<a id=t>x</a>", "t.setAttribute('href', 'https://example.com/')")]
+    [DataRow(":any-link removed", "#t:any-link{padding-left:50px}", "<a id=t href='https://example.com/'>x</a>",
+        "t.removeAttribute('href')")]
+    [DataRow(":read-write", "#t:read-write{padding-left:50px}", "<span id=t>x</span>", "t.setAttribute('contenteditable', '')")]
+    [DataRow(":read-write inherited", "#t:read-write{padding-left:50px}", "<div id=outer><span id=t>x</span></div>",
+        "document.getElementById('outer').setAttribute('contenteditable', 'true')")]
+    [DataRow(":dir()", "#t:dir(rtl){padding-left:50px}", "<span id=t>x</span>", "t.setAttribute('dir', 'rtl')")]
+    [DataRow(":lang()", "#t:lang(fr){padding-left:50px}", "<span id=t>x</span>", "t.setAttribute('lang', 'fr')")]
+    [DataRow(":required", "#t:required{padding-left:50px}", "<input id=t>", "t.setAttribute('required', '')")]
+    [DataRow(":read-only", "#t:read-only{padding-left:50px}", "<input id=t>", "t.setAttribute('readonly', '')")]
+    [DataRow(":placeholder-shown", "#t:placeholder-shown{padding-left:50px}", "<input id=t>", "t.setAttribute('placeholder', 'hint')")]
+    [DataRow("input size", "", "<input id=t>", "t.setAttribute('size', '60')")]
+    [DataRow("list start", "li{list-style-position:inside}", "<ol id=list><li>x</li></ol>",
+        "document.getElementById('list').setAttribute('start', '100000')")]
+    public async Task Geometry_read_straight_after_an_attribute_write_sees_the_write(
+        string name, string rule, string markup, string write)
+    {
+        using var files = new Pages();
+        var url = files.Write("geometry.html", $$"""
+            <style>body{margin:0;height:400px}#wrap,#t{display:inline-block}{{rule}}</style>
+            <div id=wrap>{{markup}}</div>
+            <script>document.addEventListener('click', function(){
+              var t = document.getElementById('t');
+              var wrap = document.getElementById('wrap');
+              var size = function(){ var r = wrap.getBoundingClientRect(); return r.width + 'x' + r.height; };
+              var before = size();
+              {{write}};
+              var after = size();
+              document.title = before === after ? 'stale ' + before : 'fresh';
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(600, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        var clicked = await session.ClickAsync(500, 150);
+
+        clicked.Value.Title.Should().Be("fresh", $"the {name} write changes the element's box");
+    }
+
+    [TestMethod]
+    [DataRow("#t{display:inline-block}#t[data-x^=\"2\"]{padding-left:50px}")]
+    [DataRow("#t{display:block;width:60px}#t::after{content:attr(data-x)}")]
+    public async Task Geometry_read_after_a_late_rule_sees_a_later_attribute_write(string rule)
+    {
+        using var files = new Pages();
+        var url = files.Write("late-geometry.html", $$"""
+            <style>body{margin:0;height:400px}</style>
+            <span id=t>x</span>
+            <script>
+            var t = document.getElementById('t');
+            t.setAttribute('data-x', '1');
+            var size = function(){ var r = t.getBoundingClientRect(); return r.width + 'x' + r.height; };
+            var first = size();
+            var sheet = document.createElement('style');
+            sheet.textContent = '{{rule.Replace("\"", "\\\"")}}';
+            document.head.appendChild(sheet);
+            var before = size();
+            t.setAttribute('data-x', '2 with a much longer generated text');
+            var after = size();
+            document.title = before !== after ? 'fresh' : 'stale ' + first + ' ' + before + ' ' + after;
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(600, 200), 16));
+
+        var loaded = await session.NavigateAsync(url);
+
+        loaded.Value.Title.Should().Be("fresh");
+    }
+
+    [TestMethod]
+    public async Task Geometry_read_after_an_unread_attribute_write_reuses_the_layout_and_stays_correct()
+    {
+        using var files = new Pages();
+        var url = files.Write("unread-geometry.html", """
+            <style>body{margin:0;height:400px}#t{display:inline-block;width:70px}</style>
+            <span id=t>x</span>
+            <script>document.addEventListener('click', function(){
+              var t = document.getElementById('t');
+              t.setAttribute('data-x', '1');
+              t.style.width = '90px';
+              t.setAttribute('data-x', '2');
+              document.title = String(t.getBoundingClientRect().width);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(600, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        var clicked = await session.ClickAsync(500, 150);
+
+        clicked.Value.Title.Should().Be("90");
+    }
+
+    [TestMethod]
+    [DataRow("#t[data-x=\"2\"]{padding-left:50px}", "t.setAttribute('data-x', '2')")]
+    [DataRow("#t:any-link{padding-left:50px}", "t.setAttribute('href', 'https://example.com/')")]
+    public async Task Computed_style_read_before_any_layout_sees_an_attribute_write(string rule, string write)
+    {
+        using var files = new Pages();
+        var url = files.Write("computed.html", $$"""
+            <style>body{margin:0;height:400px}{{rule}}</style>
+            <a id=t>x</a>
+            <script>
+            var t = document.getElementById('t');
+            var before = getComputedStyle(t).paddingLeft;
+            {{write}};
+            document.title = before + ' ' + getComputedStyle(t).paddingLeft;
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(600, 200), 16));
+
+        var loaded = await session.NavigateAsync(url);
+
+        loaded.Value.Title.Should().Be("0px 50px");
+    }
+
+    private sealed class Pages : IDisposable
+    {
+        public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-attributes-" + Guid.NewGuid());
+
+        public Pages() => System.IO.Directory.CreateDirectory(Directory);
+
+        public string Write(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html><html><head></head><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+    }
+}

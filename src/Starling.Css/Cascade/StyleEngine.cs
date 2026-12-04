@@ -52,17 +52,13 @@ public sealed class StyleEngine
     /// full rebuild.</summary>
     public bool StructuralChangeNeedsFullRebuild => _structuralRebuildSensitive;
 
-    // Attribute names referenced by any selector's attribute selector (e.g.
-    // `[data-state="open"]` references "data-state"). Selector-aware invalidation
-    // uses this so a script write to such an attribute is treated as
-    // layout/style-relevant even when the static heuristic would skip it (plan §7).
     private readonly HashSet<string> _referencedAttributes = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The attribute names any active stylesheet selects on
-    /// (<c>[attr]</c>, <c>[attr=v]</c>, …, recursing into <c>:is/:where/:not/:has</c>).
-    /// A DOM write to one of these can change the cascade, so it must invalidate
-    /// layout even if it's a <c>data-*</c>/<c>aria-*</c> attribute the static
-    /// heuristic treats as cosmetic.</summary>
+    /// <summary>The attribute names this engine's styles read: each name in an attribute selector
+    /// (<c>[attr]</c>, <c>[attr=v]</c>, …, recursing into <c>:is/:where/:not/:has</c>) or an
+    /// <c>attr()</c> function, in every attached stylesheet whether or not its conditions hold, and
+    /// in each inline style the engine has cascaded. A DOM write to one of these can change the
+    /// cascade. The set is live and only grows.</summary>
     public IReadOnlySet<string> ReferencedAttributeNames => _referencedAttributes;
 
     // Merged from the sheet indexes on first use after a sheet change.
@@ -563,12 +559,6 @@ public sealed class StyleEngine
         _sheetIndexes.Remove(sheet);
         _dependencies = null;
         _structuralRebuildSensitive = _sheetIndexes.Values.Any(index => index.UsesHasOrEmpty);
-        _referencedAttributes.Clear();
-        foreach (var idx in _sheetIndexes.Values)
-        {
-            _referencedAttributes.UnionWith(idx.ReferencedAttributes);
-        }
-
         UnregisterKeyframesFromSheet(sheet);
         _counterStyles = null;
         _registeredProperties = null;
@@ -585,7 +575,6 @@ public sealed class StyleEngine
         _shadowScopes.Clear();
         _sheetIndexes.Clear();
         _dependencies = null;
-        _referencedAttributes.Clear();
         _structuralRebuildSensitive = false;
         foreach (var origin in Enum.GetValues<StyleOrigin>())
         {
@@ -699,6 +688,62 @@ public sealed class StyleEngine
         }
     }
 
+    private static void CollectAttrFunctionNames(IReadOnlyList<CssRule> rules, HashSet<string> sink)
+    {
+        foreach (var rule in rules)
+        {
+            switch (rule)
+            {
+                case StyleRule styleRule:
+                    CollectAttrFunctionNames(styleRule.Declarations, sink);
+                    CollectAttrFunctionNames(styleRule.NestedRulesOrEmpty, sink);
+                    break;
+                case AtRule atRule:
+                    CollectAttrFunctionNames(atRule.Declarations, sink);
+                    CollectAttrFunctionNames(atRule.Rules, sink);
+                    break;
+            }
+        }
+    }
+
+    private static void CollectAttrFunctionNames(IReadOnlyList<CssDeclaration> declarations, HashSet<string> sink)
+    {
+        foreach (var declaration in declarations)
+        {
+            CollectAttrFunctionNames(declaration.Value, sink);
+        }
+    }
+
+    // Works on raw component values so it also sees attr() inside a custom property or a
+    // var()-bearing shorthand, which are not parsed into values until they are substituted.
+    private static void CollectAttrFunctionNames(IReadOnlyList<CssComponentValue> values, HashSet<string> sink)
+    {
+        foreach (var value in values)
+        {
+            switch (value)
+            {
+                case CssFunction function:
+                    if (function.Name.Equals("attr", StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (var argument in function.Values)
+                        {
+                            if (argument is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var name } })
+                            {
+                                sink.Add(name);
+                                break;
+                            }
+                        }
+                    }
+
+                    CollectAttrFunctionNames(function.Values, sink);
+                    break;
+                case CssSimpleBlock block:
+                    CollectAttrFunctionNames(block.Values, sink);
+                    break;
+            }
+        }
+    }
+
     private static bool SelectorListUsesHasOrEmpty(SelectorList list)
     {
         foreach (var complex in list.Selectors)
@@ -802,6 +847,7 @@ public sealed class StyleEngine
         index.UsesHasOrEmpty = SheetUsesHasOrEmpty(index);
         var attributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CollectReferencedAttributes(index, attributes);
+        CollectAttrFunctionNames(sheet.Rules, attributes);
         index.ReferencedAttributes = attributes;
         index.Dependencies = SelectorDependencies.Of(index.SelectorLists);
         index.UsesAttr = UsesAttr(sheet.Rules);
@@ -1624,6 +1670,15 @@ public sealed class StyleEngine
         {
             var parser = new CssParser(inlineStyle);
             var declarations = parser.ParseDeclarationList();
+            if (inlineStyle.Contains("attr(", StringComparison.OrdinalIgnoreCase))
+            {
+                // PrecomputeTree cascades a tree level on several threads.
+                lock (_referencedAttributes)
+                {
+                    CollectAttrFunctionNames(declarations, _referencedAttributes);
+                }
+            }
+
             AddDeclarations(
                 declarations,
                 StyleOrigin.Author,

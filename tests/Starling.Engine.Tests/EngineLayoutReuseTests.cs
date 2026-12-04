@@ -90,7 +90,7 @@ public sealed class EngineLayoutReuseTests
         // attribute (and back) so it lands a Layout-relevant version bump
         // — `data-*` / `aria-*` / framework-private attributes are now
         // explicitly excluded from layout invalidation
-        // (Document.IsLayoutRelevantAttribute) so they no longer trip the
+        // (Document.AttributeAffectsRendering) so they no longer trip the
         // re-layout path. The net rendered output must still match the reuse
         // path because the toggle is a round-trip to the original class state.
         var relayoutHtml = $@"<!doctype html><html>{baseBody}
