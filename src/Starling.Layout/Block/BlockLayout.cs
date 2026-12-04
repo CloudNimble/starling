@@ -535,6 +535,24 @@ internal sealed class BlockLayout
         cursorY += collapseTop;
         first = false;
 
+        // A block-level replaced box takes its used size from CSS 2.2
+        // §10.3.4 and §10.6.2, the same as inline, and auto margins absorb
+        // the free space.
+        if (child is ImageBox image)
+        {
+            var (imageWidth, imageHeight) = _inline.ResolveBlockReplacedSize(image, containerWidth, containerHeight);
+            ResolveAutoHorizontalMargins(image, containerWidth, imageWidth);
+            image.Frame = new Rect(
+                image.Margin.Left,
+                cursorY,
+                imageWidth + image.Padding.Horizontal + image.Border.Horizontal,
+                imageHeight + image.Padding.Vertical + image.Border.Vertical);
+            cursorY += image.Frame.Height + image.Margin.Bottom;
+            prevBottomMargin = image.Margin.Bottom;
+            Stamp(image, cs, measure);
+            return;
+        }
+
         // Height first: a definite height plus a preferred aspect ratio can
         // transfer into an auto width (css-sizing-4 §5), so the width
         // resolution below needs it.

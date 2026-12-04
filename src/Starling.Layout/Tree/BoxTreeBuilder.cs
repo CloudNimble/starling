@@ -648,7 +648,7 @@ internal sealed class BoxTreeBuilder
             // contiguous text runs share an anonymous item (CSS Flexbox §4,
             // CSS Grid 2 §6).
             var isInline = child.Kind is BoxKind.Inline or BoxKind.Text
-                || (inlineContext && (child.Kind == BoxKind.Replaced || Block.BlockLayout.IsInlineLevelOutOfFlow(child)));
+                || (inlineContext && ((child.Kind == BoxKind.Replaced && !IsInFlowBlock(child)) || Block.BlockLayout.IsInlineLevelOutOfFlow(child)));
             if (isInline)
             {
                 // An anonymous wrapper inherits only inherited (text) properties
@@ -826,8 +826,11 @@ internal sealed class BoxTreeBuilder
     private static bool IsNonAtomicInline(Box.Box box)
         => box is InlineBox && box.Style is { } style && DisplayKeyword(style) == "inline";
 
+    /// <summary>True for an in-flow, non-floating block container or
+    /// block-level replaced box, such as <c>&lt;img style="display:block"&gt;</c>
+    /// (CSS 2.2 §9.2.1).</summary>
     private static bool IsInFlowBlock(Box.Box box)
-        => box.Kind == BoxKind.BlockContainer
+        => (box.Kind == BoxKind.BlockContainer || (box.Kind == BoxKind.Replaced && box.Style is { } style && IsBlockLevelDisplay(DisplayKeyword(style))))
             && !Block.BlockLayout.IsOutOfFlow(box.Style)
             && box.Style?.Get(PropertyId.Float) is not CssKeyword { Name: "left" or "right" };
 
@@ -835,7 +838,8 @@ internal sealed class BoxTreeBuilder
     {
         foreach (var child in parent.Children)
         {
-            if (child.Kind is BoxKind.BlockContainer or BoxKind.AnonymousBlock && !Block.BlockLayout.IsInlineLevelOutOfFlow(child))
+            if ((child.Kind is BoxKind.BlockContainer or BoxKind.AnonymousBlock && !Block.BlockLayout.IsInlineLevelOutOfFlow(child))
+                || (child.Kind == BoxKind.Replaced && IsInFlowBlock(child)))
             {
                 return true;
             }
@@ -887,6 +891,9 @@ internal sealed class BoxTreeBuilder
         }
         return true;
     }
+
+    private static bool IsBlockLevelDisplay(string display)
+        => display is not ("none" or "contents") && !display.StartsWith("inline", StringComparison.Ordinal);
 
     private static string DisplayKeyword(ComputedStyle style)
         => style.Get(PropertyId.Display) is CssKeyword k ? k.Name.ToLowerInvariant() : "inline";

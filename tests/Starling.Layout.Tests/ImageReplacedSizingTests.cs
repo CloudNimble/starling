@@ -438,6 +438,47 @@ public sealed class ImageReplacedSizingTests
             .Should().BeNull("a video's children are fallback content and never render");
     }
 
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#block-replaced-width", section: "10.3.4")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-height", section: "10.6.2")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level", section: "9.2.1.1")]
+    [DataRow("margin:5px auto", "", 100d, 25d, 100d)]
+    [DataRow("margin-left:auto", "", 200d, 20d, 90d)]
+    [DataRow("", "text-align:center", 0d, 20d, 90d)]
+    [DataRow("", "line-height:80px", 0d, 80d, 210d)]
+    [DataRow("margin-top:10px", "padding-top:1px", 0d, 31d, 101d)]
+    public void Block_level_img_is_a_block_box_between_line_boxes(string imageStyle, string parentStyle, double x, double y, double parentHeight)
+    {
+        var root = Layout(
+            $"""<body style="margin:0; font:16px/20px sans-serif"><div id="p" style="width:300px; {parentStyle}">a<img src="x.png" style="display:block; {imageStyle}">b</div></body>""",
+            intrinsicW: 100, intrinsicH: 50, new Size(800, 600));
+
+        var parent = FindBox(root, b => b.Element?.Id == "p")!;
+        var image = FindImage(root);
+        var (px, py) = PagePosition(root, parent);
+        var (ix, iy) = PagePosition(root, image);
+        (ix - px).Should().Be(x, "auto margins of a block-level replaced box absorb the free space and text-align does not move it");
+        (iy - py).Should().Be(y, "the image sits between the line boxes of the text before and after it");
+        image.Frame.Width.Should().Be(100);
+        image.Frame.Height.Should().Be(50);
+        parent.Frame.Height.Should().Be(parentHeight, "the image takes no line box, so line-height does not size it");
+    }
+
+    [TestMethod]
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#box-sizing", section: "5.1")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-height", section: "10.6.2")]
+    public void Block_level_img_with_border_box_sizing_keeps_its_ratio_in_the_content_box()
+    {
+        // Chrome: a 480x300 image, width:100% of 240px with a 1px border,
+        // has a 238px content box and a 148.75px content height.
+        var image = FindImage(Layout(
+            """<body style="margin:0"><div style="width:240px"><img src="x.png" style="display:block; box-sizing:border-box; border:1px solid; width:100%; height:auto"></div></body>""",
+            intrinsicW: 480, intrinsicH: 300, new Size(800, 600)));
+
+        image.Frame.Width.Should().Be(240);
+        image.Frame.Height.Should().Be(150.75);
+    }
+
     [SpecFact]
     [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-items", section: "4")]
     [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#grid-items", section: "6")]

@@ -57,6 +57,25 @@ internal sealed class InlineLayout
         }
     }
 
+    /// <summary>
+    /// <see cref="ResolveReplacedSize"/> for a block-level replaced box, whose
+    /// percentage heights resolve against <paramref name="percentageHeightBasis"/>:
+    /// the containing block's definite height, or null when it is auto.
+    /// </summary>
+    internal (double Width, double Height) ResolveBlockReplacedSize(ImageBox image, double availableWidth, double? percentageHeightBasis)
+    {
+        var outerBasis = _percentageHeightBasis;
+        _percentageHeightBasis = percentageHeightBasis;
+        try
+        {
+            return ResolveReplacedSize(image, availableWidth);
+        }
+        finally
+        {
+            _percentageHeightBasis = outerBasis;
+        }
+    }
+
     private double LayoutLines(Box.Box container, double availableWidth, bool measure)
     {
         var fontSize = ResolveFontSize(container.Style);
@@ -1427,10 +1446,13 @@ internal sealed class InlineLayout
         // and behaves as auto or none, and a percentage min-width as zero
         // (css-sizing-3 §5.2.1), so the box contributes its natural size.
         var basis = Block.IntrinsicSizes.PercentageBasis(availableWidth);
-        var specW = Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true);
+        // Under box-sizing:border-box these lengths size the border box
+        // (css-sizing-3 §5.1); only a block-level replaced box has resolved
+        // padding and border here.
+        var specW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true), horizontal: true);
         // CSS 2.1 §10.5: a percentage height resolves against the containing
         // block's definite height and is auto without one.
-        var specH = Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true);
+        var specH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
 
         double w, h;
         if (specW.HasValue && specH.HasValue)
@@ -1470,20 +1492,20 @@ internal sealed class InlineLayout
         // §10.4 min/max constraints. When the constrained axis was derived
         // from the other axis (auto), keep aspect ratio while clamping; when
         // it was authored explicitly, clamp only that axis.
-        var maxW = Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport);
+        var maxW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
         if (style?.Get(PropertyId.MaxWidth) is CssKeyword mwk && mwk.Name == "none")
         {
             maxW = null;
         }
 
-        var minW = Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport) ?? 0;
+        var minW = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveLength(style, PropertyId.MinWidth, basis, _viewport), horizontal: true) ?? 0;
 
         // Percentage min/max-height resolve against the containing block's
         // height; when it is auto they behave as their initial values.
         var maxH = style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
             ? null
-            : Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true);
-        var minH = Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true) ?? 0;
+            : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
+        var minH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) ?? 0;
 
         if (maxW.HasValue && w > maxW.Value)
         {
