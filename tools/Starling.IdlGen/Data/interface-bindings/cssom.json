@@ -1,20 +1,29 @@
 {
   "name": "Cssom",
   "namespaces": ["Starling.Css.Cssom"],
-  "interfaces": [],
-  "extensions": [],
+  "interfaces": [
+    { "name": "StyleSheet", "implementation": "IStyleSheet" },
+    { "name": "CSSStyleSheet", "implementation": "CssomStyleSheet" },
+    { "name": "CSSStyleDeclaration", "implementation": "CssStyleDeclaration" },
+    { "name": "CSSStyleProperties", "implementation": "CssStyleProperties" }
+  ],
+  "exotics": [
+    { "interface": "CSSStyleDeclaration", "implementation": "CssStyleDeclaration" }
+  ],
+  "extensions": [
+    { "interface": "Document", "members": ["adoptedStyleSheets"] },
+    { "interface": "ShadowRoot", "members": ["adoptedStyleSheets"] }
+  ],
   "instanceMembers": [
-    { "interface": "CSSStyleSheet", "implementation": "CssomStyleSheet", "members": ["cssRules", "rules", "type", "href", "title", "disabled"], "getterOnly": ["disabled"] },
     { "interface": "StyleSheetList", "implementation": "IReadOnlyList<CssomStyleSheet>", "members": ["item"] },
     { "interface": "CSSRuleList", "implementation": "CssomStyleSheet", "members": ["item"] },
-    { "interface": "CSSStyleRule", "implementation": "CssomStyleRule", "members": ["selectorText", "style", "cssText", "type"], "getterOnly": ["cssText"] },
-    { "interface": "CSSStyleDeclaration", "implementation": "CssomDeclarationBlock", "members": ["cssText", "length", "item", "getPropertyValue", "getPropertyPriority", "setProperty", "removeProperty"] }
+    { "interface": "CSSStyleRule", "implementation": "CssomStyleRule", "members": ["selectorText", "style", "cssText", "type"], "getterOnly": ["cssText"] }
   ],
   "implementedAs": {
     "CSSStyleDeclaration.length": "Count",
     "CSSStyleDeclaration.item": "ItemName"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["CSSStyleSheet.cssRules", "CSSStyleSheet.rules", "StyleSheetList.item", "CSSRuleList.item", "CSSStyleRule.style"],
-  "notImplemented": []
+  "escapeHatches": ["CSSStyleDeclaration.parentRule", "CSSStyleSheet.constructor", "CSSStyleSheet.cssRules", "CSSStyleSheet.rules", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "StyleSheetList.item", "CSSRuleList.item", "CSSStyleRule.style"],
+  "notImplemented": ["StyleSheet.media", "StyleSheet.parentStyleSheet", "CSSStyleSheet.ownerRule"]
 }

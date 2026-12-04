@@ -22,10 +22,10 @@ namespace Starling.Bindings;
 /// the loop — the same pattern <see cref="JsVm.Run"/> uses at the bottom of
 /// every top-level script execution.</para>
 ///
-/// <para><b>Error routing.</b> If a timer handler throws, the throw is
-/// routed through <see cref="JsRealm.ConsoleSink"/> at
-/// <see cref="ConsoleLevel.Error"/> rather than propagated to the host. The
-/// loop continues running so subsequent timers still fire.</para>
+/// <para><b>Error routing.</b> If a timer handler throws, the engine reports
+/// the exception (an <c>error</c> event at the global, then the console unless
+/// canceled) rather than propagating it to the host. The loop continues
+/// running so subsequent timers still fire.</para>
 ///
 /// <para><b>Divergence from WHATWG.</b> Per spec, a non-callable
 /// <c>handler</c> is coerced to a string and evaluated; we throw
@@ -47,7 +47,7 @@ public static class TimersBinding
         var setTimeout = new JsNativeFunction(realm, "setTimeout", 1, (_, args) =>
         {
             var (handler, delay, fwdArgs) = ParseTimerArgs(realm, args);
-            var id = timers.SetTimeout(() => InvokeHandler(runtime, handler, fwdArgs), delay);
+            var id = timers.SetTimeout(() => InvokeHandler(runtime, handler, fwdArgs, TimerPrefix), delay);
             return JsValue.Number(id);
         }, isConstructor: false);
 
@@ -55,7 +55,7 @@ public static class TimersBinding
         var setInterval = new JsNativeFunction(realm, "setInterval", 1, (_, args) =>
         {
             var (handler, delay, fwdArgs) = ParseTimerArgs(realm, args);
-            return JsValue.Number(timers.SetInterval(() => InvokeHandler(runtime, handler, fwdArgs), delay));
+            return JsValue.Number(timers.SetInterval(() => InvokeHandler(runtime, handler, fwdArgs, TimerPrefix), delay));
         }, isConstructor: false);
 
         // ---- clearTimeout(id) ---------------------------------------------
@@ -79,7 +79,7 @@ public static class TimersBinding
                 throw new JsThrow(realm.NewTypeError("queueMicrotask callback is not callable"));
             }
 
-            realm.Microtasks.Enqueue(() => InvokeHandler(runtime, cb, Array.Empty<JsValue>()));
+            realm.Microtasks.Enqueue(() => InvokeHandler(runtime, cb, Array.Empty<JsValue>(), "Uncaught"));
             return JsValue.Undefined;
         }, isConstructor: false);
 
@@ -88,6 +88,10 @@ public static class TimersBinding
         DefineGlobal(realm, "clearTimeout", new JsNativeFunction(realm, "clearTimeout", 1, Clear, isConstructor: false));
         DefineGlobal(realm, "clearInterval", new JsNativeFunction(realm, "clearInterval", 1, Clear, isConstructor: false));
         DefineGlobal(realm, "queueMicrotask", queueMicrotask);
+
+        // Performance observer tasks run on this loop, so a pending delivery
+        // keeps the page pump alive like any other task.
+        PerformanceBinding.UseTaskQueue(realm, task => loop.SetTimeout(task, 0));
     }
 
     private static void DefineGlobal(JsRealm realm, string name, JsNativeFunction fn)
@@ -159,7 +163,9 @@ public static class TimersBinding
         return true;
     }
 
-    private static void InvokeHandler(JsRuntime runtime, JsValue handler, JsValue[] args)
+    private const string TimerPrefix = "Uncaught (in timer)";
+
+    private static void InvokeHandler(JsRuntime runtime, JsValue handler, JsValue[] args, string consolePrefix)
     {
         var realm = runtime.Realm;
         // WithActiveVm publishes realm.ActiveVm for the duration of the body
@@ -173,38 +179,13 @@ public static class TimersBinding
             }
             catch (JsThrow ex)
             {
-                realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in timer) {DescribeThrown(ex.Value)}");
+                ErrorReporting.Report(realm, ex.Value, ex, consolePrefix);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in timer) {ex.Message}");
+                realm.ConsoleSink(ConsoleLevel.Error, $"{consolePrefix} {ex.Message}");
             }
         });
-    }
-
-    /// <summary>Best-effort string form of a thrown JS value for the console
-    /// sink. Mirrors how `Uncaught (in promise)` formats reasons today —
-    /// prefer the object's <c>message</c> property when present, fall back
-    /// to ToString.</summary>
-    private static string DescribeThrown(JsValue value)
-    {
-        if (value.IsObject)
-        {
-            // Prefer the full stack (message + frames) when the throw carried
-            // one — a bare message is useless for minified-bundle failures.
-            var stack = value.AsObject.Get("stack");
-            if (stack.IsString)
-            {
-                return stack.AsString;
-            }
-
-            var msg = value.AsObject.Get("message");
-            if (!msg.IsUndefined)
-            {
-                return JsValue.ToStringValue(msg);
-            }
-        }
-        return JsValue.ToStringValue(value);
     }
 
     /// <summary>Dispatch through the VM when possible so JsRealm.ActiveVm is

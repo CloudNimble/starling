@@ -275,6 +275,14 @@ internal static partial class DomTreeBindings
             var arg1 = IdlMarshal.RequireString(realm, args, 1, "hasAttributeNS", 2);
             return JsValue.Boolean(self.HasAttributeNS(arg0, arg1));
         });
+        IdlInterfaces.Operation(realm, prototype, "attachShadow", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "attachShadow");
+            IdlMarshal.RequireArguments(realm, args, 1, "Element", "attachShadow");
+            return ElementAttachShadow(realm, self, args);
+        });
+        IdlInterfaces.Getter(realm, prototype, "shadowRoot", thisValue =>
+            IdlMarshal.Wrap<ShadowRoot>(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "shadowRoot").OpenShadowRoot));
         IdlInterfaces.Operation(realm, prototype, "closest", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "closest");
@@ -723,4 +731,6 @@ internal static partial class DomTreeBindings
     }
 
     private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsObject wrapper, string @qualifiedName, string @value);
+
+    private static partial JsValue ElementAttachShadow(JsRealm realm, Element self, JsValue[] args);
 }

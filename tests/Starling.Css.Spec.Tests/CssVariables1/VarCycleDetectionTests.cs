@@ -14,6 +14,9 @@ namespace Starling.Css.Spec.Tests.CssVariables1;
 [Spec("css-variables-1", "https://www.w3.org/TR/css-variables-1/", section: "3.3")]
 public sealed class VarCycleDetectionTests
 {
+    private static readonly Starling.Css.Values.CssColor s_red = new(255, 0, 0);
+    private static readonly Starling.Css.Values.CssColor s_blue = new(0, 0, 255);
+
     // Builds parent > child, applies the author sheet, and computes the child.
     // The parent fixes `color: green` so an invalid-at-computed-value-time
     // `color` on the child resolves to the inherited value (green) — proving
@@ -57,5 +60,84 @@ public sealed class VarCycleDetectionTests
         style.GetPropertyValue("--b").Should().BeEmpty();
         style.GetPropertyValue("--c").Should().BeEmpty();
         style.GetColor(PropertyId.Color).Should().Be(new Starling.Css.Values.CssColor(0, 128, 0));
+    }
+
+    // Builds parent > child with separate declaration blocks and computes both,
+    // so a test can check the cycle is evaluated per element.
+    private static (ComputedStyle Parent, ComputedStyle Child) ComputeParentAndChild(
+        string parentCss,
+        string childCss)
+    {
+        var doc = new Document();
+        var parent = doc.CreateElement("section");
+        var child = doc.CreateElement("div");
+        doc.AppendChild(parent);
+        parent.AppendChild(child);
+
+        var engine = new StyleEngine();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(
+            "section { " + parentCss + " } div { " + childCss + " }"));
+        return (engine.Compute(parent), engine.Compute(child));
+    }
+
+    [SpecFact]
+    public void Child_declaration_closes_cycle_through_inherited_properties()
+    {
+        // The parent's --a → --b → --c chain is cycle-free there because --c is
+        // undefined. The child defines --c: var(--a), which closes the cycle on
+        // the child only.
+        var (parent, child) = ComputeParentAndChild(
+            "--a: var(--b); --b: var(--c, blue); color: var(--a, red);",
+            "--c: var(--a); color: var(--a, red);");
+
+        parent.GetPropertyValue("--a").Should().Be("blue");
+        parent.GetColor(PropertyId.Color).Should().Be(s_blue);
+
+        // §3.3: all three are guaranteed-invalid on the child, so var(--a, red)
+        // takes its fallback.
+        child.GetPropertyValue("--a").Should().BeEmpty();
+        child.GetPropertyValue("--b").Should().BeEmpty();
+        child.GetPropertyValue("--c").Should().BeEmpty();
+        child.GetColor(PropertyId.Color).Should().Be(s_red);
+    }
+
+    [SpecFact]
+    public void Child_declaration_that_closes_no_cycle_keeps_inherited_properties()
+    {
+        // The child overrides --b, which the inherited --a references, and adds
+        // --c, which references the inherited --a. Neither closes a cycle.
+        var (_, child) = ComputeParentAndChild(
+            "--a: var(--b); --b: red;",
+            "--b: blue; --c: var(--a); color: var(--c, red);");
+
+        child.GetPropertyValue("--a").Should().Be("blue");
+        child.GetPropertyValue("--c").Should().Be("blue");
+        child.GetColor(PropertyId.Color).Should().Be(s_blue);
+    }
+
+    [SpecFact]
+    public void Reference_inside_var_fallback_forms_cycle()
+    {
+        // §3.3: a var() in a fallback is a dependency edge even when the first
+        // argument is undefined, so --a → --b → --a is a cycle.
+        var style = ComputeChild(
+            "--a: var(--undefined, var(--b)); --b: var(--a); color: var(--a, red);");
+
+        style.GetPropertyValue("--a").Should().BeEmpty();
+        style.GetPropertyValue("--b").Should().BeEmpty();
+        style.GetColor(PropertyId.Color).Should().Be(s_red);
+    }
+
+    [SpecFact]
+    public void Property_referencing_cyclic_property_is_not_itself_cyclic()
+    {
+        // --d depends on the self-referencing --a but is on no cycle. --a is
+        // guaranteed-invalid, so --d takes the fallback and stays defined.
+        var style = ComputeChild(
+            "--a: var(--a); --d: var(--a, blue); color: var(--d, red);");
+
+        style.GetPropertyValue("--a").Should().BeEmpty();
+        style.GetPropertyValue("--d").Should().Be("blue");
+        style.GetColor(PropertyId.Color).Should().Be(s_blue);
     }
 }

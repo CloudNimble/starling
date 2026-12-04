@@ -186,6 +186,13 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             }
         }
 
+        // Web IDL §3.7.9. An iterable declaration defines its own iterator above.
+        if (iface.Members.Any(m => m is IdlOperation { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] })
+            && !iface.Members.Any(m => m is IdlIterable))
+        {
+            body.Add("        IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+        }
+
         Line();
         Line($"    private static void Install{bound.Name}(JsRealm realm)");
         Line("    {");
@@ -348,7 +355,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         Record(bound.Name, attribute.Name, BindingKind.Typed);
         if (attribute.Readonly)
         {
-            body.Add($"        IdlInterfaces.Getter(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            string define = attribute.ExtendedAttributes.Any(a => a.Name == "Replaceable") ? "ReplaceableGetter" : "Getter";
+            body.Add($"        IdlInterfaces.{define}(realm, prototype, \"{attribute.Name}\", thisValue =>");
             if (live)
             {
                 // Check the receiver now; only collection membership is lazy.

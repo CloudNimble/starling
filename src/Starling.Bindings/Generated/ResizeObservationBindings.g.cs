@@ -20,6 +20,8 @@ internal static partial class ResizeObservationBindings
         }
 
         InstallResizeObserver(realm);
+        InstallResizeObserverEntry(realm);
+        InstallResizeObserverSize(realm);
     }
 
     private static void InstallResizeObserver(JsRealm realm)
@@ -47,6 +49,30 @@ internal static partial class ResizeObservationBindings
         });
     }
 
+    private static void InstallResizeObserverEntry(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<ResizeObserverEntry>(realm, "ResizeObserverEntry", null);
+        IdlInterfaces.Getter(realm, prototype, "target", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ResizeObserverEntry>(realm, thisValue, "ResizeObserverEntry", "target").Target));
+        IdlInterfaces.Getter(realm, prototype, "contentRect", thisValue =>
+            ResizeObserverEntryContentRect(realm, IdlMarshal.Receiver<ResizeObserverEntry>(realm, thisValue, "ResizeObserverEntry", "contentRect"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "borderBoxSize", thisValue =>
+            ResizeObserverEntryBorderBoxSize(realm, IdlMarshal.Receiver<ResizeObserverEntry>(realm, thisValue, "ResizeObserverEntry", "borderBoxSize"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "contentBoxSize", thisValue =>
+            ResizeObserverEntryContentBoxSize(realm, IdlMarshal.Receiver<ResizeObserverEntry>(realm, thisValue, "ResizeObserverEntry", "contentBoxSize"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "devicePixelContentBoxSize", thisValue =>
+            ResizeObserverEntryDevicePixelContentBoxSize(realm, IdlMarshal.Receiver<ResizeObserverEntry>(realm, thisValue, "ResizeObserverEntry", "devicePixelContentBoxSize"), thisValue.AsObject));
+    }
+
+    private static void InstallResizeObserverSize(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<ResizeObserverSize>(realm, "ResizeObserverSize", null);
+        IdlInterfaces.Getter(realm, prototype, "inlineSize", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<ResizeObserverSize>(realm, thisValue, "ResizeObserverSize", "inlineSize").InlineSize));
+        IdlInterfaces.Getter(realm, prototype, "blockSize", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<ResizeObserverSize>(realm, thisValue, "ResizeObserverSize", "blockSize").BlockSize));
+    }
+
     internal sealed class ResizeObserverCallbackAdapter(JsRealm context, JsValue value) : IdlCallbackFunction(context, value, "ResizeObserverCallback")
     {
         internal void InvokeAndReport(JsValue thisValue, JsValue[] @entries, ResizeObserver @observer)
@@ -59,4 +85,12 @@ internal static partial class ResizeObservationBindings
     private static partial JsValue ResizeObserverObserve(JsRealm realm, ResizeObserver self, JsValue[] args);
 
     private static partial Func<ResizeObserver> ConstructResizeObserver(JsRealm realm, ResizeObserverCallbackAdapter @callback);
+
+    private static partial JsValue ResizeObserverEntryContentRect(JsRealm realm, ResizeObserverEntry self, JsObject wrapper);
+
+    private static partial JsValue ResizeObserverEntryBorderBoxSize(JsRealm realm, ResizeObserverEntry self, JsObject wrapper);
+
+    private static partial JsValue ResizeObserverEntryContentBoxSize(JsRealm realm, ResizeObserverEntry self, JsObject wrapper);
+
+    private static partial JsValue ResizeObserverEntryDevicePixelContentBoxSize(JsRealm realm, ResizeObserverEntry self, JsObject wrapper);
 }

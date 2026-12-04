@@ -16,8 +16,9 @@ namespace Starling.Layout.Grid;
 /// <c>grid-row</c>/<c>grid-column</c> line numbers (negative lines count from
 /// the end of the explicit grid) and <c>span N</c>; <c>grid-template-areas</c>
 /// with <c>grid-area</c> named placement (non-rectangular templates are
-/// dropped, per spec invalidity); sparse row-major auto-placement that flows
-/// around explicitly placed items (css-grid-1 §8.5); <c>gap</c>; and box
+/// dropped, per spec invalidity); row and column auto-placement, sparse or
+/// <c>dense</c>, that flows around explicitly placed items (css-grid-2 §8.5);
+/// <c>gap</c>; and box
 /// alignment via <c>justify-items/self</c> and <c>align-items/self</c>.
 /// Track sizing follows a simplified §11: fixed and content-sized tracks get
 /// their base sizes, tracks then grow toward growth limits (maximize), free
@@ -26,8 +27,7 @@ namespace Starling.Layout.Grid;
 /// <c>justify-content</c>/<c>align-content</c> is <c>normal</c>/<c>stretch</c>.
 /// </summary>
 /// <remarks>
-/// Out of scope (degrade gracefully): <c>grid-auto-flow: column</c> (treated
-/// as row), <c>dense</c> packing, named <c>[line-name]</c> placement (bracketed
+/// Out of scope (degrade gracefully): named <c>[line-name]</c> placement (bracketed
 /// names are skipped in track lists; only area names resolve), <c>baseline</c>
 /// alignment (falls back to <c>stretch</c>), <c>auto</c> margins, implicit
 /// tracks before line 1 (negative resolved indices clamp to 0), and
@@ -71,12 +71,20 @@ internal sealed class GridLayout
         var n = items.Count;
 
         var style = container.Style;
-        var columnGap = ResolveGap(style, PropertyId.ColumnGap, containerWidth);
-        var rowGap = ResolveGap(style, PropertyId.RowGap, _viewport.Height);
+
+        // Under a max-content probe the container's inline size is indefinite
+        // (css-grid-2 §5.2): percentage tracks and gaps are cyclic, and track
+        // sizing has no free space to maximize, flex or stretch into. Sizing
+        // against the probe instead would hand it back as the content width.
+        var availableWidth = IntrinsicSizes.PercentageBasis(containerWidth);
+        var columnGap = ResolveGap(style, PropertyId.ColumnGap, availableWidth ?? 0);
+        // A percentage row gap against an auto height counts as 0 while the
+        // rows are sized (css-align-3 §8.1).
+        var rowGap = ResolveGap(style, PropertyId.RowGap, explicitHeight ?? 0);
 
         // --- Explicit grid: track lists + named areas -----------------------
         var areas = ParseAreas(style?.Get(PropertyId.GridTemplateAreas));
-        var colDefs = ParseTrackDefs(style?.Get(PropertyId.GridTemplateColumns), containerWidth, containerWidth, columnGap);
+        var colDefs = ParseTrackDefs(style?.Get(PropertyId.GridTemplateColumns), availableWidth, availableWidth, columnGap);
         var rowDefs = ParseTrackDefs(style?.Get(PropertyId.GridTemplateRows), explicitHeight, explicitHeight, rowGap);
 
         // grid-template-areas implies that many explicit (auto-sized) tracks.
@@ -104,32 +112,47 @@ internal sealed class GridLayout
             rowSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridRowStart, PropertyId.GridRowEnd, explicitRows, areas, isRow: true);
         }
 
-        // Final column count: explicit tracks, definite column placements, and
-        // the widest auto-placed span (row flow never adds implicit columns
-        // beyond that).
-        var numCols = Math.Max(1, explicitCols);
+        // §8.5 is written for row flow; column flow runs it with the axes
+        // swapped, so "rows" below are the flow axis and "columns" the cross axis.
+        var (columnFlow, dense) = ReadAutoFlow(style);
+        var (flowSpec, crossSpec, explicitCross) = columnFlow
+            ? (colSpec, rowSpec, explicitRows)
+            : (rowSpec, colSpec, explicitCols);
+
+        // Initial cross-axis count: explicit tracks, definite cross-axis
+        // placements, and the widest auto-placed span.
+        var crossCount = Math.Max(1, explicitCross);
         for (var i = 0; i < n; i++)
         {
-            var end = colSpec[i].Start >= 0 ? colSpec[i].Start + colSpec[i].Span : colSpec[i].Span;
-            if (end > numCols)
+            var end = crossSpec[i].Start >= 0 ? crossSpec[i].Start + crossSpec[i].Span : crossSpec[i].Span;
+            if (end > crossCount)
             {
-                numCols = end;
+                crossCount = end;
             }
         }
 
-        var placements = PlaceItems(n, colSpec, rowSpec, numCols, out var numRows);
-        if (numRows < explicitRows)
+        var placements = PlaceItems(n, flowSpec, crossSpec, dense, ref crossCount, out var flowCount);
+        int numCols, numRows;
+        if (columnFlow)
         {
-            numRows = explicitRows;
+            for (var i = 0; i < n; i++)
+            {
+                var p = placements[i];
+                placements[i] = new ItemPlacement { Col = p.Row, ColSpan = p.RowSpan, Row = p.Col, RowSpan = p.ColSpan };
+            }
+
+            (numCols, numRows) = (flowCount, crossCount);
+        }
+        else
+        {
+            (numCols, numRows) = (crossCount, flowCount);
         }
 
-        if (numRows < 1)
-        {
-            numRows = 1;
-        }
+        numCols = Math.Max(numCols, Math.Max(1, explicitCols));
+        numRows = Math.Max(numRows, Math.Max(1, explicitRows));
 
         // Full per-axis track arrays, implicit tracks taking grid-auto-* sizes.
-        var colTracks = BuildTrackArray(colDefs, numCols, ImplicitDef(style, PropertyId.GridAutoColumns, containerWidth));
+        var colTracks = BuildTrackArray(colDefs, numCols, ImplicitDef(style, PropertyId.GridAutoColumns, availableWidth));
         var rowTracks = BuildTrackArray(rowDefs, numRows, ImplicitDef(style, PropertyId.GridAutoRows, explicitHeight));
 
         // repeat(auto-fit): tracks with no items collapse to zero (and their
@@ -139,6 +162,7 @@ internal sealed class GridLayout
 
         // --- Box model, alignment, inline-axis contributions -----------------
         var pad = new (double H, double V)[n];
+        var autoMargin = new (bool Left, bool Right, bool Top, bool Bottom)[n];
         var jAlign = new Align[n];
         var aAlign = new Align[n];
         var fixedW = new double?[n];
@@ -149,6 +173,7 @@ internal sealed class GridLayout
             ResolveBoxModel(item, containerWidth);
             pad[i] = (item.Padding.Horizontal + item.Border.Horizontal,
                       item.Padding.Vertical + item.Border.Vertical);
+            autoMargin[i] = AutoMargins(item);
             jAlign[i] = ResolveInlineAlign(style, item.Style);
             aAlign[i] = ResolveBlockAlign(style, item.Style);
 
@@ -165,10 +190,13 @@ internal sealed class GridLayout
             var colContrib = new double[numCols];
             for (var i = 0; i < n; i++)
             {
-                DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, maxContentW[i] + pad[i].H, columnGap);
+                // A percentage margin is cyclic here and contributes 0
+                // (css-sizing-3 §5.2.1).
+                var margin = ResolveMargins(items[i], null);
+                DistributeContribution(colContrib, colTracks, placements[i].Col, placements[i].ColSpan, maxContentW[i] + pad[i].H + margin.Horizontal, columnGap);
             }
 
-            colSizes = SizeTracks(colTracks, colContrib, containerWidth, columnGap, stretchCols);
+            colSizes = SizeTracks(colTracks, colContrib, availableWidth, columnGap, stretchCols);
             colX = TrackPositions(colSizes, colTracks, columnGap, out _);
         }
 
@@ -180,17 +208,23 @@ internal sealed class GridLayout
             var item = items[i];
             var p = placements[i];
             var cellW = SpanExtent(colX, colSizes, p.Col, p.ColSpan);
-            var availInline = Math.Max(0, cellW - pad[i].H);
 
-            // §6.6: stretch applies only when the item's width is auto; a
-            // sized item start-aligns instead (no auto-margin support).
+            // §6.1: margins resolve against the grid area's inline size in
+            // both axes and come out of the space the item can fill.
+            item.Margin = ResolveMargins(item, cellW);
+            var availInline = Math.Max(0, cellW - pad[i].H - item.Margin.Horizontal);
+
+            // §6.6: stretch applies only when the item's width is auto and
+            // neither inline margin is auto; otherwise the item takes its
+            // fit-content size.
             var explicitW = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, cellW, _viewport, allowAuto: true), horizontal: true);
+            var inlineAutoMargin = autoMargin[i].Left || autoMargin[i].Right;
             if (explicitW is { } w)
             {
                 inline[i] = w;
                 effJ[i] = jAlign[i] == Align.Stretch ? Align.Start : jAlign[i];
             }
-            else if (jAlign[i] == Align.Stretch)
+            else if (jAlign[i] == Align.Stretch && !inlineAutoMargin)
             {
                 inline[i] = availInline;
                 effJ[i] = Align.Stretch;
@@ -198,7 +232,7 @@ internal sealed class GridLayout
             else
             {
                 inline[i] = Math.Min(maxContentW[i], availInline);
-                effJ[i] = jAlign[i];
+                effJ[i] = NonStretch(jAlign[i]);
             }
         }
 
@@ -206,6 +240,9 @@ internal sealed class GridLayout
         var blockContent = new double[n];
         var effA = new Align[n];
         var rowContrib = new double[numRows];
+        // A size-contained grid sizes its rows as if it had no items
+        // (css-contain-2 §3.1); the items are then laid out in those rows.
+        var emptyRows = explicitHeight is null && IntrinsicSizes.SizedAsEmpty(container);
         for (var i = 0; i < n; i++)
         {
             var item = items[i];
@@ -216,16 +253,33 @@ internal sealed class GridLayout
             // inline width. An explicit height wins; a percentage height has
             // no definite grid-area basis here so it collapses to auto.
             var explicitH = BlockLayout.ContentBoxSize(item, BlockLayout.ResolveHeight(item.Style, PropertyId.Height, null, _viewport, allowAuto: true), horizontal: false);
-            blockContent[i] = explicitH ?? _block.LayoutItem(item, inline[i], null, measure: true);
-            effA[i] = explicitH.HasValue && aAlign[i] == Align.Stretch ? Align.Start : aAlign[i];
+            if (explicitH is { } h)
+            {
+                blockContent[i] = h;
+            }
+            else
+            {
+                var content = _block.LayoutItem(item, inline[i], null, measure: true);
+                blockContent[i] = _block.TransferredHeight(item, inline[i], null, content) ?? content;
+            }
+            effA[i] = (explicitH.HasValue || autoMargin[i].Top || autoMargin[i].Bottom) ? NonStretch(aAlign[i]) : aAlign[i];
 
-            var outerH = blockContent[i] + pad[i].V;
-            DistributeContribution(rowContrib, rowTracks, p.Row, p.RowSpan, outerH, rowGap);
+            var outerH = blockContent[i] + pad[i].V + item.Margin.Vertical;
+            if (!emptyRows)
+            {
+                DistributeContribution(rowContrib, rowTracks, p.Row, p.RowSpan, outerH, rowGap);
+            }
         }
 
         var stretchRows = IsStretchContent(style, PropertyId.AlignContent);
         var rowSizes = SizeTracks(rowTracks, rowContrib, explicitHeight, rowGap, stretchRows);
         var rowY = TrackPositions(rowSizes, rowTracks, rowGap, out var totalHeight);
+        if (explicitHeight is null && style?.Get(PropertyId.RowGap) is CssPercentage)
+        {
+            // Then it resolves against the content box the rows produced.
+            rowGap = ResolveGap(style, PropertyId.RowGap, totalHeight);
+            rowY = TrackPositions(rowSizes, rowTracks, rowGap, out _);
+        }
 
         // §12.1 step 3: with the rows sized, a percentage height resolves
         // against the item's grid area. Content that depends on that height,
@@ -262,15 +316,21 @@ internal sealed class GridLayout
             var cellW = SpanExtent(colX, colSizes, p.Col, p.ColSpan);
             var cellH = SpanExtent(rowY, rowSizes, p.Row, p.RowSpan);
 
-            var contentW = effJ[i] == Align.Stretch ? Math.Max(0, cellW - pad[i].H) : inline[i];
+            var margin = item.Margin;
+            var contentW = effJ[i] == Align.Stretch ? Math.Max(0, cellW - pad[i].H - margin.Horizontal) : inline[i];
+            // In rows sized as if empty, a stretched item spanning an auto
+            // row keeps its content-based minimum height (css-grid-2 §6.6).
             var contentH = areaHeight[i]
-                ?? (effA[i] == Align.Stretch ? Math.Max(0, cellH - pad[i].V) : blockContent[i]);
+                ?? (effA[i] == Align.Stretch
+                    ? Math.Max(emptyRows && SpansAutoMin(rowTracks, p.Row, p.RowSpan) ? blockContent[i] : 0, cellH - pad[i].V - margin.Vertical)
+                    : blockContent[i]);
             _block.LayoutItem(item, contentW, contentH);
 
             var outerW = contentW + pad[i].H;
             var outerH = contentH + pad[i].V;
-            var xOff = AlignOffset(effJ[i], cellW, outerW);
-            var yOff = AlignOffset(areaHeight[i] is null ? effA[i] : NonStretch(aAlign[i]), cellH, outerH);
+            var xOff = margin.Left + PlaceInArea(effJ[i], autoMargin[i].Left, autoMargin[i].Right, cellW - margin.Horizontal, outerW);
+            var yOff = margin.Top + PlaceInArea(
+                areaHeight[i] is null ? effA[i] : NonStretch(aAlign[i]), autoMargin[i].Top, autoMargin[i].Bottom, cellH - margin.Vertical, outerH);
             item.Frame = new Rect(colX[p.Col] + xOff, rowY[p.Row] + yOff, outerW, outerH);
         }
 
@@ -409,7 +469,7 @@ internal sealed class GridLayout
                 {
                     // An area name places against the area's implicit
                     // name-start/name-end lines. Unknown idents degrade to auto.
-                    if (areas is not null && areas.Areas.TryGetValue(k.Name, out var rect))
+                    if (areas is not null && areas.Areas.TryGetValue(k.Ident, out var rect))
                     {
                         kind = LineKind.Line;
                         number = isRow
@@ -421,33 +481,43 @@ internal sealed class GridLayout
         }
     }
 
+    /// <summary>Reads <c>grid-auto-flow</c>: <c>[ row | column ] || dense</c> (css-grid-2 §7.7).</summary>
+    private static (bool Column, bool Dense) ReadAutoFlow(ComputedStyle? style)
+    {
+        var column = false;
+        var dense = false;
+        var value = style?.Get(PropertyId.GridAutoFlow);
+        IReadOnlyList<CssValue> words = value is CssValueList list ? list.Values : value is null ? [] : [value];
+        foreach (var v in words)
+        {
+            column |= v is CssKeyword { Name: "column" };
+            dense |= v is CssKeyword { Name: "dense" };
+        }
+
+        return (column, dense);
+    }
+
     /// <summary>
-    /// Sparse row-major auto-placement (css-grid-1 §8.5): definite items are
-    /// placed first, items locked to a row pack after previous items in that
-    /// row, then fully-auto items flow from a forward-only cursor around
-    /// everything already placed. `dense` is not supported.
+    /// Auto-placement (css-grid-2 §8.5), written for row flow: rows are the
+    /// flow axis and grow as needed. Column flow passes its column specs as
+    /// <paramref name="rowSpec"/> and swaps the result. Definite items are
+    /// placed first, then items locked to a row, then the rest from the
+    /// auto-placement cursor. <paramref name="numCols"/> grows when items
+    /// locked to a row need implicit columns.
     /// </summary>
-    private static ItemPlacement[] PlaceItems(int n, AxisSpec[] colSpec, AxisSpec[] rowSpec, int numCols, out int numRows)
+    private static ItemPlacement[] PlaceItems(int n, AxisSpec[] rowSpec, AxisSpec[] colSpec, bool dense, ref int numCols, out int numRows)
     {
         var placements = new ItemPlacement[n];
         var placed = new bool[n];
         var occ = new List<bool[]>(8); // row-major occupancy, one bool[] per row
-
-        void EnsureRows(int rowEnd)
-        {
-            while (occ.Count < rowEnd)
-            {
-                occ.Add(new bool[numCols]);
-            }
-        }
+        var cols = numCols;
 
         bool Fits(int r, int rs, int c, int cs)
         {
-            EnsureRows(r + rs);
-            for (var rr = r; rr < r + rs; rr++)
+            for (var rr = r; rr < Math.Min(r + rs, occ.Count); rr++)
             {
                 var row = occ[rr];
-                for (var cc = c; cc < c + cs; cc++)
+                for (var cc = c; cc < Math.Min(c + cs, row.Length); cc++)
                 {
                     if (row[cc])
                     {
@@ -460,20 +530,28 @@ internal sealed class GridLayout
 
         void Mark(int i, int r, int rs, int c, int cs)
         {
-            EnsureRows(r + rs);
+            while (occ.Count < r + rs)
+            {
+                occ.Add(new bool[cols]);
+            }
+
+            cols = Math.Max(cols, c + cs);
             for (var rr = r; rr < r + rs; rr++)
             {
-                var row = occ[rr];
-                for (var cc = c; cc < c + cs; cc++)
+                if (occ[rr].Length < cols)
                 {
-                    row[cc] = true;
+                    var grown = occ[rr];
+                    Array.Resize(ref grown, cols);
+                    occ[rr] = grown;
                 }
+
+                Array.Fill(occ[rr], true, c, cs);
             }
             placements[i] = new ItemPlacement { Col = c, ColSpan = cs, Row = r, RowSpan = rs };
             placed[i] = true;
         }
 
-        // Pass 1: both axes definite.
+        // Step 1: both axes definite.
         for (var i = 0; i < n; i++)
         {
             if (colSpec[i].Start < 0 || rowSpec[i].Start < 0)
@@ -484,8 +562,9 @@ internal sealed class GridLayout
             Mark(i, rowSpec[i].Start, Math.Max(1, rowSpec[i].Span), colSpec[i].Start, Math.Max(1, colSpec[i].Span));
         }
 
-        // Pass 2: definite row, auto column — pack after previous items in
-        // that row (sparse).
+        // Step 2: items locked to a row take the first free columns, past
+        // earlier items of this step in that row unless dense. Fresh columns
+        // past the grid are free, so the search always ends.
         Dictionary<int, int>? rowCursor = null;
         for (var i = 0; i < n; i++)
         {
@@ -497,23 +576,19 @@ internal sealed class GridLayout
             rowCursor ??= new Dictionary<int, int>();
             var r = rowSpec[i].Start;
             var rs = Math.Max(1, rowSpec[i].Span);
-            var cs = Math.Min(Math.Max(1, colSpec[i].Span), numCols);
-            rowCursor.TryGetValue(r, out var from);
-            var found = -1;
-            for (var c = from; c + cs <= numCols; c++)
+            var cs = Math.Max(1, colSpec[i].Span);
+            var c = dense ? 0 : rowCursor.GetValueOrDefault(r);
+            while (!Fits(r, rs, c, cs))
             {
-                if (Fits(r, rs, c, cs)) { found = c; break; }
-            }
-            if (found < 0)
-            {
-                found = Math.Max(0, numCols - cs); // overflow: overlap at the end
+                c++;
             }
 
-            Mark(i, r, rs, found, cs);
-            rowCursor[r] = found + cs;
+            Mark(i, r, rs, c, cs);
+            rowCursor[r] = c + cs;
         }
 
-        // Pass 3: auto-row items, forward-only cursor.
+        // Step 4: the remaining items, from the auto-placement cursor. Dense
+        // packing restarts the cursor at the grid start for every item.
         var cursorRow = 0;
         var cursorCol = 0;
         for (var i = 0; i < n; i++)
@@ -523,26 +598,27 @@ internal sealed class GridLayout
                 continue;
             }
 
+            if (dense)
+            {
+                cursorRow = 0;
+                cursorCol = 0;
+            }
+
             var rs = Math.Max(1, rowSpec[i].Span);
-            var cs = Math.Min(Math.Max(1, colSpec[i].Span), numCols);
+            var cs = Math.Max(1, colSpec[i].Span);
             if (colSpec[i].Start >= 0)
             {
-                // Definite column: advance to the next row whose cells are free
-                // at that column (moving down if the cursor already passed it).
-                var c = Math.Min(colSpec[i].Start, numCols - cs);
-                if (c < 0)
-                {
-                    c = 0;
-                }
-
-                if (c < cursorCol) { cursorRow++; cursorCol = 0; }
+                // Definite column: move down a row if the cursor already passed
+                // it, then down to the first row whose cells are free.
+                var c = colSpec[i].Start;
+                if (c < cursorCol) { cursorRow++; }
                 while (!Fits(cursorRow, rs, c, cs))
                 {
                     cursorRow++;
                 }
 
                 Mark(i, cursorRow, rs, c, cs);
-                cursorCol = c + cs;
+                cursorCol = c;
             }
             else
             {
@@ -550,7 +626,7 @@ internal sealed class GridLayout
                 {
                     var startC = r == cursorRow ? cursorCol : 0;
                     var found = -1;
-                    for (var c = startC; c + cs <= numCols; c++)
+                    for (var c = startC; c + cs <= cols; c++)
                     {
                         if (Fits(r, rs, c, cs)) { found = c; break; }
                     }
@@ -561,12 +637,13 @@ internal sealed class GridLayout
 
                     Mark(i, r, rs, found, cs);
                     cursorRow = r;
-                    cursorCol = found + cs;
+                    cursorCol = found;
                     break;
                 }
             }
         }
 
+        numCols = cols;
         numRows = occ.Count;
         return placements;
     }
@@ -1014,8 +1091,9 @@ internal sealed class GridLayout
     /// maximize), free space is distributed to fr tracks proportionally with
     /// their minimum floors (§11.7), and remaining space stretches auto tracks
     /// (§11.8) when the content-distribution keyword is normal/stretch. With an
-    /// indefinite available size each track resolves to its growth limit
-    /// (content size for intrinsic and fr tracks).
+    /// indefinite available size each track resolves to its growth limit:
+    /// its content size for an intrinsic track, and its share of the largest
+    /// content size per fr for a flexible track.
     /// </summary>
     private static double[] SizeTracks(TrackDef[] defs, double[] contrib, double? available, double gap, bool stretchAuto)
     {
@@ -1064,7 +1142,19 @@ internal sealed class GridLayout
         if (available is not { } avail)
         {
             // Indefinite available size: every track resolves to its growth
-            // limit; fr and intrinsic tracks take their content size.
+            // limit; intrinsic tracks take their content size. Flexible
+            // tracks keep their proportions: the flex fraction is the largest
+            // content size per fr among them (§12.7).
+            double fraction = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if (!defs[i].Collapsed && defs[i].MaxKind == SizeKind.Fr)
+                {
+                    sizes[i] = Math.Max(sizes[i], contrib[i]);
+                    fraction = Math.Max(fraction, sizes[i] / Math.Max(1, defs[i].Max));
+                }
+            }
+
             for (var i = 0; i < n; i++)
             {
                 if (defs[i].Collapsed)
@@ -1072,8 +1162,8 @@ internal sealed class GridLayout
                     continue;
                 }
 
-                sizes[i] = double.IsPositiveInfinity(limits[i])
-                    ? Math.Max(sizes[i], contrib[i])
+                sizes[i] = defs[i].MaxKind == SizeKind.Fr
+                    ? Math.Max(sizes[i], fraction * defs[i].Max)
                     : limits[i];
             }
             return sizes;
@@ -1316,6 +1406,19 @@ internal sealed class GridLayout
     }
 
     /// <summary>Extent of a grid area along one axis, internal gaps included.</summary>
+    private static bool SpansAutoMin(TrackDef[] tracks, int start, int span)
+    {
+        for (var t = start; t < start + span && t < tracks.Length; t++)
+        {
+            if (tracks[t].MinKind == SizeKind.Auto)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static double SpanExtent(double[] pos, double[] sizes, int start, int span)
     {
         var last = start + span - 1;
@@ -1358,7 +1461,8 @@ internal sealed class GridLayout
     /// <summary>
     /// Block-axis (row) alignment: <c>align-self</c> falls back to the
     /// container's <c>align-items</c> when <c>auto</c>. The grid initial
-    /// <c>normal</c> behaves as <c>stretch</c>.
+    /// <c>normal</c> behaves as <c>stretch</c>, or as <c>start</c> for an item
+    /// with a preferred aspect ratio (css-align-3 §6.1).
     /// </summary>
     private static Align ResolveBlockAlign(ComputedStyle? container, ComputedStyle? item)
     {
@@ -1366,6 +1470,11 @@ internal sealed class GridLayout
         if (self is null or "auto")
         {
             self = Keyword(container, PropertyId.AlignItems);
+        }
+
+        if (self is null or "normal" && IntrinsicSizes.TryGetPreferredRatio(item, out _))
+        {
+            return Align.Start;
         }
 
         return MapAlign(self);
@@ -1386,6 +1495,56 @@ internal sealed class GridLayout
         // "stretch", "normal", "legacy", "baseline" (no baseline support), null.
         _ => Align.Stretch,
     };
+
+    /// <summary>
+    /// Offset of an item's border box within the space its margins leave in
+    /// the grid area. Auto margins absorb positive free space first and then
+    /// alignment does not apply (css-grid-2 §10.2); with no free space they
+    /// are 0.
+    /// </summary>
+    private static double PlaceInArea(Align align, bool autoStart, bool autoEnd, double space, double outer)
+    {
+        if (!autoStart && !autoEnd)
+        {
+            return AlignOffset(align, space, outer);
+        }
+
+        var free = Math.Max(0, space - outer);
+        return autoStart && autoEnd ? free / 2d : autoStart ? free : 0;
+    }
+
+    private static (bool Left, bool Right, bool Top, bool Bottom) AutoMargins(Box.Box item)
+    {
+        if (item.Kind == BoxKind.AnonymousBlock || item.Style is not { } style)
+        {
+            return default;
+        }
+
+        return (
+            style.Get(PropertyId.MarginLeft) is CssKeyword { Name: "auto" },
+            style.Get(PropertyId.MarginRight) is CssKeyword { Name: "auto" },
+            style.Get(PropertyId.MarginTop) is CssKeyword { Name: "auto" },
+            style.Get(PropertyId.MarginBottom) is CssKeyword { Name: "auto" });
+    }
+
+    /// <summary>
+    /// An item's used margins with <c>auto</c> as 0. Percentages on all four
+    /// sides resolve against <paramref name="areaWidth"/>, the grid area's
+    /// inline size (css-grid-2 §6.1), or as 0 when it is null.
+    /// </summary>
+    private Edges ResolveMargins(Box.Box item, double? areaWidth)
+    {
+        if (item.Kind == BoxKind.AnonymousBlock)
+        {
+            return Edges.Zero;
+        }
+
+        return new Edges(
+            BlockLayout.ResolveLength(item.Style, PropertyId.MarginTop, areaWidth ?? 0, _viewport) ?? 0,
+            BlockLayout.ResolveLength(item.Style, PropertyId.MarginRight, areaWidth ?? 0, _viewport) ?? 0,
+            BlockLayout.ResolveLength(item.Style, PropertyId.MarginBottom, areaWidth ?? 0, _viewport) ?? 0,
+            BlockLayout.ResolveLength(item.Style, PropertyId.MarginLeft, areaWidth ?? 0, _viewport) ?? 0);
+    }
 
     private static double AlignOffset(Align align, double cell, double outer) => align switch
     {
@@ -1446,12 +1605,15 @@ internal sealed class GridLayout
     /// A flex/grid item carries its content on its children's positioned frames,
     /// so read the extent of their margin boxes: centered or end-aligned
     /// children sit far from the start of the measurement box, and that offset
-    /// is not content. Otherwise walk for text/replaced/inline-block
-    /// fragments (block/anonymous container frames are sized to the measurement
-    /// width and must not be counted).
+    /// is not content. Any other item reports its content extent.
     /// </summary>
     private static double UsedContentWidth(Box.Box box)
     {
+        if (IntrinsicSizes.ContainedWidth(box) is { } contained)
+        {
+            return contained;
+        }
+
         if (box.Kind != BoxKind.AnonymousBlock
             && (BlockLayout.IsFlexContainer(box.Style) || BlockLayout.IsGridContainer(box.Style)))
         {
@@ -1465,34 +1627,7 @@ internal sealed class GridLayout
             return Math.Max(0, end - Math.Max(0, start));
         }
 
-        double edge = 0;
-        Walk(box);
-        return edge;
-
-        void Walk(Box.Box node)
-        {
-            switch (node)
-            {
-                case TextBox tb:
-                    foreach (var frag in tb.Fragments)
-                    {
-                        edge = Math.Max(edge, frag.X + frag.Width);
-                    }
-
-                    return;
-                case ImageBox img:
-                    edge = Math.Max(edge, img.Frame.X + img.Frame.Width);
-                    return;
-                case InlineBox ib when ib != box
-                    && ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline-block" }:
-                    edge = Math.Max(edge, ib.Frame.X + ib.Frame.Width);
-                    return;
-            }
-            foreach (var child in node.Children)
-            {
-                Walk(child);
-            }
-        }
+        return IntrinsicSizes.ContentExtent(box);
     }
 
     private double ResolveGap(ComputedStyle? style, PropertyId id, double basis)
@@ -1524,11 +1659,12 @@ internal sealed class GridLayout
             return;
         }
 
+        var basis = IntrinsicSizes.PercentageBasis(containerWidth);
         box.Padding = new Edges(
-            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingTop, _viewport.Height, _viewport) ?? 0,
-            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingRight, containerWidth, _viewport) ?? 0,
-            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingBottom, _viewport.Height, _viewport) ?? 0,
-            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingLeft, containerWidth, _viewport) ?? 0);
+            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingTop, basis, _viewport) ?? 0,
+            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingRight, basis, _viewport) ?? 0,
+            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingBottom, basis, _viewport) ?? 0,
+            BlockLayout.ResolveLength(box.Style, PropertyId.PaddingLeft, basis, _viewport) ?? 0);
 
         box.Border = new Edges(
             BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),
@@ -1536,6 +1672,6 @@ internal sealed class GridLayout
             BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle, _viewport),
             BlockLayout.ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle, _viewport));
 
-        box.Margin = Edges.Zero; // grid item margins are rare on these shells; ignore for now.
+        box.Margin = ResolveMargins(box, null);
     }
 }

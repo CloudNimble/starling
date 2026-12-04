@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Observers;
+using Starling.Css.Cssom;
+using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Hosting = Starling.Js.Hosting;
@@ -66,7 +68,8 @@ public static class WindowBinding
 
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
-        var initialUrl = Hosting.DocumentAddress.Attach(document, state.History).InitialUrl;
+        var address = Hosting.DocumentAddress.Attach(document, state.History);
+        var initialUrl = address.InitialUrl;
         if (options.LayoutHost is { } layoutHost)
         {
             RealmToLayoutHost.AddOrUpdate(realm, layoutHost);
@@ -82,6 +85,7 @@ public static class WindowBinding
         NodeBindings.Install(realm);
         DomExceptionBinding.Install(realm);
         CoreWebApiBinding.Install(runtime);
+        CustomElementsBinding.Install(runtime, document);
 
         // 2) Window prototype: inherits from EventTarget so `addEventListener`
         //    resolves both as `window.addEventListener(...)` and unqualified.
@@ -172,6 +176,7 @@ public static class WindowBinding
         // a never-scrolled document. pageXOffset/pageYOffset are the spec'd
         // aliases. Readonly attributes per WebIDL: getter only.
         WindowServicesBindings.InstallWindow(realm, global, viewport);
+        WindowServicesBindings.InstallWindow(realm, global, address);
         // CSSOM View §4 window.scroll() / scrollTo() / scrollBy(): write the
         // root entry through the host (flush-if-dirty, clamp, store, flag —
         // no relayout). behavior:"smooth" is accepted and treated as instant.
@@ -181,6 +186,18 @@ public static class WindowBinding
             (_, args) => WindowScroll(realm, args, relative: false), length: 0);
         EventTargetBinding.DefineMethod(realm, global, "scrollBy",
             (_, args) => WindowScroll(realm, args, relative: true), length: 0);
+
+        // HTML §8.1.4.6 reportError(e).
+        EventTargetBinding.DefineMethod(realm, global, "reportError", (_, args) =>
+        {
+            if (args.Length == 0)
+            {
+                throw new JsThrow(realm.NewTypeError("reportError: 1 argument required, but only 0 present"));
+            }
+
+            EventTargetBinding.ReportException(realm, args[0], "Uncaught");
+            return JsValue.Undefined;
+        }, length: 1);
 
         // 4) Window-as-EventTarget convenience: `addEventListener` already
         //    resolves through the prototype chain. Nothing more to do —
@@ -199,7 +216,7 @@ public static class WindowBinding
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, state.History);
         StorageBinding.Install(runtime, state.LocalStorage.ForDocument(state.StorageUrl), state.SessionStorage.ForDocument(state.StorageUrl));
-        CookieBinding.Install(runtime, document, options.CookieJar);
+        CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
             options.MonotonicTimeMs);
@@ -215,7 +232,7 @@ public static class WindowBinding
         // ILayoutHost. Returns a CSSStyleDeclaration-shaped object backed
         // by host.GetComputedProperty; with no host installed, every
         // property reads as the empty string (matches an un-styled doc).
-        InstallGetComputedStyle(realm, global, viewport);
+        InstallGetComputedStyle(realm, global);
 
         // 8b) matchMedia(query) — CSSOM View §4.2. Resolves `matches` once
         //     against the layout host's media context; with no host it is
@@ -231,6 +248,7 @@ public static class WindowBinding
         //     takes and returns Range objects, so the Range group comes first.
         RangeBindings.Install(realm);
         SelectionBindings.Install(realm);
+        CssomBindings.InstallWithStyleAttributes(realm);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
         //    can fetch their src through the same HTTP client + resolve
@@ -253,6 +271,7 @@ public static class WindowBinding
         //     adds members only to the interfaces that exist and never replaces
         //     a member that an installer above defined.
         Generated.DeclarativeMembersGenerated.Install(realm, null);
+        EventHandlers.Attach(realm, document);
         return traverse;
     }
 
@@ -289,13 +308,10 @@ public static class WindowBinding
     internal static IAnimationHost? AnimationHostForRealm(JsRealm realm)
         => RealmToAnimationHost.TryGetValue(realm, out var h) ? h : null;
 
-    /// <summary>Install <c>window.getComputedStyle(el, pseudoElt?)</c>. The
-    /// returned object exposes a <c>getPropertyValue(name)</c> method plus
-    /// camel-case-keyed accessor properties for the resolved value of any
-    /// CSS property the host knows about. Pseudo-element argument is
-    /// currently ignored (the host doesn't yet expose pseudo-element
-    /// cascades) but accepted for API compatibility.</summary>
-    private static void InstallGetComputedStyle(JsRealm realm, JsObject global, Hosting.WindowViewport viewport)
+    /// <summary>Install <c>window.getComputedStyle(elt, pseudoElt)</c>
+    /// (CSSOM §9). Each call returns a new read-only declaration that reads
+    /// the layout host when a property is read.</summary>
+    private static void InstallGetComputedStyle(JsRealm realm, JsObject global)
     {
         var fn = new JsNativeFunction(realm, "getComputedStyle", 1, (_, args) =>
         {
@@ -305,10 +321,35 @@ public static class WindowBinding
                 throw new JsThrow(realm.NewTypeError("getComputedStyle requires an Element argument"));
             }
 
-            return JsValue.Object(BuildComputedStyleDeclaration(realm, viewport.GetComputedStyle(element)));
+            var pseudoElement = args.Length > 1 && !args[1].IsNullish ? JsValue.ToStringValue(args[1]) : string.Empty;
+            return JsValue.Object(CssomBinding.BuildDeclaration(realm, ComputedStyle(realm, element, pseudoElement)));
         }, isConstructor: false);
         global.DefineOwnProperty("getComputedStyle",
             PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
+    }
+
+    // CSSOM §9 getComputedStyle steps 3 and 4: a pseudoElt that starts with a
+    // colon selects a pseudo-element; one Starling does not generate has no
+    // declarations. The legacy one-colon form names the CSS 2 pseudo-elements only.
+    private static ComputedStyleDeclaration ComputedStyle(JsRealm realm, Element element, string pseudoElement)
+    {
+        var host = LayoutHostForRealm(realm);
+        if (!pseudoElement.StartsWith(':'))
+        {
+            return new ComputedStyleDeclaration(name => host?.GetComputedProperty(element, name) ?? string.Empty);
+        }
+
+        var name = pseudoElement.StartsWith("::", StringComparison.Ordinal) ? pseudoElement[2..] : pseudoElement[1..];
+        var kind = PseudoElementHelpers.FromName(name);
+        var legacy = kind is PseudoElement.Before or PseudoElement.After or PseudoElement.FirstLine or PseudoElement.FirstLetter;
+        if (kind is not (PseudoElement.Before or PseudoElement.After or PseudoElement.Marker)
+            || (!pseudoElement.StartsWith("::", StringComparison.Ordinal) && !legacy))
+        {
+            return ComputedStyleDeclaration.Empty();
+        }
+
+        var cssName = kind.ToCssName();
+        return new ComputedStyleDeclaration(property => host?.GetComputedPseudoProperty(element, cssName, property) ?? string.Empty);
     }
 
     /// <summary>Install <c>window.matchMedia(query)</c> returning a
@@ -332,70 +373,6 @@ public static class WindowBinding
             EventTargetBinding.DefineMethod(realm, mql, "dispatchEvent", (_, _) => JsValue.False, length: 1);
             return JsValue.Object(mql);
         }, length: 1);
-    }
-
-    private static JsObject BuildComputedStyleDeclaration(JsRealm realm, Hosting.WindowComputedStyle style)
-    {
-        var decl = new JsObject(realm.ObjectPrototype);
-        WindowServicesBindings.InstallCSSStyleDeclaration(realm, decl, style);
-        // setPropertyValue / removeProperty / cssText etc. are no-ops on a
-        // computed-style declaration per spec — they only mean something
-        // on the element's inline style object.
-        EventTargetBinding.DefineMethod(realm, decl, "setProperty",
-            (_, _) => JsValue.Undefined, length: 2);
-        EventTargetBinding.DefineMethod(realm, decl, "removeProperty",
-            (_, _) => JsValue.String(""), length: 1);
-
-        // Convenience: a small handful of common camelCase accessors so
-        // `cs.color`, `cs.fontSize` etc. round-trip without going through
-        // getPropertyValue. Real CSSStyleDeclaration exposes every known
-        // property; we settle for the heavy hitters until we automate the
-        // full property list.
-        foreach (var prop in CommonComputedStyleProps)
-        {
-            var camel = ToCamelCase(prop);
-            JsValue Get(JsValue _, JsValue[] args) => JsValue.String(style.GetPropertyValue(prop));
-            EventTargetBinding.DefineAccessor(realm, decl, camel, Get);
-            if (camel != prop)
-            {
-                // Spec also lets `cs['font-size']` work — fine since CSS
-                // property names are valid JS string keys.
-                EventTargetBinding.DefineAccessor(realm, decl, prop, Get);
-            }
-        }
-        return decl;
-    }
-
-    private static readonly string[] CommonComputedStyleProps =
-    [
-        "color", "background-color", "font-size", "font-family", "font-weight", "font-style",
-        "line-height", "letter-spacing", "text-align", "text-decoration",
-        "display", "position", "visibility", "opacity",
-        "width", "height", "min-width", "min-height", "max-width", "max-height",
-        "margin-top", "margin-right", "margin-bottom", "margin-left",
-        "padding-top", "padding-right", "padding-bottom", "padding-left",
-        "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
-        "top", "right", "bottom", "left", "z-index",
-        "flex-direction", "justify-content", "align-items", "flex-wrap", "gap",
-        "overflow", "overflow-x", "overflow-y",
-    ];
-
-    private static string ToCamelCase(string kebab)
-    {
-        if (kebab.IndexOf('-') < 0)
-        {
-            return kebab;
-        }
-
-        var sb = new System.Text.StringBuilder(kebab.Length);
-        var upper = false;
-        foreach (var c in kebab)
-        {
-            if (c == '-') { upper = true; continue; }
-            sb.Append(upper ? char.ToUpperInvariant(c) : c);
-            upper = false;
-        }
-        return sb.ToString();
     }
 
     /// <summary>Build (or return cached) Location object for a document. The
@@ -557,6 +534,8 @@ public static class WindowBinding
         var nav = new JsObject(realm.ObjectPrototype);
         var navigator = new Hosting.WindowNavigator(userAgent);
         WindowServicesBindings.InstallNavigator(realm, nav, navigator);
+        // The pinned IDL has no WebDriver fragment for the generator to read.
+        EventTargetBinding.DefineAccessor(realm, nav, "webdriver", (_, _) => JsValue.Boolean(navigator.Webdriver));
         // navigator.sendBeacon — stub that returns false (no background send).
         EventTargetBinding.DefineMethod(realm, nav, "sendBeacon", (_, _) => JsValue.False, length: 2);
         return nav;

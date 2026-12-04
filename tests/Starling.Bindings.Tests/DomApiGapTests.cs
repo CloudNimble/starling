@@ -185,6 +185,38 @@ public sealed class DomApiGapTests
         """).AsBool.Should().BeTrue();
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#the-template-element", "4.12.3")]
+    public void Template_innerHTML_fills_content_and_deep_clones_copy_it()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var template = document.createElement('template');
+            var markup = '<td class="cell">one</td><!--marker-->';
+            template.innerHTML = markup;
+            var fragment = document.importNode(template.content, true);
+            var cloned = template.cloneNode(true);
+            var imported = document.importNode(template, true);
+            var shallow = template.cloneNode(false);
+            result = [
+                template.childNodes.length,
+                template.content.childNodes.length,
+                template.content.firstChild.tagName,
+                template.innerHTML,
+                fragment.firstChild.className,
+                fragment.firstChild !== template.content.firstChild,
+                fragment.lastChild.nodeType,
+                cloned.childNodes.length,
+                cloned.content.firstChild.textContent,
+                cloned.content.firstChild !== template.content.firstChild,
+                imported.content.childNodes.length,
+                imported.innerHTML,
+                shallow.content.childNodes.length
+            ].join('|');
+        """).AsString.Should().Be(
+            "0|2|TD|<td class=\"cell\">one</td><!--marker-->|cell|true|8|0|one|true|2|<td class=\"cell\">one</td><!--marker-->|0");
+    }
+
     // ---- element.before / after / prepend / append --------------------------
 
     [SpecFact]

@@ -153,6 +153,9 @@ internal sealed class BlockLayout
             }
         }
 
+        // A size-contained item is as tall as if it were empty (css-contain-2
+        // §3.1); its contents stay laid out at the given size.
+        content = IntrinsicSizes.ContainedHeight(item) ?? content;
         if (measure)
         {
             item.ItemMeasureConstraint = cs;
@@ -323,35 +326,21 @@ internal sealed class BlockLayout
         }
 
         ResolveBoxModel(child, containerWidth);
-        var explicitHeight = ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false);
-        var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight));
-
-        double childContentHeight;
-        if (IsFlexContainer(child.Style))
-        {
-            var flex = new Starling.Layout.Flex.FlexLayout(this, _viewport);
-            childContentHeight = flex.Layout(child, width, explicitHeight);
-        }
-        else if (IsGridContainer(child.Style))
-        {
-            var grid = new Starling.Layout.Grid.GridLayout(this, _viewport);
-            childContentHeight = grid.Layout(child, width, explicitHeight);
-        }
-        else
-        {
-            childContentHeight = LayoutChildren(child, width, explicitHeight, measure: false);
-        }
-
-        var resolvedHeight = explicitHeight
-            ?? TransferredHeight(child, width, containerHeight, childContentHeight)
-            ?? childContentHeight;
+        var explicitHeight = ClampedHeight(child, containerHeight);
+        // Floats stretch instead of shrinking to fit, but an inline-size-contained
+        // float has its empty fit-content width (css-contain-2 §3.2).
+        var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight) ?? IntrinsicSizes.ContainedWidth(child));
+        var childContentHeight = LayoutContents(child, width, explicitHeight, measure: false, reuseHeight: false);
+        var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure: false, reuseHeight: false);
         CenterButtonContent(child, resolvedHeight, childContentHeight);
         var fullHeight = resolvedHeight + child.Padding.Vertical + child.Border.Vertical;
         var fullWidth = width + child.Padding.Horizontal + child.Border.Horizontal;
         var outerWidth = fullWidth + child.Margin.Horizontal;
         var outerHeight = fullHeight + child.Margin.Vertical;
 
-        var placement = side == "left"
+        // A max-content probe has no right edge to float against, and a float
+        // placed at the probe width would be measured as content that wide.
+        var placement = side == "left" || IntrinsicSizes.IsProbe(containerWidth)
             ? floats.PlaceLeft(startY, outerWidth, outerHeight)
             : floats.PlaceRight(startY, outerWidth, outerHeight);
 
@@ -480,7 +469,7 @@ internal sealed class BlockLayout
         // Height first: a definite height plus a preferred aspect ratio can
         // transfer into an auto width (css-sizing-4 §5), so the width
         // resolution below needs it.
-        var explicitHeight = ContentBoxSize(child, ResolveHeight(child.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false);
+        var explicitHeight = ClampedHeight(child, containerHeight);
         var width = ContentWidth(child, containerWidth, TransferredWidth(child, explicitHeight));
 
         // CSS 2.1 §10.3.3 — resolve `auto` horizontal margins for non-replaced
@@ -492,25 +481,8 @@ internal sealed class BlockLayout
         // Flex container: hand off to the flex formatting context. Flex sizes
         // its items inside the container's content box; the result replaces
         // what block stacking would have produced.
-        double childContentHeight;
-        if (IsFlexContainer(child.Style))
-        {
-            var flex = new Starling.Layout.Flex.FlexLayout(this, _viewport);
-            childContentHeight = flex.Layout(child, width, explicitHeight);
-        }
-        else if (IsGridContainer(child.Style))
-        {
-            var grid = new Starling.Layout.Grid.GridLayout(this, _viewport);
-            childContentHeight = grid.Layout(child, width, explicitHeight);
-        }
-        else
-        {
-            childContentHeight = LayoutChildren(child, width, explicitHeight, measure, reuseHeight);
-        }
-
-        var resolvedHeight = explicitHeight
-            ?? TransferredHeight(child, width, containerHeight, childContentHeight)
-            ?? childContentHeight;
+        var childContentHeight = LayoutContents(child, width, explicitHeight, measure, reuseHeight);
+        var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure, reuseHeight);
         if (!measure)
         {
             CenterButtonContent(child, resolvedHeight, childContentHeight);
@@ -621,6 +593,13 @@ internal sealed class BlockLayout
             return;
         }
 
+        // A max-content probe has no slack to hand out: auto margins stay 0
+        // in an intrinsic contribution.
+        if (IntrinsicSizes.IsProbe(containerWidth))
+        {
+            return;
+        }
+
         // CSS 2.1 §10.3.3 says auto margins absorb slack when width is not
         // auto. §10.4 extends this to the max-width / min-width clamp: after
         // the tentative width is constrained, the leftover horizontal space
@@ -719,17 +698,18 @@ internal sealed class BlockLayout
         // aspect-ratio trick work: x.com's profile banner is
         // `padding-bottom: 33.33%` of the column width, not of the viewport
         // height.)
+        var basis = IntrinsicSizes.PercentageBasis(containerWidth);
         box.Margin = new Edges(
-            ResolveLength(box.Style, PropertyId.MarginTop, containerWidth, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.MarginRight, containerWidth, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.MarginBottom, containerWidth, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.MarginLeft, containerWidth, _viewport) ?? 0);
+            ResolveLength(box.Style, PropertyId.MarginTop, basis, _viewport) ?? 0,
+            ResolveLength(box.Style, PropertyId.MarginRight, basis, _viewport) ?? 0,
+            ResolveLength(box.Style, PropertyId.MarginBottom, basis, _viewport) ?? 0,
+            ResolveLength(box.Style, PropertyId.MarginLeft, basis, _viewport) ?? 0);
 
         box.Padding = new Edges(
-            ResolveLength(box.Style, PropertyId.PaddingTop, containerWidth, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingRight, containerWidth, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingBottom, containerWidth, _viewport) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingLeft, containerWidth, _viewport) ?? 0);
+            ResolveLength(box.Style, PropertyId.PaddingTop, basis, _viewport) ?? 0,
+            ResolveLength(box.Style, PropertyId.PaddingRight, basis, _viewport) ?? 0,
+            ResolveLength(box.Style, PropertyId.PaddingBottom, basis, _viewport) ?? 0,
+            ResolveLength(box.Style, PropertyId.PaddingLeft, basis, _viewport) ?? 0);
 
         box.Border = new Edges(
             ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle, _viewport),
@@ -748,14 +728,19 @@ internal sealed class BlockLayout
         // which accept the same intrinsic keywords on the inline axis.
         // Honouring max-width is what makes the classic "max-width: 35em"
         // narrow-column layout work (justinjackson.ca/words.html, MDN, etc).
-        var available = Math.Max(0, containerWidth - box.Margin.Horizontal - box.Border.Horizontal - box.Padding.Horizontal);
+        // A max-content probe stays a probe for the box's own content: an
+        // indefinite size less the box's edges is still indefinite.
+        var available = IntrinsicSizes.IsProbe(containerWidth)
+            ? containerWidth
+            : Math.Max(0, containerWidth - box.Margin.Horizontal - box.Border.Horizontal - box.Padding.Horizontal);
+        var basis = IntrinsicSizes.PercentageBasis(containerWidth);
 
         double tentative;
         if (TryResolveIntrinsicWidth(box.Style?.Get(PropertyId.Width), box, available, containerWidth, out var intrinsic))
         {
             tentative = intrinsic;
         }
-        else if (ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, containerWidth, _viewport, allowAuto: true), horizontal: true) is { } w)
+        else if (ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Width, basis, _viewport, allowAuto: true), horizontal: true) is { } w)
         {
             tentative = w;
         }
@@ -777,7 +762,7 @@ internal sealed class BlockLayout
         }
         else
         {
-            maxWidth = ContentBoxSize(box, ResolveMaxLength(box.Style, PropertyId.MaxWidth, containerWidth, _viewport), horizontal: true);
+            maxWidth = ContentBoxSize(box, ResolveMaxLength(box.Style, PropertyId.MaxWidth, basis, _viewport), horizontal: true);
         }
 
         if (maxWidth is { } mx && tentative > mx)
@@ -795,7 +780,7 @@ internal sealed class BlockLayout
         }
         else
         {
-            minWidth = ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, containerWidth, _viewport), horizontal: true) ?? 0;
+            minWidth = ContentBoxSize(box, ResolveLength(box.Style, PropertyId.MinWidth, basis, _viewport), horizontal: true) ?? 0;
         }
 
         if (tentative < minWidth)
@@ -836,7 +821,7 @@ internal sealed class BlockLayout
                     double? size = f.Arguments[0] switch
                     {
                         CssLength len => ToPx(len, _viewport),
-                        CssPercentage pct => containerWidth * pct.Value / 100d,
+                        CssPercentage pct => IntrinsicSizes.PercentageBasis(containerWidth) * pct.Value / 100d,
                         _ => null,
                     };
                     if (size is { } s)
@@ -860,6 +845,11 @@ internal sealed class BlockLayout
     /// </summary>
     internal double MinContentWidth(Box.Box box)
     {
+        if (IntrinsicSizes.ContainedWidth(box) is { } contained)
+        {
+            return contained;
+        }
+
         if (!box.SubtreeDirty && box.CachedMinContentWidth is { } cached)
         {
             return cached;
@@ -878,6 +868,11 @@ internal sealed class BlockLayout
     /// </summary>
     internal double MaxContentWidth(Box.Box box, double containerWidth)
     {
+        if (IntrinsicSizes.ContainedWidth(box) is { } contained)
+        {
+            return contained;
+        }
+
         if (box.Kind != BoxKind.AnonymousBlock && IsFlexContainer(box.Style))
         {
             // A flex container's max-content size is structural (Flexbox §9.9):
@@ -930,15 +925,95 @@ internal sealed class BlockLayout
     }
 
     /// <summary>
+    /// Lay out <paramref name="box"/>'s contents in the formatting context it
+    /// establishes and return the content height they consume.
+    /// </summary>
+    private double LayoutContents(Box.Box box, double width, double? height, bool measure, bool reuseHeight)
+    {
+        if (IsFlexContainer(box.Style))
+        {
+            return new Starling.Layout.Flex.FlexLayout(this, _viewport).Layout(box, width, height);
+        }
+
+        if (IsGridContainer(box.Style))
+        {
+            return new Starling.Layout.Grid.GridLayout(this, _viewport).Layout(box, width, height);
+        }
+
+        return LayoutChildren(box, width, height, measure, reuseHeight);
+    }
+
+    /// <summary>
+    /// The content-box <c>height</c> of <paramref name="box"/> clamped by
+    /// <c>min-height</c> and <c>max-height</c>, or null when it is auto.
+    /// </summary>
+    private double? ClampedHeight(Box.Box box, double? containerHeight)
+        => ContentBoxSize(box, ResolveHeight(box.Style, PropertyId.Height, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } height
+            ? ClampHeight(box, height, containerHeight)
+            : null;
+
+    /// <summary>
+    /// The used content height of an auto-height box: its transferred,
+    /// size-contained (css-contain-2 §3.1) or content height clamped by
+    /// <c>min-height</c> and <c>max-height</c>. A
+    /// flex or grid container whose clamped height differs from its content
+    /// lays its contents out again at that height, so its items stretch,
+    /// shrink and align in it. A block container does not: its height stays
+    /// indefinite for its children's percentages.
+    /// </summary>
+    private double AutoHeight(Box.Box box, double width, double? containerHeight, ref double contentHeight, bool measure, bool reuseHeight)
+    {
+        var transferred = TransferredHeight(box, width, containerHeight, contentHeight);
+        var contained = IntrinsicSizes.ContainedHeight(box);
+        var height = ClampHeight(box, transferred ?? contained ?? contentHeight, containerHeight);
+        // A column flex container sized by containment keeps an indefinite
+        // main size for its items' percentages, as an auto height does.
+        var columnFromContainment = transferred is null && contained is not null
+            && IsFlexContainer(box.Style) && Flex.FlexParser.ParseContainer(box.Style, 0, 0, _viewport) is { IsRow: false };
+        if (height != contentHeight && !columnFromContainment && (IsFlexContainer(box.Style) || IsGridContainer(box.Style)))
+        {
+            contentHeight = LayoutContents(box, width, height, measure, reuseHeight);
+        }
+
+        return height;
+    }
+
+    /// <summary>
+    /// CSS 2.1 §10.7: clamp a content-box height by <c>max-height</c>, then
+    /// <c>min-height</c>, so the minimum wins. A percentage needs a definite
+    /// <paramref name="containerHeight"/>; without one the minimum is 0 and
+    /// the maximum is none.
+    /// </summary>
+    private double ClampHeight(Box.Box box, double height, double? containerHeight)
+    {
+        if (box.Style is not { } style)
+        {
+            return height;
+        }
+
+        if (style.Get(PropertyId.MaxHeight) is not CssKeyword { Name: "none" }
+            && ContentBoxSize(box, ResolveHeight(style, PropertyId.MaxHeight, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } max
+            && height > max)
+        {
+            height = max;
+        }
+
+        return ContentBoxSize(box, ResolveHeight(style, PropertyId.MinHeight, containerHeight, _viewport, allowAuto: true), horizontal: false) is { } min && height < min
+            ? min
+            : height;
+    }
+
+    /// <summary>
     /// css-sizing-4 §5 transferred block size: when `height` is auto and the
     /// box has a preferred aspect ratio, the used height is width / ratio,
     /// clamped by the derived axis's own min/max (§5.2.1). With min-height at
     /// its initial value the automatic content-based minimum (§5.2.2) still
     /// lets overflowing in-flow content grow the box past the transferred size
     /// (capped by max-height); an explicit positive min-height replaces that
-    /// automatic minimum. Returns null when the box has no preferred ratio.
+    /// automatic minimum. Size containment removes that content-based minimum
+    /// (css-contain-2 §3.1). Returns null when the box has no preferred ratio.
     /// </summary>
-    private double? TransferredHeight(Box.Box child, double usedWidth, double? containerHeight, double contentHeight)
+    internal double? TransferredHeight(Box.Box child, double usedWidth, double? containerHeight, double contentHeight)
     {
         if (!IntrinsicSizes.TryGetPreferredRatio(child.Style, out var ratio))
         {
@@ -962,7 +1037,7 @@ internal sealed class BlockLayout
             transferred = mn;
         }
 
-        if (minH is not { } floor || floor <= 0)
+        if ((minH is not { } floor || floor <= 0) && IntrinsicSizes.ContainedHeight(child) is null)
         {
             var contentFloor = contentHeight;
             if (maxH is { } cap && contentFloor > cap)
@@ -1054,7 +1129,7 @@ internal sealed class BlockLayout
     // max-* properties accept the keyword `none` (the initial value) to mean
     // "no upper bound". ResolveLength maps `none` to 0, which would collapse
     // the box; intercept it here so callers can skip the clamp.
-    internal static double? ResolveMaxLength(ComputedStyle? style, PropertyId property, double percentageBasis, Size? viewport)
+    internal static double? ResolveMaxLength(ComputedStyle? style, PropertyId property, double? percentageBasis, Size? viewport)
     {
         if (style is null)
         {
@@ -1087,7 +1162,7 @@ internal sealed class BlockLayout
     }
 
     /// <summary>
-    /// Height-axis variant of <see cref="ResolveLength(ComputedStyle?, PropertyId, double, Size?, bool)"/>.
+    /// Height-axis variant of <see cref="ResolveLength(ComputedStyle?, PropertyId, double?, Size?, bool)"/>.
     /// CSS 2.1 §10.5: if the containing block's height is not specified
     /// explicitly (the basis here is <c>null</c>), a percentage height
     /// resolves as <c>auto</c> — returned as <c>null</c> when
@@ -1126,10 +1201,16 @@ internal sealed class BlockLayout
         };
     }
 
-    internal static double? ResolveLength(ComputedStyle? style, PropertyId property, double percentageBasis, bool allowAuto = false)
+    internal static double? ResolveLength(ComputedStyle? style, PropertyId property, double? percentageBasis, bool allowAuto = false)
         => ResolveLength(style, property, percentageBasis, viewport: null, allowAuto);
 
-    internal static double? ResolveLength(ComputedStyle? style, PropertyId property, double percentageBasis, Size? viewport, bool allowAuto = false)
+    /// <summary>
+    /// Resolve a length or percentage property to pixels. A null
+    /// <paramref name="percentageBasis"/> means the containing block's size is
+    /// indefinite: a percentage, or a calc() containing one, then returns
+    /// null so the caller applies the property's fallback.
+    /// </summary>
+    internal static double? ResolveLength(ComputedStyle? style, PropertyId property, double? percentageBasis, Size? viewport, bool allowAuto = false)
     {
         if (style is null)
         {

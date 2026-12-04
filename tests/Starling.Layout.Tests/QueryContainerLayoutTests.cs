@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Css.Cascade;
+using Starling.Css.Media;
+using Starling.Css.Parser;
+using Starling.Html;
+using Starling.Layout.Box;
+using Starling.Spec;
+
+namespace Starling.Layout.Tests;
+
+/// <summary>
+/// Container-relative lengths and <c>@container</c> size queries resolve against
+/// the laid-out query container, not the viewport.
+/// </summary>
+[TestClass]
+[Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-lengths", section: "5.1")]
+public sealed class QueryContainerLayoutTests
+{
+    private static readonly Size Viewport = new(800, 600);
+
+    private static BlockBox Layout(string css, string body)
+    {
+        var style = new StyleEngine
+        {
+            MediaContext = new MediaContext(ViewportWidthPx: Viewport.Width, ViewportHeightPx: Viewport.Height),
+        };
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        return new LayoutEngine(style).LayoutDocument(HtmlParser.Parse($"<body style=\"margin:0\">{body}</body>"), Viewport);
+    }
+
+    [TestMethod]
+    public void Cq_units_resolve_against_the_container_content_box()
+    {
+        var root = Layout(
+            """
+            .c { width: 400px; container-type: inline-size; }
+            .t { inline-size: calc(min(100cqw - 4rem, 71.25rem) - 2px); height: 10cqh; }
+            .s { width: 300px; height: 100px; padding: 10px; border: 5px solid; container-type: size; }
+            .u { width: 10cqw; height: 50cqh; }
+            """,
+            "<div class=c><div id=t class=t></div></div><div class=s><div id=u class=u></div></div>");
+
+        FindBox(root, "t")!.Frame.Width.Should().Be(334, "100cqw is the 400px container, not the 800px viewport");
+        FindBox(root, "t")!.Frame.Height.Should().Be(60, "an inline-size container has no block axis, so cqh uses the viewport");
+        var u = FindBox(root, "u")!.Frame;
+        (u.Width, u.Height).Should().Be((30d, 50d), "a size container answers both axes with its content box");
+    }
+
+    [TestMethod]
+    public void Nested_container_sized_in_outer_cq_units_resolves_its_descendants()
+    {
+        var root = Layout(
+            """
+            .outer { width: 400px; container-type: inline-size; }
+            .inner { width: 50cqw; container-type: inline-size; }
+            .n { width: 50cqw; height: 1px; }
+            """,
+            "<div class=outer><div class=inner><div id=n class=n></div></div></div>");
+
+        FindBox(root, "n")!.Frame.Width.Should().Be(100);
+    }
+
+    [TestMethod]
+    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-rule", section: "5.1")]
+    public void Container_size_query_evaluates_against_the_container()
+    {
+        var root = Layout(
+            """
+            .c { width: 400px; container-type: inline-size; }
+            .q { height: 20px; }
+            @container (min-width: 500px) { .q { height: 50px; } }
+            @container (max-width: 450px) { .q { width: 10px; } }
+            """,
+            "<div class=c><div id=q class=q></div></div>");
+
+        var q = FindBox(root, "q")!.Frame;
+        (q.Width, q.Height).Should().Be((10d, 20d), "the 400px container matches max-width: 450px and not min-width: 500px");
+    }
+
+    [TestMethod]
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
+    public void Cqh_resolves_against_a_ratio_sized_container()
+    {
+        var root = Layout(
+            """
+            .row { display: flex; align-items: flex-start; }
+            .c { width: 180px; aspect-ratio: 9 / 10; container-type: size; }
+            #k { height: 100cqh; }
+            #m { block-size: calc(100cqh - 64px); }
+            """,
+            "<div id=b class=c><div id=k></div></div><div class=row><div id=f class=c><div id=m></div></div></div>");
+
+        FindBox(root, "b")!.Frame.Height.Should().Be(200, "the viewport-sized first pass must not grow the size container");
+        FindBox(root, "k")!.Frame.Height.Should().Be(200);
+        FindBox(root, "f")!.Frame.Height.Should().Be(200);
+        FindBox(root, "m")!.Frame.Height.Should().Be(136);
+    }
+
+    [TestMethod]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#containment-size", section: "3.1")]
+    public void Container_is_not_sized_by_its_own_cq_descendant()
+    {
+        // Size containment keeps the auto-height container empty-sized, so its
+        // child's 50cqh is 0 and max() gives 200px that overflows the container.
+        var root = Layout(
+            """
+            .s { width: 300px; container-type: size; }
+            .k { height: max(200px, 50cqh); }
+            """,
+            "<div id=s class=s><div id=k class=k></div></div>");
+
+        FindBox(root, "k")!.Frame.Height.Should().Be(200);
+        FindBox(root, "s")!.Frame.Height.Should().Be(0);
+    }
+
+    [TestMethod]
+    public void Container_query_on_a_nested_container_follows_the_inner_size()
+    {
+        // The inner container is 400px when styled against the viewport and
+        // 200px once the outer container is measured, so the query on .n only
+        // matches on the pass after that.
+        var root = Layout(
+            """
+            .outer { width: 400px; container-type: inline-size; }
+            .inner { width: 50cqw; container-type: inline-size; }
+            .n { height: 10px; }
+            @container (max-width: 250px) { .n { height: 30px; } }
+            """,
+            "<div class=outer><div class=inner><div id=n class=n></div></div></div>");
+
+        FindBox(root, "n")!.Frame.Height.Should().Be(30);
+    }
+
+    [TestMethod]
+    public void Identical_subtrees_in_containers_of_different_sizes_resolve_separately()
+    {
+        // The second and third containers share one computed style, so their
+        // children have the same sharing key; each child must still resolve
+        // 50cqw against its own container (Chrome: 50, 50, 100).
+        var root = Layout(
+            """
+            .g { display: grid; grid-template-columns: 100px 100px 200px; }
+            .c { container-type: inline-size; }
+            .k { width: 50cqw; height: 10px; }
+            """,
+            "<div id=g class=g><div class=c><div class=k></div></div><div class=c><div class=k></div></div><div class=c><div class=k></div></div></div>");
+
+        var k = FindBox(root, "g")!.Children.Select(c => c.Children[0].Frame).ToArray();
+        k.Select(f => f.Width).Should().Equal(50d, 50d, 100d);
+    }
+
+    [TestMethod]
+    public void Descendants_inherit_the_container_resolved_value()
+    {
+        var root = Layout(
+            """
+            .c { width: 400px; container-type: inline-size; }
+            .t { line-height: 10cqw; }
+            """,
+            "<div class=c><div class=t><div id=k>x</div></div></div>");
+
+        FindBox(root, "k")!.Frame.Height.Should().Be(40, "k inherits 10cqw of the 400px container, not of the viewport");
+    }
+
+    [TestMethod]
+    public void Pseudo_element_cq_units_resolve_against_the_container()
+    {
+        var root = Layout(
+            """
+            .c { width: 400px; container-type: inline-size; }
+            .p::before { content: "x"; display: inline-block; width: 50cqw; height: 1px; }
+            """,
+            "<div class=c><div id=p class=p></div></div>");
+
+        // p > anonymous block > ::before
+        FindBox(root, "p")!.Children[0].Children[0].Frame.Width.Should().Be(200);
+    }
+
+    private static Box.Box? FindBox(Box.Box root, string id)
+    {
+        if (root.Element?.GetAttribute("id") == id)
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindBox(child, id) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+}

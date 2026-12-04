@@ -5,6 +5,7 @@ using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Box;
 using Starling.Layout.Tree;
+using Starling.Spec;
 
 namespace Starling.Layout.Tests;
 
@@ -317,6 +318,62 @@ public sealed class ImageReplacedSizingTests
         logo.Frame.Width.Should().BeApproximately(400, 0.5);
         logo.Frame.Height.Should().BeApproximately(160, 0.5);
         FindBox(root, b => b.Element?.Id == "spacer")!.Frame.Height.Should().Be(0);
+    }
+
+    // Expected sizes for the <video> tests were measured in Chromium.
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules", section: "15.4.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#attributes-for-embedded-content-and-images", section: "15.4.3")]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#inline-replaced-width", section: "10.3.2")]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#inline-replaced-height", section: "10.6.2")]
+    [DataRow("""<video></video>""", 300d, 150d)]
+    [DataRow("""<video width="120" height="60"></video>""", 120d, 60d)]
+    [DataRow("""<video width="100"></video>""", 100d, 150d)]
+    [DataRow("""<video style="width:600px"></video>""", 600d, 150d)]
+    [DataRow("""<video style="height:300px"></video>""", 300d, 300d)]
+    [DataRow("""<video style="width:100px;max-width:50px"></video>""", 50d, 150d)]
+    [DataRow("""<video style="display:block;width:200px;aspect-ratio:2/1"></video>""", 200d, 100d)]
+    public void Video_without_poster_is_replaced_with_no_natural_ratio(string video, double width, double height)
+    {
+        // Without a poster or video data the element has no natural size or
+        // ratio, so each auto axis takes the 300x150 default object size.
+        var engine = new LayoutEngine(new StyleEngine(), images: NullImageResolver.Instance);
+        var root = engine.LayoutDocument(
+            HtmlParser.Parse($"""<body style="margin:0">{video}</body>"""), new Size(800, 600));
+
+        var box = FindImage(root);
+        box.Element!.LocalName.Should().Be("video");
+        box.Frame.Width.Should().BeApproximately(width, 0.5);
+        box.Frame.Height.Should().BeApproximately(height, 0.5);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#the-video-element", section: "4.8.9")]
+    [DataRow("""<video poster="p.png"></video>""", 200d, 100d)]
+    [DataRow("""<video poster="p.png" width="100"></video>""", 100d, 50d)]
+    [DataRow("""<video poster="p.png" style="width:300px"></video>""", 300d, 150d)]
+    public void Video_poster_supplies_the_natural_size(string video, double width, double height)
+    {
+        var root = Layout($"""<body style="margin:0">{video}</body>""", intrinsicW: 200, intrinsicH: 100, new Size(800, 600));
+
+        var box = FindImage(root);
+        box.Element!.LocalName.Should().Be("video");
+        box.Frame.Width.Should().BeApproximately(width, 0.5);
+        box.Frame.Height.Should().BeApproximately(height, 0.5);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#the-video-element", section: "4.8.9")]
+    public void Video_source_track_and_fallback_children_are_not_rendered()
+    {
+        var engine = new LayoutEngine(new StyleEngine(), images: NullImageResolver.Instance);
+        var root = engine.LayoutDocument(
+            HtmlParser.Parse("""<body><video><source src="x.mp4"><track src="x.vtt">Fallback text</video></body>"""),
+            new Size(800, 600));
+
+        FindImage(root).Children.Should().BeEmpty();
+        FindBox(root, b => b is TextBox t && t.Text.Contains("Fallback", StringComparison.Ordinal))
+            .Should().BeNull("a video's children are fallback content and never render");
     }
 
     private static Box.Box? FindBox(Box.Box root, Func<Box.Box, bool> pred)

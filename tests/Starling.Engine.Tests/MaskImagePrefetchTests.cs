@@ -34,7 +34,7 @@ public sealed class MaskImagePrefetchTests
     {
         var sheet = CssParser.ParseStyleSheet(css, StyleOrigin.Author);
         await fetcher.FetchBackgroundsAsync(
-            [(sheet, (StarlingUrl?)null)], documentBaseUrl: null, CancellationToken.None);
+            document: null, [(sheet, (StarlingUrl?)null)], documentBaseUrl: null, CancellationToken.None);
     }
 
     [TestMethod]

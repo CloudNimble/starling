@@ -36,7 +36,8 @@ internal static partial class HtmlDomBindings
         var name = IdlMarshal.RequireString(realm, args, 0, "createElement", 1);
         try
         {
-            return IdlMarshal.Wrap(realm, self.CreateNamedElement(name));
+            var element = self.CreateNamedElement(name);
+            return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
         {
@@ -50,7 +51,8 @@ internal static partial class HtmlDomBindings
         var name = IdlMarshal.RequireString(realm, args, 1, "createElementNS", 2);
         try
         {
-            return IdlMarshal.Wrap(realm, self.CreateQualifiedElement(ns, name));
+            var element = self.CreateQualifiedElement(ns, name);
+            return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
         {
@@ -79,6 +81,41 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentURL(JsRealm realm, Document self, JsObject wrapper) => JsValue.String(WindowBinding.UrlFor(realm, self));
     private static partial JsValue DocumentDocumentURI(JsRealm realm, Document self, JsObject wrapper) => DocumentURL(realm, self, wrapper);
+
+    private static partial JsValue GetDocumentDomain(JsRealm realm, Document self, JsObject wrapper) =>
+        JsValue.String(EffectiveDomain(realm, self) ?? "");
+
+    // Accepts only the current domain. Moving to a parent domain needs the registrable domain
+    // suffix check and an origin whose domain can change.
+    private static partial void SetDocumentDomain(JsRealm realm, Document self, JsObject wrapper, JsValue value)
+    {
+        var given = IdlMarshal.ToUsvString(realm, value);
+        if (EffectiveDomain(realm, self) is not { } domain || !given.Equals(domain, StringComparison.OrdinalIgnoreCase))
+        {
+            throw DomExceptionBinding.Throw(IFrameBinding.RealmForDocument(realm, self) ?? realm, "SecurityError",
+                $"Failed to set document.domain to '{given}': it is not the domain of this document.");
+        }
+    }
+
+    private static string? EffectiveDomain(JsRealm realm, Document self) =>
+        WindowBinding.DocumentHasBrowsingContext(realm, self) ? DocumentAddress.For(self)?.EffectiveDomain : null;
+
+    // No navigation records a referrer, and requests send no Referer header.
+    private static partial JsValue DocumentReferrer(JsRealm realm, Document self, JsObject wrapper) => JsValue.String("");
+
+    private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper) =>
+        IdlMarshal.Wrap(realm, CssomViewQueries.ScrollingElement(LayoutHostFor(realm, self), self));
+
+    private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double x, double y) =>
+        IdlMarshal.Wrap(realm, CssomViewQueries.ElementFromPoint(LayoutHostFor(realm, self), self, x, y));
+
+    private static partial JsValue ElementCheckVisibility(JsRealm realm, Element self, JsObject wrapper, CheckVisibilityOptions options) =>
+        JsValue.Boolean(CssomViewQueries.CheckVisibility(LayoutHostFor(realm, self.OwnerDocument), self, options));
+
+    // The layout host lays out the realm's own document; any other document has no viewport.
+    private static ILayoutHost? LayoutHostFor(JsRealm realm, Document? document) =>
+        ReferenceEquals(document, WindowBinding.AssociatedDocument(realm)) ? WindowBinding.LayoutHostForRealm(realm) : null;
+
     private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper) =>
         WindowBinding.DocumentHasBrowsingContext(realm, self) ? JsValue.Object(WindowBinding.LocationObjectFor(realm, self)) : JsValue.Null;
 
@@ -131,6 +168,7 @@ internal static partial class HtmlDomBindings
     }
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
+    private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildInlineStyleMap(realm, self));
     private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildComputedStyleMap(realm, self));
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);

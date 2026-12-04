@@ -20,7 +20,29 @@ public sealed class SelectorMatchContext
     /// <summary>Set of href strings considered visited. Default privacy stance: empty/null.</summary>
     public IReadOnlySet<string>? VisitedHrefs { get; init; }
 
+    /// <summary>The shadow host when the selector is matched in the context
+    /// of a shadow tree (CSS Shadow 1 §3.2.1), else null. The host stands in
+    /// for the shadow root and is featureless: only <c>:host</c> matches it.</summary>
+    internal Element? ShadowHost { get; init; }
+
     internal int HasDepth { get; init; }
+
+    internal SelectorMatchContext WithShadowHost(Element? shadowHost) => ReferenceEquals(ShadowHost, shadowHost)
+        ? this
+        : new()
+        {
+            HoveredElement = HoveredElement,
+            ActiveElement = ActiveElement,
+            FocusedElement = FocusedElement,
+            TargetElement = TargetElement,
+            ScopeElement = ScopeElement,
+            PseudoElement = PseudoElement,
+            DocumentUrl = DocumentUrl,
+            VisitedHrefs = VisitedHrefs,
+            ShadowHost = shadowHost,
+            HasDepth = HasDepth,
+            _hasMatchCache = _hasMatchCache,
+        };
 
     internal SelectorMatchContext WithHasDepth(int depth) => new()
     {
@@ -32,6 +54,7 @@ public sealed class SelectorMatchContext
         PseudoElement = PseudoElement,
         DocumentUrl = DocumentUrl,
         VisitedHrefs = VisitedHrefs,
+        ShadowHost = ShadowHost,
         HasDepth = depth,
         _hasMatchCache = _hasMatchCache,
     };
@@ -46,6 +69,7 @@ public sealed class SelectorMatchContext
         PseudoElement = PseudoElement,
         DocumentUrl = DocumentUrl,
         VisitedHrefs = VisitedHrefs,
+        ShadowHost = ShadowHost,
         HasDepth = HasDepth,
         _hasMatchCache = _hasMatchCache,
     };
@@ -181,16 +205,25 @@ public static class SelectorMatcher
             return true;
         }
 
+        // The host replaces the shadow root of its tree, so it has no parent
+        // and no siblings there.
+        if (ReferenceEquals(element, context.ShadowHost))
+        {
+            return false;
+        }
+
         // Explicit pointer walks (nearest-first, same order as the old Ancestors()/
         // PreviousElementSiblings() iterators): the LINQ Any + iterator pair here was a
         // dominant per-match allocation source in page-load GC profiles.
         switch (part.CombinatorFromPrevious)
         {
             case SelectorCombinator.Child:
-                return ParentElement(element) is { } parent &&
+                return ParentInTree(element, context) is { } parent &&
                     MatchesFrom(selector, partIndex - 1, parent, context);
             case SelectorCombinator.Descendant:
-                for (var ancestor = ParentElement(element); ancestor is not null; ancestor = ParentElement(ancestor))
+                for (var ancestor = ParentInTree(element, context);
+                     ancestor is not null;
+                     ancestor = ReferenceEquals(ancestor, context.ShadowHost) ? null : ParentInTree(ancestor, context))
                 {
                     if (MatchesFrom(selector, partIndex - 1, ancestor, context))
                     {
@@ -229,6 +262,12 @@ public static class SelectorMatcher
         // Indexed loop: SimpleSelectors is interface-typed, so foreach boxes a List enumerator
         // per compound check — measured as a top allocator during page-load selector matching.
         var simples = selector.SimpleSelectors;
+
+        // CSS Shadow 1 §3.2.2: within its own shadow tree the host is
+        // featureless. A compound matches it only through a host pseudo-class,
+        // so an implied universal selector, as in `::before`, does not.
+        var featureless = ReferenceEquals(element, context.ShadowHost);
+        var namesHost = false;
         for (var i = 0; i < simples.Count; i++)
         {
             var simple = simples[i];
@@ -239,12 +278,23 @@ public static class SelectorMatcher
                 continue;
             }
 
+            if (featureless)
+            {
+                if (simple is not PseudoClassSelector { Name: "host" or "host-context" })
+                {
+                    return false;
+                }
+
+                namesHost = true;
+            }
+
             if (!MatchesSimple(simple, element, context))
             {
                 return false;
             }
         }
-        return true;
+
+        return !featureless || namesHost;
     }
 
     private static bool MatchesSimple(SimpleSelector selector, Element element, SelectorMatchContext context)
@@ -253,7 +303,9 @@ public static class SelectorMatcher
             TypeSelector type => MatchesType(type, element),
             UniversalSelector universal => MatchesUniversal(universal, element),
             IdSelector id => element.Id.Equals(id.Id, StringComparison.Ordinal),
-            ClassSelector @class => element.ClassList.Contains(@class.ClassName),
+            // HasToken skips Contains's argument check: a class name with whitespace
+            // simply matches no token.
+            ClassSelector @class => element.ClassList.HasToken(@class.ClassName),
             AttributeSelector attribute => MatchesAttribute(attribute, element),
             PseudoClassSelector pseudo => MatchesPseudoClass(pseudo, element, context),
             PseudoElementSelector => true, // handled at complex-selector level
@@ -377,7 +429,10 @@ public static class SelectorMatcher
             "indeterminate" => element.HasAttribute("indeterminate"),
             "default" => element.HasAttribute("selected") || element.HasAttribute("checked") ||
                 (IsFormElement(element) && string.Equals(element.GetAttribute("type"), "submit", StringComparison.OrdinalIgnoreCase)),
-            "defined" => true, // built-in elements are always defined; custom-element state is downstream
+            "defined" => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,
+            // CSS Shadow 1 §3.2.3. The functional form :host(<compound>) is not
+            // matched yet; its argument is stored as text.
+            "host" => selector.Argument is null && ReferenceEquals(context.ShadowHost, element),
             "any-link" => IsAnyLink(element),
             "link" => IsAnyLink(element) && !IsVisited(element, context),
             "visited" => false, // privacy default: never match
@@ -926,6 +981,16 @@ public static class SelectorMatcher
            left.LocalName.Equals(right.LocalName, StringComparison.OrdinalIgnoreCase);
 
     private static Element? ParentElement(Element element) => element.ParentNode as Element;
+
+    // The parent for a combinator: in the context of a shadow tree the host
+    // is the parent of the shadow root's children.
+    private static Element? ParentInTree(Element element, SelectorMatchContext context) =>
+        element.ParentNode switch
+        {
+            Element parent => parent,
+            ShadowRoot shadow when ReferenceEquals(shadow.Host, context.ShadowHost) => shadow.Host,
+            _ => null,
+        };
 
     private static bool HasAncestor(Element element, Element candidate)
     {

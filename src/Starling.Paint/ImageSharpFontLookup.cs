@@ -88,7 +88,7 @@ internal static class ImageSharpFontLookup
         {
             if (TryResolveFamily(collection, aliases, candidate, style, out var family))
             {
-                return family.CreateFont(size, ResolveStyle(family, style));
+                return CreateInstance(family, style, spec, size);
             }
         }
 
@@ -96,16 +96,47 @@ internal static class ImageSharpFontLookup
         // terminal fallback), then the first available family as a true last resort.
         if (TryResolveFamily(collection, aliases, "Open Sans", style, out var openSans))
         {
-            return openSans.CreateFont(size, ResolveStyle(openSans, style));
+            return CreateInstance(openSans, style, spec, size);
         }
 
         foreach (var family in collection.Families)
         {
-            return family.CreateFont(size, ResolveStyle(family, style));
+            return CreateInstance(family, style, spec, size);
         }
 
         throw new InvalidOperationException(
             "ImageSharpFontLookup: no fonts available. Ensure Starling.Paint.dll bundles at least one TTF/OTF embedded resource.");
+    }
+
+    /// <summary>
+    /// Creates the face for <paramref name="family"/> and, when it is a
+    /// variable font, moves it to the axis values in <paramref name="spec"/>.
+    /// An axis the font lacks is ignored and a value outside the axis range is
+    /// clamped, so <c>font-weight: 900</c> on a 100–700 font renders at 700.
+    /// </summary>
+    private static Font CreateInstance(FontFamily family, FontStyle requested, FontSpec spec, float size)
+    {
+        var font = family.CreateFont(size, ResolveStyle(family, requested));
+        if (spec.Variations.Count == 0 || !font.FontMetrics.TryGetVariationAxes(out var axes))
+        {
+            return font;
+        }
+
+        List<SixLabors.Fonts.FontVariation>? settings = null;
+        foreach (var variation in spec.Variations)
+        {
+            foreach (var axis in axes.Span)
+            {
+                if (string.Equals(axis.Tag.ToString(), variation.Tag, StringComparison.Ordinal))
+                {
+                    var value = Math.Clamp(variation.Value, axis.Min, axis.Max);
+                    (settings ??= []).Add(new SixLabors.Fonts.FontVariation(variation.Tag, value));
+                    break;
+                }
+            }
+        }
+
+        return settings is null ? font : new Font(font, [.. settings]);
     }
 
     /// <summary>

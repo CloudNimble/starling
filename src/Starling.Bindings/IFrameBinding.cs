@@ -392,8 +392,7 @@ public static class IFrameBinding
             }
             catch (JsThrow jt)
             {
-                parentRealm.ConsoleSink(ConsoleLevel.Error,
-                    $"Uncaught (in iframe onload) {JsValue.ToStringValue(jt.Value)}");
+                ErrorReporting.Report(parentRealm, jt.Value, jt, "Uncaught (in iframe onload)");
             }
         }
     }

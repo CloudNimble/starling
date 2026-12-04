@@ -187,7 +187,7 @@ internal sealed partial class ImageSharpBackend
     /// the device dimensions. The gradient record equality comes from C# record
     /// structural equality, which recursively compares stops.
     /// </summary>
-    private readonly record struct ConicCacheKey(CssGradient Gradient, int Width, int Height);
+    private readonly record struct ConicCacheKey(CssGradient Gradient, int Width, int Height, Rectangle Window);
 
     /// <summary>
     /// LRU cache for rasterized conic gradient layers. Capped at 32 MB by

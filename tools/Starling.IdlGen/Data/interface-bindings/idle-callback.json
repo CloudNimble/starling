@@ -1,0 +1,9 @@
+{
+  "name": "IdleCallback",
+  "namespaces": ["Starling.Loop"],
+  "interfaces": [{ "name": "IdleDeadline", "implementation": "IdleDeadline" }],
+  "extensions": [{ "interface": "Window", "members": ["requestIdleCallback", "cancelIdleCallback"] }],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Window.requestIdleCallback", "Window.cancelIdleCallback"],
+  "notImplemented": []
+}

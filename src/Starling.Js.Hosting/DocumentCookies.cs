@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Net.Http.Cookies;
+using Starling.Url;
 
 namespace Starling.Js.Hosting;
 
@@ -21,14 +22,21 @@ public static class DocumentCookies
     {
         public string Cookie
         {
-            get => Jars.TryGetValue(document, out var jar) && DocumentAddress.For(document)?.ParsedInitialUrl is { } url ? jar.BuildCookieHeader(url) : "";
+            get => Jars.TryGetValue(document, out var jar) && CookieUrl(document) is { } url ? jar.BuildNonHttpCookieString(url) : "";
             set
             {
-                if (!string.IsNullOrEmpty(value) && Jars.TryGetValue(document, out var jar) && DocumentAddress.For(document)?.ParsedInitialUrl is { } url)
+                if (Jars.TryGetValue(document, out var jar) && CookieUrl(document) is { } url)
                 {
-                    jar.StoreFromHeaders(url, [value]);
+                    jar.StoreFromNonHttpApi(url, value);
                 }
             }
         }
     }
+
+    // A document whose URL is not http(s), such as file:, data: or about:blank, has an
+    // origin that cookies cannot be keyed to.
+    private static Url.Url? CookieUrl(Document document) =>
+        DocumentAddress.For(document) is { } address
+        && UrlParser.Parse(address.CurrentUrl) is { IsOk: true, Value: { } url }
+        && (url.IsHttp || url.IsHttps) ? url : null;
 }

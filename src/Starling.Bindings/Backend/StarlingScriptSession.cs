@@ -98,10 +98,12 @@ internal sealed class StarlingScriptSession : IScriptSession
             DevicePixelRatio = options.DevicePixelRatio,
         });
 
-        // setTimeout / setInterval / rAF ride the same simulated WebEventLoop
-        // clock; PumpOnce advances it.
+        // setTimeout / setInterval / rAF / idle callbacks ride the same simulated
+        // WebEventLoop clock; PumpOnce advances it.
         TimersBinding.Install(_runtime, _loop);
         AnimationFrameBinding.Install(_runtime, _loop);
+        MessagingBinding.Install(_runtime);
+        IdleCallbackBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
         // runner shares the session's fetch delegate; it is registered before
@@ -173,7 +175,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
         catch (JsThrow ex)
         {
-            throw new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
+            // HTML §8.1.4.4 step 7: report the exception. A canceled error
+            // event leaves nothing for the host to log.
+            if (!ErrorReporting.FireError(_runtime.Realm, ex.Value, ex))
+            {
+                throw new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
+            }
         }
         catch (Starling.Js.Parse.JsParseException ex)
         {
@@ -247,7 +254,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             }
             catch (JsThrow ex)
             {
-                captured = new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
+                if (!ErrorReporting.FireError(_runtime.Realm, ex.Value, ex))
+                {
+                    captured = new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
+                }
             }
             finally
             {
@@ -263,8 +273,17 @@ internal sealed class StarlingScriptSession : IScriptSession
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
+    public bool PreloadModule(StarlingUrl url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        return !_disposed && _moduleLoader.Preload(url.ToString());
+    }
+
     public void FireDomContentLoaded()
         => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime));
+
+    public void SetDocumentReadiness(DocumentReadyState readiness)
+        => _runtime.WithActiveVm(() => _document.UpdateReadiness(readiness));
 
     public void FireLoad()
         => _runtime.WithActiveVm(() => WindowBinding.FireLoad(_runtime));
@@ -317,6 +336,18 @@ internal sealed class StarlingScriptSession : IScriptSession
             return true;
         }
 
+        // Resize Observer 1 §3.4 runs in the same rendering step. A frame reuses
+        // the layout the host already holds. It may lay out once per frame when an
+        // initial observation is owed, or when no task, frame or fetch remains.
+        var unreported = Observers.ResizeObserverBinding.HasUnreported(_runtime);
+        var settling = !_dynamicRunner.HasPending && !HasPendingHostAsyncWork
+            && (unreported || (_loop.PendingTimerCount == 0 && _loop.PendingAnimationFrameCount == 0
+                && _loop.PendingIdleCallbackCount == 0));
+        if (Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling))
+        {
+            return true;
+        }
+
         // Dynamic <script src> fetches run BEFORE the clock advances: a real
         // browser's network wins the race against watchdog timers (webpack's
         // chunk loader arms a 120 s timeout per injected script — advancing
@@ -331,7 +362,31 @@ internal sealed class StarlingScriptSession : IScriptSession
             return true;
         }
 
-        if (_loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0)
+        // Posted message tasks (MessageChannel, postMessage, rejection
+        // events) share the pump with the simulated clock: when both have
+        // work, they alternate, so a scheduler that keeps posting to itself
+        // cannot starve timers and timers cannot starve it.
+        var clockPending = _loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0
+            || _loop.PendingIdleCallbackCount > 0;
+        if (TaskFrontOpen && !(clockPending && _tasksRanLastPump))
+        {
+            _tasksRanLastPump = true;
+            _taskBatches++;
+            MessagingBinding.RunPendingTasks(_runtime);
+            return true;
+        }
+
+        _tasksRanLastPump = false;
+        if (clockPending)
+        {
+            _loop.AdvanceBy(SimulatedStepMs);
+            return true;
+        }
+
+        // A target observed after this frame's resize update gets its initial
+        // observation in the next frame. While a fetch or script load holds the
+        // update back, the pump reports idle so the host waits on real time.
+        if (unreported && settling)
         {
             _loop.AdvanceBy(SimulatedStepMs);
             return true;
@@ -340,11 +395,36 @@ internal sealed class StarlingScriptSession : IScriptSession
         return false;
     }
 
+    // A self-perpetuating message loop never empties the task queue. After
+    // this many batches without the queue becoming empty, the load settle
+    // stops waiting on it; the live phase (PumpFrame) keeps delivering.
+    private const int MessageBatchBudget = 500;
+    private int _taskBatches;
+    private bool _tasksRanLastPump;
+
+    private bool TaskFrontOpen
+    {
+        get
+        {
+            if (!MessagingBinding.HasPendingTasks(_runtime.Realm))
+            {
+                _taskBatches = 0;
+                return false;
+            }
+
+            return _taskBatches < MessageBatchBudget;
+        }
+    }
+
     public bool OnlyClockWorkPending =>
         _runtime.Realm.Microtasks.PendingCount == 0
         && !_dynamicRunner.HasPending
         && !Observers.IntersectionObserverBinding.HasPending(_runtime)
-        && (_loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0);
+        && !TaskFrontOpen
+        && !Observers.ResizeObserverBinding.HasUnreported(_runtime)
+        // A pending idle callback is clock work: a frame runs it.
+        && (_loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0
+            || _loop.PendingIdleCallbackCount > 0);
 
     public long ClockMilliseconds => _loop.NowMilliseconds;
 
@@ -386,6 +466,12 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
+        if (IsImportMapType(script))
+        {
+            PrepareImportMap(script);
+            return;
+        }
+
         // Data blocks (ld+json etc.) and non-classic types never run here.
         if (!IsClassicJavascriptType(script))
         {
@@ -418,12 +504,56 @@ internal sealed class StarlingScriptSession : IScriptSession
         var label = "<injected inline>";
         try
         {
-            RunClassicScript(inline, label, script);
+            // The script runs inside the insertion that connected it, but its
+            // own DOM calls run their custom element reactions when they return.
+            CustomElementsBinding.RunIsolated(_runtime.Realm, () => RunClassicScript(inline, label, script));
         }
         catch (ScriptThrow ex)
         {
             StarlingTelemetry.Counter("engine.script.failed", 1);
             StarlingScriptSessionLog.InjectedScriptError(_log, ex, label);
+        }
+    }
+
+    private static bool IsImportMapType(Element script)
+    {
+        var type = script.GetAttribute("type");
+        return type is not null && type.AsSpan().Trim().Equals("importmap", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>HTML §4.12.1 "prepare the script element" and "execute the
+    /// script element" for <c>type="importmap"</c>. An inline map merges into
+    /// the document's import map at once, so it applies to every module
+    /// specifier resolved after it. An invalid map is reported to the console
+    /// and adds no rules. The standard has no external import maps: a
+    /// <c>src</c> attribute fires <c>error</c> at the element and nothing is
+    /// fetched.</summary>
+    private void PrepareImportMap(Element script)
+    {
+        var hasSrc = script.HasAttribute("src");
+        var text = script.TextContent;
+        if (!hasSrc && text.Length == 0)
+        {
+            return;
+        }
+
+        script.ScriptAlreadyStarted = true;
+        if (hasSrc)
+        {
+            _consoleSink(ConsoleLevel.Error, "External import maps are not supported: the src attribute was ignored");
+
+            // A zero-delay timer stands in for the element task that fires the event.
+            _loop.SetTimeout(() => _runtime.WithActiveVm(() => script.DispatchEvent(new Event("error"))), 0);
+            return;
+        }
+
+        try
+        {
+            _moduleHost.RegisterImportMap(_runtime.Realm, text);
+        }
+        catch (JsThrow ex)
+        {
+            _consoleSink(ConsoleLevel.Error, $"Uncaught {DescribeThrow(ex.Value)} (in import map)");
         }
     }
 
@@ -528,6 +658,8 @@ internal sealed class StarlingScriptSession : IScriptSession
                 _loop.RunFrame(target);
             }
         });
+        MessagingBinding.RunPendingTasks(_runtime);
+        Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
 
         // A script that set `src` on a <script> queues an off-thread fetch+run;
         // kick the drain (fire-and-forget — its completion re-enters via jobs the
@@ -566,6 +698,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _disposed = true;
         ScriptSrcHook.Register(_runtime.Realm, null);
+        _document.CustomElementHost = null;
     }
 
     /// <summary>Render a thrown JS value for diagnostics, pulling

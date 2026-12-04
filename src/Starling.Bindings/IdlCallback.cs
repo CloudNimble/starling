@@ -36,7 +36,7 @@ internal abstract class IdlCallbackFunction(JsRealm realm, JsValue value, string
             }
             catch (JsThrow ex)
             {
-                callbackRealm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in {name}) {JsValue.ToStringValue(ex.Value)}");
+                ErrorReporting.Report(callbackRealm, ex.Value, ex, $"Uncaught (in {name})");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

@@ -8,6 +8,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -535,6 +536,43 @@ public sealed class ClipPathPaintTests
         bmp.GetPixel(5, 5).Should().Be(
             ((byte)255, (byte)255, (byte)255, (byte)255),
             "upper-left corner outside the triangle must be white");
+    }
+
+    /// <summary>
+    /// A basic shape whose region has zero area clips away the whole element,
+    /// descendants included. Opposing insets over 100% are reduced to exactly
+    /// 100%, which is still zero area.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-clip-path", section: "6.1")]
+    [Spec("css-shapes-1", "https://www.w3.org/TR/css-shapes-1/#basic-shape-functions", section: "3.1")]
+    [DataRow("inset(0 100% 0 0)")]
+    [DataRow("inset(0 60% 0 60%)")]
+    [DataRow("inset(75% 0 50% 0)")]
+    [DataRow("circle(0)")]
+    [DataRow("ellipse(0 40px)")]
+    [DataRow("polygon(0 0, 100% 100%)")]
+    [DataRow("polygon(0 0, 100% 0, 50% 0)")]
+    public void Zero_area_clip_path_hides_element_and_descendants(string shape)
+    {
+        var html =
+            "<body style='margin:0'>" +
+            $"<div style='width:100px;height:100px;background:#ff0000;clip-path:{shape}'>" +
+            "<div style='width:200px;height:20px;background:#0000ff'></div></div>" +
+            "</body>";
+
+        var document = HtmlParser.Parse(html);
+        var engine = new LayoutEngine(new StyleEngine(), DefaultTextMeasurer.Instance);
+        var root = engine.LayoutDocument(document, new LayoutSize(400, 300));
+        var dl = new DisplayListBuilder().Build(root);
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(dl, new LayoutSize(400, 300));
+
+        var white = ((byte)255, (byte)255, (byte)255, (byte)255);
+        bmp.GetPixel(50, 50).Should().Be(white, $"clip-path:{shape} has zero area, so the background is clipped");
+        bmp.GetPixel(10, 10).Should().Be(white, $"clip-path:{shape} also clips the child");
+        bmp.GetPixel(150, 10).Should().Be(white, $"clip-path:{shape} also clips the child's overflow");
     }
 
     // ---- url() clip — deferred (clean no-op) --------------------------------

@@ -185,15 +185,19 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
 /// </summary>
 internal sealed class ImageSharpShapedRun : ShapedRun
 {
+    private TextBlock? _textBlock;
+
     /// <summary>
-    /// Initializes an ImageSharp-backed shaped run.
+    /// Initializes an ImageSharp-backed shaped run. A null
+    /// <paramref name="textBlock"/> is shaped from <paramref name="text"/> on
+    /// first use.
     /// </summary>
-    public ImageSharpShapedRun(string text, Font font, TextBlock textBlock, ShapedGlyph[] glyphs, double advance)
+    public ImageSharpShapedRun(string text, Font font, TextBlock? textBlock, ShapedGlyph[] glyphs, double advance)
         : base(glyphs, advance)
     {
         Text = text;
         Font = font;
-        TextBlock = textBlock;
+        _textBlock = textBlock;
     }
 
     /// <summary>
@@ -209,7 +213,13 @@ internal sealed class ImageSharpShapedRun : ShapedRun
     /// <summary>
     /// The prepared SixLabors text block consumed by the ImageSharp renderer.
     /// </summary>
-    public TextBlock TextBlock { get; }
+    public TextBlock TextBlock => Volatile.Read(ref _textBlock) ?? CreateTextBlock();
+
+    private TextBlock CreateTextBlock()
+    {
+        var block = new TextBlock(Text, new TextOptions(Font));
+        return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
+    }
 
     /// <summary>The cached TextBlock can be reused when the draw size matches the
     /// font this run was shaped with.</summary>
@@ -227,8 +237,9 @@ internal sealed class ImageSharpShapedRun : ShapedRun
         var start = Math.Clamp(startGlyph, 0, Text.Length);
         var length = Math.Clamp(endGlyph - startGlyph, 0, Text.Length - start);
         var sliceText = Text.Substring(start, length);
-        var textBlock = new TextBlock(sliceText, new TextOptions(Font));
 
-        return new ImageSharpShapedRun(sliceText, Font, textBlock, glyphs, advance);
+        // Layout slices every word of a run and keeps only the fragments of its
+        // last pass, so the text block is shaped only when paint draws the slice.
+        return new ImageSharpShapedRun(sliceText, Font, textBlock: null, glyphs, advance);
     }
 }

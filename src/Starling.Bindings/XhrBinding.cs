@@ -251,7 +251,7 @@ internal static partial class WebXhrBindings
             }
             catch (JsThrow ex)
             {
-                realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in XHR) {JsValue.ToStringValue(ex.Value)}");
+                ErrorReporting.Report(realm, ex.Value, ex, "Uncaught (in XHR)");
             }
         }
         FireEventOnly(realm, x, type);

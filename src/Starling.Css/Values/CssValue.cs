@@ -6,6 +6,18 @@ public abstract record CssValue;
 
 public sealed record CssKeyword(string Name) : CssValue
 {
+    /// <summary>
+    /// The identifier as written; <see cref="Name"/> is lowercased for keyword
+    /// matching. Custom identifiers, such as grid area and animation names,
+    /// compare case-sensitively against this (CSS Values 4 §4.2).
+    /// </summary>
+    public string Ident { get; init; } = Name;
+
+    // Keywords compare ASCII case-insensitively, so equality ignores Ident.
+    public bool Equals(CssKeyword? other) => other is not null && Name == other.Name;
+
+    public override int GetHashCode() => Name.GetHashCode(StringComparison.Ordinal);
+
     public override string ToString() => Name;
 }
 
@@ -326,10 +338,38 @@ public sealed record CssPendingSubstitution(
     Properties.PropertyId Longhand) : CssValue;
 
 /// <summary>
-/// env(name, fallback?) per CSS Environment Variables. Resolution requires
-/// platform integration; this value preserves the syntax for later evaluation.
+/// A math function whose arguments contain <c>var()</c>, <c>env()</c> or
+/// <c>attr()</c>. CSS Variables L1 §3 substitutes these at computed-value time,
+/// before the math function is parsed (CSS Values 4 §10), so the function keeps
+/// its component values until the cascade substitutes them.
 /// </summary>
-public sealed record CssEnvReference(string Name, CssValue? Fallback) : CssValue;
+public sealed record CssUnsubstitutedMath(Parser.CssFunction Function) : CssValue;
+
+/// <summary>
+/// A color function whose arguments contain <c>var()</c>, <c>env()</c> or
+/// <c>attr()</c>, directly or inside a math function. The cascade substitutes
+/// them at computed-value time and only then parses the color (CSS Variables L1 §3).
+/// </summary>
+public sealed record CssUnsubstitutedColor(Parser.CssFunction Function) : CssValue;
+
+/// <summary>
+/// One longhand of a <c>font</c> or <c>font-family</c> declaration whose value
+/// contains <c>var()</c>, <c>env()</c> or <c>attr()</c>. Family names are parsed
+/// from tokens to keep their case and multi-word names, so the cascade
+/// substitutes <see cref="Values"/> as tokens at computed-value time and then
+/// parses the whole declaration (CSS Variables L1 §3, §3.7).
+/// </summary>
+public sealed record CssUnsubstitutedFont(
+    string Property,
+    IReadOnlyList<Parser.CssComponentValue> Values,
+    Properties.PropertyId Longhand) : CssValue;
+
+/// <summary>
+/// env(name indices*, fallback?) per CSS Environment Variables 1 §3. The cascade
+/// substitutes it at computed-value time. <see cref="IndexCount"/> is the number
+/// of components after the name in the first argument.
+/// </summary>
+public sealed record CssEnvReference(string Name, CssValue? Fallback, int IndexCount = 0) : CssValue;
 
 /// <summary>
 /// attr(name [type-or-unit] [, fallback]) per CSS Values 4 §11.2. Resolution

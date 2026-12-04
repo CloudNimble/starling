@@ -99,4 +99,127 @@ public class AnimationFrameRenderTests
             }
         }
     }
+
+    [TestMethod]
+    public async Task RenderFrame_after_a_dom_mutation_paints_the_mutated_document()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine,
+            "<!doctype html><html><body style=\"margin:0\">" +
+            "<div id=\"box\" style=\"width:100px;height:100px;background:rgb(0,0,255)\"></div></body></html>");
+
+        using var before = engine.RenderFrame(page, nowMs: 0);
+        page.Document.GetElementById("box")!.SetAttribute(
+            "style", "width:100px;height:40px;background:rgb(255,0,0)");
+        using var after = engine.RenderFrame(page, nowMs: 0);
+
+        PixelAt(before, 50, 20).Should().Be((0, 0, 255));
+        PixelAt(after, 50, 20).Should().Be((255, 0, 0), "the frame paints the mutated style");
+        PixelAt(after, 50, 70).Should().Be((255, 255, 255), "the frame lays the shorter box out again");
+    }
+
+    [TestMethod]
+    public async Task RenderFrame_after_attaching_a_shadow_root_paints_the_shadow_tree()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine,
+            "<!doctype html><html><body style=\"margin:0\"><div id=\"host\">" +
+            "<div style=\"width:100px;height:100px;background:rgb(0,0,255)\"></div></div></body></html>");
+        var host = page.Document.GetElementById("host")!;
+
+        using var before = engine.RenderFrame(page, nowMs: 0);
+        var root = host.AttachShadow(new Starling.Dom.ShadowRootInit
+        {
+            Mode = Starling.Dom.ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = Starling.Dom.SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        using var attached = engine.RenderFrame(page, nowMs: 0);
+        var inner = page.Document.CreateElement("div");
+        inner.SetAttribute("style", "width:100px;height:40px;background:rgb(255,0,0)");
+        root.AppendChild(inner);
+        using var filled = engine.RenderFrame(page, nowMs: 0);
+        host.FirstChild!.RemoveFromParent();
+        using var unslotted = engine.RenderFrame(page, nowMs: 0);
+
+        PixelAt(before, 50, 20).Should().Be((0, 0, 255));
+        PixelAt(attached, 50, 20).Should().Be((255, 255, 255), "the host stops painting its light child");
+        PixelAt(filled, 50, 20).Should().Be((255, 0, 0), "the frame paints the shadow tree");
+        PixelAt(filled, 50, 70).Should().Be((255, 255, 255));
+        unslotted.Rgba.SequenceEqual(filled.Rgba).Should().BeTrue("the removed child had no box");
+    }
+
+    [TestMethod]
+    public async Task RenderFrame_runs_a_transition_from_the_style_painted_before_a_mutation()
+    {
+        // The first frame must record the pre-mutation color, or the later
+        // frames have no start value and jump straight to the end color.
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine,
+            "<!doctype html><html><head><style>" +
+            "body { margin: 0 }" +
+            "#box { width: 100px; height: 100px; background-color: rgb(255,0,0);" +
+            "       transition: background-color 1000ms linear; }" +
+            "#box.on { background-color: rgb(0,0,255); }" +
+            "</style></head><body><div id=\"box\"></div></body></html>");
+
+        using var start = engine.RenderFrame(page, nowMs: 0);
+        page.Document.GetElementById("box")!.SetAttribute("class", "on");
+        using var changed = engine.RenderFrame(page, nowMs: 100);
+        using var midway = engine.RenderFrame(page, nowMs: 600);
+        using var end = engine.RenderFrame(page, nowMs: 2000);
+
+        PixelAt(start, 50, 50).Should().Be((255, 0, 0));
+        var (red, _, blue) = PixelAt(midway, 50, 50);
+        red.Should().BeInRange(64, 192, "the transition is halfway from red");
+        blue.Should().BeInRange(64, 192, "the transition is halfway to blue");
+        PixelAt(end, 50, 50).Should().Be((0, 0, 255));
+    }
+
+    [TestMethod]
+    public async Task RenderFrame_samples_an_animation_on_an_element_without_a_box()
+    {
+        // display:contents generates no box, but its animated color still
+        // paints through its text.
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine,
+            "<!doctype html><html><head><style>" +
+            "@keyframes ink { 0% { color: rgb(255,0,0) } 100% { color: rgb(0,0,255) } }" +
+            "span { display: contents; font-size: 40px; animation: ink 1000ms linear; }" +
+            "</style></head><body><span>MMMM</span></body></html>");
+
+        using var f0 = engine.RenderFrame(page, nowMs: 0);
+        using var f500 = engine.RenderFrame(page, nowMs: 500);
+
+        f0.Rgba.SequenceEqual(f500.Rgba).Should().BeFalse(
+            "the text color changes between t=0 and t=500ms");
+    }
+
+    private static async Task<LaidOutPage> LayOutAsync(StarlingEngine engine, string html)
+    {
+        var fixture = Path.Combine(Path.GetTempPath(), $"starling-frame-{Guid.NewGuid():N}.html");
+        try
+        {
+            File.WriteAllText(fixture, html);
+            var laid = await engine.LayoutPageAsync(
+                "file://" + fixture.Replace('\\', '/'),
+                new RenderOptions(new ViewportSize(300, 300), FontSize: 16f),
+                CancellationToken.None);
+
+            laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");
+            return laid.Value;
+        }
+        finally
+        {
+            File.Delete(fixture);
+        }
+    }
+
+    private static (byte Red, byte Green, byte Blue) PixelAt(Starling.Common.Image.RenderedBitmap bitmap, int x, int y)
+    {
+        var offset = ((y * bitmap.Width) + x) * 4;
+        return (bitmap.Rgba[offset], bitmap.Rgba[offset + 1], bitmap.Rgba[offset + 2]);
+    }
 }

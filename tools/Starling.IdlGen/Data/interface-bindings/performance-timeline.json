@@ -1,0 +1,19 @@
+{
+  "name": "PerformanceTimeline",
+  "interfaces": [
+    { "name": "PerformanceEntry", "implementation": "PerformanceEntry" },
+    { "name": "PerformanceMark", "implementation": "PerformanceMark" },
+    { "name": "PerformanceMeasure", "implementation": "PerformanceMeasure" },
+    { "name": "PerformanceObserverEntryList", "implementation": "PerformanceObserverEntryList" },
+    { "name": "PerformanceObserver", "implementation": "PerformanceObserver" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "PerformanceEntry.toJSON",
+    "PerformanceMark.constructor", "PerformanceMark.detail", "PerformanceMeasure.detail",
+    "PerformanceObserverEntryList.getEntries", "PerformanceObserverEntryList.getEntriesByType", "PerformanceObserverEntryList.getEntriesByName",
+    "PerformanceObserver.constructor", "PerformanceObserver.observe", "PerformanceObserver.disconnect", "PerformanceObserver.takeRecords"
+  ],
+  "notImplemented": ["PerformanceEntry.id", "PerformanceEntry.navigationId", "PerformanceObserver.supportedEntryTypes"]
+}

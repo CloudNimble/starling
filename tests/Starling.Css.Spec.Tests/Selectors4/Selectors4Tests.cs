@@ -1051,12 +1051,15 @@ public sealed class Selectors4Tests
     // :defined
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-defined-pseudo", section: "6.4")]
     [SpecFact]
-    public void Defined_pseudo_matches_all_built_in_elements()
+    public void Defined_pseudo_matches_built_in_elements_but_not_undefined_custom_elements()
     {
         var doc = new Document();
         var div = doc.CreateElement("div");
         doc.AppendChild(div);
+        var custom = doc.CreateElement("x-foo");
+        div.AppendChild(custom);
         Matches(":defined", div).Should().BeTrue();
+        Matches(":defined", custom).Should().BeFalse();
     }
 
     // :lang

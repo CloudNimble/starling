@@ -237,8 +237,11 @@ public sealed partial class PageSession : IAsyncDisposable
         var page = RequirePage();
         // Capture this document, not the session's next page: unload handlers
         // may still read geometry after navigation replaces the current page.
-        page.Scripting?.LayoutHost?.AdoptLayout(page.Root, page.Style,
-            _ => (BuildLayout(page, page.Viewport), page.Style));
+        page.Scripting?.LayoutHost?.AdoptLayout(page.Root, page.Style, _ =>
+        {
+            _engine.RefreshStyleSheets(page);
+            return (BuildLayout(page, page.Viewport), page.Style);
+        });
     }
 
     private Starling.Layout.Box.BlockBox BuildLayout(LaidOutPage page, Starling.Layout.Size viewport)

@@ -25,6 +25,70 @@ public static class CssCalcResolver
             _ => value,
         };
 
+    /// <summary>True when resolving <paramref name="value"/> reads the query
+    /// container size: it holds a <c>cq*</c> length.</summary>
+    public static bool UsesContainerUnits(CssValue value)
+    {
+        switch (value)
+        {
+            case CssLength len:
+                return IsContainerUnit(len.Unit);
+            case CssCalc calc:
+                return UsesContainerUnits(calc.Expression);
+            case CssValueList list:
+                foreach (var v in list.Values)
+                {
+                    if (UsesContainerUnits(v))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case CssFunctionValue fn:
+                foreach (var a in fn.Arguments)
+                {
+                    if (UsesContainerUnits(a))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool UsesContainerUnits(CalcNode node)
+    {
+        switch (node)
+        {
+            case CalcLength l:
+                return IsContainerUnit(l.Unit);
+            case CalcNegate n:
+                return UsesContainerUnits(n.Operand);
+            case CalcBinary b:
+                return UsesContainerUnits(b.Left) || UsesContainerUnits(b.Right);
+            case CalcFunction f:
+                foreach (var a in f.Arguments)
+                {
+                    if (UsesContainerUnits(a))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsContainerUnit(CssLengthUnit unit)
+        => unit is CssLengthUnit.Cqw or CssLengthUnit.Cqh or CssLengthUnit.Cqi or CssLengthUnit.Cqb
+            or CssLengthUnit.Cqmin or CssLengthUnit.Cqmax;
+
     /// <summary>Resolve a <see cref="CssLength"/> directly to pixels.</summary>
     public static double ResolveToPx(CssLength length, CssResolutionContext ctx)
         => ToPx(length.Value, length.Unit, ctx);

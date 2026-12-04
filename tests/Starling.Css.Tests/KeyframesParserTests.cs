@@ -76,4 +76,15 @@ public sealed class KeyframesParserTests
         var rules = ParseAll("@keyframes { from { opacity: 0 } }");
         rules.Should().BeEmpty();
     }
+
+    [TestMethod]
+    public void Shorthand_with_an_invalid_math_function_is_dropped_and_the_rest_of_the_frame_is_kept()
+    {
+        var rules = ParseAll("@keyframes k { to { margin: clamp(1px); opacity: 1 } }");
+
+        rules.Should().ContainSingle();
+        rules[0].Frames.Should().ContainSingle()
+            .Which.Declarations.Should().ContainSingle()
+            .Which.Property.Should().Be("opacity");
+    }
 }

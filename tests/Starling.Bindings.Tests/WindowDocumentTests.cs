@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Bindings.Tests;
 
 /// <summary>
@@ -496,7 +497,291 @@ public sealed class WindowDocumentTests
         hit.Should().Be(1);
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#dom-reporterror", "8.1.4.6")]
+    public void ReportError_reaches_window_onerror_and_the_console()
+    {
+        var (runtime, _) = BuildEnv();
+        var errors = new List<string>();
+        runtime.Realm.ConsoleSink = (level, message) =>
+        {
+            if (level == ConsoleLevel.Error)
+            {
+                errors.Add(message);
+            }
+        };
+        Eval(runtime, """
+            var calls = [];
+            window.onerror = function (message, source, line, column, error) {
+                calls.push([message, source, line, column, error === thrown, this === window].join('|'));
+            };
+            var thrown = new RangeError('boom');
+            var returned = reportError(thrown);
+            result = calls.join(';') + '#' + String(returned);
+        """).AsString.Should().Be("Uncaught RangeError: boom||0|0|true|true#undefined");
+        errors.Should().ContainSingle().Which.Should().StartWith("Uncaught RangeError: boom");
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#dfn-create-operation-function", "3.7.6 Operations")]
+    public void Unqualified_EventTarget_methods_act_on_the_window()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var seen = [];
+            function listener(e) { seen.push(e.type + ':' + (e.currentTarget === window)); }
+            addEventListener('ping', listener);
+            dispatchEvent(new Event('ping'));
+            removeEventListener('ping', listener);
+            window.dispatchEvent(new Event('ping'));
+            result = seen.join();
+            """).AsString.Should().Be("ping:true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#dom-reporterror", "8.1.4.6")]
+    public void ReportError_requires_its_argument_and_accepts_any_value()
+    {
+        var (runtime, _) = BuildEnv();
+        var errors = new List<string>();
+        runtime.Realm.ConsoleSink = (level, message) =>
+        {
+            if (level == ConsoleLevel.Error)
+            {
+                errors.Add(message);
+            }
+        };
+        Eval(runtime, """
+            var received = [];
+            window.onerror = function (message, source, line, column, error) { received.push(String(error)); };
+            var missing;
+            try { reportError(); missing = 'no-throw'; } catch (e) { missing = e.constructor.name; }
+            reportError(undefined);
+            reportError('text');
+            result = missing + '|' + received.join();
+        """).AsString.Should().Be("TypeError|undefined,text");
+        errors.Should().Equal("Uncaught undefined", "Uncaught text");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#dom-document-domain", "7.1.1.2")]
+    [DataRow("https://www.Example.com:8443/path?q=1#frag", "www.example.com")]
+    [DataRow("http://127.0.0.1:8088/todo/", "127.0.0.1")]
+    [DataRow("about:blank", "")]
+    [DataRow("data:text/html,x", "")]
+    public void Document_domain_is_the_host_of_a_tuple_origin_and_empty_for_an_opaque_origin(string url, string expected)
+    {
+        var (runtime, _) = BuildEnv(url);
+        Eval(runtime, """
+            var descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'domain');
+            result = [document.domain, typeof descriptor.get, typeof descriptor.set, descriptor.enumerable].join('|');
+        """).AsString.Should().Be(expected + "|function|function|true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-referrer", "3.1.5")]
+    public void Document_referrer_is_the_empty_string_when_no_referrer_is_recorded()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/page");
+        Eval(runtime, """
+            var descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'referrer');
+            var thrown;
+            try { descriptor.get.call({}); thrown = 'no-throw'; } catch (e) { thrown = e.constructor.name; }
+            document.referrer = 'https://other.test/';
+            result = [
+                typeof document.referrer, document.referrer.length, document.referrer.indexOf('#'),
+                document.implementation.createHTMLDocument('t').referrer.length,
+                typeof descriptor.get, descriptor.set, descriptor.enumerable, descriptor.configurable, thrown
+            ].join('|');
+        """).AsString.Should().Be("string|0|-1|0|function||true|true|TypeError");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#dom-document-domain", "7.1.1.2")]
+    public void Document_domain_is_empty_without_a_browsing_context()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/");
+        Eval(runtime, "result = document.implementation.createHTMLDocument('t').domain;").AsString.Should().Be("");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#dom-document-domain", "7.1.1.2")]
+    public void Document_domain_setter_accepts_the_current_domain_and_rejects_other_values()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/");
+        Eval(runtime, """
+            function assign(target, value) {
+                try { target.domain = value; return 'ok'; }
+                catch (e) { return (e instanceof DOMException) + ':' + e.name; }
+            }
+            result = [
+                assign(document, 'www.example.com'),
+                assign(document, 'WWW.EXAMPLE.COM'),
+                assign(document, 'other.test'),
+                assign(document, 'com'),
+                assign(document, ''),
+                assign(document.implementation.createHTMLDocument('t'), 'www.example.com'),
+                document.domain
+            ].join('|');
+        """).AsString.Should().Be(
+            "ok|ok|true:SecurityError|true:SecurityError|true:SecurityError|true:SecurityError|www.example.com");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#dom-document-domain", "7.1.1.2")]
+    public void Document_domain_setter_rejects_every_value_for_an_opaque_origin()
+    {
+        var (runtime, _) = BuildEnv("about:blank");
+        Eval(runtime, """
+            try { document.domain = ''; result = 'ok'; } catch (e) { result = e.name; }
+        """).AsString.Should().Be("SecurityError");
+    }
+
     // -- helpers ---------------------------------------------------------
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-vendor", "8.9.1.1")]
+    public void Navigator_reports_vendor_and_hardware_members_consistent_with_its_user_agent()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            result = [
+                JSON.stringify(navigator.vendor), navigator.userAgent.indexOf('Chrome/'), navigator.userAgent.indexOf('AppleWebKit/'),
+                typeof navigator.hardwareConcurrency, navigator.hardwareConcurrency >= 1,
+                navigator.maxTouchPoints, navigator.pdfViewerEnabled, navigator.webdriver,
+                typeof navigator.platform, navigator.cookieEnabled
+            ].join('|');
+        """).AsString.Should().Be("\"\"|-1|-1|number|true|0|false|false|string|true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-vendor", "8.9.1.1")]
+    [DataRow("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36", "Google Inc.")]
+    [DataRow("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "Apple Computer, Inc.")]
+    [DataRow("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "")]
+    public void Navigator_vendor_follows_the_engine_the_user_agent_string_claims(string userAgent, string expected)
+    {
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, BuildDocument(), Js.Hosting.WindowState.Create("about:blank"),
+            new WindowInstallOptions(UserAgent: userAgent));
+        Eval(runtime, "result = navigator.vendor;").AsString.Should().Be(expected);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#dom-origin", "8.1.3.2")]
+    [DataRow("https://www.Example.com/path?q=1#frag", "https://www.example.com", true)]
+    [DataRow("https://example.com:8443/", "https://example.com:8443", true)]
+    [DataRow("http://example.com:80/", "http://example.com", false)]
+    [DataRow("http://127.0.0.1:8088/todo/", "http://127.0.0.1:8088", true)]
+    [DataRow("http://localhost:3000/", "http://localhost:3000", true)]
+    [DataRow("http://app.localhost/", "http://app.localhost", true)]
+    [DataRow("http://127.example.com/", "http://127.example.com", false)]
+    [DataRow("about:blank", "null", true)]
+    [DataRow("data:text/html,x", "null", true)]
+    public void Window_origin_serializes_the_document_origin_and_isSecureContext_follows_its_url(string url, string origin, bool secure)
+    {
+        var (runtime, _) = BuildEnv(url);
+        Eval(runtime, "result = [origin, window.origin === self.origin, isSecureContext, typeof isSecureContext].join('|');")
+            .AsString.Should().Be($"{origin}|true|{(secure ? "true" : "false")}|boolean");
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#Replaceable", "3.3.17")]
+    public void Assigning_to_window_origin_replaces_it_with_a_data_property()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/");
+        Eval(runtime, """
+            'use strict';
+            var before = Object.getOwnPropertyDescriptor(window, 'origin');
+            var origin = 'https://cdn.example.net';
+            var after = Object.getOwnPropertyDescriptor(window, 'origin');
+            window.scrollX = 'mine';
+            var result = [typeof before.get, typeof before.set, origin, window.origin, after.value, after.writable, 'get' in after, scrollX].join('|');
+        """).AsString.Should().Be("function|function|https://cdn.example.net|https://cdn.example.net|https://cdn.example.net|true|false|mine");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-document-contenttype", "4.5")]
+    public void Document_contentType_is_text_html_for_an_html_document()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/");
+        Eval(runtime, """
+            result = [
+                document.contentType,
+                document.implementation.createHTMLDocument('t').contentType,
+                document.implementation.createDocument(null, 'root', null).contentType,
+                document.implementation.createDocument('http://www.w3.org/2000/svg', 'svg', null).contentType
+            ].join('|');
+        """).AsString.Should().Be("text/html|text/html|application/xml|image/svg+xml");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-dir", "3.2.6.4")]
+    public void Document_dir_reflects_the_dir_attribute_of_the_html_element()
+    {
+        var (runtime, doc) = BuildEnv("https://www.example.com/");
+        Eval(runtime, """
+            var seen = [JSON.stringify(document.dir)];
+            document.documentElement.setAttribute('dir', 'RTL');
+            seen.push(document.dir);
+            document.documentElement.setAttribute('dir', 'sideways');
+            seen.push(JSON.stringify(document.dir));
+            document.dir = 'ltr';
+            seen.push(document.dir, document.documentElement.getAttribute('dir'), document.documentElement.dir);
+            var empty = document.implementation.createDocument(null, null, null);
+            empty.dir = 'rtl';
+            seen.push(JSON.stringify(empty.dir), empty.childNodes.length);
+            result = seen.join('|');
+        """).AsString.Should().Be("\"\"|rtl|\"\"|ltr|ltr|ltr|\"\"|0");
+        doc.DocumentElement!.GetAttribute("dir").Should().Be("ltr");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-lastmodified", "3.1.5")]
+    public void Document_lastModified_is_the_current_local_time_when_the_source_time_is_unknown()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/");
+        var before = DateTime.Now.AddSeconds(-1);
+        var value = Eval(runtime, """
+            var descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'lastModified');
+            document.lastModified = 'ignored';
+            result = [typeof descriptor.get, descriptor.set, document.lastModified].join('|');
+        """).AsString;
+
+        value.Should().StartWith("function||");
+        var reported = DateTime.ParseExact(value["function||".Length..], "MM/dd/yyyy HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        reported.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.Now.AddSeconds(1));
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement", "5")]
+    public void Document_scrollingElement_is_the_root_element_in_no_quirks_mode()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/");
+        Eval(runtime, """
+            var descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'scrollingElement');
+            var empty = document.implementation.createDocument(null, null, null);
+            result = [
+                document.scrollingElement === document.documentElement, empty.scrollingElement,
+                typeof descriptor.get, descriptor.set
+            ].join('|');
+        """).AsString.Should().Be("true||function|");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement", "5")]
+    public void Document_scrollingElement_is_the_body_in_quirks_mode_while_the_body_is_not_scrollable()
+    {
+        var doc = Starling.Html.HtmlParser.Parse("<html><body><p>x</p></body></html>");
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://www.example.com/"));
+        Eval(runtime, """
+            var seen = [document.compatMode, document.scrollingElement === document.body];
+            document.body.remove();
+            seen.push(document.scrollingElement);
+            result = seen.join('|');
+        """).AsString.Should().Be("BackCompat|true|");
+    }
 
     private static (JsRuntime, Document) BuildEnv(string? url = null)
     {

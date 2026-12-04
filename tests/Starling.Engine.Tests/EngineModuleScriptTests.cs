@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -12,6 +13,9 @@ namespace Starling.Engine.Tests;
 public sealed class EngineModuleScriptTests
 {
     private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
+
+    private const string ImportMapsUrl = "https://html.spec.whatwg.org/multipage/webappapis.html#import-maps";
+    private const string ImportMapsSection = "8.1.5.2 Import maps";
 
     [TestMethod]
     public async Task Inline_module_with_relative_import_mutates_dom()
@@ -92,6 +96,113 @@ public sealed class EngineModuleScriptTests
 
         var outcome = await fixture.RenderAsync(html);
         outcome.DisplayText.Should().Contain("count=3");
+    }
+
+    [SpecFact]
+    [Spec("html", ImportMapsUrl, ImportMapsSection)]
+    public async Task Import_map_resolves_bare_specifiers_for_inline_and_external_modules()
+    {
+        await using var fixture = new ModuleFixture();
+        fixture.WriteFile("react-fa5e2e82.js", "export const name = 'react-fa5e2e82';");
+        fixture.WriteFile("react-dom-client-35b30812.js", "export const name = 'client-35b30812';");
+        fixture.WriteFile("entry.js", @"
+            import { name } from 'react-dom/client';
+            document.getElementById('external').textContent = name;
+        ");
+        var html = @"<!doctype html><html><head>
+            <script type='importmap'>{""imports"":{
+                ""react"":""./react-fa5e2e82.js"",
+                ""react-dom/client"":""./react-dom-client-35b30812.js""}}</script>
+        </head><body>
+            <p id='inline'>placeholder</p>
+            <p id='external'>placeholder</p>
+            <script type='module'>
+                import { name } from 'react';
+                document.getElementById('inline').textContent = name;
+            </script>
+            <script type='module' src='./entry.js'></script>
+        </body></html>";
+
+        var outcome = await fixture.RenderAsync(html);
+        outcome.DisplayText.Should().Contain("react-fa5e2e82");
+        outcome.DisplayText.Should().Contain("client-35b30812");
+        outcome.DisplayText.Should().NotContain("placeholder");
+    }
+
+    [SpecFact]
+    [Spec("html", ImportMapsUrl, ImportMapsSection)]
+    public async Task Import_map_applies_to_dynamic_import_from_a_classic_script()
+    {
+        await using var fixture = new ModuleFixture();
+        fixture.WriteFile("lib-1a2b3c.js", "export const message = 'dynamic-through-map';");
+        var html = @"<!doctype html><html><head>
+            <script type='importmap'>{""imports"":{""lib"":""./lib-1a2b3c.js""}}</script>
+        </head><body>
+            <p id='out'>placeholder</p>
+            <script>
+                import('lib').then(
+                    m => { document.getElementById('out').textContent = m.message; },
+                    e => { document.getElementById('out').textContent = 'rejected:' + e.name; });
+            </script>
+        </body></html>";
+
+        var outcome = await fixture.RenderAsync(html);
+        outcome.DisplayText.Should().Contain("dynamic-through-map");
+    }
+
+    [SpecFact]
+    [Spec("html", ImportMapsUrl, ImportMapsSection)]
+    public async Task Invalid_import_map_json_does_not_stop_a_later_module()
+    {
+        await using var fixture = new ModuleFixture();
+        fixture.WriteFile("lib.js", "export const message = 'module-after-bad-map';");
+        var html = @"<!doctype html><html><head>
+            <script type='importmap'>{ ""imports"": { ""lib"": </script>
+        </head><body>
+            <p id='out'>placeholder</p>
+            <script type='module'>
+                import { message } from './lib.js';
+                document.getElementById('out').textContent = message;
+            </script>
+        </body></html>";
+
+        var outcome = await fixture.RenderAsync(html);
+        outcome.DisplayText.Should().Contain("module-after-bad-map");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier",
+        "8.1.5.1 The resolution algorithm")]
+    public async Task Unmapped_bare_specifier_is_not_loaded_as_a_relative_url()
+    {
+        await using var fixture = new ModuleFixture();
+        // A sibling file named like the bare specifier: resolving "lib"
+        // relative to the document would find and run it.
+        fixture.WriteFile("lib", "document.getElementById('bare').textContent = 'ran-relative-file';");
+        fixture.WriteFile("ok.js", "export const message = 'second-module-ran';");
+        var html = @"<!doctype html><html><body>
+            <p id='bare'>bare-untouched</p>
+            <p id='caught'>placeholder</p>
+            <p id='next'>placeholder</p>
+            <script type='module'>
+                import 'lib';
+            </script>
+            <script type='module'>
+                import { message } from './ok.js';
+                document.getElementById('next').textContent = message;
+                try {
+                    await import('lib');
+                    document.getElementById('caught').textContent = 'resolved';
+                } catch (e) {
+                    document.getElementById('caught').textContent = 'rejected:' + e.name;
+                }
+            </script>
+        </body></html>";
+
+        var outcome = await fixture.RenderAsync(html);
+        outcome.DisplayText.Should().Contain("bare-untouched");
+        outcome.DisplayText.Should().Contain("rejected:TypeError");
+        outcome.DisplayText.Should().Contain("second-module-ran");
     }
 
     /// <summary>Temp directory holding the HTML entry plus sibling .js modules so

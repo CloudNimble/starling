@@ -298,6 +298,22 @@ internal static class IdlMarshal
     public static JsValue WrapHtmlCollection(JsRealm realm, System.Func<IEnumerable<Element>> source) =>
         NodeBindings.BuildHtmlCollection(realm, () => source().ToList());
 
+    /// <summary>Web IDL §3.2.36 <c>FrozenArray&lt;T&gt;</c>: a frozen JS Array.</summary>
+    public static JsValue FrozenArray(JsRealm realm, IReadOnlyList<JsValue> items)
+    {
+        var array = NodeBindings.MakeArray(realm, items).AsObject;
+        foreach (var key in new List<JsPropertyKey>(array.OwnPropertyKeys))
+        {
+            if (array.GetOwnPropertyDescriptor(key) is { } d)
+            {
+                array.DefineOwnProperty(key, PropertyDescriptor.Data(d.Value, writable: false, enumerable: d.Enumerable, configurable: false));
+            }
+        }
+
+        array.PreventExtensions();
+        return JsValue.Object(array);
+    }
+
     /// <summary>Wrap a string sequence as a real JS Array of strings.</summary>
     public static JsValue WrapStringArray(JsRealm realm, IEnumerable<string> strings)
     {

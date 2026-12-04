@@ -77,6 +77,18 @@ public sealed class AnimationShorthandMultiLayerTests
     }
 
     [TestMethod]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#custom-idents", section: "4.2")]
+    public void BuildDeclarations_keeps_the_case_of_animation_names()
+    {
+        // @keyframes names match animation-name case-sensitively, so a
+        // lowercased name would miss `@keyframes fadeIn`.
+        AnimationCompositor.BuildDeclarations(ComputeStyle("animation-name: fadeIn, slideUp"))
+            .Select(b => b.Name).Should().Equal("fadeIn", "slideUp");
+        AnimationCompositor.BuildDeclarations(ComputeStyle("animation: fadeIn 1s EASE-IN"))
+            .Select(b => b.Name).Should().Equal("fadeIn");
+    }
+
+    [TestMethod]
     public void BuildDeclarations_parses_iteration_infinite_and_keywords()
     {
         var style = ComputeStyle(

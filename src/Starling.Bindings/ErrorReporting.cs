@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Bindings.Backend;
+using Starling.Dom.Events;
+using Starling.Js.Runtime;
+
+namespace Starling.Bindings;
+
+/// <summary>Host event behind an <c>ErrorEvent</c> wrapper.</summary>
+internal sealed class ErrorEventHost(string type, EventInit init) : Event(type, init)
+{
+    public string Message { get; init; } = "";
+    public string Filename { get; init; } = "";
+    public uint Lineno { get; init; }
+    public uint Colno { get; init; }
+    public JsValue Error { get; init; } = JsValue.Undefined;
+}
+
+/// <summary>Host event behind a <c>PromiseRejectionEvent</c> wrapper.</summary>
+internal sealed class PromiseRejectionEventHost(string type, EventInit init, JsObject promise, JsValue reason) : Event(type, init)
+{
+    public JsObject Promise { get; } = promise;
+    public JsValue Reason { get; } = reason;
+}
+
+/// <summary>
+/// HTML §8.1.4.6 "report an exception" and §8.1.4.7 unhandled promise
+/// rejections: errors reach the global object as <c>ErrorEvent</c> and
+/// <c>PromiseRejectionEvent</c> events before the console sees them.
+/// </summary>
+internal static class ErrorReporting
+{
+    private sealed class RealmState(JsObject errorEventPrototype, JsObject rejectionEventPrototype)
+    {
+        public JsObject ErrorEventPrototype { get; } = errorEventPrototype;
+        public JsObject RejectionEventPrototype { get; } = rejectionEventPrototype;
+        public bool Reporting { get; set; }
+
+        /// <summary>The "outstanding rejected promises weak set".</summary>
+        public ConditionalWeakTable<JsPromise, object> Outstanding { get; } = [];
+    }
+
+    private static readonly ConditionalWeakTable<JsRealm, RealmState> States = [];
+    private static readonly object Present = new();
+
+    public static void Install(JsRealm realm, JsObject eventPrototype)
+    {
+        var errorProto = new JsObject(eventPrototype);
+        Getter<ErrorEventHost>(realm, errorProto, "ErrorEvent", "message", e => JsValue.String(e.Message));
+        Getter<ErrorEventHost>(realm, errorProto, "ErrorEvent", "filename", e => JsValue.String(e.Filename));
+        Getter<ErrorEventHost>(realm, errorProto, "ErrorEvent", "lineno", e => JsValue.Number(e.Lineno));
+        Getter<ErrorEventHost>(realm, errorProto, "ErrorEvent", "colno", e => JsValue.Number(e.Colno));
+        Getter<ErrorEventHost>(realm, errorProto, "ErrorEvent", "error", e => e.Error);
+        EventTargetBinding.DefineSubtypeCtor(realm, errorProto, "ErrorEvent", (type, init) => new ErrorEventHost(type, EventTargetBinding.ReadInit(init))
+        {
+            Message = InitString(init, "message"),
+            Filename = InitString(init, "filename"),
+            Lineno = InitUint32(init, "lineno"),
+            Colno = InitUint32(init, "colno"),
+            Error = init.IsObject ? init.AsObject.Get("error") : JsValue.Undefined,
+        });
+
+        var rejectionProto = new JsObject(eventPrototype);
+        Getter<PromiseRejectionEventHost>(realm, rejectionProto, "PromiseRejectionEvent", "promise", e => JsValue.Object(e.Promise));
+        Getter<PromiseRejectionEventHost>(realm, rejectionProto, "PromiseRejectionEvent", "reason", e => e.Reason);
+        EventTargetBinding.DefineSubtypeCtor(realm, rejectionProto, "PromiseRejectionEvent", (type, init) =>
+        {
+            var promise = init.IsObject ? init.AsObject.Get("promise") : JsValue.Undefined;
+            if (!promise.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("PromiseRejectionEvent: 'promise' is required and must be an object"));
+            }
+
+            return new PromiseRejectionEventHost(type, EventTargetBinding.ReadInit(init), promise.AsObject, init.AsObject.Get("reason"));
+        });
+
+        States.AddOrUpdate(realm, new RealmState(errorProto, rejectionProto));
+        realm.NotifyRejectedPromises = batch => QueueGlobalTask(realm, () =>
+        {
+            foreach (var promise in batch)
+            {
+                FireUnhandledRejection(realm, promise);
+            }
+        });
+        realm.NotifyRejectionHandled = promise =>
+        {
+            if (States.TryGetValue(realm, out var state) && state.Outstanding.Remove(promise))
+            {
+                QueueGlobalTask(realm, () => DispatchAtGlobal(realm, new PromiseRejectionEventHost(
+                    "rejectionhandled", default, promise, promise.Result), state.RejectionEventPrototype));
+            }
+        };
+    }
+
+    /// <summary>Report an exception thrown by script: fire <c>error</c> at the
+    /// global, then write <paramref name="consolePrefix"/> and the error to the
+    /// console unless a handler canceled the event.</summary>
+    public static void Report(JsRealm realm, JsValue error, JsThrow? thrown, string consolePrefix)
+    {
+        if (!FireError(realm, error, thrown))
+        {
+            realm.ConsoleSink(ConsoleLevel.Error, $"{consolePrefix} {Describe(error)}");
+        }
+    }
+
+    /// <summary>Fire the <c>ErrorEvent</c> part of "report an exception".
+    /// Returns true when a handler canceled it. An exception thrown while an
+    /// error is being reported is not reported again.</summary>
+    public static bool FireError(JsRealm realm, JsValue error, JsThrow? thrown)
+    {
+        var (file, line, column) = thrown?.Location ?? ("", 0, 0);
+        return Fire(realm, new ErrorEventHost("error", new EventInit(Cancelable: true))
+        {
+            Message = "Uncaught " + StarlingScriptSession.DescribeThrow(error),
+            Filename = file,
+            Lineno = (uint)Math.Max(line, 0),
+            Colno = (uint)Math.Max(column, 0),
+            Error = error,
+        });
+    }
+
+    /// <summary>Report an error that the platform raises with no thrown value:
+    /// fire <c>error</c> at the global with <paramref name="message"/>, then
+    /// write it to the console unless a handler canceled the event.</summary>
+    public static void ReportMessage(JsRealm realm, string message)
+    {
+        if (!Fire(realm, new ErrorEventHost("error", new EventInit(Cancelable: true)) { Message = message }))
+        {
+            realm.ConsoleSink(ConsoleLevel.Error, message);
+        }
+    }
+
+    private static bool Fire(JsRealm realm, ErrorEventHost ev)
+    {
+        if (!States.TryGetValue(realm, out var state) || state.Reporting)
+        {
+            return false;
+        }
+
+        state.Reporting = true;
+        try
+        {
+            return DispatchAtGlobal(realm, ev, state.ErrorEventPrototype);
+        }
+        finally
+        {
+            state.Reporting = false;
+        }
+    }
+
+    /// <summary>The <c>onerror</c> handler of a global receives the event's
+    /// fields as five arguments, and a <c>true</c> result cancels the event
+    /// (HTML §8.1.8.1 "the event handler processing algorithm"). Returns false
+    /// when the call is an ordinary handler call.</summary>
+    public static bool TryInvokeGlobalOnError(JsRealm realm, JsObject target, string type, JsValue handler, Event ev)
+    {
+        if (type != "error" || ev is not ErrorEventHost e || !ReferenceEquals(target, realm.GlobalObject) || realm.ActiveVm is not { } vm)
+        {
+            return false;
+        }
+
+        try
+        {
+            var result = AbstractOperations.Call(vm, handler, JsValue.Object(target),
+            [
+                JsValue.String(e.Message), JsValue.String(e.Filename), JsValue.Number(e.Lineno), JsValue.Number(e.Colno), e.Error,
+            ]);
+            if (result.Kind == JsValueKind.Boolean && result.AsBool)
+            {
+                e.PreventDefault();
+            }
+        }
+        catch (JsThrow jt)
+        {
+            Report(realm, jt.Value, jt, "Uncaught (in event listener)");
+        }
+
+        return true;
+    }
+
+    private static void FireUnhandledRejection(JsRealm realm, JsPromise promise)
+    {
+        if (promise.IsHandled || !States.TryGetValue(realm, out var state))
+        {
+            return;
+        }
+
+        var canceled = DispatchAtGlobal(realm, new PromiseRejectionEventHost(
+            "unhandledrejection", new EventInit(Cancelable: true), promise, promise.Result), state.RejectionEventPrototype);
+        if (!canceled)
+        {
+            realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in promise) {JsRuntime.DescribeRejectionReason(promise.Result)}");
+        }
+
+        if (!promise.IsHandled)
+        {
+            state.Outstanding.AddOrUpdate(promise, Present);
+        }
+    }
+
+    /// <summary>Dispatch a host-created event at the global object with its
+    /// interface's wrapper. Returns true when a handler canceled it.</summary>
+    internal static bool DispatchAtGlobal(JsRealm realm, Event ev, JsObject prototype)
+    {
+        if (EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject)) is not { } host)
+        {
+            return false;
+        }
+
+        EventTargetBinding.Track(new JsEventWrapper(prototype, ev));
+        RunWithVm(realm, () => host.DispatchEvent(ev));
+        return ev.DefaultPrevented;
+    }
+
+    internal static void RunWithVm(JsRealm realm, Action body)
+    {
+        if (realm.ActiveVm is null && WindowBinding.RuntimeForRealm(realm) is { } runtime)
+        {
+            runtime.WithActiveVm(body);
+        }
+        else
+        {
+            body();
+        }
+    }
+
+    /// <summary>Queue a task on the session's loop, or run it now when the
+    /// realm has no loop.</summary>
+    private static void QueueGlobalTask(JsRealm realm, Action task)
+    {
+        if (!MessagingBinding.TryQueueTask(realm, task))
+        {
+            task();
+        }
+    }
+
+    private static string Describe(JsValue error) =>
+        StarlingScriptSession.ExtractJsStack(error) ?? StarlingScriptSession.DescribeThrow(error);
+
+    internal static void Getter<T>(JsRealm realm, JsObject proto, string interfaceName, string name, Func<T, JsValue> read)
+        where T : Event =>
+        EventTargetBinding.DefineAccessor(realm, proto, name, (thisV, _) =>
+            EventTargetBinding.TryGetHostEvent(thisV, out var e) && e is T typed
+                ? read(typed)
+                : throw new JsThrow(realm.NewTypeError($"'get {name}' called on an object that is not a valid instance of {interfaceName}.")));
+
+    internal static string InitString(JsValue init, string key) =>
+        init.IsObject && init.AsObject.Get(key) is { IsUndefined: false } value ? JsValue.ToStringValue(value) : "";
+
+    private static uint InitUint32(JsValue init, string key)
+    {
+        if (!init.IsObject || init.AsObject.Get(key) is not { IsUndefined: false } value)
+        {
+            return 0;
+        }
+
+        var n = JsValue.ToNumber(value);
+        return double.IsFinite(n) ? unchecked((uint)(long)(Math.Truncate(n) % 4294967296.0 + 4294967296.0)) : 0;
+    }
+}

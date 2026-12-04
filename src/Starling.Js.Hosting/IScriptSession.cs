@@ -104,8 +104,20 @@ public interface IScriptSession : IDisposable
     /// the session's <see cref="ScriptFetcherDelegate"/>.</summary>
     Task RunModuleScriptAsync(StarlingUrl url, string source, CancellationToken ct);
 
+    /// <summary>Add the JavaScript module at <paramref name="url"/> to the
+    /// module map without linking or evaluating it, fetching it through the
+    /// session's <see cref="ScriptFetcherDelegate"/>. Returns false when the
+    /// fetch or the parse fails.</summary>
+    bool PreloadModule(StarlingUrl url);
+
     /// <summary>Fire <c>DOMContentLoaded</c> on the document/window.</summary>
     void FireDomContentLoaded();
+
+    /// <summary>Sets the document's readiness as loading progresses (HTML §3.1.4)
+    /// and fires <c>readystatechange</c> when it changes: loading while
+    /// parser-inserted scripts run, interactive before deferred scripts and
+    /// DOMContentLoaded, complete before <c>load</c>.</summary>
+    void SetDocumentReadiness(DocumentReadyState readiness);
 
     /// <summary>Fire <c>load</c> on the window.</summary>
     void FireLoad();
@@ -136,9 +148,10 @@ public interface IScriptSession : IDisposable
     /// the promise job that will resolve it.</summary>
     bool HasPendingHostAsyncWork { get; }
 
-    /// <summary>True when the only in-realm work still pending is timers or
-    /// <c>requestAnimationFrame</c> callbacks, so the next <see cref="PumpOnce"/>
-    /// would only advance the simulated clock. Host async work is reported
+    /// <summary>True when the only in-realm work still pending is timers,
+    /// <c>requestAnimationFrame</c> or <c>requestIdleCallback</c> callbacks, so the
+    /// next <see cref="PumpOnce"/> would only advance the simulated clock. Posted
+    /// message tasks count as other work until their batch budget is spent. Host async work is reported
     /// separately by <see cref="HasPendingHostAsyncWork"/>. Repeating timers and
     /// self-rescheduling rAF loops never report idle, so the load-time pump uses
     /// this to bound how far it advances the clock before handing the page to
@@ -152,7 +165,10 @@ public interface IScriptSession : IDisposable
     /// <summary>Route a runtime-injected <c>&lt;script&gt;</c> that was just
     /// connected to the document: inline non-async scripts run synchronously,
     /// external/async scripts are queued for the dynamic pump. Mirrors the
-    /// "prepare a script" connection path (HTML §4.12.1).</summary>
+    /// "prepare a script" connection path (HTML §4.12.1). An inline
+    /// <c>type="importmap"</c> script merges into the document's import map.
+    /// The engine also passes each parser-batch import map here, in document
+    /// order with the classic scripts.</summary>
     void OnScriptElementConnected(Node scriptEl);
 
     /// <summary>Mark a parser-batch <c>&lt;script&gt;</c> element as "already

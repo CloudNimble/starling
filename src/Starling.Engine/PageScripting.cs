@@ -37,6 +37,7 @@ public sealed class PageScripting : IDisposable
     private readonly IScriptSession _session;
     private readonly StarlingHttpClient _http;
     private readonly ScriptFetcher _fetcher;
+    private readonly LinkResourceLoader _links;
     private readonly Document _document;
     // The page's shared scroll store. Offset
     // writes only flag it; this host drains the flagged set once per
@@ -49,12 +50,13 @@ public sealed class PageScripting : IDisposable
     private bool _disposed;
 
     internal PageScripting(
-        IScriptSession session, StarlingHttpClient http, ScriptFetcher fetcher, Document document,
+        IScriptSession session, StarlingHttpClient http, ScriptFetcher fetcher, LinkResourceLoader links, Document document,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null)
     {
         _session = session;
         _http = http;
         _fetcher = fetcher;
+        _links = links;
         _document = document;
         _scrollState = scrollState;
         LayoutHost = layoutHost;
@@ -109,6 +111,7 @@ public sealed class PageScripting : IDisposable
         // this same frame's rAF phase, matching the spec.
         var mutated = RunScrollSteps();
         mutated |= _session.PumpFrame(elapsedMs);
+        mutated |= _links.CompleteFinished();
         return mutated;
     }
 
@@ -174,6 +177,7 @@ public sealed class PageScripting : IDisposable
         // Make the document inert again and release the JS-owned resources. The
         // session's own Dispose unregisters the realm's src/inject hooks.
         _document.NodeConnected = null;
+        _document.ResourceAttributeChanged = null;
         _session.Dispose();
         _http.Dispose();
         _fetcher.Dispose();

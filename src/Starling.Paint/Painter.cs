@@ -6,6 +6,7 @@ using Starling.Common.Image;
 using Starling.Css;
 using Starling.Css.Animations;
 using Starling.Css.Cascade;
+using Starling.Css.Cssom;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Dom;
@@ -176,10 +177,15 @@ public sealed class Painter
     public static (int Width, int Height) CpuViewportPixelSize(double width, double height, float scale)
         => (ImageSharpBackend.DeviceExtent(width, scale), ImageSharpBackend.DeviceExtent(height, scale));
 
-    /// <summary>Paint an existing box tree without running cascade or layout.</summary>
+    /// <summary>
+    /// Paint an existing box tree without running cascade or layout. With a
+    /// <paramref name="scrollState"/>, scroll containers paint at their stored
+    /// offsets and sticky boxes at their shifts; null paints everything unscrolled.
+    /// </summary>
     public RenderedBitmap PaintLaidOut(
         Starling.Layout.Box.BlockBox root,
         LayoutSize viewport,
+        Starling.Layout.Scroll.ScrollStateStore? scrollState,
         IImageResolver? images = null,
         FontFaceRegistry? webFonts = null,
         LayoutRect? clipViewport = null)
@@ -193,7 +199,10 @@ public sealed class Painter
             // otherwise the layout viewport — that area is the CSS canvas the
             // root (or body) background propagates onto.
             var canvasRect = clipViewport ?? new LayoutRect(0, 0, viewport.Width, viewport.Height);
-            displayList = new DisplayListBuilder().Build(root, clipViewport, styleOverride: null, images: images, scrollOffsets: null, canvasRect);
+            displayList = new DisplayListBuilder().Build(
+                root, clipViewport, styleOverride: null, images: images,
+                scrollOffsets: scrollState is null ? null : scrollState.GetOffset, canvasRect,
+                stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
         }
 
         using (StarlingTelemetry.Span("paint", $"raster:{PaintBackendSelector.Selected.ToString().ToLowerInvariant()}"))
@@ -499,7 +508,7 @@ public sealed class Painter
             var sheet = s_userFontSizeSheetCache.GetOrAdd(
                 defaultFontSize.Value,
                 size => CssParser.ParseStyleSheet(
-                    FormattableString.Invariant($"body {{ font-size: {size}px; }}"),
+                    FormattableString.Invariant($"html {{ font-size: {size}px; }}"),
                     StyleOrigin.User));
             style.AddStyleSheet(sheet);
         }
@@ -507,27 +516,28 @@ public sealed class Painter
         // Walk the tree in document order so `<style>` and `<link rel=stylesheet>`
         // contribute to the cascade in source order — required by [CSS Cascade
         // 4 §6.3]: tree order is the tiebreaker after origin/importance/specificity.
-        AddAuthorStylesheets(document, externalStylesheet, style, loggerFactory);
+        AddAuthorStylesheets(document, scope: null, externalStylesheet, style, loggerFactory);
 
         return style;
     }
 
-    // Inline-<style> parse cache. Layout runs every time a script reads
-    // geometry/computed style after a DOM mutation; each layout currently
-    // walks the document and re-parses every <style> block. Google's
-    // homepage has ~50 inline <style>s, so without the cache each layout
-    // pays for ~50 ParseStyleSheet + selector-index builds. Weak-keyed on
-    // the Element so the entry GCs with the document.
-    private sealed class CachedSheet
+    /// <summary>Replaces the author sheets of <paramref name="style"/> with the
+    /// document's current ones, after a CSSOM edit.</summary>
+    public void RefreshAuthorStylesheets(Document document, StyleEngine style, Func<Element, StyleSheet?>? externalStylesheet)
     {
-        public string Source { get; init; } = string.Empty;
-        public StyleSheet Sheet { get; init; } = null!;
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(style);
+        style.ClearAuthorStyleSheets();
+        AddAuthorStylesheets(document, scope: null, externalStylesheet, style, _loggerFactory);
     }
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Element, CachedSheet> s_inlineSheetCache = new();
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<float, StyleSheet> s_userFontSizeSheetCache = new();
 
+    // `scope` is the shadow root whose tree holds `node`, or null in the
+    // document tree. A sheet applies to the tree of its owner element.
     private static void AddAuthorStylesheets(
         Node node,
+        ShadowRoot? scope,
         Func<Element, StyleSheet?>? externalStylesheet,
         StyleEngine style,
         ILoggerFactory loggerFactory)
@@ -546,25 +556,11 @@ public sealed class Painter
 
             if (element.LocalName == "style")
             {
-                var source = element.TextContent;
-                if (!string.IsNullOrWhiteSpace(source))
+                // The CSSOM sheet is cached per element and source text, and
+                // its cascade form carries every CSSOM edit.
+                if (element.Sheet is { } sheet)
                 {
-                    StyleSheet sheet;
-                    // `Element.TextContent` allocates a fresh string each
-                    // access; ReferenceEquals would always miss. Value compare
-                    // — bounded by total CSS bytes per layout (small).
-                    if (s_inlineSheetCache.TryGetValue(element, out var cached)
-                        && string.Equals(cached.Source, source, StringComparison.Ordinal))
-                    {
-                        sheet = cached.Sheet;
-                    }
-                    else
-                    {
-                        sheet = CssParser.ParseStyleSheet(source, StyleOrigin.Author);
-                        s_inlineSheetCache.Remove(element);
-                        s_inlineSheetCache.Add(element, new CachedSheet { Source = source, Sheet = sheet });
-                    }
-                    style.AddStyleSheet(sheet);
+                    AddScoped(style, sheet.CascadeSheet, scope);
                 }
             }
             else if (element.LocalName == "link" && externalStylesheet is not null)
@@ -572,14 +568,40 @@ public sealed class Painter
                 var sheet = externalStylesheet(element);
                 if (sheet is not null)
                 {
-                    style.AddStyleSheet(sheet);
+                    AddScoped(style, sheet, scope);
                 }
+            }
+
+            if (element.ShadowRoot is { } shadow)
+            {
+                AddAuthorStylesheets(shadow, shadow, externalStylesheet, style, loggerFactory);
             }
         }
 
         for (var child = node.FirstChild; child is not null; child = child.NextSibling)
         {
-            AddAuthorStylesheets(child, externalStylesheet, style, loggerFactory);
+            AddAuthorStylesheets(child, scope, externalStylesheet, style, loggerFactory);
+        }
+
+        // CSSOM §6.1.4: adopted sheets follow the root's other author sheets.
+        if (node is Document or ShadowRoot)
+        {
+            foreach (var adopted in DocumentOrShadowRoot.GetAdoptedStyleSheets(node))
+            {
+                AddScoped(style, adopted.CascadeSheet, node as ShadowRoot);
+            }
+        }
+    }
+
+    private static void AddScoped(StyleEngine style, StyleSheet sheet, ShadowRoot? scope)
+    {
+        if (scope is null)
+        {
+            style.AddStyleSheet(sheet);
+        }
+        else
+        {
+            style.AddStyleSheet(sheet, scope);
         }
     }
 }

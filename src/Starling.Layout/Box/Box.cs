@@ -42,6 +42,13 @@ public abstract class Box
     /// </summary>
     public LayerHint Hints { get; internal set; }
 
+    /// <summary>
+    /// True for a piece of an inline box split around a block-level child
+    /// (CSS 2.1 §9.2.1.1). The pieces share one element, so the incremental
+    /// path rebuilds the whole tree instead of one piece.
+    /// </summary>
+    internal bool IsInlineSplitPiece;
+
     public Edges Margin { get; internal set; }
     public Edges Padding { get; internal set; }
     public Edges Border { get; internal set; }
@@ -232,11 +239,11 @@ public sealed class TextBox : Box
 }
 
 /// <summary>
-/// A replaced inline element with intrinsic dimensions (currently &lt;img&gt;).
-/// The <see cref="Source"/> is the backend-neutral decoded pixel buffer; the
-/// paint backend blits from it. <see cref="Box.Frame"/> is set by the inline
-/// formatting context (for inline images) or block layout (for block images)
-/// to the box's position within its parent's content-box.
+/// A replaced element: <c>&lt;img&gt;</c>, inline <c>&lt;svg&gt;</c> or
+/// <c>&lt;video&gt;</c>. The <see cref="Source"/> is the backend-neutral decoded
+/// pixel buffer; the paint backend blits from it. <see cref="Box.Frame"/> is set
+/// by the inline formatting context (for inline images) or block layout (for
+/// block images) to the box's position within its parent's content-box.
 /// </summary>
 public sealed class ImageBox : Box
 {
@@ -245,30 +252,46 @@ public sealed class ImageBox : Box
         Element? element,
         double intrinsicWidth,
         double intrinsicHeight,
-        DecodedImage source,
-        bool intrinsicSizeIsRatioOnly = false)
+        DecodedImage? source,
+        NaturalDimensions natural = NaturalDimensions.Size)
         : base(BoxKind.Replaced, style, element)
     {
         IntrinsicWidth = intrinsicWidth;
         IntrinsicHeight = intrinsicHeight;
         Source = source;
-        IntrinsicSizeIsRatioOnly = intrinsicSizeIsRatioOnly;
+        Natural = natural;
     }
 
     public double IntrinsicWidth { get; }
     public double IntrinsicHeight { get; }
-    public DecodedImage Source { get; }
+
+    /// <summary>The picture to paint, or null when the box paints only its background and border.</summary>
+    public DecodedImage? Source { get; }
+
+    /// <summary>What <see cref="IntrinsicWidth"/> and <see cref="IntrinsicHeight"/> mean for sizing.</summary>
+    public NaturalDimensions Natural { get; }
+}
+
+/// <summary>What an <see cref="ImageBox"/>'s intrinsic dimensions carry (CSS Images 3 §5.1).</summary>
+public enum NaturalDimensions
+{
+    /// <summary>A natural width, height and aspect ratio.</summary>
+    Size,
 
     /// <summary>
-    /// True when the box has an intrinsic aspect ratio but no definite intrinsic
-    /// size — e.g. an inline <c>&lt;svg&gt;</c> with a <c>viewBox</c> but no
-    /// <c>width</c>/<c>height</c> attribute. Per CSS Images §5.3.1 such a box,
-    /// when both <c>width</c> and <c>height</c> compute to <c>auto</c>, fills the
-    /// available inline size (and derives the other axis from the ratio) instead
-    /// of rendering at the <c>viewBox</c> pixel size. <see cref="IntrinsicWidth"/>
-    /// / <see cref="IntrinsicHeight"/> then carry the ratio only.
+    /// A natural aspect ratio but no natural size, such as an inline
+    /// <c>&lt;svg&gt;</c> with a <c>viewBox</c> and no <c>width</c>/<c>height</c>.
+    /// When both <c>width</c> and <c>height</c> are <c>auto</c> the box fills
+    /// the available inline size instead of rendering at the <c>viewBox</c> size.
     /// </summary>
-    public bool IntrinsicSizeIsRatioOnly { get; }
+    RatioOnly,
+
+    /// <summary>
+    /// No natural aspect ratio, such as a <c>&lt;video&gt;</c> without a poster.
+    /// The dimensions are per-axis defaults (CSS 2.1 §10.3.2 and §10.6.2): an
+    /// <c>auto</c> axis takes its default and does not follow the other axis.
+    /// </summary>
+    None,
 }
 
 /// <summary>

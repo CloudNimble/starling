@@ -1,5 +1,8 @@
 using Starling.Bindings;
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Selectors;
+using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Box;
 
@@ -339,6 +342,38 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return false;
     }
 
+    public bool IsLayoutCurrent =>
+        _relayout is null || (_laidOut && (_document is null || _document.LayoutInvalidationVersion == _laidOutVersion));
+
+    public bool TryGetBoxSizes(Element element, out BoxSizes sizes)
+    {
+        EnsureFresh("resize-observer");
+        if (!_boxByElement.TryGetValue(element, out var box))
+        {
+            sizes = default;
+            return false;
+        }
+
+        // Resize Observer 1 §3.3.1: a non-replaced inline box has an empty content
+        // rect. Atomic inlines share the box kind and have a size.
+        if (box.Kind == BoxKind.Inline
+            && box.Style?.Get(PropertyId.Display) is not CssKeyword { Name: "inline-block" or "inline-flex" or "inline-grid" })
+        {
+            sizes = default;
+            return true;
+        }
+
+        var frame = box.Frame;
+        sizes = new BoxSizes(
+            BorderWidth: frame.Width,
+            BorderHeight: frame.Height,
+            ContentWidth: Math.Max(0, frame.Width - box.Border.Horizontal - box.Padding.Horizontal),
+            ContentHeight: Math.Max(0, frame.Height - box.Border.Vertical - box.Padding.Vertical),
+            PaddingLeft: box.Padding.Left,
+            PaddingTop: box.Padding.Top);
+        return true;
+    }
+
     public bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics)
     {
         EnsureFresh("offset-metrics");
@@ -449,6 +484,31 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _scrollState.WriteRoot(x, y);
     }
 
+    public Element? HitTest(double x, double y)
+    {
+        EnsureFresh("elementFromPoint");
+        if (_root is null)
+        {
+            return null;
+        }
+
+        // The hit tester works in document space, like the pointer path in PageSession.
+        var scroll = _scrollState?.Root ?? default;
+        var hit = _scrollState is null
+            ? BoxHitTester.HitTest(_root, x, y)
+            : BoxHitTester.HitTest(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
+                _scrollState.GetOffset, _scrollState.GetStickyShift);
+        for (var box = hit.Box; box is not null; box = box.Parent)
+        {
+            if (box.Element is { } element)
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
     public bool MatchMedia(string query)
     {
         if (string.IsNullOrEmpty(query))
@@ -456,7 +516,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
             return false;
         }
 
-        EnsureFresh("matchMedia");
+        // Media features read the viewport and the device, not the box tree.
+        EnsureCascadeFresh("matchMedia");
         if (_style is null)
         {
             return false;
@@ -505,6 +566,34 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // document or for properties it doesn't recognise. The binding
             // surface is required not to throw, so fall back to the
             // unknown-property empty-string return.
+            return string.Empty;
+        }
+    }
+
+    // Starling maps no pseudo-element box back to script, so the cascade
+    // answers every pseudo-element read and no read forces layout.
+    public string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName)
+    {
+        if (string.IsNullOrEmpty(propertyName))
+        {
+            return string.Empty;
+        }
+
+        EnsureCascadeFresh("getComputedStyle::" + pseudoElement + ":" + propertyName);
+        if (_style is null)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var elementStyle = _style.Compute(element, context: null, _cascadeCache);
+            var pseudo = _style.ComputePseudoElement(element, PseudoElementHelpers.FromName(pseudoElement), elementStyle);
+            return pseudo?.GetPropertyValue(propertyName) ?? string.Empty;
+        }
+        catch
+        {
+            // Same contract as GetComputedProperty: a binding read never throws.
             return string.Empty;
         }
     }

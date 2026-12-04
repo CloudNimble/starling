@@ -52,6 +52,12 @@ public interface ILayoutHost
     /// has no computed style.</summary>
     string GetComputedProperty(Element element, string propertyName);
 
+    /// <summary>Computed value of <paramref name="propertyName"/> on the
+    /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
+    /// <c>"marker"</c>) of <paramref name="element"/>, formatted as
+    /// <see cref="GetComputedProperty"/> formats it. Default: empty.</summary>
+    string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName) => string.Empty;
+
     /// <summary>Scroll metrics for <paramref name="element"/>'s scroll
     /// container, read from the engine session's scroll store:
     /// offsets clamped to the legal range,
@@ -98,7 +104,38 @@ public interface ILayoutHost
     /// Returns <c>false</c> for an unparseable query or when no style context
     /// is available.</summary>
     bool MatchMedia(string query);
+
+    /// <summary>True when the held layout reflects the current DOM, so a read
+    /// does not start a layout pass. Hosts without a lazy layout are always
+    /// current.</summary>
+    bool IsLayoutCurrent => true;
+
+    /// <summary>Border-box and content-box sizes of <paramref name="element"/>'s
+    /// box, in CSS px. Returns <c>false</c> when the element has no box.
+    /// A non-replaced inline box reports zero sizes. Default: no boxes.</summary>
+    bool TryGetBoxSizes(Element element, out BoxSizes sizes)
+    {
+        sizes = default;
+        return false;
+    }
+
+    /// <summary>
+    /// The element whose box is topmost at a viewport point, or null when no
+    /// box is there or the host cannot hit-test.
+    /// </summary>
+    Element? HitTest(double x, double y) => null;
 }
+
+/// <summary>Box sizes returned by <see cref="ILayoutHost.TryGetBoxSizes"/>, in
+/// CSS px. <c>PaddingLeft</c>/<c>PaddingTop</c> locate the content box inside
+/// the padding box.</summary>
+public readonly record struct BoxSizes(
+    double BorderWidth,
+    double BorderHeight,
+    double ContentWidth,
+    double ContentHeight,
+    double PaddingLeft,
+    double PaddingTop);
 
 /// <summary>Viewport-relative CSS-px rect returned by
 /// <see cref="ILayoutHost.TryGetBoundingClientRect"/>.</summary>

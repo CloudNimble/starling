@@ -17,6 +17,7 @@ namespace Starling.Bindings;
 internal static class FontFaceBinding
 {
     private static readonly ConditionalWeakTable<JsRealm, ConditionalWeakTable<FontFaceModel, JsObject>> Wrappers = new();
+    private static readonly ConditionalWeakTable<JsRealm, JsObject> Prototypes = new();
 
     public static void Install(JsRealm realm, Document document)
     {
@@ -74,8 +75,11 @@ internal static class FontFaceBinding
 
     private static void InstallFontFaceConstructor(JsRealm realm)
     {
-        var ctor = new JsNativeFunction(realm, "FontFace", 2, (_, args) =>
+        var prototype = new JsObject(realm.ObjectPrototype);
+        Prototypes.AddOrUpdate(realm, prototype);
+        var ctor = new JsNativeFunction(realm, "FontFace", 2, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "FontFace");
             if (args.Length < 2)
             {
                 throw new JsThrow(realm.NewTypeError("FontFace requires family and source arguments"));
@@ -92,8 +96,14 @@ internal static class FontFaceBinding
                 weight: DescOr(desc, "weight", "normal"),
                 stretch: DescOr(desc, "stretch", "normal"),
                 unicodeRange: DescOr(desc, "unicodeRange", "U+0-10FFFF"));
-            return JsValue.Object(BuildFontFace(realm, face));
+            var wrapper = BuildFontFace(realm, face);
+            wrapper.SetPrototypeOf(IdlInterfaces.NewTargetPrototype(realm, newTarget, "FontFace", prototype));
+            return JsValue.Object(wrapper);
         }, isConstructor: true);
+        ctor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(prototype), writable: false, enumerable: false, configurable: false));
+        prototype.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
 
         realm.GlobalObject.DefineOwnProperty("FontFace",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
@@ -103,7 +113,8 @@ internal static class FontFaceBinding
     {
         return Wrappers.GetOrCreateValue(realm).GetValue(face, model =>
         {
-            var wrapper = new IdlInterfaces.PlatformObject(realm, realm.ObjectPrototype, model);
+            var prototype = Prototypes.TryGetValue(realm, out var installed) ? installed : realm.ObjectPrototype;
+            var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, model);
             FontFaceBindings.InstallFontFace(realm, wrapper, model);
             return wrapper;
         });

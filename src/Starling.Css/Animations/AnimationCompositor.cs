@@ -101,10 +101,11 @@ public sealed class AnimationCompositor
         //    wins (§3.2). GetEffective returns null when nothing is in
         //    flight, so the natural cascade value wins by default.
         Dictionary<PropertyId, CssValue>? overrides = null;
+        var resolve = KeyframeValueResolver(element, staticStyle);
 
         foreach (var prop in _animations.ActiveProperties(element))
         {
-            var animVal = _animations.GetEffective(element, prop);
+            var animVal = _animations.GetEffective(element, prop, resolve);
             if (animVal is null)
             {
                 continue;
@@ -147,10 +148,11 @@ public sealed class AnimationCompositor
         ArgumentNullException.ThrowIfNull(baseStyle);
 
         Dictionary<PropertyId, CssValue>? overrides = null;
+        var resolve = KeyframeValueResolver(element, baseStyle);
 
         foreach (var prop in _animations.ActiveProperties(element))
         {
-            var animVal = _animations.GetEffective(element, prop);
+            var animVal = _animations.GetEffective(element, prop, resolve);
             if (animVal is null)
             {
                 continue;
@@ -172,6 +174,12 @@ public sealed class AnimationCompositor
 
         return overrides is null ? baseStyle : baseStyle.WithOverrides(overrides);
     }
+
+    // Keyframe values are recomputed against the element's current custom
+    // properties on every sample, as computed keyframes are live
+    // (Web Animations 1 §5.3.2).
+    private static Func<CssValue, CssValue?> KeyframeValueResolver(Element element, ComputedStyle style)
+        => value => StyleEngine.ResolveKeyframeValue(value, style.CustomProperties, element);
 
     /// <summary>Forget all per-element compositor state for
     /// <paramref name="element"/>. Call on element detachment alongside
@@ -304,7 +312,8 @@ public sealed class AnimationCompositor
 
     private static string? NameOf(CssValue v) => v switch
     {
-        CssKeyword k => k.Name,
+        CssKeyword { Name: "none" } => "none",
+        CssKeyword k => k.Ident,
         CssString s => s.Value,
         _ => null,
     };

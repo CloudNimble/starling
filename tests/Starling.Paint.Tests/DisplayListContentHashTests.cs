@@ -76,7 +76,7 @@ public sealed class DisplayListContentHashTests
         PaintList WithText(string text)
         {
             var l = new PaintList();
-            l.Add(new DrawText(text, 0, 100, 20, red, family, Bold: false, Italic: false));
+            l.Add(new DrawText(text, 0, 100, 20, red, family, Bold: false, Italic: false, Variations: []));
             return l;
         }
 

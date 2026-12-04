@@ -280,13 +280,16 @@ public sealed class LayoutSession
 
     private void FullBuild(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort)
     {
-        _elementMap.Clear();
-        _textMap.Clear();
         _viewport = viewport;
-
-        var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
-        _root = builder.Build(document);
-        RunLayout(measurer, viewport, abort, incremental: true);
+        QueryContainers.Layout(_style, cache =>
+        {
+            _elementMap.Clear();
+            _textMap.Clear();
+            var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
+            _root = builder.Build(document, cache);
+            RunLayout(measurer, viewport, abort, incremental: true);
+            return _root;
+        });
     }
 
     private void RunLayout(
@@ -308,6 +311,13 @@ public sealed class LayoutSession
     /// </summary>
     private bool TryReconcile(IReadOnlyList<LayoutMutation> batch, double? nowMs)
     {
+        // A mutation can resize a query container and restyle descendants
+        // outside the dirty path; only the full build re-measures containers.
+        if (_style.ContainerSizeLookup is not null)
+        {
+            return false;
+        }
+
         foreach (var m in batch)
         {
             switch (m.Kind)
@@ -351,6 +361,9 @@ public sealed class LayoutSession
                     }
 
                     break;
+
+                case LayoutChangeKind.StyleSheetsChanged:
+                    return false;
             }
         }
 

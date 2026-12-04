@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Dom.Events;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -121,6 +122,47 @@ public sealed class LivePageScriptingTests
 
         fired.Should().BeTrue("pumping past the delay fires the timer and mutates the DOM");
         output.GetAttribute("data-async").Should().Be("yes");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet", "4.6.8 link type stylesheet")]
+    [SpecFact]
+    public async Task Pumping_loads_a_stylesheet_link_inserted_after_load()
+    {
+        var css = Path.Combine(Path.GetTempPath(), $"starling-live-{Guid.NewGuid():N}.css");
+        File.WriteAllText(css, "#out { color: rgb(1, 2, 3) }");
+        try
+        {
+            var html = $$"""
+                <!doctype html><html><body>
+                  <input id='q' type='text'>
+                  <div id='out'>none</div>
+                  <script>
+                    document.getElementById('q').addEventListener('input', function () {
+                      var link = document.createElement('link');
+                      link.rel = 'stylesheet';
+                      link.onload = function () { var out = document.getElementById('out'); out.textContent = getComputedStyle(out).color; };
+                      link.href = '{{new Uri(css).AbsoluteUri}}';
+                      document.head.appendChild(link);
+                    });
+                  </script>
+                </body></html>
+                """;
+            using var page = await LoadInteractiveAsync(html);
+            var output = page.Document.GetElementById("out")!;
+
+            page.Scripting!.DispatchEvent(page.Document.GetElementById("q")!, new InputEvent("input", new EventInit(Bubbles: true)));
+            for (var tick = 1; tick <= 100 && output.TextContent == "none"; tick++)
+            {
+                page.Scripting.PumpFrame(tick * 16);
+                await Task.Delay(10);
+            }
+
+            output.TextContent.Should().Be("rgb(1, 2, 3)", "the load handler reads the new sheet's rule");
+        }
+        finally
+        {
+            File.Delete(css);
+        }
     }
 
     // ---------------------------------------------------------------- helpers

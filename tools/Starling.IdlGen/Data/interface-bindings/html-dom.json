@@ -4,8 +4,9 @@
   "interfaces": [],
   "extensions": [
     { "interface": "Node", "members": ["baseURI", "cloneNode"] },
-    { "interface": "Document", "members": ["implementation", "createElement", "createElementNS", "createAttribute", "createAttributeNS", "createCDATASection", "createEvent", "adoptNode", "importNode", "head", "body", "activeElement", "title", "URL", "documentURI", "location", "defaultView", "characterSet", "charset", "inputEncoding", "readyState", "compatMode", "hidden", "visibilityState", "hasFocus", "styleSheets", "getAnimations", "images", "forms", "scripts", "embeds", "plugins", "links", "anchors", "getElementsByName"] },
-    { "interface": "Element", "members": ["cloneNode", "innerHTML", "outerHTML", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "getAttributeNode", "getAttributeNodeNS", "setAttributeNode", "setAttributeNodeNS", "removeAttributeNode", "getBoundingClientRect", "getClientRects", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft", "scroll", "scrollTo", "scrollBy", "scrollIntoView", "computedStyleMap", "animate", "getAnimations"] },
+    { "interface": "Document", "members": ["implementation", "createElement", "createElementNS", "createAttribute", "createAttributeNS", "createCDATASection", "createEvent", "adoptNode", "importNode", "head", "body", "activeElement", "title", "URL", "documentURI", "domain", "referrer", "lastModified", "dir", "location", "defaultView", "characterSet", "charset", "inputEncoding", "readyState", "compatMode", "hidden", "visibilityState", "hasFocus", "styleSheets", "getAnimations", "images", "forms", "scripts", "embeds", "plugins", "links", "anchors", "getElementsByName", "scrollingElement", "elementFromPoint"] },
+    { "interface": "Element", "members": ["cloneNode", "innerHTML", "outerHTML", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "getAttributeNode", "getAttributeNodeNS", "setAttributeNode", "setAttributeNodeNS", "removeAttributeNode", "getBoundingClientRect", "getClientRects", "checkVisibility", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft", "scroll", "scrollTo", "scrollBy", "scrollIntoView", "computedStyleMap", "animate", "getAnimations"] },
+    { "interface": "ShadowRoot", "members": ["mode", "delegatesFocus", "slotAssignment", "clonable", "serializable", "host", "innerHTML"] },
     { "interface": "HTMLButtonElement", "members": ["type"] },
     { "interface": "HTMLElement", "target": "Element", "members": ["focus", "blur", "click", "innerText", "style", "attributeStyleMap", "dataset", "offsetLeft", "offsetTop", "offsetWidth", "offsetHeight"] },
     { "interface": "HTMLInputElement", "target": "Element", "members": ["value", "checked", "disabled", "form", "willValidate", "validity", "validationMessage", "selectionStart", "selectionEnd", "setSelectionRange", "checkValidity", "reportValidity", "setCustomValidity"] },
@@ -16,11 +17,11 @@
     { "interface": "HTMLIFrameElement", "target": "Element", "members": ["contentDocument", "contentWindow"] },
     { "interface": "HTMLTemplateElement", "target": "Element", "members": ["content"] },
     { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
+    { "interface": "HTMLLinkElement", "target": "Element", "members": ["sheet"] },
     { "interface": "HTMLScriptElement", "target": "Element", "members": ["async"] }
   ],
   "instanceMembers": [
     { "interface": "DOMImplementation", "implementation": "DomImplementation", "members": ["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"] },
-    { "interface": "CSSStyleProperties", "implementation": "Element", "members": ["cssText", "getPropertyValue", "setProperty", "removeProperty"] },
     { "interface": "StylePropertyMap", "implementation": "Element", "members": ["get", "getAll", "has", "set", "append", "delete", "clear", "size"] },
     { "interface": "StylePropertyMapReadOnly", "implementation": "ComputedStyleProperties", "members": ["get", "getAll", "has", "size"] }
   ],
@@ -28,9 +29,9 @@
   "escapeHatches": [
     "Document.implementation", "Document.body",
     "StylePropertyMap.get", "StylePropertyMap.getAll", "StylePropertyMap.set", "StylePropertyMap.append", "StylePropertyMapReadOnly.get", "StylePropertyMapReadOnly.getAll",
-    "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName",
+    "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.domain", "Document.referrer", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName", "Document.scrollingElement", "Document.elementFromPoint", "Element.checkVisibility",
     "Element.getBoundingClientRect", "Element.getClientRects", "Element.clientHeight", "Element.clientWidth", "Element.scrollWidth", "Element.scrollHeight", "Element.scrollTop", "Element.scrollLeft", "Element.scroll", "Element.scrollBy", "Element.scrollTo", "Element.scrollIntoView", "Element.computedStyleMap", "Element.animate", "Element.getAnimations",
-    "HTMLElement.focus", "HTMLElement.style", "HTMLElement.dataset", "HTMLElement.attributeStyleMap", "HTMLElement.offsetLeft", "HTMLElement.offsetTop", "HTMLElement.offsetWidth", "HTMLElement.offsetHeight", "HTMLInputElement.validity", "HTMLCanvasElement.getContext", "HTMLStyleElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument"
+    "HTMLElement.focus", "HTMLElement.style", "HTMLElement.dataset", "HTMLElement.attributeStyleMap", "HTMLElement.offsetLeft", "HTMLElement.offsetTop", "HTMLElement.offsetWidth", "HTMLElement.offsetHeight", "HTMLInputElement.validity", "HTMLCanvasElement.getContext", "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument"
   ],
   "implementedAs": {
     "StylePropertyMap.size": "InlinePropertyCount", "StylePropertyMap.has": "HasStyleProperty", "StylePropertyMap.delete": "DeleteStyleProperty", "StylePropertyMap.clear": "ClearStyle",

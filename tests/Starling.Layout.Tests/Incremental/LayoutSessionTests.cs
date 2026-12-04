@@ -114,6 +114,23 @@ public sealed class LayoutSessionTests
         LayoutVerifier.FindFirstDivergence(incremental, FullRebuild(doc)).Should().BeNull();
     }
 
+    [TestMethod]
+    public void Resizing_a_query_container_restyles_its_cq_descendants()
+    {
+        var doc = Parse("<body style='margin:0'><div id=c style='width:200px'><div id=t>x</div></div></body>");
+        var css = "#c { container-type: inline-size; } #t { width: 50cqw; }";
+        var style = new StyleEngine();
+        style.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        var session = new LayoutSession(style);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        doc.GetElementById("c")!.SetAttribute("style", "width:300px");
+        var relaid = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        FindById(relaid, "t")!.Frame.Width.Should().Be(150);
+        LayoutVerifier.FindFirstDivergence(relaid, FullRebuildWith(doc, css)).Should().BeNull();
+    }
+
     // ---- structural mutations: reconciled incrementally (Phase 3) ------------
 
     [TestMethod]
@@ -280,6 +297,37 @@ public sealed class LayoutSessionTests
 
         (metrics.CountOf("layout.incremental.relayout") - baselineRelayout).Should().Be(1);
         LayoutVerifier.FindFirstDivergence(again, FullRebuild(doc)).Should().BeNull();
+    }
+
+    [TestMethod]
+    public void Mutations_around_a_block_inside_an_inline_match_full_rebuild()
+    {
+        // CSS 2.1 §9.2.1.1 splits #s around #d. Edits inside the block, to the
+        // split inline itself and to its children must give the same tree as a
+        // full build.
+        var doc = Parse("<body><p>x</p><span id=s>before<div id=d>block</div>after</span><p>y</p></body>");
+        var session = new LayoutSession(new StyleEngine(), loggerFactory: NullLoggerFactory.Instance);
+        session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null);
+
+        FirstText(doc.GetElementById("d")!).Data = "block text that is long enough to wrap onto a second line in a 400px viewport";
+        LayoutVerifier.FindFirstDivergence(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null), FullRebuild(doc))
+            .Should().BeNull("a text edit inside the block");
+
+        doc.GetElementById("s")!.SetAttribute("style", "font-size:30px");
+        LayoutVerifier.FindFirstDivergence(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null), FullRebuild(doc))
+            .Should().BeNull("a style change on the split inline");
+
+        var added = doc.CreateElement("div");
+        added.AppendChild(doc.CreateTextNode("second block"));
+        doc.GetElementById("s")!.AppendChild(added);
+        LayoutVerifier.FindFirstDivergence(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null), FullRebuild(doc))
+            .Should().BeNull("a block appended to the split inline");
+
+        var em = doc.CreateElement("em");
+        em.AppendChild(doc.CreateTextNode("tail"));
+        doc.GetElementById("s")!.ParentNode!.AppendChild(em);
+        LayoutVerifier.FindFirstDivergence(session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: null), FullRebuild(doc))
+            .Should().BeNull("an inline appended next to the split inline");
     }
 
     // ---- the in-session dual-run safety net (plan §2g) -----------------------

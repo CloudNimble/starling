@@ -1,4 +1,5 @@
 using Starling.Css.Parser;
+using Starling.Css.Properties;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 
@@ -65,6 +66,29 @@ public static class KeyframesParser
             TimingFunction? segmentTiming = null;
             foreach (var decl in style.Declarations)
             {
+                // Web Animations 1 §5.3.2: a shorthand animates as its longhands.
+                // With var() each longhand holds a pending substitution that the
+                // sampler resolves against the animated element.
+                if (IsAnimatableShorthand(decl.Name))
+                {
+                    // An invalid value drops the whole declaration.
+                    List<KeyframeDeclaration> longhands = [];
+                    try
+                    {
+                        foreach (var longhand in PropertyRegistry.Parse(decl))
+                        {
+                            longhands.Add(new KeyframeDeclaration(PropertyRegistry.Name(longhand.Id), longhand.Value));
+                        }
+                    }
+                    catch (FormatException)
+                    {
+                        continue;
+                    }
+
+                    declarations.AddRange(longhands);
+                    continue;
+                }
+
                 // CSS Animations 1 §4.1: !important is ignored inside keyframes.
                 CssValue value;
                 try { value = CssValueParser.Parse(decl.Value); }
@@ -100,6 +124,13 @@ public static class KeyframesParser
         => name.Equals("keyframes", StringComparison.OrdinalIgnoreCase) ||
            name.Equals("-webkit-keyframes", StringComparison.OrdinalIgnoreCase) ||
            name.Equals("-moz-keyframes", StringComparison.OrdinalIgnoreCase);
+
+    // Keyframes ignore the animation shorthand (CSS Animations 1 §3), and custom
+    // properties and longhands keep their parsed value.
+    private static bool IsAnimatableShorthand(string name)
+        => !name.StartsWith("--", StringComparison.Ordinal)
+            && !name.Equals("animation", StringComparison.OrdinalIgnoreCase)
+            && !PropertyRegistry.TryGetPropertyId(name.ToLowerInvariant(), out _);
 
     private static string ExtractName(IReadOnlyList<CssComponentValue> prelude)
     {

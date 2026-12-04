@@ -24,15 +24,58 @@ public sealed record FontFaceRule(
 public abstract record FontFaceSource;
 
 /// <summary>
-/// <c>src: local(name)</c> — refer to a font installed on the system by face
-/// name. Matched via the platform <c>SkFontMgr</c>; first hit wins.
+/// <c>src: local(name)</c> — refer to one installed font face by its full
+/// font name or PostScript name. <see cref="Name"/> is never a generic family
+/// keyword: CSS Fonts 4 §4.3.3.1 makes an unquoted generic invalid.
 /// </summary>
 public sealed record LocalFontSource(string Name) : FontFaceSource;
 
 /// <summary>
-/// <c>src: url("file.woff2") format("woff2")</c> — refer to a font fetched
-/// from a URL. <see cref="Format"/> is the optional <c>format()</c> hint;
-/// the fetcher uses it to skip formats the paint stack can't parse (e.g. a
-/// `format("svg")` source) before paying for the request.
+/// <c>src: url("file.woff2") format(woff2) tech(variations)</c> — refer to a
+/// font fetched from a URL. The fetcher skips a source whose
+/// <see cref="Format"/> or <see cref="Technologies"/> the paint stack cannot
+/// use, before paying for the request.
 /// </summary>
-public sealed record UrlFontSource(string Url, string? Format) : FontFaceSource;
+public sealed record UrlFontSource(
+    string Url,
+    FontSourceFormat Format,
+    FontSourceTechnologies Technologies) : FontFaceSource;
+
+/// <summary>
+/// The container format named by <c>format()</c> (CSS Fonts 4 §4.3.1,
+/// <c>&lt;font-format&gt;</c>).
+/// </summary>
+public enum FontSourceFormat
+{
+    /// <summary>The source has no <c>format()</c>.</summary>
+    Unset = 0,
+    Collection,
+    EmbeddedOpenType,
+    OpenType,
+    Svg,
+    TrueType,
+    Woff,
+    Woff2,
+}
+
+/// <summary>
+/// The font technologies a source requires, from <c>tech()</c> or a legacy
+/// <c>"*-variations"</c> format string (CSS Fonts 4 §4.3.1,
+/// <c>&lt;font-tech&gt;</c>).
+/// </summary>
+[Flags]
+public enum FontSourceTechnologies
+{
+    None = 0,
+    FeaturesOpenType = 1 << 0,
+    FeaturesAat = 1 << 1,
+    FeaturesGraphite = 1 << 2,
+    ColorColrV0 = 1 << 3,
+    ColorColrV1 = 1 << 4,
+    ColorSvg = 1 << 5,
+    ColorSbix = 1 << 6,
+    ColorCbdt = 1 << 7,
+    Variations = 1 << 8,
+    Palettes = 1 << 9,
+    Incremental = 1 << 10,
+}

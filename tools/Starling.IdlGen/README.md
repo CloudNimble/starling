@@ -127,7 +127,9 @@ argument conversion. Constructor escape hatches also receive `JsValue[]`.
 
 The other keys of a group:
 
-- `interfaces`: each generated interface and its implementation type. A parent
+- `interfaces`: each generated interface and its implementation type. A
+  subclass of an implementation type gets the prototype of its nearest bound
+  base type. A parent
   in the same group comes before its children. `parent` can preserve an existing
   chain when an intermediate interface is absent. `allowMissingParent` permits
   an external parent to be absent during standalone installation; it preserves
@@ -192,6 +194,12 @@ are generated. A borrowed getter or traversal method uses the receiver's realm
 for state objects and events. Neither migration changes host ownership or the
 [storage and navigation limits](../../docs/page-session.md#ownership-and-failures).
 
+`IdleDeadline` binds to the loop's `IdleDeadline` in `Starling.Common`. The two
+Window operations are escape hatches that reach the session's `WebEventLoop`,
+so only a script session exposes them, like `requestAnimationFrame`.
+`navigator.webdriver` is hand-written because the pinned IDL has no WebDriver
+fragment.
+
 Both interfaces expose non-constructible interface objects and IDL prototype
 members. Calls with invalid receivers or missing required arguments throw
 `TypeError`. `pushState` and `replaceState` convert the required `unused` string
@@ -216,15 +224,25 @@ ignore unknown strings, as Web IDL requires.
 
 Named getter, setter and deleter operations generate prototype methods. The
 `exotics` list also generates indexed and named property contracts for `NodeList`,
-`HTMLCollection`, `DOMTokenList`, `NamedNodeMap` and `Storage`. Each entry names
-its implementation and, for named properties, the member supplying supported
-names. `namedGetter` selects a distinct exact-name lookup when the prototype
-method folds case. The generator reads getter, setter and deleter signatures
+`HTMLCollection`, `DOMTokenList`, `NamedNodeMap`, `CSSStyleDeclaration` and
+`Storage`. Each entry names its implementation and, for named properties, the
+member supplying supported names. An indexed getter with a non-nullable result
+supports the indices below `length`. `namedGetter` selects a distinct
+exact-name lookup when the prototype method folds case. The generator reads getter, setter and deleter signatures
 and `[LegacyUnenumerableNamedProperties]` from IDL. The shared runtime handles
 property descriptors, key order, prototype shadowing and writes. This contract
 does not cover indexed setters, anonymous special operations, globals, derived
 exotic interfaces or `[LegacyOverrideBuiltIns]`. General writes with a distinct
 receiver and assignments to shadowed Storage names remain unsupported.
+
+A generated interface with an indexed property getter and no iterable
+declaration gets `%Array.prototype.values%` as its `Symbol.iterator`, as Web IDL
+requires. `NamedNodeMap` and `CSSStyleDeclaration` are the ones today. `DOMTokenList` has an iterable
+declaration, so its escape hatch defines the iterator.
+
+A read-only attribute with `[Replaceable]` gets the setter that Web IDL defines:
+assignment gives the receiver an own data property of that name. A page can then
+declare its own global `origin` or `scrollX`. Escape-hatch attributes do not get it.
 
 Static operations require explicit escape hatches. A static operation uses the key
 `Interface.static.member`; an instance member uses `Interface.member`.
@@ -239,8 +257,12 @@ the factory. An escape constructor must leave API validation and initialization
 in the factory. A `BufferSource` input retains its view until that call.
 Calls without `new` fail before conversion. A non-object prototype falls back
 to the interface prototype installed in `new.target`'s function realm, without
-reading a replaced global constructor. Existing native constructors are not
-converted by this contract.
+reading a replaced global constructor.
+
+Hand-written constructors do not use the preparation contract. They call
+`IdlInterfaces.RequireNew` and `IdlInterfaces.NewTargetPrototype`, which apply
+the same `new` check and prototype rule. Their cross-realm fallback reads the
+interface object from the global of `new.target`'s function realm.
 
 Buffered `[NewObject] Promise<T>` methods return a typed fulfillment value.
 The runtime creates an intrinsic promise and rejects receiver, conversion and

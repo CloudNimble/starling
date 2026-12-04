@@ -162,7 +162,7 @@ public sealed class FontLoadingTests
     {
         var rule = new FontFaceRule(
             "Latin Only",
-            [new UrlFontSource("latin.woff2", null)],
+            [new UrlFontSource("latin.woff2", FontSourceFormat.Unset, FontSourceTechnologies.None)],
             Bold: false,
             Italic: false,
             UnicodeRange: null);

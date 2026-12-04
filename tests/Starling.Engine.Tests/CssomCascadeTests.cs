@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Css.Cssom;
+using Starling.Spec;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>
+/// One CSSOM sheet object feeds script and the cascade: an edit through CSSOM,
+/// on a constructed sheet or a <c>&lt;style&gt;</c> sheet, changes computed
+/// style, the next frame and a PNG capture of a page that is already laid out.
+/// </summary>
+[TestClass]
+public sealed class CssomCascadeTests
+{
+    // The two snippets github.com runs: a selector check through a throwaway
+    // constructed sheet, and the popover polyfill's adopted sheet.
+    private const string GithubPage = """
+        <!doctype html><html><head><style>body { margin: 0 } #box { width: 100px; height: 100px; background: rgb(0, 0, 255) }</style></head>
+        <body><div id="box"></div><p id="out">?</p>
+        <script>
+            var log = [];
+            try {
+                var probe = new CSSStyleSheet();
+                probe.insertRule(':popover-open {}');
+                probe.deleteRule(0);
+                log.push('selector-check-ok');
+            } catch (e) { log.push('selector-check-' + e.name); }
+            var P = null;
+            try { (P = new CSSStyleSheet).replaceSync('#box { background: rgb(0, 128, 0) }'); } catch (e) { P = false; }
+            if (P === false) { log.push('fallback-style'); }
+            else { document.adoptedStyleSheets = [P, ...document.adoptedStyleSheets]; log.push('adopted'); }
+            log.push(getComputedStyle(document.getElementById('box')).backgroundColor);
+            document.getElementById('out').textContent = log.join(' ');
+        </script></body></html>
+        """;
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
+    [SpecFact]
+    public async Task Github_constructed_sheet_snippets_run_and_the_adopted_rule_paints()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, GithubPage);
+
+        page.Document.GetElementById("out")!.TextContent.Should()
+            .Be("selector-check-ok adopted rgb(0, 128, 0)");
+        var png = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.png");
+        try
+        {
+            engine.CaptureToPng(page, png, fullPage: false);
+            PngPixel(png, 50, 50).Should().Be((0, 128, 0), "the adopted rule follows the <style> rule");
+        }
+        finally
+        {
+            File.Delete(png);
+        }
+    }
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-cssstylesheet-insertrule", section: "6.1.2")]
+    [SpecFact]
+    public async Task Cssom_edits_after_layout_reach_the_next_frame_and_capture()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, GithubPage);
+        using var before = engine.RenderFrame(page, nowMs: 0);
+
+        var adopted = Starling.Css.Cssom.DocumentOrShadowRoot.GetAdoptedStyleSheets(page.Document)[0];
+        adopted.InsertRule("#box { background: rgb(255, 0, 0); height: 40px }", 1);
+        using var inserted = engine.RenderFrame(page, nowMs: 0);
+
+        adopted.DeleteRule(1);
+        adopted.DeleteRule(0);
+        var styleSheet = page.Document.GetElementsByTagName("style").First().Sheet!;
+        styleSheet.Rules[1]!.Style.SetProperty("background", "rgb(255, 255, 0)", null);
+        var png = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.png");
+        try
+        {
+            engine.CaptureToPng(page, png, fullPage: false);
+            PixelAt(before, 50, 50).Should().Be((0, 128, 0));
+            PixelAt(inserted, 50, 20).Should().Be((255, 0, 0), "the inserted rule wins over the earlier one");
+            PixelAt(inserted, 50, 70).Should().NotBe((255, 0, 0), "the frame lays the shorter box out again");
+            PngPixel(png, 50, 50).Should().Be((255, 255, 0), "the <style> sheet edit applies once no adopted rule overrides it");
+        }
+        finally
+        {
+            File.Delete(png);
+        }
+    }
+
+    // The popover polyfill adopts its sheet into every shadow root it sees.
+    private const string ShadowPage = """
+        <!doctype html><html><head><style>body { margin: 0 } .box { width: 100px; height: 50px; background: rgb(0, 0, 255) }</style></head>
+        <body><div id="host"></div><div class="box" id="outside"></div><p id="out">?</p>
+        <script>
+            var log = [];
+            try {
+                var root = document.getElementById('host').attachShadow({ mode: 'open' });
+                root.innerHTML = '<div class="box" id="inside"></div>';
+                var P = new CSSStyleSheet();
+                P.replaceSync('.box { width: 100px; height: 50px; background: rgb(0, 128, 0) }');
+                root.adoptedStyleSheets = [P, ...root.adoptedStyleSheets];
+                log.push(root.adoptedStyleSheets.length, root.adoptedStyleSheets[0] === P, document.adoptedStyleSheets.length);
+                log.push(getComputedStyle(root.getElementById('inside')).backgroundColor);
+                log.push(getComputedStyle(document.getElementById('outside')).backgroundColor);
+            } catch (e) { log.push(e.name + ': ' + e.message); }
+            document.getElementById('out').textContent = log.join(' ');
+        </script></body></html>
+        """;
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
+    [SpecFact]
+    public async Task A_sheet_adopted_by_a_shadow_root_styles_only_its_shadow_tree()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, ShadowPage);
+
+        page.Document.GetElementById("out")!.TextContent.Should()
+            .Be("1 true 0 rgb(0, 128, 0) rgb(0, 0, 255)");
+        var root = page.Document.GetElementById("host")!.ShadowRoot!;
+        var png = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.png");
+        try
+        {
+            engine.CaptureToPng(page, png, fullPage: false);
+            PngPixel(png, 50, 25).Should().Be((0, 128, 0), "the adopted rule styles the shadow tree");
+            PngPixel(png, 50, 75).Should().Be((0, 0, 255), "the adopted rule stays out of the document tree");
+
+            DocumentOrShadowRoot.GetAdoptedStyleSheets(root)[0].ReplaceSync(".box { width: 100px; height: 50px; background: rgb(255, 0, 0) }");
+            engine.CaptureToPng(page, png, fullPage: false);
+            PngPixel(png, 50, 25).Should().Be((255, 0, 0), "an edit to the adopted sheet reaches the shadow tree");
+            PngPixel(png, 50, 75).Should().Be((0, 0, 255));
+        }
+        finally
+        {
+            File.Delete(png);
+        }
+    }
+
+    // GSAP SplitText on github.com reads getComputedStyle(e).whiteSpace.substring(0, 3).
+    // Expected values are what Chrome returns for the same elements.
+    private const string ComputedStylePage = """
+        <!doctype html><html><body style="white-space: pre-wrap">
+        <div id="d" style="white-space:nowrap;margin:1px 2px;border:1px solid red;padding:3px;font:italic 12px/18px serif;overflow:hidden;flex:1 1 0;gap:4px;inset:0px;transition:opacity 1s;animation:x 1s;background:red;outline:1px solid blue;border-radius:3px;grid-area:1/1/2/2;place-items:center;columns:2;list-style:none">x</div>
+        <div id="e" style="margin:1px 2px 3px 4px;border-top:1px solid red;border-bottom:2px solid red;overflow:hidden auto;gap:1px 2px;flex:none;grid-area:auto;columns:auto;place-items:start end;font:700 10px/normal monospace;border-radius:1px 2px;list-style:square inside">x</div>
+        <div id="f" style="transition:color 2s ease-in 1s;animation:spin 2s linear infinite;grid-row:2 / 3">x</div>
+        <pre id="out"></pre>
+        <script>
+            function read(id, names) {
+                var cs = getComputedStyle(document.getElementById(id));
+                return names.map(function (n) { return id + '.' + n + '=' + (typeof cs[n] === 'string' ? cs[n] : typeof cs[n]); });
+            }
+            document.getElementById('out').textContent = [].concat(
+                read('d', ['whiteSpace', 'white-space', 'margin', 'marginTop', 'border', 'borderTop', 'borderWidth', 'borderColor',
+                    'borderStyle', 'padding', 'font', 'overflow', 'flex', 'flexFlow', 'gap', 'inset', 'transition', 'animation',
+                    'background', 'outline', 'borderRadius', 'gridArea', 'placeItems', 'columns', 'listStyle', 'float', 'cssFloat',
+                    'transform', 'webkitTransform', 'WebkitTransform', '-webkit-transform', 'boxSizing', 'verticalAlign',
+                    'direction', 'writingMode', 'pointerEvents', 'textTransform', 'notAProperty']),
+                read('e', ['margin', 'border', 'overflow', 'gap', 'flex', 'font', 'borderRadius', 'listStyle',
+                    'placeItems', 'columns', 'gridArea']),
+                read('f', ['transition', 'animation', 'gridRow'])).join('\n');
+        </script></body></html>
+        """;
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#resolved-values", section: "9")]
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#serialize-a-css-value", section: "6.7.2")]
+    [SpecFact]
+    public async Task Computed_style_reads_longhands_shorthands_and_aliases_by_attribute_name()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, ComputedStylePage);
+
+        page.Document.GetElementById("out")!.TextContent.Split('\n').Should().Equal(
+            "d.whiteSpace=nowrap", "d.white-space=nowrap", "d.margin=1px 2px", "d.marginTop=1px",
+            "d.border=1px solid rgb(255, 0, 0)", "d.borderTop=1px solid rgb(255, 0, 0)", "d.borderWidth=1px",
+            "d.borderColor=rgb(255, 0, 0)", "d.borderStyle=solid", "d.padding=3px", "d.font=italic 12px / 18px serif",
+            "d.overflow=hidden", "d.flex=1 1 0px", "d.flexFlow=row nowrap", "d.gap=4px", "d.inset=0px",
+            "d.transition=opacity 1s", "d.animation=1s x",
+            "d.background=rgb(255, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box",
+            "d.outline=rgb(0, 0, 255) solid 1px", "d.borderRadius=3px", "d.gridArea=1 / 1 / 2 / 2", "d.placeItems=center",
+            "d.columns=2", "d.listStyle=outside none none", "d.float=none", "d.cssFloat=none", "d.transform=none",
+            "d.webkitTransform=none", "d.WebkitTransform=none", "d.-webkit-transform=none", "d.boxSizing=content-box",
+            "d.verticalAlign=baseline", "d.direction=ltr", "d.writingMode=horizontal-tb", "d.pointerEvents=auto",
+            "d.textTransform=none", "d.notAProperty=undefined",
+            "e.margin=1px 2px 3px 4px", "e.border=", "e.overflow=hidden auto", "e.gap=1px 2px",
+            "e.flex=0 0 auto", "e.font=700 10px monospace", "e.borderRadius=1px 2px", "e.listStyle=inside none square",
+            "e.placeItems=start end", "e.columns=auto", "e.gridArea=auto",
+            "f.transition=color 2s ease-in 1s", "f.animation=2s linear infinite spin", "f.gridRow=2 / 3");
+    }
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle", section: "9")]
+    [SpecFact]
+    public async Task Computed_style_of_a_pseudo_element_reads_its_own_cascade()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, """
+            <!doctype html><html><head><style>#e { color: rgb(0, 0, 255) } #e::before { content: "hi"; color: rgb(1, 2, 3) } #e::after { content: "z"; color: rgb(4, 5, 6) }</style></head>
+            <body><div id="e">x</div><p id="out"></p>
+            <script>
+                var e = document.getElementById('e');
+                var before = getComputedStyle(e, '::before'), after = getComputedStyle(e, ':after');
+                var bogus = getComputedStyle(e, '::bogus'), plain = getComputedStyle(e, 'before');
+                document.getElementById('out').textContent = [before.color, after.color,
+                    JSON.stringify(bogus.color), bogus.length, plain.color, before.length === plain.length].join('|');
+            </script></body></html>
+            """);
+
+        page.Document.GetElementById("out")!.TextContent.Should()
+            .Be("rgb(1, 2, 3)|rgb(4, 5, 6)|\"\"|0|rgb(0, 0, 255)|true");
+    }
+
+    private static async Task<LaidOutPage> LayOutAsync(StarlingEngine engine, string html)
+    {
+        var fixture = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.html");
+        try
+        {
+            File.WriteAllText(fixture, html);
+            var laid = await engine.LayoutPageAsync(
+                new Uri(fixture).AbsoluteUri,
+                new RenderOptions(new ViewportSize(300, 300), FontSize: 16f),
+                CancellationToken.None);
+
+            laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");
+            return laid.Value;
+        }
+        finally
+        {
+            File.Delete(fixture);
+        }
+    }
+
+    private static (byte Red, byte Green, byte Blue) PixelAt(Starling.Common.Image.RenderedBitmap bitmap, int x, int y)
+    {
+        var offset = ((y * bitmap.Width) + x) * 4;
+        return (bitmap.Rgba[offset], bitmap.Rgba[offset + 1], bitmap.Rgba[offset + 2]);
+    }
+
+    private static (byte Red, byte Green, byte Blue) PngPixel(string path, int x, int y)
+    {
+        using var image = Image.Load<Rgba32>(path);
+        var pixel = image[x, y];
+        return (pixel.R, pixel.G, pixel.B);
+    }
+}

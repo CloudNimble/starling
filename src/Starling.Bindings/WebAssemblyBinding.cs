@@ -72,21 +72,24 @@ public static class WebAssemblyBinding
         var linkErrorProto = new JsObject(realm.ErrorPrototype);
         var runtimeErrorProto = new JsObject(realm.ErrorPrototype);
 
-        var moduleCtor = new JsNativeFunction(realm, "Module", 1, (_, args) =>
-            JsValue.Object(new WasmModuleObject(
-                moduleProto,
-                DecodeModule(realm, compileErrorProto, Arg(args, 0)))),
-            isConstructor: true);
+        var moduleCtor = new JsNativeFunction(realm, "Module", 1, (newTarget, args) =>
+        {
+            IdlInterfaces.RequireNew(realm, newTarget, "WebAssembly.Module");
+            var module = DecodeModule(realm, compileErrorProto, Arg(args, 0));
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Module", moduleProto);
+            return JsValue.Object(new WasmModuleObject(prototype, module));
+        }, isConstructor: true);
         WireConstructor(moduleCtor, moduleProto, "Module");
 
-        var instanceCtor = new JsNativeFunction(realm, "Instance", 1, (_, args) =>
+        var instanceCtor = new JsNativeFunction(realm, "Instance", 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "WebAssembly.Instance");
             var module = RequireModule(realm, Arg(args, 0));
             var importObject = args.Length > 1 ? args[1] : JsValue.Undefined;
             return JsValue.Object(BuildInstanceObject(
                 state,
                 realm,
-                instanceProto,
+                IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Instance", instanceProto),
                 memoryProto,
                 tableProto,
                 linkErrorProto,
@@ -96,8 +99,9 @@ public static class WebAssemblyBinding
         }, isConstructor: true);
         WireConstructor(instanceCtor, instanceProto, "Instance");
 
-        var memoryCtor = new JsNativeFunction(realm, "Memory", 1, (_, args) =>
+        var memoryCtor = new JsNativeFunction(realm, "Memory", 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "WebAssembly.Memory");
             var descriptor = Arg(args, 0);
             if (!descriptor.IsObject)
             {
@@ -112,7 +116,8 @@ public static class WebAssemblyBinding
                 initial,
                 maximum.IsUndefined ? null : ToNonNegativeInt(realm, maximum, "maximum"),
                 is64Bit: false);
-            var wrapper = new WasmMemoryObject(memoryProto, memory);
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Memory", memoryProto);
+            var wrapper = new WasmMemoryObject(prototype, memory);
             state.RegisterMemory(wrapper);
             return JsValue.Object(wrapper);
         }, isConstructor: true);
@@ -130,8 +135,9 @@ public static class WebAssemblyBinding
             return JsValue.Number(oldPages);
         }, length: 1);
 
-        var tableCtor = new JsNativeFunction(realm, "Table", 1, (_, args) =>
+        var tableCtor = new JsNativeFunction(realm, "Table", 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "WebAssembly.Table");
             var descriptor = Arg(args, 0);
             if (!descriptor.IsObject)
             {
@@ -153,7 +159,8 @@ public static class WebAssemblyBinding
                 ? uint.MaxValue
                 : (uint)ToNonNegativeInt(realm, maximum, "maximum", "WebAssembly.Table descriptor");
             var table = new WasmTable(state.Store, WasmTableKind.FuncRef, WasmFunction.Null, initial, maximumElements);
-            return JsValue.Object(new WasmTableObject(tableProto, table));
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "WebAssembly.Table", tableProto);
+            return JsValue.Object(new WasmTableObject(prototype, table));
         }, isConstructor: true);
         WireConstructor(tableCtor, tableProto, "Table");
         EventTargetBinding.DefineAccessor(realm, tableProto, "length", (thisV, _) =>
@@ -323,7 +330,10 @@ public static class WebAssemblyBinding
     {
         var ctor = new JsNativeFunction(realm, name, 1, (newTarget, args) =>
         {
-            var instanceProto = NewTargetPrototype(realm, newTarget, prototype);
+            // A WebAssembly error constructor is also callable as a function.
+            var instanceProto = AbstractOperations.IsNativeConstruct(newTarget)
+                ? IdlInterfaces.NewTargetPrototype(realm, newTarget, $"WebAssembly.{name}", prototype)
+                : prototype;
             var instance = new JsObject(instanceProto);
             ApplyMessageAndCause(instance, args);
             return JsValue.Object(instance);
@@ -339,20 +349,6 @@ public static class WebAssemblyBinding
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: false, configurable: true));
         wasm.DefineOwnProperty(name,
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
-    }
-
-    private static JsObject NewTargetPrototype(JsRealm realm, JsValue newTarget, JsObject defaultPrototype)
-    {
-        if (newTarget.IsObject && AbstractOperations.IsConstructor(newTarget))
-        {
-            var prototype = AbstractOperations.Get(realm.ActiveVm, newTarget.AsObject, "prototype");
-            if (prototype.IsObject)
-            {
-                return prototype.AsObject;
-            }
-        }
-
-        return defaultPrototype;
     }
 
     private static void ApplyMessageAndCause(JsObject instance, JsValue[] args)

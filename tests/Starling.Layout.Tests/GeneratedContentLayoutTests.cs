@@ -139,6 +139,37 @@ public sealed class GeneratedContentLayoutTests
         Find(root, "t")!.Frame.Height.Should().BeApproximately(18, 0.5);
     }
 
+    [TestMethod]
+    [Spec("css-pseudo-4", "https://drafts.csswg.org/css-pseudo-4/#generated-content", section: "2.1")]
+    public void Block_level_pseudo_elements_fill_the_containing_block()
+    {
+        // Chrome: the block, flex, grid and non-empty block pseudo-elements are
+        // 300x10 and push the text down; an inline-block one keeps its width,
+        // and an inline one in a flex container becomes a 30px flex item.
+        var root = Layout(
+            """
+            <body><div id=a class=p>a</div><div id=b class=p>b</div><div id=c class=p>c</div><div id=d class=p>d</div>
+            <div id=e class=p>e</div><div id=f class=p>f</div><div id=h class=p style="display:flex"><span>h</span></div></body>
+            """,
+            """
+            body { margin: 0; font: 14px/16px sans-serif } .p { width: 300px }
+            .p::before, .p::after { height: 10px; content: "" }
+            #a::before { display: block } #b::before { display: flex } #c::before { display: grid }
+            #d::before { display: inline-block; width: 20px } #e::before { display: block; content: "x" }
+            #f::after { display: block } #h::before { width: 30px }
+            """);
+
+        foreach (var id in new[] { "a", "b", "c", "e", "f" })
+        {
+            var box = Find(root, id)!;
+            box.Frame.Height.Should().Be(26, id);
+            box.Children.Select(child => (child.Frame.Width, child.Frame.Height)).Should().Contain((300d, 10d), id);
+        }
+
+        Find(root, "d")!.Frame.Height.Should().Be(16);
+        Find(root, "h")!.Children[0].Frame.Width.Should().Be(30);
+    }
+
     private static Box.Box? Find(Box.Box node, string id)
         => node.Element?.Id == id ? node : node.Children.Select(c => Find(c, id)).FirstOrDefault(b => b is not null);
 

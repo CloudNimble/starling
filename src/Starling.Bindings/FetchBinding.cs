@@ -195,14 +195,15 @@ public static class FetchBinding
             return JsValue.Undefined;
         }, length: 0);
 
-        var ctlCtor = new JsNativeFunction(realm, "AbortController", 0, (_, _) =>
+        var ctlCtor = new JsNativeFunction(realm, "AbortController", 0, (newTarget, _) =>
         {
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "AbortController", ctlProto);
             var signal = new AbortSignalObject(signalProto);
             // Wire it into the EventTarget machinery: AbortSignal inherits
             // from EventTarget, so it needs a host EventTarget bound to it
             // so addEventListener('abort', fn) reaches the listener registry.
             EventTargetBinding.BindWrapper(signal, signal.HostTarget);
-            var ctl = new AbortControllerObject(ctlProto, signal);
+            var ctl = new AbortControllerObject(prototype, signal);
             return JsValue.Object(ctl);
         }, isConstructor: true);
         ctlCtor.DefineOwnProperty("prototype",

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Bindings.Backend;
+using Starling.Dom;
+using Starling.Js.Hosting;
+using Starling.Net;
+using Starling.Url;
+
+namespace Starling.Bindings.Tests;
+
+/// <summary>
+/// A page script session with no network. Scripts append to a log with
+/// <c>log(value)</c>; <see cref="Log"/> reads it back. Every console error line
+/// lands in <see cref="Errors"/>.
+/// </summary>
+internal sealed class SessionPage : IDisposable
+{
+    public const string Url = "https://example.test/app/index.html";
+
+    private readonly StarlingHttpClient _http = new();
+    private readonly Element _html;
+
+    public SessionPage()
+    {
+        var document = new Document();
+        _html = document.CreateElement("html");
+        document.AppendChild(_html);
+        _html.AppendChild(document.CreateElement("head"));
+        _html.AppendChild(document.CreateElement("body"));
+
+        Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+            Document: document,
+            BaseUrl: UrlParser.Parse(Url).Value,
+            Fetcher: static (_, _) => Task.FromResult<string?>(null),
+            Http: _http,
+            LayoutHost: null,
+            LoggerFactory: NullLoggerFactory.Instance)
+        {
+            WindowState = WindowState.Create(Url),
+        });
+        Session.ConsoleSink = (level, message) =>
+        {
+            if (level == ConsoleLevel.Error)
+            {
+                Errors.Add(message);
+            }
+        };
+        Session.RunClassicScript("""
+            globalThis.log = function (value) {
+                var root = document.documentElement, previous = root.getAttribute('data-log');
+                root.setAttribute('data-log', previous === null ? String(value) : previous + ';' + value);
+            };
+            """, "<setup>");
+    }
+
+    public IScriptSession Session { get; }
+
+    public List<string> Errors { get; } = [];
+
+    /// <summary>Every value passed to <c>log()</c>, in order.</summary>
+    public string[] Log => _html.GetAttribute("data-log")?.Split(';') ?? [];
+
+    public void Run(string source) => Session.RunClassicScript(source, "https://example.test/app/test.js");
+
+    /// <summary>Pump until the session reports idle.</summary>
+    public void PumpUntilIdle()
+    {
+        for (var i = 0; i < 10_000; i++)
+        {
+            if (!Session.PumpOnce())
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException("The session did not become idle.");
+    }
+
+    public void Dispose()
+    {
+        Session.Dispose();
+        _http.Dispose();
+    }
+}

@@ -131,6 +131,28 @@ public sealed class SizingKeywordsTests
             "with width:auto and a definite height the ratio transfers the other way");
     }
 
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum", section: "5.2")]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#containment-size", section: "3.1")]
+    [TestMethod]
+    public void Size_containment_stops_content_from_growing_a_ratio_sized_box()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0">
+              <div id="none" style="width:180px; aspect-ratio: 9 / 10"><div style="height:400px"></div></div>
+              <div id="contain" style="width:180px; aspect-ratio: 9 / 10; contain:size"><div style="height:400px"></div></div>
+              <div id="ctype" style="width:180px; aspect-ratio: 9 / 10; container-type:size"><div style="height:400px"></div></div>
+              <div id="inline" style="width:180px; aspect-ratio: 9 / 10; container-type:inline-size"><div style="height:400px"></div></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        FindBoxById(root, "none")!.Frame.Height.Should().Be(400, "the automatic minimum lets overflowing content grow the box");
+        FindBoxById(root, "contain")!.Frame.Height.Should().Be(200, "a size-contained box has no content-based minimum");
+        FindBoxById(root, "ctype")!.Frame.Height.Should().Be(200, "container-type: size applies size containment");
+        FindBoxById(root, "inline")!.Frame.Height.Should().Be(400, "inline-size containment leaves the block axis to its content");
+    }
+
     // ---- intrinsic sizing keywords (css-sizing-3 §4-5) ---------------------
 
     [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#max-content", section: "4.1")]
@@ -237,6 +259,81 @@ public sealed class SizingKeywordsTests
         var auto = FindBoxById(root, "auto")!;
         keyword.Frame.Height.Should().Be(auto.Frame.Height,
             "block-axis intrinsic keywords behave as auto in a horizontal writing mode");
+    }
+
+    // ---- cyclic percentages (css-sizing-3 §5.2.1) ---------------------------
+
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    [TestMethod]
+    public void Percentage_width_image_contributes_its_natural_width_to_max_content()
+    {
+        var root = LayoutWithImage(
+            """<body style="margin:0"><div id="k" style="width:max-content"><div style="padding:10px"><img src="x.png" style="display:block; width:100%; height:auto"></div></div></body>""",
+            intrinsicW: 40, intrinsicH: 20, new Size(800, 600));
+
+        FindBoxById(root, "k")!.Frame.Width.Should().Be(60, "the 40px natural width plus the wrapper's padding");
+        var img = FindImage(root);
+        img.Frame.Width.Should().Be(40, "100% then resolves against the sized container");
+        img.Frame.Height.Should().Be(20);
+    }
+
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    [TestMethod]
+    public void Percentage_width_image_sizes_a_flex_item_from_its_natural_width()
+    {
+        var root = LayoutWithImage(
+            """<body style="margin:0"><div style="display:flex"><div id="item" style="flex-shrink:0"><img src="x.png" style="display:block; width:100%; height:auto"></div></div></body>""",
+            intrinsicW: 40, intrinsicH: 20, new Size(800, 600));
+
+        FindBoxById(root, "item")!.Frame.Width.Should().Be(40, "the flex base size is the item's max-content width");
+        FindImage(root).Frame.Width.Should().Be(40);
+    }
+
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    [TestMethod]
+    public void Percentage_min_width_padding_and_indent_resolve_against_zero_for_max_content()
+    {
+        var root = LayoutWithImage(
+            """
+            <body style="margin:0">
+              <div id="min" style="width:max-content"><img src="x.png" style="display:block; min-width:50%"></div>
+              <div id="pad" style="width:max-content"><div style="padding:0 5%; text-indent:10%">aaaa</div></div>
+            </body>
+            """,
+            intrinsicW: 40, intrinsicH: 20, new Size(800, 600));
+
+        FindBoxById(root, "min")!.Frame.Width.Should().Be(40);
+        FindBoxById(root, "pad")!.Frame.Width.Should().BeApproximately(TextWidth("aaaa"), 0.01);
+    }
+
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    [TestMethod]
+    public void Percentage_width_inline_block_contributes_its_content_width_to_max_content()
+    {
+        var root = Layout(
+            """<body style="margin:0"><div id="k" style="width:max-content"><span id="ib" style="display:inline-block; width:50%">aaaa</span></div></body>""",
+            new Size(800, 600));
+
+        var width = TextWidth("aaaa");
+        FindBoxById(root, "k")!.Frame.Width.Should().BeApproximately(width, 0.01);
+        FindBoxById(root, "ib")!.Frame.Width.Should().BeApproximately(width / 2, 0.01, "50% then resolves against the sized container");
+    }
+
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#max-content", section: "4.1")]
+    [TestMethod]
+    public void Auto_margins_and_right_floats_do_not_widen_max_content()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0">
+              <div id="margin" style="width:max-content"><div style="width:100px; height:10px; margin:0 auto"></div></div>
+              <div id="float" style="width:max-content"><div style="float:right; width:100px; height:10px"></div></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        FindBoxById(root, "margin")!.Frame.Width.Should().Be(100, "there is no free space for auto margins to absorb");
+        FindBoxById(root, "float")!.Frame.Width.Should().Be(100, "a right float contributes its own width, not its offset");
     }
 
     // ---- helpers ------------------------------------------------------------

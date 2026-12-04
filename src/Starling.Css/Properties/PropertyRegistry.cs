@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Starling.Css.Parser;
+using Starling.Css.Tokenizer;
 using Starling.Css.Values;
 
 namespace Starling.Css.Properties;
@@ -141,6 +142,20 @@ public static class PropertyRegistry
 
     public static string Name(PropertyId id) => ToCssName(id);
 
+    /// <summary>The longhands that <paramref name="shorthand"/> sets, in the
+    /// order of the shorthand's grammar.</summary>
+    public static bool TryGetLonghands(string shorthand, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IReadOnlyList<PropertyId>? longhands)
+    {
+        if (ShorthandLonghands.TryGetValue(shorthand, out var ids))
+        {
+            longhands = ids;
+            return true;
+        }
+
+        longhands = null;
+        return false;
+    }
+
     public static bool Inherits(PropertyId id) => Inherited.Contains(id);
 
     /// <summary>
@@ -161,6 +176,20 @@ public static class PropertyRegistry
         }
 
         var name = declaration.Name.ToLowerInvariant();
+        if (name is "font" or "font-family" && CssValueParser.ContainsSubstitutionFunction(declaration.Value))
+        {
+            PropertyId[] longhands = name == "font" ? ShorthandLonghands["font"] : [PropertyId.FontFamily];
+            foreach (var longhand in longhands)
+            {
+                yield return new PropertyDeclaration(
+                    longhand,
+                    new CssUnsubstitutedFont(name, declaration.Value, longhand),
+                    declaration.Important);
+            }
+
+            yield break;
+        }
+
         // font-family idents are family names, not CSS keywords — the value
         // parser lowercases idents which would mangle "Helvetica Neue" to
         // "helvetica neue". Family matching is case-insensitive at lookup
@@ -171,8 +200,44 @@ public static class PropertyRegistry
             : CssValueParser.ParseList(declaration.Value).ToList();
         foreach (var parsed in Expand(name, values, declaration.Important))
         {
-            yield return parsed;
+            yield return name == "font" && parsed.Id == PropertyId.FontFamily
+                ? parsed with { Value = FontShorthandFamily(declaration.Value, values.Count, parsed.Value) }
+                : parsed;
         }
+    }
+
+    /// <summary>
+    /// Reparses the family list of an expanded <c>font</c> shorthand from its
+    /// tokens with <see cref="FontFamilyValueParser"/>, as <c>font-family</c> is
+    /// parsed. <paramref name="family"/> holds the last values of the shorthand;
+    /// each value came from one non-whitespace component.
+    /// </summary>
+    private static CssValue FontShorthandFamily(IReadOnlyList<CssComponentValue> components, int valueCount, CssValue family)
+    {
+        // A font-size always precedes the family. Without one the family came
+        // from a system font keyword, not from the authored tokens.
+        var skip = valueCount - (family is CssValueList list ? list.Values.Count : 1);
+        if (skip < 1)
+        {
+            return family;
+        }
+
+        var start = 0;
+        for (var seen = 0; start < components.Count && seen < skip; start++)
+        {
+            if (components[start] is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                seen++;
+            }
+        }
+
+        var families = FontFamilyValueParser.Parse(components.Skip(start).ToList());
+        return families.Count switch
+        {
+            0 => family,
+            1 => families[0],
+            _ => new CssValueList(families),
+        };
     }
 
     public static CssValue InitialValue(PropertyId id)
@@ -1924,7 +1989,7 @@ public static class PropertyRegistry
 
         foreach (var layer in layers)
         {
-            string? name = null;
+            CssValue? name = null;
             CssValue? duration = null, delay = null, timing = null, iteration = null;
             CssValue? direction = null, fill = null, playState = null;
 
@@ -1975,7 +2040,7 @@ public static class PropertyRegistry
                         }
                         else
                         {
-                            name ??= k.Name;
+                            name ??= v;
                         }
                     }
                     else if (k.Name is "running" or "paused")
@@ -1984,7 +2049,7 @@ public static class PropertyRegistry
                     }
                     else
                     {
-                        name ??= k.Name;
+                        name ??= v;
                     }
                 }
                 else if (v is CssFunctionValue f && IsTimingFunctionName(f.Name))
@@ -1993,7 +2058,7 @@ public static class PropertyRegistry
                 }
             }
 
-            names.Add(new CssKeyword(name ?? "none"));
+            names.Add(name ?? new CssKeyword("none"));
             durations.Add(duration ?? new CssTime(0, CssTimeUnit.Seconds));
             delays.Add(delay ?? new CssTime(0, CssTimeUnit.Seconds));
             timings.Add(timing ?? new CssKeyword("ease"));
@@ -2105,6 +2170,7 @@ public static class PropertyRegistry
         ["inset"] = [PropertyId.Top, PropertyId.Right, PropertyId.Bottom, PropertyId.Left],
         ["inset-inline"] = [PropertyId.InsetInlineStart, PropertyId.InsetInlineEnd],
         ["inset-block"] = [PropertyId.InsetBlockStart, PropertyId.InsetBlockEnd],
+        ["contain-intrinsic-size"] = [PropertyId.ContainIntrinsicWidth, PropertyId.ContainIntrinsicHeight],
         ["border-inline-width"] = [PropertyId.BorderInlineStartWidth, PropertyId.BorderInlineEndWidth],
         ["border-inline-style"] = [PropertyId.BorderInlineStartStyle, PropertyId.BorderInlineEndStyle],
         ["border-inline-color"] = [PropertyId.BorderInlineStartColor, PropertyId.BorderInlineEndColor],
@@ -2152,10 +2218,24 @@ public static class PropertyRegistry
         ],
     };
 
+    /// <summary>The longhand names in ordinal order. <c>text-decoration</c>
+    /// is a shorthand here although it also has a <see cref="PropertyId"/>.</summary>
+    public static IReadOnlyList<string> LonghandNames { get; } =
+        [.. All.Select(ToCssName).Where(name => !ShorthandLonghands.ContainsKey(name)).Order(StringComparer.Ordinal)];
+
+    /// <summary>Every property name that <see cref="Parse"/> accepts: the
+    /// longhands, the shorthands and the <c>-webkit-</c> alias of each longhand.</summary>
+    public static IReadOnlyList<string> SupportedNames { get; } =
+    [
+        .. LonghandNames,
+        .. ShorthandLonghands.Keys.Order(StringComparer.Ordinal),
+        .. LonghandNames.Select(name => WebkitPrefix + name),
+    ];
+
     private static bool ContainsVarReference(CssValue value)
         => value switch
         {
-            CssVarReference => true,
+            CssVarReference or CssEnvReference or CssUnsubstitutedMath or CssUnsubstitutedColor => true,
             CssValueList list => list.Values.Any(ContainsVarReference),
             CssFunctionValue fn => fn.Arguments.Any(ContainsVarReference),
             _ => false,

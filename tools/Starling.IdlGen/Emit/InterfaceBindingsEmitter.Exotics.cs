@@ -49,7 +49,7 @@ public sealed partial class InterfaceBindingsEmitter
             {
                 string length = MemberName(iface.Name, "length");
                 Line($"    internal static readonly {wrapper}.Indexed {iface.Name}Properties = new(");
-                Line($"        self => self.{length}, (realm, self, index) => {Result(index, MemberName(iface.Name, index.Name!), "index")}, {names});");
+                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, MemberName(iface.Name, index.Name!), length)}, {names});");
             }
             else if (index is null && name is not null && setter is not null && deleter is not null)
             {
@@ -68,6 +68,13 @@ public sealed partial class InterfaceBindingsEmitter
     private string Result(IdlOperation op, string member, string key) =>
         op.ReturnType.Nullable && Wrap(op.ReturnType, $"self.{member}({key})") is { } result ? result
         : throw new InvalidOperationException($"{op.Name}: the getter must return a supported nullable type.");
+
+    // Web IDL §3.9: an index is supported below the length. A getter whose
+    // type is not nullable cannot report a missing index by returning null.
+    private string IndexedResult(IdlOperation op, string member, string length) =>
+        op.ReturnType.Nullable ? Result(op, member, "index")
+        : Wrap(op.ReturnType, $"self.{member}(index)") is { } result ? $"(uint)index < (uint)self.{length} ? {result} : JsValue.Null"
+        : throw new InvalidOperationException($"{op.Name}: the getter must return a supported type.");
 
     private static string Identifier(string value) => value.Length > 0 && char.IsAsciiLetter(value[0]) && value.All(char.IsAsciiLetterOrDigit)
         ? value : throw new InvalidOperationException($"Expected an implementation identifier: {value}.");

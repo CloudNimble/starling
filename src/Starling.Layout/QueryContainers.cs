@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Collections.Concurrent;
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
+using Starling.Dom;
+using Starling.Layout.Block;
+using Starling.Layout.Box;
+
+namespace Starling.Layout;
+
+/// <summary>
+/// Feeds laid-out query-container sizes back into the cascade for <c>cq*</c>
+/// units and <c>@container</c> size queries (CSS Containment 3 §5, CSS Values 4
+/// §6.1.3). A container's size is known only after layout, so a document with
+/// size containers is styled and laid out again with the measured sizes.
+/// </summary>
+internal static class QueryContainers
+{
+    // Each pass can settle one more level of containers whose own size depends
+    // on an outer container's units. Deeper chains keep the last measured sizes.
+    private const int MaxPasses = 4;
+
+    /// <summary>Run <paramref name="layoutPass"/> (style, box tree, layout) until the
+    /// measured container sizes match the sizes it was styled with. Each pass gets
+    /// the previous pass's styles, minus those that read a container size the new
+    /// measurements change and their descendants. A pass in which no style would
+    /// change is skipped. Leaves <see cref="StyleEngine.ContainerSizeLookup"/> set to
+    /// the final sizes.</summary>
+    public static BlockBox Layout(StyleEngine style, Func<CascadeCache, BlockBox> layoutPass)
+    {
+        style.ContainerSizeLookup = null;
+        var reads = NewReads();
+        style.ContainerSizeReads = reads;
+        var cache = new CascadeCache();
+        try
+        {
+            Dictionary<Element, (double Width, double? Height)>? used = null;
+            var root = layoutPass(cache);
+            for (var pass = 1; pass < MaxPasses; pass++)
+            {
+                var measured = Measure(root);
+                if (measured.Count == 0 && used is null)
+                {
+                    break;
+                }
+
+                if (used is not null && SameSizes(used, measured))
+                {
+                    break;
+                }
+
+                used = measured;
+                style.ContainerSizeLookup = el => measured.TryGetValue(el, out var size) ? size : null;
+                if (!Invalidate(style, cache, ref reads))
+                {
+                    break;
+                }
+
+                style.ContainerSizeReads = reads;
+                root = layoutPass(cache);
+            }
+
+            return root;
+        }
+        finally
+        {
+            style.ContainerSizeReads = null;
+        }
+    }
+
+    private static ConcurrentDictionary<ComputedStyle, (Element Element, double Width, double Height)> NewReads()
+        => new(ReferenceEqualityComparer.Instance);
+
+    // Removes from cache every style that reads a container size the current
+    // lookup changes, with the styles of its element's descendants, which inherit
+    // from it. Returns false when no style, cached or not, would change: the next
+    // pass would then repeat this one. reads keeps the entries of the styles that
+    // stay cached.
+    private static bool Invalidate(
+        StyleEngine style,
+        CascadeCache cache,
+        ref ConcurrentDictionary<ComputedStyle, (Element Element, double Width, double Height)> reads)
+    {
+        var changed = false;
+        foreach (var (_, read) in reads)
+        {
+            if (style.ContainerSizeFor(read.Element) != (read.Width, read.Height))
+            {
+                changed = true;
+                break;
+            }
+        }
+
+        // A shared style can serve an element under another container, so each
+        // cached element checks its own container against the size its style read.
+        var stale = new List<Element>();
+        foreach (var (element, computed) in cache.ElementEntries)
+        {
+            if (reads.TryGetValue(computed, out var read)
+                && style.ContainerSizeFor(element) != (read.Width, read.Height))
+            {
+                stale.Add(element);
+            }
+        }
+
+        if (!changed && stale.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var element in stale)
+        {
+            RemoveSubtree(cache, element);
+        }
+
+        // Sharing entries may hold removed styles; the next pass rebuilds them.
+        cache.ClearShared();
+        var kept = NewReads();
+        foreach (var (_, computed) in cache.ElementEntries)
+        {
+            if (reads.TryGetValue(computed, out var read))
+            {
+                kept.TryAdd(computed, read);
+            }
+        }
+
+        reads = kept;
+        return true;
+    }
+
+    // Evicts root and every element whose style inherits through it.
+    private static void RemoveSubtree(CascadeCache cache, Element root)
+    {
+        var stack = new Stack<Element>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var element = stack.Pop();
+            cache.Remove(element);
+            foreach (var child in FlatTree.Children(element))
+            {
+                if (child is Element el)
+                {
+                    stack.Push(el);
+                }
+            }
+
+            if (element.ShadowRoot is null)
+            {
+                continue;
+            }
+
+            // A host child that no slot takes is outside the flat tree, but
+            // its style still inherits from the host.
+            for (var child = element.FirstChild; child is not null; child = child.NextSibling)
+            {
+                if (child is Element el && ReferenceEquals(FlatTree.InheritanceParent(el), element))
+                {
+                    stack.Push(el);
+                }
+            }
+        }
+    }
+
+    private static Dictionary<Element, (double Width, double? Height)> Measure(BlockBox root)
+    {
+        var sizes = new Dictionary<Element, (double Width, double? Height)>();
+        var stack = new Stack<Box.Box>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var box = stack.Pop();
+            foreach (var child in box.Children)
+            {
+                stack.Push(child);
+            }
+
+            // A box that size containment does not apply to, such as a
+            // non-atomic inline or a table cell, is not an eligible query container.
+            if (box.Element is not { } element || !IntrinsicSizes.ContainmentApplies(box) || box.Style is not { } s
+                || s.Get(PropertyId.ContainerType) is not CssKeyword { Name: var type }
+                || (type != "size" && type != "inline-size"))
+            {
+                continue;
+            }
+
+            var width = box.Frame.Width - box.Padding.Horizontal - box.Border.Horizontal;
+            var height = box.Frame.Height - box.Padding.Vertical - box.Border.Vertical;
+            if (type == "size")
+            {
+                sizes.TryAdd(element, (width, height));
+            }
+            else if (s.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" })
+            {
+                sizes.TryAdd(element, (width, null));
+            }
+        }
+
+        return sizes;
+    }
+
+    private static bool SameSizes(
+        Dictionary<Element, (double Width, double? Height)> a,
+        Dictionary<Element, (double Width, double? Height)> b)
+    {
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        foreach (var (element, size) in a)
+        {
+            if (!b.TryGetValue(element, out var other) || other != size)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

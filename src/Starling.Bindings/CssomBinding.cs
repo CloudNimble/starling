@@ -38,7 +38,7 @@ internal static class CssomBinding
         return JsValue.Object(CssomBindings.BuildStyleSheetList(realm, doc.StyleSheets));
     }
 
-    public static JsObject BuildDeclaration(JsRealm realm, CssomDeclarationBlock block) => CssomBindings.BuildDeclaration(realm, block);
+    public static JsObject BuildDeclaration(JsRealm realm, CssStyleDeclaration declaration) => CssomBindings.BuildDeclaration(realm, declaration);
 }
 
 internal static partial class CssomBindings
@@ -55,9 +55,54 @@ internal static partial class CssomBindings
 
     internal static JsObject BuildStyleSheet(JsRealm realm, CssomStyleSheet sheet)
     {
-        var obj = new JsObject(realm.ObjectPrototype);
-        InstallCSSStyleSheet(realm, obj, sheet);
-        return obj;
+        InstallWithStyleAttributes(realm);
+        return IdlInterfaces.Wrap(realm, sheet).AsObject;
+    }
+
+    // CSSOM §6.1.2 constructor steps. Only `disabled` of CSSStyleSheetInit has
+    // an effect; baseURL and media are converted and ignored.
+    private static partial Func<CssomStyleSheet> ConstructCSSStyleSheet(JsRealm realm, JsValue[] args)
+    {
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "CSSStyleSheetInit");
+        if (IdlMarshal.DictionaryMember(realm, options, "baseURL") is { IsNullish: false } baseUrl)
+        {
+            IdlMarshal.ToDomString(realm, baseUrl);
+        }
+
+        var disabled = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, options, "disabled"));
+        if (IdlMarshal.DictionaryMember(realm, options, "media") is { IsUndefined: false, IsObject: false } media)
+        {
+            IdlMarshal.ToDomString(realm, media);
+        }
+
+        var document = WindowBinding.AssociatedDocument(realm);
+        return () => CssomStyleSheet.Construct(document, disabled);
+    }
+
+    private static partial JsValue StyleSheetOwnerNode(JsRealm realm, IStyleSheet self, JsObject wrapper) =>
+        self is CssomStyleSheet { OwnerNode: { } owner } ? JsValue.Object(DomWrappers.Wrap(realm, owner)) : JsValue.Null;
+
+    // CSSOM §6.1.2 replace: the rules are parsed synchronously here, so the
+    // promise settles with the sheet or with the NotAllowedError.
+    private static partial JsValue CSSStyleSheetReplace(JsRealm realm, CssomStyleSheet self, JsObject wrapper, string text)
+    {
+        try
+        {
+            self.ReplaceSync(text);
+            return FetchBinding.ResolvedPromise(realm, JsValue.Object(wrapper));
+        }
+        catch (Starling.Dom.DomException ex)
+        {
+            return FetchBinding.RejectedPromise(realm, DomExceptionBinding.Make(realm, ex.Name, ex.Message));
+        }
+    }
+
+    // CSSOM §6.1.3 addRule: inserts "selector { style }" and returns -1.
+    private static partial JsValue CSSStyleSheetAddRule(JsRealm realm, CssomStyleSheet self, JsObject wrapper, string selector, string style, int? index)
+    {
+        var rule = style.Length == 0 ? $"{selector} {{ }}" : $"{selector} {{ {style} }}";
+        self.InsertRule(rule, index ?? self.Rules.Count);
+        return JsValue.Number(-1);
     }
 
     private static partial JsValue CSSStyleSheetRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper) =>
@@ -87,6 +132,7 @@ internal static partial class CssomBindings
         }
         obj.DefineOwnProperty("length",
             PropertyDescriptor.Data(JsValue.Number(count), writable: false, enumerable: false, configurable: true));
+        IdlInterfaces.ArrayValuesIterator(realm, obj);
         return obj;
     }
 
@@ -115,30 +161,49 @@ internal static partial class CssomBindings
     private static partial JsValue CSSStyleRuleStyle(JsRealm realm, CssomStyleRule self, JsObject wrapper) =>
         JsValue.Object(BuildDeclaration(realm, self.Style));
 
-    /// <summary>Build a CSSStyleDeclaration over a live declaration block.</summary>
-    public static JsObject BuildDeclaration(JsRealm realm, CssomDeclarationBlock block)
+    /// <summary>The CSSStyleProperties wrapper of <paramref name="declaration"/>.</summary>
+    public static JsObject BuildDeclaration(JsRealm realm, CssStyleDeclaration declaration)
     {
-        var obj = new JsObject(realm.ObjectPrototype);
+        InstallWithStyleAttributes(realm);
+        return IdlInterfaces.Wrap(realm, declaration).AsObject;
+    }
 
-        InstallCSSStyleDeclaration(realm, obj, block);
+    private static partial JsValue CSSStyleDeclarationParentRule(JsRealm realm, CssStyleDeclaration self, JsObject wrapper) =>
+        self.ParentRule is { } rule ? JsValue.Object(BuildStyleRule(realm, rule)) : JsValue.Null;
 
-        foreach (var kebab in NodeBindings.InlineStylePropertyNames)
+    /// <summary>Installs the group and, on CSSStyleProperties.prototype, the
+    /// camel-cased, webkit-cased and dashed attribute of each supported
+    /// property (CSSOM §6.7.1).</summary>
+    internal static void InstallWithStyleAttributes(JsRealm realm)
+    {
+        Install(realm);
+        if (!IdlInterfaces.TryBeginGroup(realm, "CssomStyleAttributes"))
         {
-            var camel = NodeBindings.KebabToCamelPublic(kebab);
-            JsValue Get(JsValue _, JsValue[] args) => JsValue.String(block.GetPropertyValue(kebab));
-            JsValue Set(JsValue _, JsValue[] args)
-            {
-                block.SetProperty(kebab, args.Length > 0 ? JsValue.ToStringValue(args[0]) : "", null);
-                return JsValue.Undefined;
-            }
-
-            EventTargetBinding.DefineAccessor(realm, obj, kebab, Get, Set);
-            if (camel != kebab)
-            {
-                EventTargetBinding.DefineAccessor(realm, obj, camel, Get, Set);
-            }
+            return;
         }
 
-        return obj;
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "CSSStyleProperties");
+        foreach (var (attribute, property) in CssStyleProperties.Attributes)
+        {
+            IdlInterfaces.Accessor(realm, prototype, attribute,
+                thisValue => IdlMarshal.WrapString(IdlMarshal.Receiver<CssStyleProperties>(realm, thisValue, "CSSStyleProperties", attribute).GetPropertyValue(property)),
+                (thisValue, value) => IdlMarshal.Receiver<CssStyleProperties>(realm, thisValue, "CSSStyleProperties", attribute)
+                    .SetProperty(property, value.IsNull ? string.Empty : IdlMarshal.ToDomString(realm, value), string.Empty));
+        }
     }
+}
+
+internal static partial class CssomBindings
+{
+    private static partial JsValue GetDocumentAdoptedStyleSheets(JsRealm realm, Starling.Dom.Document self, JsObject wrapper) =>
+        AdoptedStyleSheetsBinding.Get(realm, self, wrapper);
+
+    private static partial void SetDocumentAdoptedStyleSheets(JsRealm realm, Starling.Dom.Document self, JsObject wrapper, JsValue value) =>
+        AdoptedStyleSheetsBinding.Set(realm, self, wrapper, value);
+
+    private static partial JsValue GetShadowRootAdoptedStyleSheets(JsRealm realm, Starling.Dom.ShadowRoot self, JsObject wrapper) =>
+        AdoptedStyleSheetsBinding.Get(realm, self, wrapper);
+
+    private static partial void SetShadowRootAdoptedStyleSheets(JsRealm realm, Starling.Dom.ShadowRoot self, JsObject wrapper, JsValue value) =>
+        AdoptedStyleSheetsBinding.Set(realm, self, wrapper, value);
 }

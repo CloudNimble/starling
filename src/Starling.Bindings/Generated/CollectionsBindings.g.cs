@@ -81,6 +81,7 @@ internal static partial class CollectionsBindings
             var arg1 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
             return IdlMarshal.Wrap<AttrNode>(realm, self.RemoveRequiredNS(arg0, arg1));
         });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
     }
 
     private static void InstallDOMTokenList(JsRealm realm)

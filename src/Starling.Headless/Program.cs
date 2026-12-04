@@ -363,22 +363,18 @@ internal static class Program
                         DumpLayout(page.Root, 0);
                     }
 
-                    if (!UseGpuPaint())
-                    {
-                        var cpu = engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
-                        Console.WriteLine($"rendered {cpu.OutputPath} ({cpu.Width}x{cpu.Height})");
-                        return 0;
-                    }
-
+                    var gpu = UseGpuPaint();
                     try
                     {
-                        var ok = engine.CaptureToPngGpu(page, output, nowMs: 0, fullPage: false);
+                        var ok = gpu
+                            ? engine.CaptureToPngGpu(page, output, nowMs: 0, fullPage: false)
+                            : engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
                         Console.WriteLine($"rendered {ok.OutputPath} ({ok.Width}x{ok.Height})");
                         return 0;
                     }
                     catch (Exception ex)
                     {
-                        Console.Error.WriteLine($"error: GPU render failed: {ex.Message}");
+                        Console.Error.WriteLine($"error: {(gpu ? "GPU" : "CPU")} render failed: {ex.Message}");
                         return 1;
                     }
                 }

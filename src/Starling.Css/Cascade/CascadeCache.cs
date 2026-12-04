@@ -42,6 +42,15 @@ public sealed class CascadeCache
     public void Set(Element element, ComputedStyle style)
         => _styles[element] = style;
 
+    /// <summary>Drops the style of <paramref name="element"/> so the next pass
+    /// recomputes it.</summary>
+    public void Remove(Element element)
+        => _styles.TryRemove(element, out _);
+
+    /// <summary>Drops every style-sharing entry. Element styles stay.</summary>
+    public void ClearShared()
+        => _shared.Clear();
+
     /// <summary>
     /// Style-sharing lookup. A public hit returns the stored style for callers
     /// that know their key is valid. <see cref="StyleEngine"/> uses the
@@ -93,7 +102,8 @@ public sealed class CascadeCache
 /// attribute selectors like <c>input[type=text]</c>), the parent's computed
 /// style (for inherited values), and the previous element sibling's tag
 /// (handles <c>:first-child</c> via null, and adjacent-sibling selectors that
-/// only depend on that tag).
+/// only depend on that tag), and the shadow root of the element's tree (null
+/// outside a shadow tree), because each tree has its own author sheets.
 /// <para>
 /// The key narrows likely matches. <see cref="StyleEngine"/> also stores the
 /// source element's selector match results and rechecks them on the target
@@ -106,24 +116,28 @@ public readonly struct SharingKey : IEquatable<SharingKey>
     public string AttributeFingerprint { get; }
     public ComputedStyle? ParentStyle { get; }
     public string? PreviousElementSiblingTag { get; }
+    public ShadowRoot? ScopeRoot { get; }
     private readonly int _hash;
 
     public SharingKey(
         string localName,
         string attributeFingerprint,
         ComputedStyle? parentStyle,
-        string? previousElementSiblingTag)
+        string? previousElementSiblingTag,
+        ShadowRoot? scopeRoot)
     {
         LocalName = localName;
         AttributeFingerprint = attributeFingerprint;
         ParentStyle = parentStyle;
         PreviousElementSiblingTag = previousElementSiblingTag;
+        ScopeRoot = scopeRoot;
 
         var h = new HashCode();
         h.Add(localName, StringComparer.Ordinal);
         h.Add(attributeFingerprint, StringComparer.Ordinal);
         h.Add(parentStyle, ReferenceEqualityComparer.Instance);
         h.Add(previousElementSiblingTag, StringComparer.Ordinal);
+        h.Add(scopeRoot, ReferenceEqualityComparer.Instance);
         _hash = h.ToHashCode();
     }
 
@@ -131,7 +145,8 @@ public readonly struct SharingKey : IEquatable<SharingKey>
         => string.Equals(LocalName, other.LocalName, StringComparison.Ordinal)
         && string.Equals(AttributeFingerprint, other.AttributeFingerprint, StringComparison.Ordinal)
         && ReferenceEquals(ParentStyle, other.ParentStyle)
-        && string.Equals(PreviousElementSiblingTag, other.PreviousElementSiblingTag, StringComparison.Ordinal);
+        && string.Equals(PreviousElementSiblingTag, other.PreviousElementSiblingTag, StringComparison.Ordinal)
+        && ReferenceEquals(ScopeRoot, other.ScopeRoot);
 
     public override bool Equals(object? obj) => obj is SharingKey other && Equals(other);
     public override int GetHashCode() => _hash;

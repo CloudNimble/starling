@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using SixLabors.Fonts;
+using SixLabors.ImageSharp.Drawing.Text;
 using Starling.Css.FontFace;
 using Starling.Layout.Text;
 using Starling.Spec;
@@ -369,6 +370,161 @@ public sealed class ImageSharpFontLookupTests
 
         registry.TryAdd("BrokenWebFont", bold: false, italic: false, [0x77, 0x4F, 0x46, 0x46])
             .Should().BeFalse("unreadable font data must not claim a CSS src slot");
+    }
+
+    /// <summary>
+    /// <c>FontCollection.Add</c> reads only the name table, so a font whose
+    /// glyph tables cannot be read registers and then throws from layout. It
+    /// must fail at registration, where the loader can still try the next
+    /// <c>src</c> entry. The bytes are Open Sans with its <c>glyf</c> table
+    /// directory entry renamed.
+    /// </summary>
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#src-desc")]
+    public void Registry_rejects_font_whose_glyph_tables_cannot_be_read()
+    {
+        var bytes = BundledOpenSansBytes();
+        var tableCount = (bytes[4] << 8) | bytes[5];
+        for (var i = 0; i < tableCount; i++)
+        {
+            var tag = bytes.AsSpan(12 + (16 * i), 4);
+            if (tag.SequenceEqual("glyf"u8))
+            {
+                "zzzz"u8.CopyTo(tag);
+            }
+        }
+
+        using var registry = new FontFaceRegistry();
+
+        registry.TryAdd("BrokenWebFont", bold: false, italic: false, bytes)
+            .Should().BeFalse("a font with no readable glyph table must not claim a CSS src slot");
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    public void Variable_font_is_measured_at_the_requested_weight()
+    {
+        using var measurer = new ImageSharpTextMeasurer();
+
+        var light = measurer.MeasureWidth(StemText, Size, GeistAtWeight(200));
+        var black = measurer.MeasureWidth(StemText, Size, GeistAtWeight(900));
+
+        black.Should().BeGreaterThan(light, "the bundled Geist has a wght axis from 100 to 900");
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    public void Weight_outside_the_axis_range_is_clamped_to_the_range()
+    {
+        using var measurer = new ImageSharpTextMeasurer();
+
+        measurer.MeasureWidth(StemText, Size, GeistAtWeight(1000))
+            .Should().Be(measurer.MeasureWidth(StemText, Size, GeistAtWeight(900)));
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#local-font-fallback")]
+    public void Local_source_resolves_an_installed_face_by_full_name_and_by_postscript_name()
+    {
+        if (FirstInstalledFace() is not { } installed) { Assert.Inconclusive("no installed single-face font file on this host"); return; }
+
+        foreach (var faceName in new[] { installed.FullName, installed.PostScriptName, installed.FullName.ToUpperInvariant() })
+        {
+            using var registry = new FontFaceRegistry();
+            registry.TryAddLocal("Alias", bold: false, italic: false, faceName, unicodeRange: null)
+                .Should().BeTrue($"'{faceName}' names an installed face");
+
+            var collection = ImageSharpFontLookup.LoadCollection(registry);
+            var font = ImageSharpFontLookup.CreateFont(collection, new FontSpec(["Alias"], bold: false, italic: false), Size);
+
+            font.FontMetrics.Description.FontNameInvariantCulture.Should().Be(installed.FullName);
+        }
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#local-font-fallback")]
+    public void Local_source_that_names_no_installed_face_is_not_registered()
+    {
+        using var registry = new FontFaceRegistry();
+
+        registry.TryAddLocal("Alias", bold: false, italic: false, "Starling No Such Face 7f3a", unicodeRange: null)
+            .Should().BeFalse();
+        registry.Version.Should().Be(0);
+    }
+
+    /// <summary>
+    /// A composite glyph is drawn from its components at the requested
+    /// instance, so its contours cover the area of its components' contours at
+    /// that instance. Glyph IDs are from the bundled Geist: i (292) is dotlessi
+    /// (293) and uni0307 (914); Eogonek (51) is E (36) and uni0328 (932).
+    /// </summary>
+    [PendingFact("SixLabors.Fonts 3.2.1 assembles composites from the default outlines of their components; fixed upstream in SixLabors/Fonts#576, not yet released")]
+    [Spec("opentype-gvar", "https://learn.microsoft.com/en-us/typography/opentype/spec/gvar", "#point-numbers-and-processing-for-composite-glyphs")]
+    [DataRow(100f, 292, 293, 914)]
+    [DataRow(900f, 292, 293, 914)]
+    [DataRow(900f, 51, 36, 932)]
+    public void Composite_glyph_follows_the_weight_axis_of_its_components(float weight, int composite, int first, int second)
+    {
+        var font = ImageSharpFontLookup.CreateFont(ImageSharpFontLookup.LoadCollection(), GeistAtWeight(weight), 1000);
+
+        ContourArea(font, composite).Should().BeApproximately(
+            ContourArea(font, first) + ContourArea(font, second),
+            ContourArea(font, composite) / 100);
+    }
+
+    // Signed contour areas add up even where components overlap.
+    private static double ContourArea(Font font, int glyph)
+    {
+        var area = 0d;
+        foreach (var path in TextBuilder.GeneratePaths([(ushort)glyph], [System.Numerics.Vector2.Zero], new GlyphOptions { Font = font })
+            .SelectMany(p => p.Flatten()))
+        {
+            var points = path.Points.Span;
+            for (var i = 0; i < points.Length; i++)
+            {
+                var next = points[(i + 1) % points.Length];
+                area += ((double)points[i].X * next.Y) - ((double)next.X * points[i].Y);
+            }
+        }
+
+        return Math.Abs(area / 2);
+    }
+
+    // Stems only: glyphs built from components do not follow the axis in SixLabors.Fonts 3.2.1.
+    private const string StemText = "lllll";
+
+    private static FontSpec GeistAtWeight(float weight)
+        => new(["Geist"], Bold: false, Italic: false, [new Starling.Layout.Text.FontVariation("wght", weight)]);
+
+    private static (string FullName, string PostScriptName)? FirstInstalledFace()
+    {
+        foreach (var family in SystemFonts.Families)
+        {
+            if (!family.TryGetPaths(out var paths))
+            {
+                continue;
+            }
+
+            foreach (var path in paths.Span)
+            {
+                if (!path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)
+                    && !path.EndsWith(".otf", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var description = FontDescription.LoadDescription(path);
+                var postScriptName = description.GetNameById(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    SixLabors.Fonts.WellKnownIds.KnownNameIds.PostscriptName);
+                if (description.FontNameInvariantCulture.Length > 0 && postScriptName.Length > 0)
+                {
+                    return (description.FontNameInvariantCulture, postScriptName);
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

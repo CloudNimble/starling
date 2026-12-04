@@ -90,10 +90,10 @@ public sealed class CssomViewBindingTests
     public void Computed_getPropertyValue_requires_a_property_and_propagates_string_conversion_errors()
     {
         Eval(NewSession(), """
-            var read = getComputedStyle(document.body).getPropertyValue;
+            var cs = getComputedStyle(document.body), read = cs.getPropertyValue;
             var missing = false, converted = false, sentinel = {};
-            try { read(); } catch (e) { missing = e instanceof TypeError; }
-            try { read({ toString() { throw sentinel; } }); } catch (e) { converted = e === sentinel; }
+            try { read.call(cs); } catch (e) { missing = e instanceof TypeError; }
+            try { read.call(cs, { toString() { throw sentinel; } }); } catch (e) { converted = e === sentinel; }
             result = [missing, converted].join(':');
             """).AsString.Should().Be("true:true");
     }
@@ -134,6 +134,73 @@ public sealed class CssomViewBindingTests
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"),
             new WindowInstallOptions(InnerWidth: 800, InnerHeight: 600, LayoutHost: host));
         return (runtime, host);
+    }
+
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint", section: "5")]
+    [SpecFact]
+    public void ElementFromPoint_returns_the_hit_element_the_root_when_nothing_is_hit_and_null_outside_the_viewport()
+    {
+        var (rt, _) = NewScrollSession();
+        Eval(rt, """
+            function at(x, y) { var e = document.elementFromPoint(x, y); return e === null ? 'null' : (e.id || e.localName); }
+            function thrown(call) { try { call(); return 'no-throw'; } catch (e) { return e.constructor.name; } }
+            var before = [at(10, 10), at(90, 350), at(10, 555), at(500, 500), at(-1, 10), at(10, -1), at(801, 10), at(10, 601)];
+            window.scrollTo(0, 300);
+            var after = [at(10, 10), at(10, 255)];
+            result = before.concat(after, [
+                document.implementation.createHTMLDocument('t').elementFromPoint(10, 10),
+                document.elementFromPoint.length,
+                thrown(function () { document.elementFromPoint(1); }),
+                thrown(function () { document.elementFromPoint(NaN, 1); })
+            ]).join('|');
+        """).AsString.Should().Be("outer|inner|t|html|null|null|null|null|inner|t||2|TypeError|TypeError");
+    }
+
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility", section: "7")]
+    [SpecFact]
+    public void CheckVisibility_is_false_without_a_box_and_applies_the_requested_property_checks()
+    {
+        var (rt, host) = NewScrollSession();
+        var doc = WindowBinding.AssociatedDocument(rt.Realm);
+        var outer = doc.GetElementById("outer")!;
+        var target = doc.GetElementById("t")!;
+        host.Computed[(outer, "opacity")] = "0";
+        host.Computed[(target, "opacity")] = "1";
+        host.Computed[(target, "visibility")] = "hidden";
+
+        Eval(rt, """
+            var t = document.getElementById('t');
+            var outer = document.getElementById('outer');
+            var unboxed = document.body.appendChild(document.createElement('span'));
+            result = [
+                t.checkVisibility(), outer.checkVisibility(), unboxed.checkVisibility(),
+                document.createElement('div').checkVisibility(),
+                t.checkVisibility({ opacityProperty: true }), t.checkVisibility({ checkOpacity: true }),
+                outer.checkVisibility({ opacityProperty: true }),
+                t.checkVisibility({ visibilityProperty: true }), t.checkVisibility({ checkVisibilityCSS: true }),
+                outer.checkVisibility({ visibilityProperty: true }),
+                t.checkVisibility({ contentVisibilityAuto: true }), t.checkVisibility(undefined),
+                Element.prototype.checkVisibility.length
+            ].join('|');
+        """).AsString.Should().Be("true|true|false|false|false|false|false|false|false|true|true|true|0");
+    }
+
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement", section: "5")]
+    [SpecFact]
+    public void ScrollingElement_is_null_in_quirks_mode_when_the_body_is_potentially_scrollable()
+    {
+        var doc = Starling.Html.HtmlParser.Parse("<html><body><p>x</p></body></html>");
+        var host = new FakeScrollHost();
+        host.Rects[doc.Body!] = new LayoutRect(0, 0, 800, 600);
+        host.Computed[(doc.DocumentElement!, "overflow-y")] = "clip";
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"), new WindowInstallOptions(LayoutHost: host));
+
+        Eval(runtime, "result = document.scrollingElement === document.body;").AsBool.Should().BeTrue();
+        host.Computed[(doc.Body!, "overflow-y")] = "auto";
+        Eval(runtime, "result = document.scrollingElement;").IsNull.Should().BeTrue();
+        host.Computed[(doc.Body!, "overflow-y")] = "clip";
+        Eval(runtime, "result = document.scrollingElement === document.body;").AsBool.Should().BeTrue();
     }
 
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-scrolltop", section: "7")]
@@ -282,9 +349,29 @@ public sealed class CssomViewBindingTests
             return false;
         }
 
-        public string GetComputedProperty(Element element, string propertyName) => string.Empty;
+        public readonly Dictionary<(Element Element, string Property), string> Computed = new();
+
+        public string GetComputedProperty(Element element, string propertyName)
+            => Computed.GetValueOrDefault((element, propertyName), string.Empty);
 
         public bool MatchMedia(string query) => false;
+
+        /// <summary>The innermost element whose rect, moved by the root scroll
+        /// offset, holds the viewport point.</summary>
+        public Element? HitTest(double x, double y)
+        {
+            Element? hit = null;
+            foreach (var (element, rect) in Rects)
+            {
+                if (x + Root.X >= rect.Left && x + Root.X < rect.Right && y + Root.Y >= rect.Top && y + Root.Y < rect.Bottom
+                    && (hit is null || hit.Contains(element)))
+                {
+                    hit = element;
+                }
+            }
+
+            return hit;
+        }
 
         public bool TryGetScrollMetrics(Element element, out ScrollMetrics metrics)
         {

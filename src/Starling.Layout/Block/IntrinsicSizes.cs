@@ -20,6 +20,23 @@ internal static class IntrinsicSizes
     internal const double ProbeWidth = 1_000_000d;
 
     /// <summary>
+    /// True when <paramref name="containerWidth"/> is a max-content probe: the
+    /// containing block has no definite inline size yet, so nothing may
+    /// resolve against it or distribute it as free space.
+    /// </summary>
+    internal static bool IsProbe(double containerWidth) => containerWidth >= ProbeWidth;
+
+    /// <summary>
+    /// The basis for percentages that refer to a containing block of inline
+    /// size <paramref name="containerWidth"/>. Null under a max-content probe,
+    /// where such a percentage is cyclic (css-sizing-3 §5.2.1): preferred and
+    /// max sizes then behave as their initial value, and min sizes, margins,
+    /// padding and gaps as zero.
+    /// </summary>
+    internal static double? PercentageBasis(double containerWidth)
+        => IsProbe(containerWidth) ? null : containerWidth;
+
+    /// <summary>
     /// The preferred aspect ratio (width / height) of a non-replaced box: any
     /// valid <c>&lt;ratio&gt;</c> component applies whether or not <c>auto</c>
     /// accompanies it (css-sizing-4 §5.1 — the <c>auto</c> branch only changes
@@ -97,6 +114,114 @@ internal static class IntrinsicSizes
     }
 
     /// <summary>
+    /// True when <paramref name="box"/> can take size containment: it is an
+    /// element's principal box that is not a non-atomic inline, a table, an
+    /// internal table box or a ruby box (css-contain-2 §3.1, §3.2).
+    /// </summary>
+    internal static bool ContainmentApplies(Box.Box box)
+    {
+        if (box.Kind is BoxKind.AnonymousBlock or BoxKind.Text || box.Element is null || box.Style is not { } style)
+        {
+            return false;
+        }
+
+        var display = style.Get(PropertyId.Display) is CssKeyword k ? k.Name : null;
+        if (box.Kind == BoxKind.Inline && display is not ("inline-block" or "inline-flex" or "inline-grid"))
+        {
+            return false;
+        }
+
+        // The UA sheet gives table elements block and inline-block display
+        // until a table formatting context exists, so they are matched by name.
+        if (box.Element.LocalName is "table" or "thead" or "tbody" or "tfoot" or "tr" or "td" or "th")
+        {
+            return false;
+        }
+
+        return display is null
+            || !(display is "table" or "inline-table" || display.StartsWith("table-", StringComparison.Ordinal) || display.StartsWith("ruby", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The content-box width <paramref name="box"/> takes as if it had no
+    /// content when it has size or inline-size containment
+    /// (css-contain-2 §3.1, §3.2): its <c>contain-intrinsic-width</c>, or 0.
+    /// Null when the inline axis is not contained. Only horizontal writing
+    /// modes map the inline axis to the width here.
+    /// </summary>
+    internal static double? ContainedWidth(Box.Box box)
+        => Contained(box, inlineOnly: true)
+           && box.Style!.Get(PropertyId.WritingMode) is null or CssKeyword { Name: "horizontal-tb" }
+            ? IntrinsicSizeOverride(box.Style.Get(PropertyId.ContainIntrinsicWidth))
+            : null;
+
+    /// <summary>
+    /// The content-box height an auto-height <paramref name="box"/> takes as if
+    /// it had no content when it has size containment in both axes
+    /// (css-contain-2 §3.1): its <c>contain-intrinsic-height</c>, or 0. Null
+    /// when the block axis is not contained, and for a grid container without
+    /// <c>contain-intrinsic-height</c>, whose explicit tracks size it as if
+    /// empty (see <see cref="SizedAsEmpty"/>).
+    /// </summary>
+    internal static double? ContainedHeight(Box.Box box)
+    {
+        if (!SizedAsEmpty(box))
+        {
+            return null;
+        }
+
+        var value = box.Style!.Get(PropertyId.ContainIntrinsicHeight);
+        return value is CssKeyword { Name: "none" } && BlockLayout.IsGridContainer(box.Style) ? null : IntrinsicSizeOverride(value);
+    }
+
+    /// <summary>True when <paramref name="box"/> has size containment in both
+    /// axes, so its block size is computed as if it had no content.</summary>
+    internal static bool SizedAsEmpty(Box.Box box) => Contained(box, inlineOnly: false);
+
+    // css-sizing-4 §4.1: `none` keeps the empty size (0); `<length>` and
+    // `auto <length>` set it. Remembered sizes are not kept, so `auto` uses
+    // its length.
+    private static double IntrinsicSizeOverride(CssValue? value) => value switch
+    {
+        CssLength length => Math.Max(0, BlockLayout.ToPx(length)),
+        CssValueList { Values: [CssKeyword { Name: "auto" }, CssLength length] } => Math.Max(0, BlockLayout.ToPx(length)),
+        _ => 0,
+    };
+
+    // container-type: size and contain: size|strict contain both axes;
+    // container-type: inline-size and contain: inline-size only the inline
+    // axis (css-conditional-5 §5.1, css-contain-2 §2).
+    private static bool Contained(Box.Box box, bool inlineOnly)
+    {
+        if (!ContainmentApplies(box))
+        {
+            return false;
+        }
+
+        var style = box.Style!;
+        return Has(style.Get(PropertyId.ContainerType), inlineOnly ? "inline-size" : null, null)
+            || Has(style.Get(PropertyId.Contain), "strict", inlineOnly ? "inline-size" : null);
+
+        static bool Has(CssValue? value, string? other, string? another)
+        {
+            if (value is CssValueList list)
+            {
+                foreach (var item in list.Values)
+                {
+                    if (Has(item, other, another))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            return value is CssKeyword { Name: var name } && (name == "size" || name == other || name == another);
+        }
+    }
+
+    /// <summary>
     /// Rightmost margin edge of the content inside <paramref name="box"/>
     /// after a measure-mode probe, in the box's content-box space. Only real
     /// content counts — text fragments, replaced boxes, atomic inlines, and
@@ -104,9 +229,10 @@ internal static class IntrinsicSizes
     /// to the probe width and would report the probe width back as content.
     /// A flex container's content lives on its item frames (per-item
     /// main-axis offsets the text walk can't see), so it reads those
-    /// directly. Out-of-flow boxes contribute nothing (CSS Sizing 3 §5).
+    /// directly. Out-of-flow boxes contribute nothing (CSS Sizing 3 §5). An
+    /// inline-size-contained box reports its contained width instead.
     /// </summary>
-    internal static double ContentExtent(Box.Box box) => Walk(box, inInline: false);
+    internal static double ContentExtent(Box.Box box) => ContainedWidth(box) ?? Walk(box, inInline: false);
 
     // inInline: below a non-atomic inline box. Inline layout flattens a block
     // there into the surrounding line (block-in-inline) and never gives it a
@@ -168,7 +294,7 @@ internal static class IntrinsicSizes
                     max = Math.Max(
                         max,
                         bb.Frame.X + bb.Border.Left + bb.Padding.Left
-                            + Walk(bb, inInline: false)
+                            + ContentExtent(bb)
                             + bb.Padding.Right + bb.Border.Right + bb.Margin.Right);
                     break;
                 default:

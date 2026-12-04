@@ -1,6 +1,4 @@
 using System.Runtime.CompilerServices;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Runtime;
@@ -24,10 +22,13 @@ namespace Starling.Bindings;
 /// </remarks>
 public static class EventTargetBinding
 {
-    private static readonly ILogger Log = NullLoggerFactory.Instance.CreateLogger(typeof(EventTargetBinding));
 
     // Lookup the host EventTarget that backs a JS wrapper.
     private static readonly ConditionalWeakTable<JsObject, EventTarget> WrapperToTarget = new();
+
+    // The wrapper of a host that is not a node. DomWrappers keeps the node
+    // wrappers, one per realm.
+    private static readonly ConditionalWeakTable<EventTarget, JsObject> TargetToWrapper = new();
     // Per host-EventTarget map of (type, capture) → (JS-listener → delegate).
     private static readonly ConditionalWeakTable<EventTarget, ListenerRegistry> Registries = new();
     // Per-realm legacy `window.event` slot: the event currently being dispatched.
@@ -39,7 +40,7 @@ public static class EventTargetBinding
     // the same Event object identity that was passed to dispatchEvent.
     private static readonly ConditionalWeakTable<Event, JsEventWrapper> EventWrappers = new();
 
-    private static JsEventWrapper Track(JsEventWrapper wrapper)
+    internal static JsEventWrapper Track(JsEventWrapper wrapper)
     {
         EventWrappers.AddOrUpdate(wrapper.HostEvent, wrapper);
         return wrapper;
@@ -72,12 +73,12 @@ public static class EventTargetBinding
         DefineMethod(realm, etProto, "removeEventListener", (thisV, args) => RemoveListener(realm, ThisOrGlobal(realm, thisV), args), length: 2);
         DefineMethod(realm, etProto, "dispatchEvent", (thisV, args) => DispatchEvent(realm, ThisOrGlobal(realm, thisV), args), length: 1);
 
-        var etCtor = new JsNativeFunction(realm, "EventTarget", 0, (thisV, args) =>
+        var etCtor = new JsNativeFunction(realm, "EventTarget", 0, (newTarget, args) =>
         {
-            var inst = new JsObject(etProto);
+            var inst = new JsObject(IdlInterfaces.NewTargetPrototype(realm, newTarget, "EventTarget", etProto));
             // A plain JS-created EventTarget gets a fresh host-side InMemoryEventTarget.
             var host = new InMemoryEventTarget();
-            WrapperToTarget.Add(inst, host);
+            BindWrapper(inst, host);
             return JsValue.Object(inst);
         }, isConstructor: true);
         etCtor.DefineOwnProperty("prototype",
@@ -150,8 +151,9 @@ public static class EventTargetBinding
 
                 return JsValue.Undefined;
             });
-        var evCtor = new JsNativeFunction(realm, "Event", 1, (thisV, args) =>
+        var evCtor = new JsNativeFunction(realm, "Event", 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "Event");
             if (args.Length == 0 || args[0].IsUndefined)
             {
                 throw new JsThrow(realm.NewTypeError("Event constructor requires a type"));
@@ -168,7 +170,7 @@ public static class EventTargetBinding
                     Composed: JsValue.ToBoolean(initObj.Get("composed")));
             }
             var host = new Event(type, init);
-            return JsValue.Object(Track(new JsEventWrapper(evProto, host)));
+            return JsValue.Object(Track(new JsEventWrapper(IdlInterfaces.NewTargetPrototype(realm, newTarget, "Event", evProto), host)));
         }, isConstructor: true);
         evCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(evProto), writable: false, enumerable: false, configurable: false));
@@ -223,8 +225,9 @@ public static class EventTargetBinding
             return JsValue.Undefined;
         }, length: 4);
 
-        var customEvCtor = new JsNativeFunction(realm, "CustomEvent", 1, (_, args) =>
+        var customEvCtor = new JsNativeFunction(realm, "CustomEvent", 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "CustomEvent");
             if (args.Length == 0 || args[0].IsUndefined)
             {
                 throw new JsThrow(realm.NewTypeError("CustomEvent constructor requires a type"));
@@ -248,7 +251,8 @@ public static class EventTargetBinding
             }
             var host = new CustomEvent(type, init);
             CacheCustomEventDetail(host, detail);
-            return JsValue.Object(Track(new JsCustomEventWrapper(customEvProto, host, detail)));
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "CustomEvent", customEvProto);
+            return JsValue.Object(Track(new JsCustomEventWrapper(prototype, host, detail)));
         }, isConstructor: true);
         customEvCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(customEvProto), writable: false, enumerable: false, configurable: false));
@@ -355,12 +359,11 @@ public static class EventTargetBinding
             Detail = (int)NumOf(init, "detail"),
         });
 
-        // HashChangeEvent / PopStateEvent / StorageEvent / MessageEvent — stubs
+        // HashChangeEvent / PopStateEvent / StorageEvent — stubs
         // for tests that reference these constructors.
         foreach (var (name, proto) in new[]
         {
             ("HashChangeEvent", new JsObject(evProto)),
-            ("MessageEvent", new JsObject(evProto)),
             ("StorageEvent", new JsObject(evProto)),
             ("BeforeUnloadEvent", new JsObject(evProto)),
             ("TextEvent", new JsObject(uiEvProto)),
@@ -377,6 +380,9 @@ public static class EventTargetBinding
                     _ => new Event(type, ReadInit(init))
                 });
         }
+
+        ErrorReporting.Install(realm, evProto);
+        MessagingBinding.InstallMessageEvent(realm, evProto);
 
         EventsBindings.Install(realm);
         realm.AnimationEventPrototype = IdlInterfaces.ExistingPrototype(realm, "AnimationEvent");
@@ -430,10 +436,11 @@ public static class EventTargetBinding
     private static JsValue InitNum(JsValue thisV, string key) => JsValue.Number(JsValue.ToNumber(InitMember(thisV, key, JsValue.Number(0))));
     private static JsValue InitBool(JsValue thisV, string key) => JsValue.Boolean(JsValue.ToBoolean(InitMember(thisV, key, JsValue.False)));
 
-    private static void DefineSubtypeCtor(JsRealm realm, JsObject proto, string name, Func<string, JsValue, Event> build)
+    internal static void DefineSubtypeCtor(JsRealm realm, JsObject proto, string name, Func<string, JsValue, Event> build)
     {
-        var ctor = new JsNativeFunction(realm, name, 1, (_, args) =>
+        var ctor = new JsNativeFunction(realm, name, 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, name);
             if (args.Length == 0 || args[0].IsUndefined)
             {
                 throw new JsThrow(realm.NewTypeError($"{name} constructor requires a type"));
@@ -450,7 +457,8 @@ public static class EventTargetBinding
                     throw new JsThrow(realm.NewTypeError($"{name}: 'view' member is not a Window"));
                 }
             }
-            return JsValue.Object(Track(new JsEventWrapper(proto, build(JsValue.ToStringValue(args[0]), init), init)));
+            var host = build(JsValue.ToStringValue(args[0]), init);
+            return JsValue.Object(Track(new JsEventWrapper(IdlInterfaces.NewTargetPrototype(realm, newTarget, name, proto), host, init)));
         }, isConstructor: true);
         ctor.DefineOwnProperty("prototype", PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         proto.DefineOwnProperty("constructor", PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
@@ -544,7 +552,15 @@ public static class EventTargetBinding
         }
 
         WrapperToTarget.Add(wrapper, host);
+        if (host is not Node)
+        {
+            TargetToWrapper.TryAdd(host, wrapper);
+        }
     }
+
+    /// <summary>The wrapper bound to a host that is not a node, or null.</summary>
+    internal static JsObject? BoundWrapper(EventTarget host) =>
+        TargetToWrapper.TryGetValue(host, out var wrapper) ? wrapper : null;
 
     /// <summary>Resolve the JS wrapper's underlying host EventTarget, or null.</summary>
     // Web IDL operation steps: a null or undefined this value means the realm's
@@ -695,8 +711,9 @@ public static class EventTargetBinding
     // ---- Helpers
 
     /// <summary>Pump a JS listener call. Synthesizes a VM if none is active so
-    /// host-driven dispatches still work.</summary>
-    private static void InvokeJsListener(JsRealm realm, JsObject listener, Event ev)
+    /// host-driven dispatches still work. Returns what a callable listener
+    /// returned, or undefined when it threw or was a handleEvent object.</summary>
+    internal static JsValue InvokeJsListener(JsRealm realm, JsObject listener, Event ev)
     {
         var slot = CurrentEvent.GetValue(realm, _ => new MutableJsValueSlot());
         var prevEvent = slot.Value;
@@ -717,7 +734,7 @@ public static class EventTargetBinding
                 JsValue thisVal = ev.CurrentTarget is null
                     ? JsValue.Undefined
                     : JsValue.Object(DomWrappers.Wrap(realm, ev.CurrentTarget));
-                AbstractOperations.Call(vm, JsValue.Object(listener), thisVal, new[] { jsEvent });
+                return AbstractOperations.Call(vm, JsValue.Object(listener), thisVal, new[] { jsEvent });
             }
             else
             {
@@ -732,51 +749,24 @@ public static class EventTargetBinding
         }
         catch (JsThrow jt)
         {
-            ReportListenerError(realm, JsValue.ToStringValue(jt.Value), jt.Value);
+            ErrorReporting.Report(realm, jt.Value, jt, "Uncaught (in event listener)");
         }
         catch (Exception ex)
         {
-            ReportListenerError(realm, ex.Message, JsValue.Undefined);
+            realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in event listener) {ex.Message}");
         }
         finally
         {
             slot.Value = prevEvent;
         }
+
+        return JsValue.Undefined;
     }
 
-    /// <summary>Report an uncaught error thrown by a JS event listener. HTML
-    /// "report the exception": invoke the legacy <c>window.onerror</c> handler
-    /// (message, source, lineno, colno, error) if one is installed, then always
-    /// echo to the console. The boolean result of onerror (which can cancel) is
-    /// ignored here since there is no default error UI to suppress.</summary>
-    private static void ReportListenerError(JsRealm realm, string message, JsValue error)
-    {
-        var legacyMessage = "Uncaught " + message;
-        try
-        {
-            // window.onerror is an event handler attribute: an accessor, so the
-            // read must run its getter.
-            var vm = realm.ActiveVm ?? new JsVm(GetRuntimeForRealm(realm));
-            var onerror = AbstractOperations.Get(vm, realm.GlobalObject, "onerror");
-            if (AbstractOperations.IsCallable(onerror))
-            {
-                AbstractOperations.Call(vm, onerror, JsValue.Object(realm.GlobalObject), new[]
-                {
-                    JsValue.String(legacyMessage),
-                    JsValue.String(""),       // source URL — not tracked here
-                    JsValue.Number(0),        // lineno
-                    JsValue.Number(0),        // colno
-                    error,                    // the thrown value (undefined for host errors)
-                });
-            }
-        }
-        catch (Exception ex)
-        {
-            // An error inside onerror itself must not escape the dispatch loop.
-            EventTargetBindingLog.OnerrorHandlerThrew(Log, ex);
-        }
-        realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in event listener) {message}");
-    }
+    /// <summary>HTML "report an exception" for a value thrown by script
+    /// outside a JS stack, such as <c>reportError(e)</c>.</summary>
+    internal static void ReportException(JsRealm realm, JsValue error, string consolePrefix)
+        => ErrorReporting.Report(realm, error, null, consolePrefix);
 
     /// <summary>Resolve the runtime that owns the given realm. <see cref="JsRuntime"/>
     /// does not expose itself on the realm directly, so we stash it on install.</summary>
@@ -942,88 +932,35 @@ public static class EventTargetBinding
 
     // ---- HTML §8.1.8 — IDL event handler attributes (onload, onerror, …)
 
-    /// <summary>Per-wrapper storage for IDL event handler values plus the set
-    /// of event types whose bridging host listener is already registered. The
-    /// bridge listener reads the CURRENT slot value at dispatch time (the spec's
-    /// "event handler processing algorithm" semantics), so reassigning or
-    /// clearing the property needs no listener churn.</summary>
-    private sealed class EventHandlerSlots
-    {
-        public readonly Dictionary<string, JsValue> Values = new(StringComparer.Ordinal);
-        public readonly HashSet<string> Registered = new(StringComparer.Ordinal);
-    }
-
-    private static readonly ConditionalWeakTable<JsObject, EventHandlerSlots> HandlerSlots = new();
-
     /// <summary>Define an <c>on&lt;type&gt;</c> event-handler accessor pair on a
-    /// wrapper prototype (HTML §8.1.8.1). Setting a callable registers one
-    /// lazy bridge listener on the backing host EventTarget; the bridge invokes
-    /// whatever the slot holds when the event fires. Setting null (or any
-    /// non-callable) deactivates the handler. Bundlers rely on this shape —
-    /// webpack's chunk loader wires <c>script.onload</c>/<c>script.onerror</c>
-    /// as properties, never via addEventListener.</summary>
+    /// wrapper prototype (HTML §8.1.8.2). The value lives in
+    /// <see cref="EventHandlers"/>, shared with the content attribute.</summary>
     internal static void DefineEventHandlerAccessor(JsRealm realm, JsObject proto, string type, bool reflectWindow)
     {
-        (JsRealm Realm, JsObject Wrapper)? Target(JsValue receiver)
+        (JsRealm Realm, EventTarget Host, bool OnWindow)? Target(JsValue receiver)
         {
             if (reflectWindow && DomWrappers.UnwrapElement(receiver) is
                 { Namespace: Element.HtmlNamespace, LocalName: "body" or "frameset" } element)
             {
                 return element.OwnerDocument is { } doc && WindowBinding.ActiveRealm(realm, doc) is { } active
-                    ? (active, active.GlobalObject) : null;
+                    && ResolveHost(JsValue.Object(active.GlobalObject)) is { } window
+                    ? (active, window, true) : null;
             }
 
-            return receiver.IsObject ? (realm, receiver.AsObject) : null;
+            return ResolveHost(receiver) is { } host
+                ? (realm, host, receiver.IsObject && ReferenceEquals(receiver.AsObject, realm.GlobalObject))
+                : null;
         }
 
         DefineAccessor(realm, proto, "on" + type,
-            getter: (thisV, _) =>
-                Target(thisV) is { } target
-                && HandlerSlots.TryGetValue(target.Wrapper, out var slots)
-                && slots.Values.TryGetValue(type, out var v)
-                    ? v
-                    : JsValue.Null,
+            getter: (thisV, _) => Target(thisV) is { } target ? EventHandlers.Get(target.Host, type) : JsValue.Null,
             setter: (thisV, args) =>
             {
-                if (Target(thisV) is not { } target)
+                if (Target(thisV) is { } target)
                 {
-                    return JsValue.Undefined;
+                    EventHandlers.Set(target.Realm, target.Host, type, args.Length > 0 ? args[0] : JsValue.Undefined, target.OnWindow);
                 }
 
-                var (targetRealm, wrapper) = target;
-                var value = args.Length > 0 ? args[0] : JsValue.Undefined;
-                var slots = HandlerSlots.GetValue(wrapper, _ => new EventHandlerSlots());
-
-                if (!AbstractOperations.IsCallable(value))
-                {
-                    slots.Values.Remove(type);
-                    return JsValue.Undefined;
-                }
-
-                slots.Values[type] = value;
-                if (!slots.Registered.Add(type))
-                {
-                    return JsValue.Undefined;
-                }
-
-                var host = ResolveHost(JsValue.Object(wrapper));
-                if (host is null)
-                {
-                    // No backing host target — forget the registration so a
-                    // later set retries once the wrapper is bound.
-                    slots.Registered.Remove(type);
-                    return JsValue.Undefined;
-                }
-
-                host.AddEventListener(type, ev =>
-                {
-                    if (HandlerSlots.TryGetValue(wrapper, out var s)
-                        && s.Values.TryGetValue(type, out var h)
-                        && h.IsObject)
-                    {
-                        InvokeJsListener(targetRealm, h.AsObject, ev);
-                    }
-                }, new AddEventListenerOptions(Capture: false, Once: false, Passive: false));
                 return JsValue.Undefined;
             });
     }
@@ -1100,10 +1037,4 @@ internal sealed class JsValueBox
 internal sealed class MutableJsValueSlot
 {
     public JsValue Value { get; set; } = JsValue.Undefined;
-}
-
-internal static partial class EventTargetBindingLog
-{
-    [LoggerMessage(Level = LogLevel.Debug, Message = "window.onerror handler threw (must not escape the dispatch loop)")]
-    public static partial void OnerrorHandlerThrew(ILogger logger, Exception ex);
 }

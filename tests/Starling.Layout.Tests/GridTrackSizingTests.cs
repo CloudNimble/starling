@@ -329,6 +329,174 @@ public sealed class GridTrackSizingTests
         ById(root, "content")!.Frame.Height.Should().Be(74);
     }
 
+    [TestMethod]
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#align-self-property", section: "6.1")]
+    [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#containment-size", section: "3.1")]
+    public void Grid_item_with_aspect_ratio_transfers_its_width_into_its_height()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="display:grid; grid-template-columns:200px 200px 200px">
+              <div id="normal" style="width:180px; aspect-ratio:9/10"></div>
+              <div id="stretch" style="width:180px; aspect-ratio:9/10; align-self:stretch"></div>
+              <div id="tall" style="height:300px"></div>
+              <div id="auto" style="aspect-ratio:2/1"></div>
+              <div id="contain" style="width:180px; aspect-ratio:9/10; contain:size"><div style="height:400px"></div></div>
+            </div></body>
+            """, new Size(1000, 800));
+
+        ById(root, "normal")!.Frame.Height.Should().Be(200, "align-self: normal behaves as start for a ratio-sized item");
+        ById(root, "stretch")!.Frame.Height.Should().Be(300, "an explicit stretch still fills the 300px row");
+        ById(root, "auto")!.Frame.Height.Should().Be(100, "the stretched 200px width transfers through the ratio");
+        ById(root, "contain")!.Frame.Height.Should().Be(200, "size containment removes the content-based floor");
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/box.html#padding-properties", section: "8.4")]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#column-row-gap", section: "8.1")]
+    public void Vertical_padding_and_row_gap_percentages_use_their_own_bases()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div style="display:grid; width:200px"><div id="pad" style="padding-top:10%; padding-bottom:5%; height:5px"></div></div>
+              <div id="auto" style="display:grid; row-gap:10%"><div style="height:50px"></div><div id="auto2" style="height:50px"></div></div>
+              <div style="display:grid; row-gap:10%; height:200px; align-content:start"><div style="height:5px"></div><div id="definite2" style="height:5px"></div></div>
+            </body>
+            """, new Size(1000, 800));
+
+        ById(root, "pad")!.Frame.Height.Should().Be(35, "vertical padding percentages resolve against the 200px width");
+        ById(root, "auto")!.Frame.Height.Should().Be(100, "an indefinite-height gap counts as 0 for the grid's size");
+        ById(root, "auto2")!.Frame.Y.Should().Be(60, "the gap then resolves against the 100px content box");
+        ById(root, "definite2")!.Frame.Y.Should().Be(25);
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#item-margins", section: "6.1")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-margins", section: "10.2")]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#justify-self-property", section: "6.1")]
+    public void Item_margins_shrink_and_offset_the_item_inside_its_area()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div style="display:grid; grid-template-columns:200px 200px"><div id="m" style="margin:10px 20px 5px 30px"></div><div style="height:50px"></div></div>
+              <div style="display:grid; grid-template-columns:200px 100px; width:300px"><div id="pct" style="grid-column:2; margin-left:10%; margin-top:10%; height:10px"></div></div>
+              <div style="display:grid; grid-template-columns:200px; grid-template-rows:100px"><div id="auto" style="margin:auto; width:50px; height:20px"></div></div>
+              <div style="display:grid; grid-template-columns:200px; grid-template-rows:100px"><div id="autol" style="margin-left:auto; justify-self:start; width:50px; height:20px"></div></div>
+              <div style="display:grid; grid-template-columns:200px; grid-template-rows:100px"><div id="autot" style="margin-top:auto"><div style="height:10px"></div></div></div>
+              <div style="display:grid; grid-template-columns:200px; grid-template-rows:100px; justify-items:center; align-items:end"><div id="al" style="width:50px; height:20px; margin:5px 15px"></div></div>
+              <div style="display:grid; grid-template-columns:100px"><div id="nc" style="margin-top:10px"><div id="ncc" style="margin-top:20px; height:5px"></div></div></div>
+            </body>
+            """, new Size(1280, 800));
+
+        var m = ById(root, "m")!.Frame;
+        (m.X, m.Y, m.Width, m.Height).Should().Be((30d, 10d, 150d, 35d), "a stretched item fills its area less its margins");
+        var pct = ById(root, "pct")!.Frame;
+        (pct.X, pct.Y).Should().Be((210d, 10d), "percentage margins resolve against the 100px area's inline size");
+        var auto = ById(root, "auto")!.Frame;
+        (auto.X, auto.Y).Should().Be((75d, 40d), "auto margins split the free space in both axes");
+        ById(root, "autol")!.Frame.X.Should().Be(150, "an auto margin absorbs free space before justify-self applies");
+        var autot = ById(root, "autot")!.Frame;
+        (autot.Y, autot.Height).Should().Be((90d, 10d), "an auto block margin stops stretch and pushes the item to the end");
+        var al = ById(root, "al")!.Frame;
+        (al.X, al.Y).Should().Be((75d, 75d), "alignment places the margin box");
+        ById(root, "nc")!.Frame.Height.Should().Be(25, "a grid item's margin does not collapse with its child's");
+        ById(root, "ncc")!.Frame.Y.Should().Be(20);
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#min-size-contribution", section: "11.5")]
+    [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    public void Item_margins_count_in_track_size_contributions()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div style="display:grid; grid-template-columns:max-content min-content; justify-content:start">
+                <div id="mx" style="width:40px; height:10px; margin-left:10px; margin-right:5px"></div>
+                <div id="mn" style="width:30px; height:10px; margin-left:20px"></div>
+                <div id="below" style="height:10px"></div>
+              </div>
+              <div style="display:grid; grid-template-columns:auto; justify-content:start"><div id="ac" style="width:50px; height:10px; margin:0 7px 0 13px"></div></div>
+              <div id="rows" style="display:grid; grid-template-columns:100px"><div style="height:10px; margin:7px 0 3px"></div><div id="r2" style="height:10px; margin-top:4px"></div></div>
+              <div style="display:grid; grid-template-columns:auto; justify-content:start"><div id="pct" style="width:50px; height:10px; margin-left:10%"></div></div>
+            </body>
+            """, new Size(1280, 800));
+
+        ById(root, "mx")!.Frame.X.Should().Be(10);
+        ById(root, "mn")!.Frame.X.Should().Be(75, "the max-content column is 40 + 15 of margins");
+        ById(root, "below")!.Frame.Width.Should().Be(55);
+        ById(root, "ac")!.Frame.X.Should().Be(13);
+        ById(root, "rows")!.Frame.Height.Should().Be(34, "rows are 7 + 10 + 3 and 4 + 10");
+        ById(root, "r2")!.Frame.Y.Should().Be(24);
+        ById(root, "pct")!.Frame.X.Should().Be(5, "a percentage margin contributes 0, then resolves against the 50px track");
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#intrinsic-sizes", section: "5.2")]
+    [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    public void Nested_grid_in_a_flex_row_takes_its_max_content_width()
+    {
+        // The flex row sizes #outer from its max-content width. Under that
+        // constraint the grids have no free space to stretch their auto
+        // column into, and the percentage width counts as auto.
+        var root = Layout("""
+            <body style="margin:0"><div style="display:flex">
+              <div id="outer" style="display:inline-grid; min-width:0; flex-shrink:0">
+                <div id="inner" style="display:grid; min-width:0; overflow:hidden; border:1px solid">
+                  <div id="item">
+                    <span style="display:inline-block; width:120px; height:10px"></span>
+                    <div id="fill" style="width:100%; aspect-ratio:2/1"></div>
+                  </div>
+                </div>
+              </div>
+            </div></body>
+            """, new Size(1280, 800));
+
+        ById(root, "item")!.Frame.Width.Should().Be(120, "the widest content is the 120px inline-block");
+        ById(root, "inner")!.Frame.Width.Should().Be(122, "content plus the 1px borders");
+        ById(root, "outer")!.Frame.Width.Should().Be(122);
+        var fill = ById(root, "fill")!;
+        fill.Frame.Width.Should().Be(120, "100% resolves against the sized grid item");
+        fill.Frame.Height.Should().Be(60, "aspect-ratio transfers the resolved width");
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#algo-flex-tracks", section: "12.7")]
+    public void Fr_columns_under_a_max_content_constraint_share_the_largest_content_size()
+    {
+        // No definite free space: the flex fraction is the largest item
+        // contribution per fr, so both 1fr columns are 150px.
+        var root = Layout("""
+            <body style="margin:0"><div style="display:flex">
+              <div id="g" style="display:grid; grid-template-columns:1fr 1fr">
+                <div id="a" style="width:50px; height:10px"></div>
+                <div id="b" style="width:150px; height:10px"></div>
+              </div>
+            </div></body>
+            """, new Size(1280, 800));
+
+        ById(root, "g")!.Frame.Width.Should().Be(300);
+        ById(root, "b")!.Frame.X.Should().Be(150);
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#track-sizes", section: "7.2.1")]
+    [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#cyclic-percentage-contribution", section: "5.2.1")]
+    public void Percentage_columns_and_gap_do_not_size_a_max_content_grid()
+    {
+        // While the grid's own width is being found, percentage tracks count
+        // as auto and the percentage gap as zero. Both then resolve against
+        // the 120px result: two 60px columns 12px apart.
+        var root = Layout("""
+            <body style="margin:0"><div id="g" style="display:grid; width:max-content; grid-template-columns:50% 50%; column-gap:10%">
+              <div id="a" style="width:40px; height:10px"></div>
+              <div id="b" style="width:80px; height:10px"></div>
+            </div></body>
+            """, new Size(1280, 800));
+
+        ById(root, "g")!.Frame.Width.Should().Be(120);
+        ById(root, "b")!.Frame.X.Should().Be(72);
+    }
+
     private static Box.Box? ById(Box.Box root, string id)
         => FindBox(root, b => b.Element?.GetAttribute("id") == id);
 

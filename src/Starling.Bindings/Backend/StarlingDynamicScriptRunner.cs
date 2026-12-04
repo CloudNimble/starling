@@ -146,8 +146,11 @@ internal sealed class StarlingDynamicScriptRunner
             catch (JsThrow ex)
             {
                 StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
-                StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(
-                    _jsConsoleLog, label, StarlingScriptSession.DescribeThrow(ex.Value));
+                if (!ErrorReporting.FireError(_runtime.Realm, ex.Value, ex))
+                {
+                    StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(
+                        _jsConsoleLog, label, StarlingScriptSession.DescribeThrow(ex.Value));
+                }
             }
             catch (Exception ex)
             {

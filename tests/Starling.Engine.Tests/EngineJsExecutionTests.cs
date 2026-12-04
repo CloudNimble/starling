@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using AwesomeAssertions;
@@ -50,6 +51,19 @@ public sealed class EngineJsExecutionTests
         var outcome = await RenderHtmlAsync(html);
         outcome.DisplayText.Should().Contain("VISIBLE");
         outcome.DisplayText.Should().NotContain("HIDDEN-NOSCRIPT-FALLBACK");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#event-handler-content-attributes", "8.1.8.1")]
+    [SpecFact]
+    public async Task Page_whose_only_script_is_an_event_handler_attribute_runs_it()
+    {
+        var html = @"<!doctype html><html><body onload=""document.getElementById('out').textContent = 'loaded-' + (this === window)"">
+            <p id='out'>not-loaded</p>
+        </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+        outcome.DisplayText.Should().Contain("loaded-true");
+        outcome.DisplayText.Should().NotContain("not-loaded");
     }
 
     [TestMethod]
@@ -451,6 +465,38 @@ public sealed class EngineJsExecutionTests
         outcome.DisplayText.Should().Contain("inline defer-1 defer-2");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#current-document-readiness", "3.1.4")]
+    public async Task Document_readyState_moves_from_loading_to_interactive_to_complete_and_fires_readystatechange()
+    {
+        await using var dir = TempDir.Create();
+        dir.WriteFile("deferred.js", "note('defer');");
+        var html = @"<!doctype html><html><body>
+            <p id='log'></p>
+            <script>
+                var seen = [];
+                function note(tag) {
+                    seen.push(tag + ':' + document.readyState);
+                    document.getElementById('log').textContent = seen.join(' ');
+                }
+                note('inline');
+                document.addEventListener('readystatechange', function (e) { note('change' + (e.target === document && !e.bubbles)); });
+                document.onreadystatechange = function () { note('handler'); };
+                document.addEventListener('DOMContentLoaded', function () { note('dcl'); });
+                window.addEventListener('load', function () { note('load'); setTimeout(function () { note('later'); }, 0); });
+            </script>
+            <script defer src='deferred.js'></script>
+            <script type='module'>note('module');</script>
+            <script>note('inline2');</script>
+        </body></html>";
+
+        var outcome = await RenderHtmlAsync(html, dir);
+
+        outcome.DisplayText.Should().Contain(
+            "inline:loading inline2:loading changetrue:interactive handler:interactive defer:interactive module:interactive "
+            + "dcl:interactive changetrue:complete handler:complete load:complete later:complete");
+    }
+
     [TestMethod]
     public async Task Async_script_executes_during_render()
     {
@@ -772,6 +818,102 @@ public sealed class EngineJsExecutionTests
         frames.Should().BeLessThan(100);
     }
 
+    [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#message-channels", "9.4.2 Message channels")]
+    [SpecFact]
+    public async Task Endless_message_channel_ping_pong_runs_and_then_settles_on_the_budget()
+    {
+        // A scheduler that keeps posting to itself never reports idle. The load
+        // pump must deliver its messages, then stop waiting on them the way it
+        // stops waiting on a self-rescheduling rAF loop. Pumping to the
+        // wall-clock cap would deliver many thousands of messages.
+        var html = @"<!doctype html><html><head><script>
+  var n = 0;
+  var channel = new MessageChannel();
+  channel.port1.onmessage = function () {
+    n++;
+    document.getElementById('out').textContent = 'messages=' + n;
+    channel.port2.postMessage(null);
+  };
+  channel.port2.postMessage(null);
+</script></head><body><p id=""out"">messages=0</p></body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        var match = System.Text.RegularExpressions.Regex.Match(outcome.DisplayText, @"messages=(\d+)");
+        match.Success.Should().BeTrue();
+        var messages = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        messages.Should().BeGreaterThan(0);
+        messages.Should().BeLessThan(1000);
+    }
+
+    [Spec("resize-observer", "https://drafts.csswg.org/resize-observer/#gather-active-observations-h", "3.4 Algorithms")]
+    [SpecFact]
+    public async Task Resize_observer_reports_laid_out_sizes_before_the_page_settles()
+    {
+        // The second observer grows its own target in every callback; the page
+        // must still settle, with the first observation of each target delivered.
+        var html = @"<!doctype html><html><body style=""margin:0"">
+<div id=""box"" style=""width:300px;padding:10px;border:2px solid black"">x</div>
+<div id=""grow"" style=""width:50px"">y</div>
+<p id=""out"">pending</p>
+<script>
+  var calls = 0;
+  new ResizeObserver(function (entries) {
+    var e = entries[0];
+    document.getElementById('out').textContent = 'w=' + e.contentRect.width + ' b=' + e.borderBoxSize[0].inlineSize
+      + ' x=' + e.contentRect.x + ' g=' + calls;
+  }).observe(document.getElementById('box'));
+  new ResizeObserver(function (entries) {
+    calls++;
+    entries[0].target.style.width = (entries[0].contentRect.width + 1) + 'px';
+  }).observe(document.getElementById('grow'));
+</script></body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        var match = System.Text.RegularExpressions.Regex.Match(outcome.DisplayText, @"w=300 b=324 x=10 g=(\d+)");
+        match.Success.Should().BeTrue(outcome.DisplayText);
+    }
+
+    [Spec("resize-observer", "https://drafts.csswg.org/resize-observer/#content-rect-h", "3.3.1 content rect")]
+    [SpecFact]
+    public async Task Resize_observer_reports_an_inline_block_size_and_an_empty_rect_for_a_plain_inline()
+    {
+        var html = @"<!doctype html><html><body style=""margin:0"">
+<span id=""ib"" style=""display:inline-block;width:120px;height:30px""></span><span id=""plain"">text</span>
+<p id=""out"">pending</p>
+<script>
+  var observer = new ResizeObserver(function (entries) {
+    document.getElementById('out').textContent = entries.map(function (e) {
+      return e.target.id + '=' + e.contentRect.width + 'x' + e.contentRect.height;
+    }).join(' ');
+  });
+  observer.observe(document.getElementById('ib'));
+  observer.observe(document.getElementById('plain'));
+</script></body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("ib=120x30 plain=0x0");
+    }
+
+    [Spec("performance-timeline", "https://w3c.github.io/performance-timeline/#queue-the-performanceobserver-task", "5.3 Queue the PerformanceObserver task")]
+    [SpecFact]
+    public async Task Performance_observer_delivery_runs_before_the_page_settles()
+    {
+        var html = @"<!doctype html><html><body><p id=""out"">pending</p>
+<script>
+  new PerformanceObserver(function (list) {
+    document.getElementById('out').textContent = 'marks=' + list.getEntries().map(function (e) { return e.name; }).join(',');
+  }).observe({ type: 'mark' });
+  performance.mark('boot');
+</script></body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("marks=boot");
+    }
+
     [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element", "4.12.1 prepare a script")]
     [SpecFact]
     public async Task Already_run_external_script_does_not_rerun_when_src_reassigned()
@@ -829,6 +971,212 @@ public sealed class EngineJsExecutionTests
         var outcome = await RenderHtmlAsync(html);
         outcome.DisplayText.Should().Contain("GA_RAN");
         outcome.DisplayText.Should().NotContain("GA_PENDING");
+    }
+
+    // -------------------------------------------------------------------
+    // <link rel="stylesheet"> — HTML §4.6.8 link type "stylesheet"
+    // -------------------------------------------------------------------
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet", "4.6.8 link type stylesheet")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#fetch-and-process-the-linked-resource", "4.2.4 fetch and process the linked resource")]
+    [SpecFact]
+    public async Task Script_inserted_stylesheet_link_fires_load_or_error_and_its_rules_apply()
+    {
+        // The rspack CSS chunk loader: it appends a <link rel=stylesheet> and
+        // settles its promise only on `load`; anything else, including its own
+        // watchdog timer, rejects. A 404 response must fire `error`.
+        await using var server = await BundleServer.StartAsync(new()
+        {
+            ["/chunk.css"] = "#t { color: rgb(1, 2, 3) }",
+        });
+        var html = $@"<!doctype html><html><head>
+<script>
+  function loadCss(href) {{
+    return new Promise(function (resolve, reject) {{
+      var links = document.getElementsByTagName('link');
+      for (var i = 0; i < links.length; i++) {{
+        var l = links[i];
+        if (l.rel == 'stylesheet' && (l.getAttribute('href') || l.href) == href) {{ return resolve('existing'); }}
+      }}
+      var link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      var timer = setTimeout(function () {{ done({{ type: 'timeout' }}); }}, 120000);
+      function done(event) {{
+        clearTimeout(timer);
+        link.onerror = link.onload = null;
+        if (event.type === 'load') {{ resolve('load'); }} else {{ reject(new Error(event.type)); }}
+      }}
+      link.onload = done;
+      link.onerror = done;
+      document.head.appendChild(link);
+    }});
+  }}
+  loadCss('{server.BaseUrl}/chunk.css').then(function (r) {{
+    document.getElementById('a').textContent = 'A:' + r + ':' + getComputedStyle(document.getElementById('t')).color;
+  }}, function (e) {{ document.getElementById('a').textContent = 'A:' + e.message; }});
+  loadCss('{server.BaseUrl}/missing.css').then(function (r) {{
+    document.getElementById('b').textContent = 'B:' + r;
+  }}, function (e) {{ document.getElementById('b').textContent = 'B:' + e.message; }});
+</script></head><body>
+<p id=""t"">text</p><p id=""a"">A:pending</p><p id=""b"">B:pending</p>
+</body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("A:load:rgb(1, 2, 3)");
+        outcome.DisplayText.Should().Contain("B:error");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet", "4.6.8 link type stylesheet")]
+    [SpecFact]
+    public async Task Parser_inserted_stylesheet_links_fire_load_and_error()
+    {
+        await using var dir = TempDir.Create();
+        dir.WriteFile("a.css", "#t { color: rgb(1, 2, 3) }");
+        var html = @"<!doctype html><html><head>
+<link id=""a-link"" rel=""stylesheet"" href=""a.css"">
+<link id=""b-link"" rel=""stylesheet"" href=""missing.css"">
+</head><body><p id=""t"">text</p><p id=""a"">A_NONE</p><p id=""b"">B_NONE</p>
+<script>
+  function report(id, type) {
+    document.getElementById(id + '-link').addEventListener(type, function (e) {
+      document.getElementById(id).textContent = id.toUpperCase() + '_' + e.type.toUpperCase();
+    });
+  }
+  report('a', 'load'); report('a', 'error'); report('b', 'load'); report('b', 'error');
+</script></body></html>";
+
+        var outcome = await RenderHtmlAsync(html, dir);
+
+        outcome.DisplayText.Should().Contain("A_LOAD").And.Contain("B_ERROR");
+    }
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-linkstyle-sheet", "6.3 LinkStyle sheet")]
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-stylesheets", "6.1.4 styleSheets")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet", "4.6.8 link type stylesheet")]
+    [SpecFact]
+    public async Task Link_sheet_follows_href_changes_and_removal()
+    {
+        // A loaded link exposes its sheet through link.sheet and
+        // document.styleSheets in tree order. Changing href loads the new
+        // sheet and fires load again; removing the link drops its rules.
+        await using var dir = TempDir.Create();
+        dir.WriteFile("a.css", "#t { color: rgb(1, 2, 3) }");
+        dir.WriteFile("b.css", "#t { color: rgb(4, 5, 6) }");
+        var html = @"<!doctype html><html><head><style>#t { color: rgb(0, 0, 255) }</style>
+<script>
+  var log = [];
+  function color() { return getComputedStyle(document.getElementById('t')).color; }
+  var link = document.createElement('link');
+  link.rel = 'stylesheet';
+  log.push('before:' + link.sheet);
+  var loads = 0;
+  link.addEventListener('load', function () {
+    loads++;
+    var s = document.styleSheets;
+    log.push('load' + loads + ':' + color() + ':' + (link.sheet !== null && link.sheet.ownerNode === link)
+      + ':' + s.length + ':' + (s[1] === link.sheet) + ':' + link.sheet.cssRules.length);
+    if (loads === 1) {
+      link.href = 'b.css';
+    } else {
+      link.remove();
+      log.push('removed:' + color() + ':' + link.sheet + ':' + document.styleSheets.length);
+    }
+    document.getElementById('out').textContent = log.join(' ');
+  });
+  link.href = 'a.css';
+  document.head.appendChild(link);
+</script></head><body><p id=""t"">text</p><p id=""out"">none</p></body></html>";
+
+        var outcome = await RenderHtmlAsync(html, dir);
+
+        outcome.DisplayText.Should().Contain(
+            "before:null load1:rgb(1, 2, 3):true:2:true:1 load2:rgb(4, 5, 6):true:2:true:1 removed:rgb(0, 0, 255):null:1");
+    }
+
+    // -------------------------------------------------------------------
+    // <link rel="modulepreload"> — HTML §4.6.8 link type "modulepreload"
+    // -------------------------------------------------------------------
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-modulepreload", "4.6.8 link type modulepreload")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-modulepreload-module-script-graph", "8.1.4.2 fetch a modulepreload module script graph")]
+    [SpecFact]
+    public async Task Script_inserted_modulepreload_link_fires_load_or_error_and_shares_the_module_map()
+    {
+        // The rspack runtime appends <link rel=modulepreload> and waits for
+        // load/error. A later import() of the same URL uses the preloaded
+        // module instead of fetching it again.
+        await using var server = await BundleServer.StartAsync(new()
+        {
+            ["/mod.js"] = "export const v = 'MOD';",
+            ["/bad.js"] = "export const = ;",
+            ["/early.js"] = "export const e = 'EARLY';",
+        });
+        var html = $@"<!doctype html><html><head>
+<script>
+  function preload(href, as) {{
+    return new Promise(function (resolve) {{
+      var link = document.createElement('link');
+      link.rel = 'modulepreload';
+      link.href = href;
+      link.crossOrigin = 'anonymous';
+      if (as !== undefined) {{ link.setAttribute('as', as); }}
+      link.onload = function () {{ resolve('load'); }};
+      link.addEventListener('error', function () {{ resolve('error'); }});
+      document.head.appendChild(link);
+    }});
+  }}
+  var base = '{server.BaseUrl}';
+  // An import that starts while the preload is in flight fetches once.
+  var early = Promise.all([preload(base + '/early.js'), import(base + '/early.js')]);
+  Promise.all([
+    preload(base + '/mod.js'),
+    preload(base + '/missing.js'),
+    preload(base + '/bad.js'),
+    preload(base + '/mod.js?as', 'font'),
+  ]).then(function (r) {{
+    return Promise.all([import(base + '/mod.js'), early]).then(function (m) {{
+      document.getElementById('out').textContent = 'R:' + r.join(',') + ':' + m[0].v + ':' + m[1][0] + ':' + m[1][1].e;
+    }});
+  }});
+</script></head><body><p id=""out"">R:pending</p></body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("R:load,error,error,error:MOD:load:EARLY");
+        server.Hits("/mod.js").Should().Be(1, "import() must reuse the preloaded module");
+        server.Hits("/early.js").Should().Be(1, "an import during the preload fetches once");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-modulepreload", "4.6.8 link type modulepreload")]
+    [SpecFact]
+    public async Task Parser_inserted_modulepreload_links_fire_load_and_error()
+    {
+        await using var dir = TempDir.Create();
+        dir.WriteFile("a.js", "export default 1;");
+        dir.WriteFile("c.js", "export default 3;");
+        var html = @"<!doctype html><html><head>
+<link id=""a-link"" rel=""modulepreload"" href=""a.js"">
+<link id=""b-link"" rel=""modulepreload"" href=""missing.js"">
+<link id=""c-link"" rel=""modulepreload"" href=""c.js"" as=""sCrIpT"">
+<link id=""d-link"" rel=""modulepreload"" href=""c.js"" as=""image"">
+<link id=""e-link"" rel=""modulepreload"" href=""c.js"" as=""invalid-dest"">
+</head><body><p id=""a"">A_NONE</p><p id=""b"">B_NONE</p><p id=""c"">C_NONE</p><p id=""d"">D_NONE</p><p id=""e"">E_NONE</p>
+<script>
+  function report(id, type) {
+    document.getElementById(id + '-link').addEventListener(type, function (e) {
+      document.getElementById(id).textContent = id.toUpperCase() + '_' + e.type.toUpperCase();
+    });
+  }
+  ['a', 'b', 'c', 'd', 'e'].forEach(function (id) { report(id, 'load'); report(id, 'error'); });
+</script></body></html>";
+
+        var outcome = await RenderHtmlAsync(html, dir);
+
+        // An `as` that names a destination other than a script-like one fires
+        // error; a value that names no destination means "script".
+        outcome.DisplayText.Should().Contain("A_LOAD B_ERROR C_LOAD D_ERROR E_LOAD");
     }
 
     [TestMethod]
@@ -1111,7 +1459,11 @@ public sealed class EngineJsExecutionTests
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _loop;
         private readonly IReadOnlyDictionary<string, string> _routes;
+        private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
         public string BaseUrl { get; }
+
+        /// <summary>Requests served for <paramref name="path"/>, including 404s.</summary>
+        public int Hits(string path) => _hits.GetValueOrDefault(path);
 
         private BundleServer(HttpListener listener, string baseUrl, IReadOnlyDictionary<string, string> routes)
         {
@@ -1142,6 +1494,7 @@ public sealed class EngineJsExecutionTests
                     try
                     {
                         var path = ctx.Request.Url?.AbsolutePath ?? "";
+                        _hits.AddOrUpdate(path, 1, static (_, n) => n + 1);
                         if (_routes.TryGetValue(path, out var js))
                         {
                             ctx.Response.StatusCode = 200;

@@ -4945,7 +4945,7 @@
       "nullable": false,
       "argumentCount": 1,
       "requiredArguments": 1,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -6380,7 +6380,7 @@
       "type": "ShadowRoot?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,

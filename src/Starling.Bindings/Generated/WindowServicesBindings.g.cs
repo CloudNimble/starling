@@ -31,14 +31,22 @@ internal static partial class WindowServicesBindings
 
     internal static void InstallWindow(JsRealm realm, JsObject prototype, WindowViewport implementation)
     {
-        IdlInterfaces.Getter(realm, prototype, "scrollX", thisValue =>
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "scrollX", thisValue =>
             JsValue.Number(implementation.ScrollX));
-        IdlInterfaces.Getter(realm, prototype, "scrollY", thisValue =>
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "scrollY", thisValue =>
             JsValue.Number(implementation.ScrollY));
-        IdlInterfaces.Getter(realm, prototype, "pageXOffset", thisValue =>
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "pageXOffset", thisValue =>
             JsValue.Number(implementation.ScrollX));
-        IdlInterfaces.Getter(realm, prototype, "pageYOffset", thisValue =>
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "pageYOffset", thisValue =>
             JsValue.Number(implementation.ScrollY));
+    }
+
+    internal static void InstallWindow(JsRealm realm, JsObject prototype, DocumentAddress implementation)
+    {
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "origin", thisValue =>
+            IdlMarshal.WrapString(implementation.Origin));
+        IdlInterfaces.Getter(realm, prototype, "isSecureContext", thisValue =>
+            JsValue.Boolean(implementation.IsSecureContext));
     }
 
     internal static void InstallMediaQueryList(JsRealm realm, JsObject prototype, MediaQueryResult implementation)
@@ -47,17 +55,6 @@ internal static partial class WindowServicesBindings
             JsValue.Boolean(implementation.Matches));
         IdlInterfaces.Getter(realm, prototype, "media", thisValue =>
             IdlMarshal.WrapString(implementation.Media));
-    }
-
-    internal static void InstallCSSStyleDeclaration(JsRealm realm, JsObject prototype, WindowComputedStyle implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "getPropertyValue", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "getPropertyValue");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.GetPropertyValue(arg0));
-        });
     }
 
     internal static void InstallNavigator(JsRealm realm, JsObject prototype, WindowNavigator implementation)
@@ -70,6 +67,8 @@ internal static partial class WindowServicesBindings
             IdlMarshal.WrapString(implementation.AppVersion));
         IdlInterfaces.Getter(realm, prototype, "platform", thisValue =>
             IdlMarshal.WrapString(implementation.Platform));
+        IdlInterfaces.Getter(realm, prototype, "vendor", thisValue =>
+            IdlMarshal.WrapString(implementation.Vendor));
         IdlInterfaces.Getter(realm, prototype, "language", thisValue =>
             IdlMarshal.WrapString(implementation.Language));
         IdlInterfaces.Getter(realm, prototype, "languages", thisValue =>
@@ -83,6 +82,12 @@ internal static partial class WindowServicesBindings
             var self = implementation;
             return JsValue.Boolean(self.JavaEnabled());
         });
+        IdlInterfaces.Getter(realm, prototype, "pdfViewerEnabled", thisValue =>
+            JsValue.Boolean(implementation.PdfViewerEnabled));
+        IdlInterfaces.Getter(realm, prototype, "hardwareConcurrency", thisValue =>
+            JsValue.Number(implementation.HardwareConcurrency));
+        IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
+            JsValue.Number(implementation.MaxTouchPoints));
     }
 
     internal static void InstallLocation(JsRealm realm, JsObject prototype, WindowLocation implementation)

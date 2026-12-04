@@ -214,6 +214,32 @@ public sealed class AttrBindingTests
     }
 
     [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-iterable", "3.7.9")]
+    public void Attributes_iterate_with_the_array_values_iterator()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('div');
+            el.setAttribute('id', 'x');
+            el.setAttribute('class', 'y');
+            var descriptor = Object.getOwnPropertyDescriptor(NamedNodeMap.prototype, Symbol.iterator);
+            var seen = [];
+            for (var attr of el.attributes) {
+                seen.push(attr.name + '=' + attr.value);
+                if (attr.name === 'id') { el.setAttribute('title', 'z'); }
+            }
+            result = [
+                [...el.attributes].map(function (a) { return a.name; }).join(),
+                seen.join(),
+                [...el.attributes][0] === el.attributes[0],
+                descriptor.value === Array.prototype.values,
+                descriptor.writable, descriptor.enumerable, descriptor.configurable,
+                'values' in el.attributes, 'forEach' in el.attributes
+            ].join('|');
+        """).AsString.Should().Be("id,class,title|id=x,class=y,title=z|true|true|true|false|true|false|false");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#dom-namednodemap-getnameditem", "NamedNodeMap.getNamedItem")]
     public void Attributes_getNamedItem_finds_attr_by_name()
     {

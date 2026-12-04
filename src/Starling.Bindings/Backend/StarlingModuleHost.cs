@@ -1,4 +1,5 @@
 using Starling.Js.Modules;
+using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -7,10 +8,11 @@ namespace Starling.Bindings.Backend;
 
 /// <summary>
 /// <see cref="IModuleHost"/> for the Starling backend, backed by the session's
-/// <c>ScriptFetcherDelegate</c>. Resolves specifiers via <c>Starling.Url</c> and
-/// fetches module bodies through the same file/data/http path classic scripts
-/// use. Mirrors the engine's previous <c>EngineModuleHost</c>; it lives in the
-/// backend now so the engine never references the module loader directly.
+/// <c>ScriptFetcherDelegate</c>. Resolves specifiers through the document's
+/// <see cref="ImportMap"/> and fetches module bodies through the same
+/// file/data/http path classic scripts use. Mirrors the engine's previous
+/// <c>EngineModuleHost</c>; it lives in the backend now so the engine never
+/// references the module loader directly.
 /// </summary>
 /// <remarks>
 /// The <see cref="ModuleLoader"/> contract is synchronous; HTTP(S) fetches block
@@ -29,6 +31,7 @@ internal sealed class StarlingModuleHost : IModuleHost
     private readonly Dictionary<string, string> _inlineSources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StarlingUrl> _inlineBases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _primed = new(StringComparer.Ordinal);
+    private readonly ImportMap _importMap = new();
     private int _inlineCounter;
 
     public StarlingModuleHost(
@@ -56,32 +59,42 @@ internal sealed class StarlingModuleHost : IModuleHost
     /// instead of re-fetching the entry URL.</summary>
     public void PrimeSource(string resolvedUrl, string source) => _primed[resolvedUrl] = source;
 
+    /// <summary>Merge the JSON of one <c>&lt;script type="importmap"&gt;</c>
+    /// into the document's import map. Throws a <see cref="JsThrow"/> for an
+    /// invalid map, which then adds no rules.</summary>
+    public void RegisterImportMap(JsRealm realm, string text) => _importMap.Register(realm, text, _documentUrl);
+
     public string? Resolve(string specifier, string? referrer)
     {
-        if (_inlineSources.ContainsKey(specifier))
+        // A null referrer marks the entry of a module graph: a script's src
+        // URL or a synthetic inline key. Neither is a module specifier, so
+        // the import map does not apply.
+        if (referrer is null)
         {
-            return specifier;
+            if (_inlineSources.ContainsKey(specifier))
+            {
+                return specifier;
+            }
+
+            var entry = UrlParser.Parse(specifier, _documentUrl);
+            return entry.IsOk ? entry.Value.ToString() : null;
         }
 
         StarlingUrl baseUrl = _documentUrl;
-        if (referrer is not null)
+        if (_inlineBases.TryGetValue(referrer, out var inlineBase))
         {
-            if (_inlineBases.TryGetValue(referrer, out var inlineBase))
+            baseUrl = inlineBase;
+        }
+        else
+        {
+            var parsedReferrer = UrlParser.Parse(referrer);
+            if (parsedReferrer.IsOk)
             {
-                baseUrl = inlineBase;
-            }
-            else
-            {
-                var parsedReferrer = UrlParser.Parse(referrer);
-                if (parsedReferrer.IsOk)
-                {
-                    baseUrl = parsedReferrer.Value;
-                }
+                baseUrl = parsedReferrer.Value;
             }
         }
 
-        var parsed = UrlParser.Parse(specifier, baseUrl);
-        return parsed.IsOk ? parsed.Value.ToString() : null;
+        return _importMap.Resolve(specifier, baseUrl)?.ToString();
     }
 
     public string? FetchSource(string resolvedUrl)

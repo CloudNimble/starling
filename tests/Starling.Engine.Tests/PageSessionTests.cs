@@ -69,6 +69,41 @@ public sealed class PageSessionTests
         (await session.QueryAsync("p")).Single().Text.Should().Be("3");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie", "3.1.5")]
+    [Spec("rfc6265bis", "https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html#name-non-http-apis", "5.8.2")]
+    public async Task Script_and_http_share_the_session_cookie_jar()
+    {
+        string? secondPageCookies = null;
+        using var server = await StubHttpServer.StartAsync(request =>
+        {
+            var lines = request.Split("\r\n");
+            var path = lines[0].Split(' ')[1];
+            var (headers, body) = path switch
+            {
+                "/one" => ("Set-Cookie: from_doc=1; Path=/\r\nSet-Cookie: hidden=2; Path=/; HttpOnly\r\n",
+                    "<title></title><script src=/sub.js></script><script>document.cookie = 'from_script=3; Path=/'; document.querySelector('title').textContent = document.cookie;</script>"),
+                "/sub.js" => ("Set-Cookie: from_sub=4; Path=/\r\n", ";"),
+                _ => ("", "<title>two</title>"),
+            };
+            if (path == "/two")
+            {
+                secondPageCookies = lines.FirstOrDefault(l => l.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))?["Cookie:".Length..].Trim() ?? "";
+            }
+            var type = path.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/html";
+            return System.Text.Encoding.ASCII.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\n{headers}Content-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}");
+        });
+        var origin = $"http://127.0.0.1:{server.Port}";
+        await using var session = new PageSession();
+
+        var first = await session.NavigateAsync(origin + "/one");
+        (await session.NavigateAsync(origin + "/two")).IsOk.Should().BeTrue();
+
+        (first.Value.Title ?? "").Split("; ").Should().BeEquivalentTo("from_doc=1", "from_sub=4", "from_script=3");
+        (secondPageCookies ?? "").Split("; ").Should().BeEquivalentTo("from_doc=1", "hidden=2", "from_sub=4", "from_script=3");
+    }
+
     [TestMethod]
     public async Task History_commits_only_successful_loads_and_new_navigation_truncates_forward_entries()
     {
@@ -308,6 +343,31 @@ public sealed class PageSessionTests
             "mouseup@two:0/0/0000",
             "mousedown@two:1/4/0011",
             "mouseup@two:1/0/0000"));
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#current-document-readiness", "3.1.4")]
+    public async Task Navigation_reports_document_readiness_to_scripts_in_order()
+    {
+        using var files = new Pages();
+        var url = files.Write("ready.html", """
+            <p id=log></p>
+            <script>
+            var seen = [];
+            function note(tag) { seen.push(tag + ':' + document.readyState); document.getElementById('log').textContent = seen.join(' '); }
+            note('inline');
+            document.addEventListener('readystatechange', function () { note('change'); });
+            document.addEventListener('DOMContentLoaded', function () { note('dcl'); });
+            window.addEventListener('load', function () { note('load'); });
+            </script>
+            <script type=module>note('module');</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 120), 16));
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(
+            "inline:loading change:interactive dcl:interactive module:interactive change:complete load:complete");
     }
 
     [TestMethod]
@@ -598,6 +658,82 @@ public sealed class PageSessionTests
         (await session.QueryAsync("#half[data-inner='320:160'][data-width='160']")).Should().HaveCount(1);
         using var frame = await session.RenderAsync();
         (frame.Width, frame.Height).Should().Be((320, 160));
+    }
+
+    [SpecFact]
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#flattening", "4.1")]
+    [Spec("css-shadow-1", "https://drafts.csswg.org/css-shadow-1/#selectors-data-model", "3.2.1")]
+    public async Task Frames_show_shadow_trees_with_their_own_styles_and_follow_a_later_attachShadow()
+    {
+        using var files = new Pages();
+        var url = files.Write("shadow.html", """
+            <style>
+            html,body{margin:0}.fill{height:20px;background:rgb(255,0,0)}
+            button{position:absolute;left:0;width:40px;height:10px}
+            </style>
+            <div id=styled><div class=fill></div></div><div class=fill></div>
+            <div id=host><div class=fill></div></div><div class=fill style="background:rgb(0,128,0)"></div>
+            <button id=attach style="top:100px">a</button><button id=fill style="top:110px">f</button>
+            <script>
+            document.getElementById('styled').attachShadow({ mode: 'open' }).innerHTML =
+              '<style>.fill{height:20px;background:rgb(0,0,255)}</style><div class=fill></div>';
+            var root;
+            document.getElementById('attach').addEventListener('click', function () {
+              root = document.getElementById('host').attachShadow({ mode: 'closed' });
+            });
+            document.getElementById('fill').addEventListener('click', function () {
+              root.innerHTML = '<div style="height:20px;background:rgb(0,0,255)"></div>';
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var red = ((byte)255, (byte)0, (byte)0, (byte)255);
+        var green = ((byte)0, (byte)128, (byte)0, (byte)255);
+        var blue = ((byte)0, (byte)0, (byte)255, (byte)255);
+        using (var loaded = await session.RenderAsync())
+        {
+            loaded.GetPixel(10, 10).Should().Be(blue, "the shadow tree replaces the light child, and the document's .fill rule stops at the boundary");
+            loaded.GetPixel(10, 30).Should().Be(red, "the shadow sheet does not reach the document's .fill");
+            loaded.GetPixel(10, 50).Should().Be(red);
+            loaded.GetPixel(10, 70).Should().Be(green);
+        }
+
+        // The host stops rendering its child, so the next block moves up.
+        await session.ClickAsync("#attach");
+        using (var empty = await session.RenderAsync())
+        {
+            empty.GetPixel(10, 50).Should().Be(green);
+        }
+
+        await session.ClickAsync("#fill");
+        using var filled = await session.RenderAsync();
+        filled.GetPixel(10, 50).Should().Be(blue);
+        filled.GetPixel(10, 70).Should().Be(green);
+    }
+
+    [SpecFact]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-cssstylesheet-insertrule", "6.1.2")]
+    public async Task A_script_read_after_a_stylesheet_edit_uses_the_new_rules()
+    {
+        using var pages = new Pages();
+        var url = pages.Write("sheet-edit.html", """
+            <style>#box { width: 20px; height: 10px }</style>
+            <div id=box></div><button id=button>edit</button>
+            <script>
+            document.getElementById('button').addEventListener('click', function () {
+              var box = document.getElementById('box');
+              document.styleSheets[0].insertRule('#box { width: 50px }', 1);
+              box.setAttribute('data-width', box.offsetWidth);
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#button");
+
+        (await session.QueryAsync("#box[data-width='50']")).Should().HaveCount(1);
     }
 
     private sealed class Pages : IDisposable

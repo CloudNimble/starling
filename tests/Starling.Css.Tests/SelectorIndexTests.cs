@@ -64,6 +64,26 @@ public sealed class SelectorIndexTests
     }
 
     [TestMethod]
+    public void Root_rule_is_a_candidate_only_for_the_document_element()
+    {
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        var body = doc.CreateElement("body");
+        doc.AppendChild(html);
+        html.AppendChild(body);
+
+        var index = new SelectorIndex<string>();
+        index.Add(SelectorParser.ParseSelectorList("*"), "universal");
+        index.Add(SelectorParser.ParseSelectorList(":root"), "root");
+        index.Add(SelectorParser.ParseSelectorList(":root:not(.dark)"), "root-not");
+        index.Add(SelectorParser.ParseSelectorList("html"), "tag");
+
+        index.GetCandidates(html).Select(c => c.Value)
+            .Should().Equal("universal", "root", "root-not", "tag");
+        index.GetCandidates(body).Select(c => c.Value).Should().Equal("universal");
+    }
+
+    [TestMethod]
     public void Candidates_can_filter_by_pseudo_element_target()
     {
         var doc = new Document();

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Starling.Common.Diagnostics;
 using Starling.Common.Encoding;
 using Starling.Css;
+using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Net;
@@ -15,15 +16,17 @@ namespace Starling.Engine;
 
 /// <summary>
 /// Fetches every <c>&lt;link rel="stylesheet" href="..."&gt;</c> referenced by
-/// a <see cref="Document"/>, parses each response as CSS, and exposes the
-/// result keyed by <c>&lt;link&gt;</c> element so the painter can drop the
-/// parsed sheet into the cascade at the correct document-order position.
+/// a <see cref="Document"/>, parses each response as CSS, and associates the
+/// result with its <c>&lt;link&gt;</c> element (<c>link.sheet</c>) so the
+/// painter can drop the parsed sheet into the cascade at the correct
+/// document-order position.
 /// </summary>
 /// <remarks>
 /// Fail-soft like <see cref="ImageFetcher"/>: a network/parse failure leaves
 /// the <c>&lt;link&gt;</c> with no associated sheet — the cascade proceeds
 /// without it. A by-URL cache de-duplicates fetches: a repeated href resolves
-/// to the already-parsed sheet rather than re-downloading. (Two <em>identical</em>
+/// to the already-parsed sheet, or to the earlier failure, rather than
+/// re-downloading. (Two <em>identical</em>
 /// hrefs discovered in the same pass both miss the cache probe and each fetch,
 /// since the parallel kick-off starts before either completes — matching
 /// <see cref="ScriptFetcher"/>; the cache still prevents a re-fetch on the
@@ -36,10 +39,10 @@ namespace Starling.Engine;
 /// </remarks>
 internal sealed class StylesheetFetcher : IDisposable
 {
-    private readonly Dictionary<Element, StyleSheet> _byElement = [];
     // Concurrent because FetchAllAsync starts multiple external fetches in
     // parallel; their cache writes (on the network continuation) can race.
     private readonly ConcurrentDictionary<string, (StyleSheet Sheet, StarlingUrl Url)> _byUrl = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _failed = new(StringComparer.Ordinal);
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
@@ -77,8 +80,7 @@ internal sealed class StylesheetFetcher : IDisposable
     /// </summary>
     public int LoadedCount => _byUrl.Count;
 
-    public StyleSheet? Resolve(Element element)
-        => _byElement.TryGetValue(element, out var sheet) ? sheet : null;
+    public StyleSheet? Resolve(Element element) => element.Sheet?.CascadeSheet;
 
     /// <summary>
     /// Enumerates every loaded sheet paired with the absolute URL it was
@@ -107,30 +109,17 @@ internal sealed class StylesheetFetcher : IDisposable
         // resolve, cache probe — still runs sequentially here; only the network
         // I/O overlaps). Pass 2 awaits them all, then records each sheet against
         // its element in document order.
-        var pending = new List<(Element Link, Task<StyleSheet?> Task)>();
+        var pending = new List<(Element Link, StarlingUrl Url, Task<StyleSheet?> Task)>();
         foreach (var link in document.GetElementsByTagName("link"))
         {
             ct.ThrowIfCancellationRequested();
 
-            if (!IsStylesheetLink(link))
+            if (TryGetSheetUrl(link, baseUrl) is not { } absolute)
             {
                 continue;
             }
 
-            var href = link.GetAttribute("href");
-            if (string.IsNullOrWhiteSpace(href))
-            {
-                continue;
-            }
-
-            var absolute = ResolveAbsolute(href, baseUrl);
-            if (absolute is null)
-            {
-                StylesheetFetcherLog.CannotResolveStylesheetHref(_log, href);
-                continue;
-            }
-
-            pending.Add((link, FetchAndParseAsync(absolute, ct)));
+            pending.Add((link, absolute, FetchSheetAsync(absolute, ct)));
         }
 
         if (pending.Count == 0)
@@ -143,7 +132,7 @@ internal sealed class StylesheetFetcher : IDisposable
         // also surfaces cancellation the same way the old sequential loop did.
         await Task.WhenAll(pending.Select(static p => p.Task)).ConfigureAwait(false);
 
-        foreach (var (link, task) in pending)
+        foreach (var (link, url, task) in pending)
         {
             var sheet = task.Result; // completed; null = fetch/parse failed
             if (sheet is null)
@@ -151,8 +140,34 @@ internal sealed class StylesheetFetcher : IDisposable
                 continue;
             }
 
-            _byElement[link] = sheet;
+            DocumentStyleSheets.SetLinkSheet(link, sheet, url.ToString());
         }
+    }
+
+    /// <summary>The absolute URL to fetch for <paramref name="link"/>, or null
+    /// when the link has no sheet to fetch: it is not a stylesheet link, it is
+    /// disabled, or its <c>href</c> is empty or does not parse (HTML §4.2.4
+    /// "create a link request" returns null, so no event fires).</summary>
+    internal StarlingUrl? TryGetSheetUrl(Element link, StarlingUrl? baseUrl)
+    {
+        if (!IsStylesheetLink(link) || link.HasAttribute("disabled"))
+        {
+            return null;
+        }
+
+        var href = link.GetAttribute("href");
+        if (string.IsNullOrWhiteSpace(href))
+        {
+            return null;
+        }
+
+        var absolute = ResolveAbsolute(href, baseUrl);
+        if (absolute is null)
+        {
+            StylesheetFetcherLog.CannotResolveStylesheetHref(_log, href);
+        }
+
+        return absolute;
     }
 
     private static bool IsStylesheetLink(Element link)
@@ -175,13 +190,34 @@ internal sealed class StylesheetFetcher : IDisposable
         return false;
     }
 
-    private async Task<StyleSheet?> FetchAndParseAsync(StarlingUrl url, CancellationToken ct)
+    /// <summary>Fetches and parses the sheet at <paramref name="url"/>, or
+    /// returns null on a network error, a non-2xx response or an unsupported
+    /// scheme.</summary>
+    internal async Task<StyleSheet?> FetchSheetAsync(StarlingUrl url, CancellationToken ct)
     {
         var key = url.ToString();
         if (_byUrl.TryGetValue(key, out var cached))
         {
             return cached.Sheet;
         }
+
+        if (_failed.ContainsKey(key))
+        {
+            return null;
+        }
+
+        var sheet = await FetchAndParseAsync(url, ct).ConfigureAwait(false);
+        if (sheet is null)
+        {
+            _failed.TryAdd(key, 0);
+        }
+
+        return sheet;
+    }
+
+    private async Task<StyleSheet?> FetchAndParseAsync(StarlingUrl url, CancellationToken ct)
+    {
+        var key = url.ToString();
 
         using var _ = StarlingTelemetry.Span("engine", "fetch_stylesheet");
         Activity.Current?.SetTag("url", key);
@@ -212,7 +248,7 @@ internal sealed class StylesheetFetcher : IDisposable
                     return null;
                 }
                 Activity.Current?.SetTag("http.status_code", response.Value.StatusCode);
-                if (response.Value.StatusCode is < 200 or >= 400)
+                if (response.Value.StatusCode is < 200 or >= 300)
                 {
                     StylesheetFetcherLog.StylesheetFetchHttpError(_log, response.Value.StatusCode, url.ToString());
                     StarlingTelemetry.Counter("engine.fetch.stylesheet.failed", 1);
@@ -321,7 +357,7 @@ internal sealed class StylesheetFetcher : IDisposable
     public void Dispose()
     {
         _byUrl.Clear();
-        _byElement.Clear();
+        _failed.Clear();
         if (_ownsHttp)
         {
             _sharedHttp?.Dispose();

@@ -32,6 +32,22 @@ internal static partial class WebUrlBindings
             var arg1 = value1.IsUndefined ? null : IdlMarshal.ToUsvString(realm, value1);
             return () => new Starling.Url.WebUrl(arg0, arg1);
         });
+        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "URL"), "parse", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "URL", "parse");
+            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? null : IdlMarshal.ToUsvString(realm, value1);
+            return URLStaticParse(realm, arg0, arg1);
+        });
+        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "URL"), "canParse", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "URL", "canParse");
+            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? null : IdlMarshal.ToUsvString(realm, value1);
+            return URLStaticCanParse(realm, arg0, arg1);
+        });
         IdlInterfaces.Accessor(realm, prototype, "href", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "href").Href), (thisValue, value) => IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "href").Href = IdlMarshal.ToUsvString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
@@ -60,4 +76,8 @@ internal static partial class WebUrlBindings
             return IdlMarshal.WrapString(self.ToJSON());
         });
     }
+
+    private static partial JsValue URLStaticParse(JsRealm realm, string @url, string? @base);
+
+    private static partial JsValue URLStaticCanParse(JsRealm realm, string @url, string? @base);
 }

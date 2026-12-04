@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>
+/// CSSOM View queries that script answers from the engine's laid-out box tree:
+/// <c>document.elementFromPoint</c>, <c>element.checkVisibility</c> and
+/// <c>document.scrollingElement</c>. Each page writes what it read into
+/// <c>#out</c>, which sits at the top of the page so that the boxes under test
+/// keep fixed positions below it.
+/// </summary>
+[TestClass]
+public sealed class EngineCssomViewQueryTests
+{
+    private static readonly RenderOptions DefaultOptions = new(new ViewportSize(800, 600), 16f);
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint", "5")]
+    public async Task elementFromPoint_returns_the_topmost_laid_out_element_at_a_viewport_point()
+    {
+        var html = @"<!doctype html><html><body style='margin:0'>
+            <div id='a' style='position:absolute;left:0;top:100px;width:200px;height:100px'>
+              <div id='b' style='margin-left:50px;width:50px;height:50px'></div>
+            </div>
+            <div id='fixed' style='position:fixed;left:300px;top:100px;width:50px;height:50px'></div>
+            <div id='tall' style='position:absolute;left:0;top:500px;width:10px;height:2000px'></div>
+            <p id='out' style='margin:0;height:20px'>?</p>
+            <script>
+                function at(x, y) { var e = document.elementFromPoint(x, y); return e === null ? 'null' : (e.id || e.localName); }
+                var seen = [at(10, 110), at(60, 110), at(60, 160), at(310, 110), at(700, 300), at(900, 10), at(10, -5)];
+                window.scrollTo(0, 100);
+                seen.push(at(60, 10), at(310, 110), at(700, 300));
+                document.getElementById('out').textContent = 'hits=' + seen.join(',');
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("hits=a,b,a,fixed,html,null,null,b,fixed,html");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility", "7")]
+    public async Task checkVisibility_reports_whether_an_element_has_a_box_and_passes_the_requested_checks()
+    {
+        var html = @"<!doctype html><html><body style='margin:0'>
+            <p id='out'>?</p>
+            <div id='shown'>shown</div>
+            <div id='none' style='display:none'><span id='inNone'>x</span></div>
+            <div id='contents' style='display:contents'><span id='inContents'>x</span></div>
+            <div id='hidden' style='visibility:hidden'><span id='inHidden'>x</span><span id='revealed' style='visibility:visible'>x</span></div>
+            <div id='clear' style='opacity:0'><span id='inClear'>x</span></div>
+            <script>
+                function check(id, options) { return id + '=' + document.getElementById(id).checkVisibility(options); }
+                document.getElementById('out').textContent = [
+                    check('shown'), check('none'), check('inNone'), check('contents'), check('inContents'),
+                    check('hidden'), check('inHidden', { visibilityProperty: true }), check('revealed', { checkVisibilityCSS: true }),
+                    check('inClear'), check('inClear', { opacityProperty: true }), check('clear', { checkOpacity: true }),
+                    check('shown', { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })
+                ].join(' ');
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain(
+            "shown=true none=false inNone=false contents=false inContents=true "
+            + "hidden=true inHidden=false revealed=true inClear=true inClear=false clear=false shown=true");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement", "5")]
+    public async Task scrollingElement_in_quirks_mode_is_the_body_unless_the_body_scrolls_on_its_own()
+    {
+        const string script = @"<script>
+                document.getElementById('out').textContent = document.compatMode + ':'
+                    + (document.scrollingElement === null ? 'null' : document.scrollingElement.localName);
+            </script>";
+
+        var plain = await RenderHtmlAsync("<html><body><p id='out'>?</p>" + script + "</body></html>");
+        var scrollable = await RenderHtmlAsync(
+            "<html style='overflow:hidden'><body style='overflow:auto'><p id='out'>?</p>" + script + "</body></html>");
+        var standards = await RenderHtmlAsync(
+            "<!doctype html><html style='overflow:hidden'><body style='overflow:auto'><p id='out'>?</p>" + script + "</body></html>");
+
+        plain.DisplayText.Should().Contain("BackCompat:body");
+        scrollable.DisplayText.Should().Contain("BackCompat:null");
+        standards.DisplayText.Should().Contain("CSS1Compat:html");
+    }
+
+    private static async Task<RenderOutcome> RenderHtmlAsync(string html)
+    {
+        var tempHtml = Path.Combine(Path.GetTempPath(), $"starling-cssom-view-{Guid.NewGuid():N}.html");
+        var tempPng = Path.Combine(Path.GetTempPath(), $"starling-cssom-view-{Guid.NewGuid():N}.png");
+        await File.WriteAllTextAsync(tempHtml, html, CancellationToken.None);
+        try
+        {
+            var engine = new StarlingEngine();
+            var url = new Uri(tempHtml).AbsoluteUri;
+            var result = await engine.RenderAsync(url, DefaultOptions, tempPng, CancellationToken.None);
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            return result.Value;
+        }
+        finally
+        {
+            try { File.Delete(tempHtml); } catch (IOException) { }
+            try { File.Delete(tempPng); } catch (IOException) { }
+        }
+    }
+}

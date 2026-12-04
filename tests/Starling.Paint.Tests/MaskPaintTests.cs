@@ -395,6 +395,40 @@ public sealed class MaskPaintTests
         bb.Should().BeLessThan(100);
     }
 
+    /// <summary>
+    /// A layout-sized mask tile (200,000 px square) must not size an
+    /// allocation. The opaque no-repeat tile starts at x = 40, so the group
+    /// shows from there and stays masked out to its left.
+    /// </summary>
+    [TestMethod]
+    public void Oversized_mask_tile_paints_its_visible_part()
+    {
+        var buf = new byte[4 * 4 * 4];
+        Array.Fill(buf, (byte)255);
+        using var mask = DecodedImage.FromBuffer(4, 4, buf);
+        var bounds = new LayoutRect(0, 0, 100, 100);
+
+        var list = new PaintList();
+        list.Add(new PushMask(
+            Bounds: bounds,
+            Radii: CornerRadii.None,
+            Mask: mask,
+            MaskGradient: null,
+            MaskRenderWidth: 200_000,
+            MaskRenderHeight: 200_000,
+            MaskOffsetX: 40,
+            MaskOffsetY: 0,
+            MaskRepeat: MaskRepeatMode.NoRepeat));
+        list.Add(new FillRect(bounds, Red, FillRectPixelAlignment.Preserve));
+        list.Add(PopMask.Instance);
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(100, 100));
+
+        bmp.GetPixel(20, 50).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255));
+        bmp.GetPixel(70, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
+
     // ---- Fix #5: mask-repeat space and round ----------------------------------
 
     /// <summary>

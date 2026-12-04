@@ -102,6 +102,66 @@ public sealed class CookieTests
         Eval(runtimeB, "result = document.cookie;").AsString.Should().Be("");
     }
 
+    [TestMethod]
+    [DataRow("https://example.com/", "k=v; HttpOnly")]
+    [DataRow("http://example.com/", "k=v; Secure")]
+    [DataRow("https://sub.example.com/", "k=v; Domain=other.example")]
+    [DataRow("https://example.co.uk/", "k=v; Domain=co.uk")]
+    [DataRow("http://example.com/", "__Secure-k=v; Secure")]
+    [DataRow("https://example.com/", "__Host-k=v; Secure; Path=/; Domain=example.com")]
+    [Starling.Spec.Spec("rfc6265bis", "https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html#name-storage-model", "5.7")]
+    public void Setter_ignores_cookies_a_non_http_api_must_not_store(string url, string cookie)
+    {
+        var (runtime, _, jar) = BuildEnv(url);
+        runtime.SetGlobal("cookie", JsValue.String(cookie));
+        Eval(runtime, "document.cookie = cookie;");
+        jar.Count.Should().Be(0);
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("rfc6265bis", "https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html#name-retrieval-algorithm", "5.8.3")]
+    public void Getter_omits_http_only_cookies()
+    {
+        var (runtime, _, jar) = BuildEnv("https://example.com/");
+        jar.StoreFromHeaders(Starling.Url.UrlParser.Parse("https://example.com/").Value,
+            ["visible=1; Path=/", "session=2; Path=/; HttpOnly"]);
+        Eval(runtime, "result = document.cookie;").AsString.Should().Be("visible=1");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("rfc6265bis", "https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html#name-storage-model", "5.7")]
+    public void Setter_cannot_replace_an_http_only_cookie()
+    {
+        var (runtime, _, jar) = BuildEnv("https://example.com/");
+        var url = Starling.Url.UrlParser.Parse("https://example.com/").Value;
+        jar.StoreFromHeaders(url, ["session=server; Path=/; HttpOnly"]);
+        Eval(runtime, "document.cookie = 'session=script; Path=/';");
+        jar.BuildCookieHeader(url).Should().Be("session=server");
+    }
+
+    [TestMethod]
+    [DataRow("file://example.com/page.html")]
+    [DataRow("about:blank")]
+    [DataRow("data:text/html,page")]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie", "3.1.5")]
+    public void Documents_without_an_http_url_neither_read_nor_write_cookies(string url)
+    {
+        var (runtime, _, jar) = BuildEnv(url);
+        var http = Starling.Url.UrlParser.Parse("http://example.com/").Value;
+        jar.StoreFromHeaders(http, ["k=v; Path=/"]);
+        Eval(runtime, "document.cookie = 'written=1; Path=/'; result = document.cookie;").AsString.Should().Be("");
+        jar.BuildCookieHeader(http).Should().Be("k=v");
+    }
+
+    [TestMethod]
+    [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie", "3.1.5")]
+    public void Cookie_uses_the_current_document_url_after_push_state()
+    {
+        var (runtime, _, jar) = BuildEnv("https://example.com/");
+        jar.StoreFromHeaders(Starling.Url.UrlParser.Parse("https://example.com/app/").Value, ["k=v; Path=/app"]);
+        Eval(runtime, "history.pushState(null, '', '/app/page'); result = document.cookie;").AsString.Should().Be("k=v");
+    }
+
     private static (JsRuntime Runtime, Document Doc, CookieJar Jar) BuildEnv(string url, CookieJar? jar = null)
     {
         var doc = new Document();

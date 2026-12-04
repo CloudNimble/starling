@@ -4,10 +4,10 @@
   "extensions": [{ "interface": "Document", "members": ["cookie"] }],
   "instanceMembers": [
     { "interface": "Window", "implementation": "WindowViewport", "members": ["scrollX", "scrollY", "pageXOffset", "pageYOffset"] },
+    { "interface": "Window", "implementation": "DocumentAddress", "members": ["origin", "isSecureContext"] },
     { "interface": "MediaQueryList", "implementation": "MediaQueryResult", "members": ["matches", "media"] },
-    { "interface": "CSSStyleDeclaration", "implementation": "WindowComputedStyle", "members": ["getPropertyValue"] },
     { "interface": "Navigator", "implementation": "WindowNavigator",
-      "members": ["userAgent", "appName", "appVersion", "platform", "language", "languages", "onLine", "cookieEnabled", "javaEnabled"] },
+      "members": ["userAgent", "appName", "appVersion", "platform", "vendor", "language", "languages", "onLine", "cookieEnabled", "javaEnabled", "pdfViewerEnabled", "hardwareConcurrency", "maxTouchPoints"] },
     { "interface": "Location", "implementation": "WindowLocation",
       "members": ["protocol", "host", "hostname", "port", "pathname", "search"],
       "getterOnly": ["protocol", "host", "hostname", "port", "pathname", "search"] },

@@ -81,25 +81,12 @@ public static class AnimationFrameBinding
             }
             catch (JsThrow ex)
             {
-                realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in animation frame) {DescribeThrown(ex.Value)}");
+                ErrorReporting.Report(realm, ex.Value, ex, "Uncaught (in animation frame)");
             }
             catch (Exception ex)
             {
                 realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in animation frame) {ex.Message}");
             }
         });
-    }
-
-    private static string DescribeThrown(JsValue value)
-    {
-        if (value.IsObject)
-        {
-            var msg = value.AsObject.Get("message");
-            if (!msg.IsUndefined)
-            {
-                return JsValue.ToStringValue(msg);
-            }
-        }
-        return JsValue.ToStringValue(value);
     }
 }

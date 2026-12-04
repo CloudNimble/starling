@@ -59,7 +59,7 @@ public sealed class FontFaceAtRuleTests
         var src = rule.Sources.Should().ContainSingle().Subject.Should()
             .BeOfType<UrlFontSource>().Subject;
         src.Url.Should().Be("foo.woff2");
-        src.Format.Should().Be("woff2");
+        src.Format.Should().Be(FontSourceFormat.Woff2);
     }
 
     [SpecFact]
@@ -76,7 +76,7 @@ public sealed class FontFaceAtRuleTests
         var src = rule.Sources.Should().ContainSingle().Subject.Should()
             .BeOfType<UrlFontSource>().Subject;
         src.Url.Should().Be("foo.ttf");
-        src.Format.Should().BeNull();
+        src.Format.Should().Be(FontSourceFormat.Unset);
     }
 
     [SpecFact]

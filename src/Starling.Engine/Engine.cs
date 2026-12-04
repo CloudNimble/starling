@@ -289,7 +289,9 @@ public sealed partial class StarlingEngine
             {
                 await scriptsFetch.ConfigureAwait(false);
             }
-            if (scripts.Scripts.Count > 0 || scripts.ModuleScripts.Count > 0)
+            // An event handler content attribute is script too: a page whose
+            // only script is <body onload> still needs a realm.
+            if (scripts.Scripts.Count > 0 || scripts.ModuleScripts.Count > 0 || doc.HasEventHandlerAttributes)
             {
                 // Lay out against the pre-script DOM so JS can call
                 // getBoundingClientRect / offsetWidth / getComputedStyle and
@@ -346,7 +348,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, jsLayoutHost, viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -411,7 +413,7 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_backgrounds"))
         {
             await images
-                .FetchBackgroundsAsync(EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
                 .ConfigureAwait(false);
         }
         if (roz.Checkpoint("post_fetch_backgrounds") is { } bgErr)
@@ -452,7 +454,7 @@ public sealed partial class StarlingEngine
             {
                 StarlingTelemetry.Counter("engine.render.reused_prelayout", 1);
                 var (reuseRoot, _) = jsLayoutHost!.Materialized;
-                bitmap = _painter.PaintLaidOut(reuseRoot, renderViewport, images, webFonts);
+                bitmap = _painter.PaintLaidOut(reuseRoot, renderViewport, scrollState: null, images, webFonts);
             }
             else
             {
@@ -693,7 +695,7 @@ public sealed partial class StarlingEngine
                 // blocking scripts and CSS/fonts can delay first paint, but
                 // images and defer/async/module scripts settle after the first
                 // visible frame.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc);
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes;
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, baseUrl: u, ct)
@@ -782,7 +784,7 @@ public sealed partial class StarlingEngine
                             stylesheets.FetchAllAsync(doc, baseUrl: u, ct)
                         ).ConfigureAwait(false);
                         await images
-                            .FetchBackgroundsAsync(EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -797,20 +799,26 @@ public sealed partial class StarlingEngine
                     {
                         Starling.Layout.Box.BlockBox root;
                         Starling.Css.Cascade.StyleEngine style;
+                        LayoutInputs? staticLayoutInputs;
                         if (reuseHost is { HasLayout: true } h
                             && h.LaidOutVersion == doc.LayoutInvalidationVersion)
                         {
                             (root, style) = h.Materialized;
+                            // The host's tree may predate mutations that do not
+                            // advance LayoutInvalidationVersion, so its exact
+                            // inputs are unknown.
+                            staticLayoutInputs = null;
                         }
                         else
                         {
                             (root, style) = _painter.LayoutDocumentWithStyle(
                                 doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
                                 colorScheme: options.PreferredColorScheme, ct: ct, scrollState: scrollState);
+                            staticLayoutInputs = LayoutInputs.Current(doc, images, webFonts, style);
                         }
                         return new LaidOutPage(
                             root, doc, style, viewport, url, ExtractTitle(doc), images, stylesheets, webFonts,
-                            options.FontSize, security, ownsHttp ? http : null,
+                            options.FontSize, staticLayoutInputs, security, ownsHttp ? http : null,
                             scrollState: scrollState);
                     }
 
@@ -820,7 +828,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, progressiveHost, viewport, options.DeviceScaleFactor, windowState, ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -867,7 +875,7 @@ public sealed partial class StarlingEngine
                                 images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct)
                             ).ConfigureAwait(false);
                             await images
-                                .FetchBackgroundsAsync(EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
                                 .ConfigureAwait(false);
                             StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
 
@@ -889,7 +897,7 @@ public sealed partial class StarlingEngine
                             LaidOutPage HandOff(LaidOutPage page)
                             {
                                 var live = new PageScripting(
-                                    session.Session, session.Http, session.Fetcher, doc, scrollState, progressiveHost);
+                                    session.Session, session.Http, session.Fetcher, session.Links, doc, scrollState, progressiveHost);
                                 sessionEnded = true;  // page.Dispose() tears the session down now
                                 scriptsDisposed = true;
                                 page.AttachScripting(live);
@@ -932,7 +940,7 @@ public sealed partial class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        await RunScriptsAsync(doc, u, scripts, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -940,7 +948,7 @@ public sealed partial class StarlingEngine
                     {
                         DisposeScripts();
                         await images
-                            .FetchBackgroundsAsync(EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
+                            .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -1001,6 +1009,7 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("viewport.h", options.Viewport.Height);
 
         var viewport = new LayoutSize(options.Viewport.Width, options.Viewport.Height);
+        RefreshStyleSheets(page);
 
         // Reuse the page's persistent StyleEngine and a retained box tree,
         // recomputing only the subtrees this frame's mutations touched. The
@@ -1024,12 +1033,12 @@ public sealed partial class StarlingEngine
     /// Ticks the page's animation and transition engines forward, then runs the
     /// painter with the timestamp threaded through the cascade so any in-flight
     /// CSS animations and transitions sample their current value into the
-    /// returned bitmap. The page's box tree is rebuilt from scratch each call —
-    /// a fresh box-tree builder with a new per-build cascade cache — so the same
-    /// <see cref="LaidOutPage"/> can drive an arbitrary frame sequence at the
-    /// cost of a full relayout per frame. (Incremental fragment reuse is the
-    /// planned replacement.) Callers typically loop calling this once per rAF
-    /// tick.
+    /// returned bitmap. A frame paints the page's existing box tree when
+    /// <see cref="CanPaintExistingTree"/> holds. Otherwise the box tree is
+    /// rebuilt from scratch — a fresh box-tree builder with a new per-build
+    /// cascade cache — at the cost of a full relayout for that frame.
+    /// (Incremental fragment reuse is the planned replacement.) Callers
+    /// typically loop calling this once per rAF tick.
     /// </summary>
     public Starling.Common.Image.RenderedBitmap RenderFrame(LaidOutPage page, long nowMs)
     {
@@ -1037,10 +1046,16 @@ public sealed partial class StarlingEngine
 
         PrepareAnimationFrame(page, nowMs);
 
+        var viewport = new LayoutSize(page.Viewport.Width, page.Viewport.Height);
+        if (CanPaintExistingTree(page, nowMs))
+        {
+            return _painter.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts);
+        }
+
         return _painter.RenderWithStyle(
             page.Document,
             page.Style,
-            new LayoutSize(page.Viewport.Width, page.Viewport.Height),
+            viewport,
             page.Images,
             page.WebFonts,
             nowMs: (double)nowMs,
@@ -1063,6 +1078,20 @@ public sealed partial class StarlingEngine
             page.WebFonts,
             page.ScrollState);
     }
+
+    /// <summary>
+    /// Whether a layout of <paramref name="page"/> at its own viewport and
+    /// <paramref name="nowMs"/> would rebuild the tree the page already holds.
+    /// Call after <see cref="PrepareAnimationFrame"/>, whose event listeners
+    /// can mutate the DOM. False after any DOM mutation, late image or web
+    /// font, media or interaction context change, and whenever an animation
+    /// or transition changes a style at <paramref name="nowMs"/>.
+    /// </summary>
+    private static bool CanPaintExistingTree(LaidOutPage page, long nowMs)
+        // Order matters: the style check feeds the boxes' styles to the
+        // animation compositor, which is only sound while they are current.
+        => page.RootIsCurrentStaticLayout
+            && Starling.Layout.LayoutEngine.StaticTreeHoldsAt(page.Style, page.Document, page.Root, nowMs);
 
     public CompositedPageRenderer CreateCompositedRenderer(LaidOutPage page)
     {
@@ -1107,6 +1136,7 @@ public sealed partial class StarlingEngine
     public void PrepareAnimationFrame(LaidOutPage page, long nowMs)
     {
         ArgumentNullException.ThrowIfNull(page);
+        RefreshStyleSheets(page);
         PrimeDeclarativeAnimations(page);
         page.Style.AnimationEngine.Tick(nowMs);
         page.Style.TransitionEngine.Tick(nowMs);
@@ -1119,6 +1149,17 @@ public sealed partial class StarlingEngine
         // so they run on this thread — the same one that pumps rAF callbacks.
         Css.Animations.AnimationEventDispatcher.DispatchPending(
             page.Style.AnimationEngine, page.Style.TransitionEngine);
+    }
+
+    // The page's style engine outlives layouts, so a CSSOM edit must reach it
+    // before the next frame or capture reads it.
+    internal void RefreshStyleSheets(LaidOutPage page)
+    {
+        if (page.StyleSheetVersion != page.Document.StyleSheetVersion)
+        {
+            _painter.RefreshAuthorStylesheets(page.Document, page.Style, page.Stylesheets.Resolve);
+            page.StyleSheetVersion = page.Document.StyleSheetVersion;
+        }
     }
 
     /// <summary>
@@ -1166,6 +1207,7 @@ public sealed partial class StarlingEngine
     public bool HasActiveAnimations(LaidOutPage page)
     {
         ArgumentNullException.ThrowIfNull(page);
+        RefreshStyleSheets(page);
         PrimeDeclarativeAnimations(page);
         return page.Style.AnimationEngine.HasInFlight || page.Style.TransitionEngine.ActiveCount > 0;
     }
@@ -1198,10 +1240,14 @@ public sealed partial class StarlingEngine
         // The store rides along only when the capture viewport matches the
         // page layout viewport: a full-page capture lays out at the document
         // height, and letting that pass re-record root geometry would clamp
-        // the live root offset against the wrong scrollport.
-        using var bitmap = _painter.RenderWithStyle(
-            page.Document, page.Style, viewport, page.Images, page.WebFonts, nowMs: (double)nowMs,
-            scrollState: fullPage ? null : page.ScrollState);
+        // the live root offset against the wrong scrollport. A full-page
+        // capture therefore never paints the page's own tree, which was laid
+        // out with the store at the window viewport.
+        using var bitmap = !fullPage && CanPaintExistingTree(page, nowMs)
+            ? _painter.PaintLaidOut(page.Root, viewport, page.ScrollState, page.Images, page.WebFonts)
+            : _painter.RenderWithStyle(
+                page.Document, page.Style, viewport, page.Images, page.WebFonts, nowMs: (double)nowMs,
+                scrollState: fullPage ? null : page.ScrollState);
 
         EnsureOutputDirectory(outputPath);
         using var image = Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(
@@ -1319,7 +1365,7 @@ public sealed partial class StarlingEngine
     /// <c>setTimeout</c> / rAF bootstrappers settle within a wall-clock budget.
     /// </remarks>
     private async Task RunScriptsAsync(
-        Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher,
+        Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
         CancellationToken ct)
     {
@@ -1337,7 +1383,7 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
 
-        var session = BeginScripts(document, baseUrl, scriptFetcher, layoutHost, viewport, devicePixelRatio, windowState, ct);
+        var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, ct);
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
@@ -1362,6 +1408,7 @@ public sealed partial class StarlingEngine
         // work goes through it.
         public required IScriptSession Session { get; init; }
         public required HashSet<Element> Executed { get; init; }
+        public required LinkResourceLoader Links { get; init; }
         public required StarlingHttpClient Http { get; init; }
         public required Document Document { get; init; }
         public required StarlingUrl BaseUrl { get; init; }
@@ -1376,7 +1423,7 @@ public sealed partial class StarlingEngine
     /// <see cref="EndScripts"/> (it owns an HTTP client and installed hooks).
     /// </summary>
     private ScriptSession BeginScripts(
-        Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher,
+        Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
         CancellationToken ct)
     {
@@ -1415,6 +1462,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, baseUrl, inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -1448,8 +1496,17 @@ public sealed partial class StarlingEngine
         // <script> to the connected DOM, the backend runs it (or, for
         // script-inserted async / external scripts, defers it to the
         // dynamic-script pump) through the same compile+run path.
-        document.NodeConnected = node => inner.OnScriptElementConnected(node);
+        var links = session.Links;
+        document.NodeConnected = node =>
+        {
+            links.OnConnected(node);
+            inner.OnScriptElementConnected(node);
+        };
+        document.ResourceAttributeChanged = links.OnAttributeChanged;
+        links.QueueParserLinks(document);
 
+        // The parser-inserted scripts run as if the parser were still at work.
+        inner.SetDocumentReadiness(DocumentReadyState.Loading);
         return session;
     }
 
@@ -1532,6 +1589,7 @@ public sealed partial class StarlingEngine
 
         // load event after subresources have settled, then one more drain pass
         // for listeners that schedule further work.
+        s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
         s.Session.FireLoad();
         var tFireLoad = sw.ElapsedMilliseconds;
         await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
@@ -1548,6 +1606,7 @@ public sealed partial class StarlingEngine
     private void EndScripts(ScriptSession s)
     {
         s.Document.NodeConnected = null;
+        s.Document.ResourceAttributeChanged = null;
         // Disposing the session detaches the src-set hook so the document is
         // inert again (and releases any backend-held realm state).
         s.Session.Dispose();
@@ -1573,6 +1632,9 @@ public sealed partial class StarlingEngine
                 ExecuteScript(s, script, ct);
             }
         }
+
+        // The parser is done once its blocking scripts have run (HTML §13.2.7).
+        s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
         if (!includeDefer)
         {
             return;
@@ -1620,15 +1682,23 @@ public sealed partial class StarlingEngine
         }
     }
 
-    /// <summary>Run a single classic script through the active backend session,
-    /// deduping on the source <see cref="Element"/> so a script can never execute
-    /// twice. Failures are fail-soft (logged via diagnostics), matching the
-    /// document-order batch behaviour.</summary>
+    /// <summary>Run a single classic script, or register a single import map,
+    /// through the active backend session, deduping on the source
+    /// <see cref="Element"/> so a script can never execute twice. Failures are
+    /// fail-soft (logged via diagnostics), matching the document-order batch
+    /// behaviour.</summary>
     private void ExecuteScript(ScriptSession s, LoadedScript script, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!s.Executed.Add(script.Element))
         {
+            return;
+        }
+
+        if (script.Kind == LoadedScriptKind.ImportMap)
+        {
+            // The session registers the map and reports an invalid one itself.
+            s.Session.OnScriptElementConnected(script.Element);
             return;
         }
 
@@ -1695,7 +1765,8 @@ public sealed partial class StarlingEngine
             catch (ScriptThrow ex)
             {
                 StarlingTelemetry.Counter("engine.module.failed", 1);
-                StarlingEngineLog.UncaughtModuleError(_jsConsoleLog, label, ex.Message);
+                StarlingEngineLog.UncaughtModuleError(_jsConsoleLog, label, ex.Message,
+                    string.IsNullOrEmpty(ex.JsStack) ? "(no JS stack)" : ex.JsStack);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1735,6 +1806,14 @@ public sealed partial class StarlingEngine
         {
             ct.ThrowIfCancellationRequested();
             iters++;
+
+            // Link loads complete before the clock advances, for the reason
+            // dynamic scripts do: a chunk loader's watchdog timer must not win
+            // against the network.
+            if (await s.Links.DrainAsync().ConfigureAwait(false))
+            {
+                continue;
+            }
 
             if (s.Session.OnlyClockWorkPending)
             {
@@ -2428,8 +2507,8 @@ internal static partial class StarlingEngineLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Script compile/run failure ({Label}): {Message}")]
     public static partial void ScriptRunFailure(ILogger logger, string label, string message);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Uncaught module error ({Label}): {Message}")]
-    public static partial void UncaughtModuleError(ILogger logger, string label, string message);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Uncaught module error ({Label}): {Message}\n{JsStack}")]
+    public static partial void UncaughtModuleError(ILogger logger, string label, string message, string jsStack);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Module compile/run failure ({Label}): {Message}")]
     public static partial void ModuleRunFailure(ILogger logger, string label, string message);

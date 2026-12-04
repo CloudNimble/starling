@@ -20,22 +20,162 @@ internal static partial class CssomBindings
             return;
         }
 
+        InstallStyleSheet(realm);
+        InstallCSSStyleSheet(realm);
+        InstallCSSStyleDeclaration(realm);
+        InstallCSSStyleProperties(realm);
+        InstallDocument(realm);
+        InstallShadowRoot(realm);
+        IdlInterfaces.RegisterWrapper<CssStyleDeclaration>(realm, (proto, self) => CSSStyleDeclarationProperties.Wrap(realm, proto, self));
     }
 
-    internal static void InstallCSSStyleSheet(JsRealm realm, JsObject prototype, CssomStyleSheet implementation)
+    private static void InstallStyleSheet(JsRealm realm)
     {
-        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
-            CSSStyleSheetCssRules(realm, implementation, prototype));
-        IdlInterfaces.Getter(realm, prototype, "rules", thisValue =>
-            CSSStyleSheetRules(realm, implementation, prototype));
+        var prototype = IdlInterfaces.Define<IStyleSheet>(realm, "StyleSheet", null);
         IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
-            IdlMarshal.WrapString(implementation.Type));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "type").Type));
         IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlMarshal.WrapString(implementation.Href));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "ownerNode", thisValue =>
+            StyleSheetOwnerNode(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "ownerNode"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "title", thisValue =>
-            IdlMarshal.WrapString(implementation.Title));
-        IdlInterfaces.Getter(realm, prototype, "disabled", thisValue =>
-            JsValue.Boolean(implementation.Disabled));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "title").Title));
+        IdlInterfaces.Accessor(realm, prototype, "disabled", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "disabled").Disabled), (thisValue, value) => IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "disabled").Disabled = JsValue.ToBoolean(value));
+    }
+
+    private static void InstallCSSStyleSheet(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<CssomStyleSheet>(realm, "CSSStyleSheet", "StyleSheet", 0, args => ConstructCSSStyleSheet(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
+            CSSStyleSheetCssRules(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "cssRules"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "insertRule");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleSheet", "insertRule");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
+            return JsValue.Number(unchecked((uint)self.InsertRule(arg0, arg1)));
+        });
+        IdlInterfaces.Operation(realm, prototype, "deleteRule", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "deleteRule");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleSheet", "deleteRule");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            self.DeleteRule(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "replace", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "replace");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleSheet", "replace");
+            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+            return CSSStyleSheetReplace(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "replaceSync", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "replaceSync");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleSheet", "replaceSync");
+            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+            self.ReplaceSync(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Getter(realm, prototype, "rules", thisValue =>
+            CSSStyleSheetRules(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "rules"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "addRule", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "addRule");
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? "undefined" : IdlMarshal.ToDomString(realm, value0);
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? "undefined" : IdlMarshal.ToDomString(realm, value1);
+            var value2 = IdlMarshal.Argument(args, 2);
+            var arg2 = value2.IsUndefined ? (int?)null : IdlMarshal.ToUnsignedLong(realm, value2);
+            return CSSStyleSheetAddRule(realm, self, thisValue.AsObject, arg0, arg1, arg2);
+        });
+        IdlInterfaces.Operation(realm, prototype, "removeRule", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "removeRule");
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value0);
+            self.RemoveRule(arg0);
+            return JsValue.Undefined;
+        });
+    }
+
+    private static void InstallCSSStyleDeclaration(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssStyleDeclaration>(realm, "CSSStyleDeclaration", null);
+        IdlInterfaces.Accessor(realm, prototype, "cssText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "cssText").CssText), (thisValue, value) => IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "cssText").CssText = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "length").Count)));
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlMarshal.WrapString(self.ItemName(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "getPropertyValue", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "getPropertyValue");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "getPropertyValue");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlMarshal.WrapString(self.GetPropertyValue(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "getPropertyPriority", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "getPropertyPriority");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "getPropertyPriority");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlMarshal.WrapString(self.GetPropertyPriority(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "setProperty", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "setProperty");
+            IdlMarshal.RequireArguments(realm, args, 2, "CSSStyleDeclaration", "setProperty");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = (IdlMarshal.Argument(args, 1).IsNull ? "" : IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
+            var value2 = IdlMarshal.Argument(args, 2);
+            var arg2 = value2.IsUndefined ? "" : (value2.IsNull ? "" : IdlMarshal.ToDomString(realm, value2));
+            self.SetProperty(arg0, arg1, arg2);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "removeProperty", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "removeProperty");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "removeProperty");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlMarshal.WrapString(self.RemoveProperty(arg0));
+        });
+        IdlInterfaces.Getter(realm, prototype, "parentRule", thisValue =>
+            CSSStyleDeclarationParentRule(realm, IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "parentRule"), thisValue.AsObject));
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallCSSStyleProperties(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssStyleProperties>(realm, "CSSStyleProperties", "CSSStyleDeclaration");
+        IdlInterfaces.Accessor(realm, prototype, "cssFloat", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssStyleProperties>(realm, thisValue, "CSSStyleProperties", "cssFloat").CssFloat), (thisValue, value) => IdlMarshal.Receiver<CssStyleProperties>(realm, thisValue, "CSSStyleProperties", "cssFloat").CssFloat = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+    }
+
+    private static void InstallDocument(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
+        IdlInterfaces.Accessor(realm, prototype, "adoptedStyleSheets", thisValue =>
+            GetDocumentAdoptedStyleSheets(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "adoptedStyleSheets"), thisValue.AsObject), (thisValue, value) =>
+            SetDocumentAdoptedStyleSheets(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "adoptedStyleSheets"), thisValue.AsObject, value));
+    }
+
+    private static void InstallShadowRoot(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "ShadowRoot");
+        IdlInterfaces.Accessor(realm, prototype, "adoptedStyleSheets", thisValue =>
+            GetShadowRootAdoptedStyleSheets(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "adoptedStyleSheets"), thisValue.AsObject), (thisValue, value) =>
+            SetShadowRootAdoptedStyleSheets(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "adoptedStyleSheets"), thisValue.AsObject, value));
     }
 
     internal static void InstallStyleSheetList(JsRealm realm, JsObject prototype, IReadOnlyList<CssomStyleSheet> implementation)
@@ -72,56 +212,30 @@ internal static partial class CssomBindings
             JsValue.Number(implementation.Type));
     }
 
-    internal static void InstallCSSStyleDeclaration(JsRealm realm, JsObject prototype, CssomDeclarationBlock implementation)
-    {
-        IdlInterfaces.Accessor(realm, prototype, "cssText", thisValue =>
-            IdlMarshal.WrapString(implementation.CssText), (thisValue, value) => implementation.CssText = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
-            JsValue.Number(unchecked((uint)implementation.Count)));
-        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "item");
-            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.ItemName(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "getPropertyValue", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "getPropertyValue");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.GetPropertyValue(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "getPropertyPriority", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "getPropertyPriority");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.GetPropertyPriority(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "setProperty", 2, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 2, "CSSStyleDeclaration", "setProperty");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var arg1 = (IdlMarshal.Argument(args, 1).IsNull ? "" : IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
-            var value2 = IdlMarshal.Argument(args, 2);
-            var arg2 = value2.IsUndefined ? "" : (value2.IsNull ? "" : IdlMarshal.ToDomString(realm, value2));
-            self.SetProperty(arg0, arg1, arg2);
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Operation(realm, prototype, "removeProperty", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleDeclaration", "removeProperty");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.RemoveProperty(arg0));
-        });
-    }
+    internal static readonly IdlLegacyObject<CssStyleDeclaration>.Indexed CSSStyleDeclarationProperties = new(
+        self => self.Count, (realm, self, index) => (uint)index < (uint)self.Count ? IdlMarshal.WrapString(self.ItemName(index)) : JsValue.Null, null);
+
+    private static partial JsValue StyleSheetOwnerNode(JsRealm realm, IStyleSheet self, JsObject wrapper);
 
     private static partial JsValue CSSStyleSheetCssRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper);
 
+    private static partial JsValue CSSStyleSheetReplace(JsRealm realm, CssomStyleSheet self, JsObject wrapper, string @text);
+
     private static partial JsValue CSSStyleSheetRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper);
+
+    private static partial JsValue CSSStyleSheetAddRule(JsRealm realm, CssomStyleSheet self, JsObject wrapper, string @selector, string @style, int? @index);
+
+    private static partial Func<CssomStyleSheet> ConstructCSSStyleSheet(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue CSSStyleDeclarationParentRule(JsRealm realm, CssStyleDeclaration self, JsObject wrapper);
+
+    private static partial JsValue GetDocumentAdoptedStyleSheets(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial void SetDocumentAdoptedStyleSheets(JsRealm realm, Document self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetShadowRootAdoptedStyleSheets(JsRealm realm, ShadowRoot self, JsObject wrapper);
+
+    private static partial void SetShadowRootAdoptedStyleSheets(JsRealm realm, ShadowRoot self, JsObject wrapper, JsValue value);
 
     private static partial JsValue StyleSheetListItem(JsRealm realm, IReadOnlyList<CssomStyleSheet> self, JsObject wrapper, int @index);
 

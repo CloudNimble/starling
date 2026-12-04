@@ -42,6 +42,9 @@ public sealed class LaidOutPage : IDisposable
     private readonly StarlingHttpClient? _http;
     private PageScripting? _scripting;
     private LayoutSession? _layoutSession;
+    // Null when Root did not come from a layout with no frame timestamp over
+    // these inputs: a relayout successor, or a tree adopted from script.
+    private readonly LayoutInputs? _staticLayoutInputs;
     private bool _disposed;
     private bool _resourcesTransferred;
 
@@ -56,6 +59,7 @@ public sealed class LaidOutPage : IDisposable
         StylesheetFetcher stylesheets,
         FontFaceRegistry webFonts,
         float? defaultFontSize,
+        LayoutInputs? staticLayoutInputs,
         ConnectionSecurity? security = null,
         StarlingHttpClient? http = null,
         PageScripting? scripting = null,
@@ -77,6 +81,8 @@ public sealed class LaidOutPage : IDisposable
         _http = http;
         _scripting = scripting;
         DefaultFontSize = defaultFontSize;
+        _staticLayoutInputs = staticLayoutInputs;
+        StyleSheetVersion = document.StyleSheetVersion;
         DisplayListVersion = System.Threading.Interlocked.Increment(ref _nextVersion);
     }
 
@@ -175,6 +181,18 @@ public sealed class LaidOutPage : IDisposable
 
     internal ImageFetcher Images => _images;
 
+    /// <summary>The <see cref="Document.StyleSheetVersion"/> whose author rules
+    /// <see cref="Style"/> holds.</summary>
+    internal int StyleSheetVersion { get; set; }
+
+    /// <summary>
+    /// True while <see cref="Root"/> is the tree a layout of <see cref="Document"/>
+    /// at <see cref="Viewport"/> with no frame timestamp would build now.
+    /// </summary>
+    internal bool RootIsCurrentStaticLayout
+        => _staticLayoutInputs is { } inputs
+            && inputs == LayoutInputs.Current(Document, _images, _webFonts, Style);
+
     /// <summary>
     /// The image resolver behind this page, exposed for paint hosts that
     /// want to re-render at a different scale or with a different style
@@ -199,8 +217,8 @@ public sealed class LaidOutPage : IDisposable
         _resourcesTransferred = true;
         var successor = new LaidOutPage(
             root, Document, style, viewport, Url, Title,
-            _images, _stylesheets, _webFonts, DefaultFontSize, Security, _http, _scripting,
-            ScrollState);
+            _images, _stylesheets, _webFonts, DefaultFontSize, staticLayoutInputs: null,
+            Security, _http, _scripting, ScrollState);
         // The incremental session owns the retained tree across reflows, so it
         // rides along to the successor (which now exposes that tree as its Root).
         successor._layoutSession = _layoutSession;

@@ -512,7 +512,8 @@ public sealed class DisplayListBuilder
         // Backgrounds and borders for box-bearing boxes. Only BlockContainer
         // qualifies unconditionally; InlineBox qualifies only when it is an
         // atomic inline (display:inline-block) — flattened spans have a zero
-        // frame and would otherwise emit a phantom rect at the origin.
+        // frame and would otherwise emit a phantom rect at the origin. A
+        // replaced box paints its decorations under its replaced content.
         //
         // AnonymousBlock must NOT paint decorations: per CSS 2.2 §9.2.2.1 an
         // anonymous box inherits only inheritable properties from its enclosing
@@ -532,7 +533,7 @@ public sealed class DisplayListBuilder
         var hasFrame = box.Frame.Width > 0 && box.Frame.Height > 0;
         var paintsBox = selfVisible
             && (box.Kind is BoxKind.BlockContainer
-                || (box.Kind == BoxKind.Inline && hasFrame));
+                || (box.Kind is BoxKind.Inline or BoxKind.Replaced && hasFrame));
 
         // CSS Masking 1 §5 — when the box carries a paintable mask-image the
         // entire element (background + border + content + descendants) is
@@ -1020,6 +1021,7 @@ public sealed class DisplayListBuilder
                     spec.Families,
                     spec.Bold,
                     spec.Italic,
+                    spec.Variations,
                     frag.Shaped));
             }
             return; // Text boxes have no children.
@@ -1336,8 +1338,7 @@ public sealed class DisplayListBuilder
     /// </summary>
     private static void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
-        var decoded = imageBox.Source;
-        if (decoded.Width <= 0 || decoded.Height <= 0)
+        if (imageBox.Source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
         {
             return;
         }
@@ -1363,8 +1364,8 @@ public sealed class DisplayListBuilder
         // content box, and contain never exceeds it).
         var naturalW = imageBox.IntrinsicWidth;
         var naturalH = imageBox.IntrinsicHeight;
-        var hasRatio = naturalW > 0 && naturalH > 0;
-        var hasNatural = hasRatio && !imageBox.IntrinsicSizeIsRatioOnly;
+        var hasRatio = naturalW > 0 && naturalH > 0 && imageBox.Natural != NaturalDimensions.None;
+        var hasNatural = hasRatio && imageBox.Natural == NaturalDimensions.Size;
 
         var fitW = contentW;
         var fitH = contentH;
@@ -2490,6 +2491,7 @@ public sealed class DisplayListBuilder
                     spec.Families,
                     spec.Bold,
                     spec.Italic,
+                    spec.Variations,
                     frag.Shaped), shadowBounds, current, cull);
             }
 
@@ -2502,6 +2504,7 @@ public sealed class DisplayListBuilder
                 spec.Families,
                 spec.Bold,
                 spec.Italic,
+                spec.Variations,
                 frag.Shaped), glyphBounds, current, cull);
 
             if (lines != TextDecorationLines.None && frag.Width > 0)
@@ -2523,7 +2526,8 @@ public sealed class DisplayListBuilder
                     underlineOffset,
                     spec.Families,
                     spec.Bold,
-                    spec.Italic), glyphBounds, current, cull);
+                    spec.Italic,
+                    spec.Variations), glyphBounds, current, cull);
             }
         }
     }

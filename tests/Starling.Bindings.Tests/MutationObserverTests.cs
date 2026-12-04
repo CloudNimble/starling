@@ -223,6 +223,83 @@ public sealed class MutationObserverTests
     }
 
     [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-mutationobserver-observe", "4.3.1")]
+    public void Observe_implies_attributes_from_attributeFilter_or_attributeOldValue()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            globalThis.recs = [];
+            function watch(label, options) {
+                new MutationObserver(function (records) {
+                    for (var i = 0; i < records.length; i++) {
+                        recs.push(label + ':' + records[i].attributeName + ':' + records[i].oldValue);
+                    }
+                }).observe(document.body, options);
+            }
+            watch('filter', { attributeFilter: ['class'] });
+            watch('old', { attributeOldValue: true });
+            watch('plain', { attributeOldValue: false });
+            watch('undefined', { attributes: undefined, attributeFilter: ['id'] });
+            document.body.setAttribute('class', 'a');
+            document.body.setAttribute('id', 'b');
+            document.body.setAttribute('class', 'c');
+        """);
+        runtime.DrainMicrotasks();
+        Eval(runtime, "result = recs.join('|');").AsString.Should().Be(
+            "filter:class:null|filter:class:null"
+            + "|old:class:null|old:id:null|old:class:a"
+            + "|plain:class:null|plain:id:null|plain:class:null"
+            + "|undefined:id:null");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-mutationobserver-observe", "4.3.1")]
+    public void Observe_implies_characterData_from_characterDataOldValue()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            globalThis.recs = [];
+            var text = document.createTextNode('abc');
+            document.body.appendChild(text);
+            new MutationObserver(function (records) {
+                for (var i = 0; i < records.length; i++) {
+                    recs.push(records[i].type + ':' + records[i].oldValue);
+                }
+            }).observe(text, { characterDataOldValue: true });
+            text.data = 'xyz';
+        """);
+        runtime.DrainMicrotasks();
+        Eval(runtime, "result = recs.join('|');").AsString.Should().Be("characterData:abc");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-mutationobserver-observe", "4.3.1")]
+    public void Observe_rejects_options_that_contradict_each_other()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            function outcome(options) {
+                try {
+                    new MutationObserver(function () {}).observe(document.body, options);
+                    return 'ok';
+                } catch (e) {
+                    return e.constructor.name;
+                }
+            }
+            result = [
+                outcome({ childList: true, attributes: false, attributeOldValue: true }),
+                outcome({ childList: true, attributes: false, attributeFilter: ['id'] }),
+                outcome({ childList: true, characterData: false, characterDataOldValue: true }),
+                outcome({ attributes: false, attributeFilter: ['id'] }),
+                outcome({ attributes: undefined, attributeOldValue: undefined, attributeFilter: undefined }),
+                outcome({ childList: true, attributeFilter: null }),
+                outcome({ childList: true, attributes: false, attributeOldValue: false }),
+                outcome({ childList: true, characterData: false, characterDataOldValue: false })
+            ].join();
+        """).AsString.Should().Be("TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,ok,ok");
+    }
+
+    [SpecFact]
     [Spec("webidl", "https://webidl.spec.whatwg.org/#invoke-a-callback-function", "Report callback exceptions in their realm")]
     public void Foreign_callback_receives_its_observer_and_reports_in_its_own_realm()
     {

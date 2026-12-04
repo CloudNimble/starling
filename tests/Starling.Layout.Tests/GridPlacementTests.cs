@@ -218,6 +218,131 @@ public sealed class GridPlacementTests
         b.Frame.X.Should().Be(0);
     }
 
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-template-areas-property", section: "7.3")]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#custom-idents", section: "4.2")]
+    public void Grid_area_names_match_case_sensitively()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0"><div id="g" class="card">
+              <div id="v" style="grid-area:leadingVisual; height:20px"></div>
+              <div id="h" style="grid-area:heading; height:20px"></div>
+              <div id="x" style="grid-area:LEADINGVISUAL; height:20px"></div>
+            </div></body>
+            """,
+            new Size(1000, 600),
+            """.card { display:grid; width:200px; grid-template-columns:100px 100px; grid-template-areas:"leadingVisual leadingVisual" "heading heading"; }""");
+
+        ById(root, "v")!.Frame.Should().Be(new Rect(0, 0, 200, 20), "the camelCase name matches its area exactly");
+        ById(root, "h")!.Frame.Should().Be(new Rect(0, 20, 200, 20));
+        ById(root, "x")!.Frame.Y.Should().Be(40, "a name differing only in case names no area");
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
+    public void Items_locked_to_a_row_add_implicit_columns()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div id="g" style="display:grid; width:200px; grid-template-columns:100px; grid-auto-columns:50px">
+              <div id="a" style="grid-row:1; height:10px"></div>
+              <div id="b" style="grid-row:1; height:10px"></div>
+              <div id="c" style="grid-row:1; height:10px"></div>
+            </div></body>
+            """, new Size(1000, 600));
+
+        ById(root, "a")!.Frame.X.Should().Be(0);
+        ById(root, "b")!.Frame.X.Should().Be(100, "the row has no free explicit column, so an implicit one is added");
+        ById(root, "c")!.Frame.X.Should().Be(150);
+        ById(root, "c")!.Frame.Y.Should().Be(0);
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-auto-flow-property", section: "7.7")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
+    public void Column_flow_fills_each_column_and_adds_implicit_columns()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div id="g" style="display:grid; width:400px; grid-auto-flow:column; grid-template-rows:30px 30px; grid-auto-columns:70px">
+              <div id="a"></div><div id="b"></div><div id="c"></div>
+            </div></body>
+            """, new Size(1000, 600));
+
+        ById(root, "a")!.Frame.Should().Be(new Rect(0, 0, 70, 30));
+        ById(root, "b")!.Frame.Should().Be(new Rect(0, 30, 70, 30), "column flow fills column 1 top to bottom");
+        ById(root, "c")!.Frame.Should().Be(new Rect(70, 0, 70, 30), "the third item opens an implicit grid-auto-columns column");
+        ById(root, "g")!.Frame.Height.Should().Be(60, "column flow never adds rows past the explicit two");
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
+    public void Column_flow_places_row_spanning_items_in_successive_columns()
+    {
+        // Each item has a definite row span and an automatic column, so each
+        // one opens the next implicit column instead of stacking in one cell.
+        var root = Layout("""
+            <body style="margin:0"><div id="g" style="display:grid; width:400px; grid-auto-flow:column; grid-auto-columns:50px; grid-auto-rows:20px">
+              <div id="a" style="grid-row:1 / span 2"></div>
+              <div id="b" style="grid-row:1 / span 2"></div>
+              <div id="c" style="grid-row:1 / span 2"></div>
+            </div></body>
+            """, new Size(1000, 600));
+
+        ById(root, "a")!.Frame.Should().Be(new Rect(0, 0, 50, 40));
+        ById(root, "b")!.Frame.Should().Be(new Rect(50, 0, 50, 40));
+        ById(root, "c")!.Frame.Should().Be(new Rect(100, 0, 50, 40));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
+    public void Column_flow_with_a_definite_row_moves_to_the_next_column_when_the_row_is_earlier()
+    {
+        // `b` is locked to row 2 and stays in the cursor's column; `c` is
+        // locked to row 1, before the cursor, so the cursor moves one column on.
+        var root = Layout("""
+            <body style="margin:0"><div id="g" style="display:grid; width:400px; grid-auto-flow:column; grid-template-rows:30px 30px; grid-auto-columns:60px">
+              <div id="a"></div>
+              <div id="b" style="grid-row:2"></div>
+              <div id="c" style="grid-row:1"></div>
+            </div></body>
+            """, new Size(1000, 600));
+
+        ById(root, "a")!.Frame.Should().Be(new Rect(0, 0, 60, 30));
+        ById(root, "b")!.Frame.Should().Be(new Rect(0, 30, 60, 30));
+        ById(root, "c")!.Frame.Should().Be(new Rect(60, 0, 60, 30));
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-auto-flow-property", section: "7.7")]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#auto-placement-algo", section: "8.5")]
+    public void Column_dense_flow_backfills_holes_that_sparse_flow_skips()
+    {
+        // Two row-span-2 items leave row 3 of column 1 empty. Sparse flow puts
+        // `c` after the cursor in column 2; dense flow returns to the hole.
+        const string Items = """
+            <div class="a" style="grid-row:span 2"></div>
+            <div class="b" style="grid-row:span 2"></div>
+            <div class="c"></div>
+            """;
+        var root = Layout(
+            $"""
+            <body style="margin:0">
+              <div id="sparse" class="g" style="grid-auto-flow:column">{Items}</div>
+              <div id="dense" class="g" style="grid-auto-flow:column dense">{Items}</div>
+            </body>
+            """,
+            new Size(1000, 600),
+            ".g { display:grid; width:300px; grid-template-rows:20px 20px 20px; grid-auto-columns:50px }");
+
+        Box.Box Item(string grid, string cls)
+            => FindBox(ById(root, grid)!, b => b.Element?.GetAttribute("class") == cls)!;
+
+        Item("sparse", "b").Frame.Should().Be(new Rect(50, 0, 50, 40));
+        Item("sparse", "c").Frame.Should().Be(new Rect(50, 40, 50, 20), "sparse flow does not return to column 1");
+        Item("dense", "b").Frame.Should().Be(new Rect(50, 0, 50, 40));
+        Item("dense", "c").Frame.Should().Be(new Rect(0, 40, 50, 20), "dense flow fills the hole in column 1");
+    }
+
     private static Box.Box? ById(Box.Box root, string id)
         => FindBox(root, b => b.Element?.GetAttribute("id") == id);
 

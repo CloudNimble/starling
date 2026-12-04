@@ -73,7 +73,7 @@ public sealed partial class StarlingEngine
                 images.FetchAllAsync(doc, baseUrl: baseUrl, width, options.FontSize, ct),
                 FetchSheetsThenFontsAsync()).ConfigureAwait(false);
             await images
-                .FetchBackgroundsAsync(EnumerateAuthorSheets(doc, baseUrl, stylesheets), baseUrl, ct)
+                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, baseUrl, stylesheets), baseUrl, ct)
                 .ConfigureAwait(false);
 
             var bitmap = _painter.RenderDocument(

@@ -3,6 +3,8 @@ using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Spec;
+
 namespace Starling.Css.Tests;
 
 /// <summary>
@@ -105,6 +107,28 @@ public sealed class UaStyleSheetTests
         var style = new StyleEngine().Compute(body);
 
         style.GetColor(PropertyId.BackgroundColor).A.Should().Be(0);
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html", "#the-page")]
+    public void Body_inherits_font_and_color_set_on_the_root()
+    {
+        // The HTML UA stylesheet sets only margin on body, so font and color
+        // set on html reach body and its text.
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        var body = doc.CreateElement("body");
+        doc.AppendChild(html);
+        html.AppendChild(body);
+        var engine = new StyleEngine();
+        engine.AddStyleSheet(Parser.CssParser.ParseStyleSheet(
+            "html { font-family: sans-serif; font-size: 20px; color: green; }"));
+
+        var style = engine.Compute(body);
+
+        style.Get(PropertyId.FontFamily).Should().Be(new CssKeyword("sans-serif"));
+        style.Get(PropertyId.FontSize).Should().Be(new CssLength(20, CssLengthUnit.Px));
+        style.GetColor(PropertyId.Color).Should().Be(new CssColor(0, 128, 0));
     }
 
     [TestMethod]

@@ -46,7 +46,7 @@ public static class CssValueParser
     private static CssValue ParseIdent(string value)
         => NamedColors.TryGet(value, out var color)
             ? color
-            : new CssKeyword(value.ToLowerInvariant());
+            : new CssKeyword(value.ToLowerInvariant()) { Ident = value };
 
     private static CssValue ParseDimension(double value, string unit)
     {
@@ -105,11 +105,18 @@ public static class CssValueParser
 
         if (IsMathFunction(name))
         {
-            return CalcEvaluator.ParseFunction(name, function.Values);
+            return ContainsSubstitutionFunction(function.Values)
+                ? new CssUnsubstitutedMath(function)
+                : CalcEvaluator.ParseFunction(name, function.Values);
         }
 
         if (IsColorFunction(name))
         {
+            if (ContainsSubstitutionFunction(function.Values))
+            {
+                return new CssUnsubstitutedColor(function);
+            }
+
             if (ColorParser.TryParseFunction(name, function.Values, out var color))
             {
                 return color;
@@ -124,6 +131,28 @@ public static class CssValueParser
             or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2"
             or "sqrt" or "pow" or "hypot" or "log" or "exp"
             or "abs" or "sign";
+
+    internal static bool IsSubstitutionFunction(string name)
+        => name.Equals("var", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("env", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("attr", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ContainsSubstitutionFunction(IReadOnlyList<CssComponentValue> values)
+    {
+        for (var i = 0; i < values.Count; i++)
+        {
+            switch (values[i])
+            {
+                case CssFunction function
+                    when IsSubstitutionFunction(function.Name) || ContainsSubstitutionFunction(function.Values):
+                    return true;
+                case CssSimpleBlock block when ContainsSubstitutionFunction(block.Values):
+                    return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsColorFunction(string name)
         => name is "rgb" or "rgba" or "hsl" or "hsla" or "hwb"
@@ -145,8 +174,11 @@ public static class CssValueParser
         var name = args.Count > 0
             ? args[0].OfType<CssTokenValue>().FirstOrDefault(v => v.Token.Type == CssTokenType.Ident)?.Token.Value
             : null;
+        var indexCount = args.Count > 0
+            ? args[0].Count(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace }) - 1
+            : 0;
         var fallback = args.Count > 1 ? Parse(args[1]) : null;
-        return new CssEnvReference(name ?? string.Empty, fallback);
+        return new CssEnvReference(name ?? string.Empty, fallback, Math.Max(indexCount, 0));
     }
 
     private static CssAttrReference ParseAttr(IReadOnlyList<CssComponentValue> values)

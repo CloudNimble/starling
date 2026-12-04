@@ -31,6 +31,9 @@ public static class UaStyleSheet
           display: none;
         }
 
+        /* CSS Shadow 1 §4.1.1: a slot generates no box of its own. */
+        slot { display: contents; }
+
         /* WHATWG HTML §15.3.1 "Hidden elements": when the scripting flag is
            enabled the UA sheet applies `noscript { display: none !important; }`.
            Starling's engine always runs JavaScript (scripting enabled), and the
@@ -48,16 +51,14 @@ public static class UaStyleSheet
         [hidden=until-found i]:not(embed) { content-visibility: hidden; }
         embed[hidden] { display: inline; height: 0px; width: 0px; }
 
+        /* WHATWG HTML §15.4.1: a poster or video frame is contained and centred. */
+        video { object-fit: contain; }
+
         body {
           margin: 8px;
-          color: black;
-          /* No background-color: per the HTML UA stylesheet the body is
-             transparent. The white page comes from the canvas (the viewport
-             clear), not from body. Painting body white here covered any
-             background set on the root element (e.g. a site's dark theme on
-             <html>), which is wrong. */
-          font-family: serif;
-          font-size: 16px;
+          /* No background-color, color or font: per the HTML UA stylesheet
+             body sets only its margin. The white page comes from the canvas,
+             and body inherits color and font from the root element. */
         }
 
         p { margin: 1em 0; }

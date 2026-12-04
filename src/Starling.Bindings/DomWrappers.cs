@@ -45,7 +45,12 @@ public static class DomWrappers
             return realm.GlobalObject;
         }
 
-        // Fallback: return a fresh wrapper bound to the host. Not cached.
+        if (EventTargetBinding.BoundWrapper(target) is { } bound)
+        {
+            return bound;
+        }
+
+        // Fallback: return a fresh wrapper bound to the host.
         var proto = realm.EventTargetPrototype ?? realm.ObjectPrototype;
         var fresh = new JsObject(proto);
         EventTargetBinding.BindWrapper(fresh, target);
@@ -72,6 +77,7 @@ public static class DomWrappers
             Comment => realm.CommentPrototype ?? realm.CharacterDataPrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
             CData => realm.CharacterDataPrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
             ProcessingInstruction => realm.ProcessingInstructionPrototype ?? realm.CharacterDataPrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
+            ShadowRoot => realm.ShadowRootPrototype ?? realm.DocumentFragmentPrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
             DocumentFragment => realm.DocumentFragmentPrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
             DocumentType => realm.DocumentTypePrototype ?? realm.NodePrototype ?? realm.ObjectPrototype,
             _ => realm.NodePrototype ?? realm.ObjectPrototype,
@@ -97,6 +103,14 @@ public static class DomWrappers
                 && map.TryGetValue(element.LocalName, out var proto))
             {
                 return proto;
+            }
+
+            // A valid custom element name has the HTMLElement interface until
+            // it is upgraded; a failed creation is an HTMLUnknownElement.
+            if (element.CustomElementState is not (CustomElementState.Uncustomized or CustomElementState.Failed)
+                && realm.HtmlElementPrototype is { } htmlElementPrototype)
+            {
+                return htmlElementPrototype;
             }
 
             return realm.HtmlUnknownElementPrototype

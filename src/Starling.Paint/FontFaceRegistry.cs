@@ -1,4 +1,7 @@
+using System.Collections.Frozen;
+using System.Globalization;
 using SixLabors.Fonts;
+using SixLabors.Fonts.WellKnownIds;
 using Starling.Css.FontFace;
 
 namespace Starling.Paint;
@@ -39,7 +42,7 @@ public sealed class FontFaceRegistry : IDisposable
     /// Loads <paramref name="fontBytes"/> as a face and registers it for
     /// <paramref name="family"/>. <paramref name="unicodeRange"/> (optional)
     /// restricts which codepoints the face applies to; when null the face
-    /// covers everything. Returns <c>false</c> if the bytes are unrecognisable;
+    /// covers everything. Returns <c>false</c> if the font cannot be decoded;
     /// fail-soft to match the stylesheet/image fetchers.
     /// </summary>
     public bool TryAdd(
@@ -64,27 +67,124 @@ public sealed class FontFaceRegistry : IDisposable
             return false;
         }
 
-        var bytes = fontBytes.ToArray();
+        byte[] bytes;
         try
         {
             // Registration is the boundary where bad src entries must fail so
             // CSS Fonts fallback can continue to the next source.
+            bytes = Woff2Decoder.IsWoff2(fontBytes) ? Woff2Decoder.Decode(fontBytes) : fontBytes.ToArray();
             using var stream = new MemoryStream(bytes, writable: false);
-            _ = new FontCollection().Add(stream);
+            var loaded = new FontCollection().Add(stream);
+
+            // Add reads only the name table. Force the glyph tables to load
+            // here, or a font SixLabors cannot decode throws later, from
+            // layout, where nothing can fall back to the next source.
+            foreach (var style in loaded.GetAvailableStyles().Span)
+            {
+                if (!loaded.TryGetMetrics(style, out var metrics))
+                {
+                    return false;
+                }
+
+                _ = metrics.UnitsPerEm;
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return false;
         }
 
+        Register(family, new RegisteredFace(bold, italic, unicodeRange, new FetchedFont(bytes)));
+        return true;
+    }
+
+    /// <summary>
+    /// Registers the installed font face that <c>local(<paramref name="faceName"/>)</c>
+    /// names for <paramref name="family"/>. Per CSS Fonts 4 §4.3.3.1 the name
+    /// matches one face by its full font name or PostScript name, never a
+    /// family. Returns <c>false</c> when no installed face has that name.
+    /// Faces inside font collection files (<c>.ttc</c>, <c>.otc</c>) are not
+    /// matched.
+    /// </summary>
+    public bool TryAddLocal(
+        string family,
+        bool bold,
+        bool italic,
+        string faceName,
+        UnicodeRangeSet? unicodeRange)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentException.ThrowIfNullOrEmpty(family);
+        family = FontFamilyKey.Normalize(family);
+        if (family.Length == 0 || !s_installedFaces.Value.TryGetValue(faceName.Trim(), out var path))
+        {
+            return false;
+        }
+
+        Register(family, new RegisteredFace(bold, italic, unicodeRange, new InstalledFont(path)));
+        return true;
+    }
+
+    private void Register(string family, RegisteredFace face)
+    {
         if (!_byFamily.TryGetValue(family, out var faces))
         {
             faces = [];
             _byFamily[family] = faces;
         }
-        faces.Add(new RegisteredFace(bold, italic, unicodeRange, bytes));
+
+        faces.Add(face);
         Version++;
-        return true;
+    }
+
+    // Full font name and PostScript name of each installed single-face font
+    // file, mapped to its path. Built on the first local() lookup.
+    private static readonly Lazy<FrozenDictionary<string, string>> s_installedFaces = new(IndexInstalledFaces);
+
+    private static FrozenDictionary<string, string> IndexInstalledFaces()
+    {
+        var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var family in SystemFonts.Families)
+            {
+                if (!family.TryGetPaths(out var paths))
+                {
+                    continue;
+                }
+
+                foreach (var path in paths.Span)
+                {
+                    IndexInstalledFace(path, byName);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // No readable system fonts: every local() lookup misses.
+        }
+
+        return byName.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void IndexInstalledFace(string path, Dictionary<string, string> byName)
+    {
+        if (path.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".otc", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            var description = FontDescription.LoadDescription(path);
+            byName.TryAdd(description.FontNameInvariantCulture, path);
+            byName.TryAdd(description.GetNameById(CultureInfo.InvariantCulture, KnownNameIds.PostscriptName), path);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // An unreadable font file is not a local() candidate.
+        }
     }
 
     /// <summary>
@@ -116,8 +216,22 @@ public sealed class FontFaceRegistry : IDisposable
             List<FontFamily>? loaded = null;
             foreach (var face in SelectRepresentativeFaces(faces))
             {
-                using var stream = new MemoryStream(face.FontBytes, writable: false);
-                (loaded ??= []).Add(collection.Add(stream));
+                switch (face.Data)
+                {
+                    case InstalledFont installed:
+                        // A local() face is one face. Loading it into its own
+                        // collection keeps the alias from also reaching the
+                        // other styles of the installed family.
+                        (loaded ??= []).Add(new FontCollection().Add(installed.Path));
+                        break;
+                    case FetchedFont fetched:
+                        using (var stream = new MemoryStream(fetched.Bytes, writable: false))
+                        {
+                            (loaded ??= []).Add(collection.Add(stream));
+                        }
+
+                        break;
+                }
             }
             if (loaded is { Count: > 0 })
             {
@@ -170,7 +284,8 @@ public sealed class FontFaceRegistry : IDisposable
     /// Returns the registered font bytes for the given family / weight / style,
     /// honouring <c>unicode-range</c> when <paramref name="probeCodepoint"/>
     /// is provided. Exact bold/italic match wins; otherwise the first
-    /// covering face wins. Used by tests that exercise the registry directly;
+    /// covering face wins. A face registered from <c>local()</c> has no bytes
+    /// and is not returned. Used by tests that exercise the registry directly;
     /// the paint backend consumes the registry via
     /// <see cref="AddTo"/>.
     /// </summary>
@@ -182,25 +297,26 @@ public sealed class FontFaceRegistry : IDisposable
             return false;
         }
 
-        RegisteredFace? firstCovering = null;
+        byte[]? firstCovering = null;
         foreach (var f in faces)
         {
-            if (probeCodepoint is int cp && f.UnicodeRange is { } range && !range.Contains(cp))
+            if (f.Data is not FetchedFont { Bytes: var bytes }
+                || (probeCodepoint is int cp && f.UnicodeRange is { } range && !range.Contains(cp)))
             {
                 continue;
             }
 
-            firstCovering ??= f;
+            firstCovering ??= bytes;
             if (f.Bold == bold && f.Italic == italic)
             {
-                fontBytes = f.FontBytes;
+                fontBytes = bytes;
                 return true;
             }
         }
 
-        if (firstCovering is { } any)
+        if (firstCovering is not null)
         {
-            fontBytes = any.FontBytes;
+            fontBytes = firstCovering;
             return true;
         }
 
@@ -223,22 +339,17 @@ public sealed class FontFaceRegistry : IDisposable
         _byFamily.Clear();
     }
 
-    private readonly struct RegisteredFace
-    {
-        public RegisteredFace(bool bold, bool italic, UnicodeRangeSet? unicodeRange, byte[] fontBytes)
-        {
-            Bold = bold;
-            Italic = italic;
-            UnicodeRange = unicodeRange;
-            FontBytes = fontBytes;
-        }
+    private abstract record FaceData;
 
-        public bool Bold { get; }
+    /// <summary>The bytes of a fetched <c>url()</c> source.</summary>
+    private sealed record FetchedFont(byte[] Bytes) : FaceData;
 
-        public bool Italic { get; }
+    /// <summary>The file of the installed face a <c>local()</c> source matched.</summary>
+    private sealed record InstalledFont(string Path) : FaceData;
 
-        public UnicodeRangeSet? UnicodeRange { get; }
-
-        public byte[] FontBytes { get; }
-    }
+    private readonly record struct RegisteredFace(
+        bool Bold,
+        bool Italic,
+        UnicodeRangeSet? UnicodeRange,
+        FaceData Data);
 }

@@ -1,5 +1,6 @@
 using Starling.Css.Values;
 using Starling.Layout;
+using Starling.Layout.Text;
 
 namespace Starling.Paint.DisplayList;
 
@@ -240,6 +241,7 @@ internal static class DisplayListContentHash
                 HashFonts(ref h, t.FontFamilies);
                 HashBool(ref h, t.Bold);
                 HashBool(ref h, t.Italic);
+                HashVariations(ref h, t.Variations);
                 HashDouble(ref h, t.Shaped?.Advance ?? 0d);
                 break;
             case DrawImage i:
@@ -311,6 +313,7 @@ internal static class DisplayListContentHash
                 HashFonts(ref h, d.FontFamilies);
                 HashBool(ref h, d.Bold);
                 HashBool(ref h, d.Italic);
+                HashVariations(ref h, d.Variations);
                 break;
             case DrawBorderSides bs:
                 Tag(ref h, 15);
@@ -342,6 +345,7 @@ internal static class DisplayListContentHash
                 HashFonts(ref h, s.FontFamilies);
                 HashBool(ref h, s.Bold);
                 HashBool(ref h, s.Italic);
+                HashVariations(ref h, s.Variations);
                 break;
             case StrokeSegments seg:
                 Tag(ref h, 16);
@@ -422,6 +426,16 @@ internal static class DisplayListContentHash
         for (var i = 0; i < families.Count; i++)
         {
             HashString(ref h, families[i]);
+        }
+    }
+
+    private static void HashVariations(ref ulong h, IReadOnlyList<FontVariation> variations)
+    {
+        HashInt(ref h, variations.Count);
+        for (var i = 0; i < variations.Count; i++)
+        {
+            HashString(ref h, variations[i].Tag);
+            HashDouble(ref h, variations[i].Value);
         }
     }
 

@@ -31,6 +31,7 @@ public sealed record DrawText(
     IReadOnlyList<string> FontFamilies,
     bool Bold,
     bool Italic,
+    IReadOnlyList<FontVariation> Variations,
     ShapedRun? Shaped = null) : DisplayItem;
 
 /// <summary>
@@ -236,7 +237,8 @@ public sealed record DrawTextDecoration(
     double UnderlineOffset,
     IReadOnlyList<string> FontFamilies,
     bool Bold,
-    bool Italic) : DisplayItem;
+    bool Italic,
+    IReadOnlyList<FontVariation> Variations) : DisplayItem;
 
 /// <summary>
 /// Paints a single <c>text-shadow</c> layer beneath a glyph run (CSS Text
@@ -258,6 +260,7 @@ public sealed record DrawTextShadow(
     IReadOnlyList<string> FontFamilies,
     bool Bold,
     bool Italic,
+    IReadOnlyList<FontVariation> Variations,
     ShapedRun? Shaped = null) : DisplayItem;
 // ---------------------------------------------------------------------------
 // CSS Backgrounds 3 §3.8 — `background-clip: text`. Appended at the end per the
@@ -280,6 +283,7 @@ public readonly record struct ClipGlyphRun(
     IReadOnlyList<string> FontFamilies,
     bool Bold,
     bool Italic,
+    IReadOnlyList<FontVariation> Variations,
     ShapedRun? Shaped);
 
 /// <summary>

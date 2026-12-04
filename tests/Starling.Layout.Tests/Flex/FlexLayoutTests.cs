@@ -508,6 +508,79 @@ public sealed class FlexLayoutTests
         items.First(b => b.Element?.GetAttribute("id") == "n").Frame.X.Should().BeApproximately(200, 0.5);
     }
 
+    [TestMethod]
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-cross-item", section: "9.4")]
+    public void Row_item_with_aspect_ratio_transfers_its_main_size_into_its_cross_size()
+    {
+        var root = Layout("""
+            <body><div id="c" style="display:flex; width:600px; align-items:flex-start">
+              <div id="a" style="width:180px; aspect-ratio: 9 / 10"><div id="half" style="height:50%"></div></div>
+              <div id="b" style="flex:1; aspect-ratio: 2 / 1"></div>
+              <div id="s" style="width:180px; aspect-ratio: 9 / 10; contain:size"><div style="height:400px"></div></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        FindBox(root, b => b.Element?.GetAttribute("id") == "a")!.Frame.Height.Should().BeApproximately(200, 0.5);
+        FindBox(root, b => b.Element?.GetAttribute("id") == "half")!.Frame.Height.Should().BeApproximately(100, 0.5,
+            "the ratio-derived height is definite for percentage children");
+        var grown = FindBox(root, b => b.Element?.GetAttribute("id") == "b")!.Frame;
+        grown.Height.Should().BeApproximately(grown.Width / 2, 0.5, "the transfer uses the flexed main size");
+        FindBox(root, b => b.Element?.GetAttribute("id") == "s")!.Frame.Height.Should().BeApproximately(200, 0.5,
+            "size containment removes the content-based floor");
+    }
+
+    [TestMethod]
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#min-size-auto", section: "4.5")]
+    public void Column_item_with_aspect_ratio_transfers_a_definite_cross_size_into_its_main_size()
+    {
+        var root = Layout("""
+            <body><div id="c" style="display:flex; flex-direction:column; width:300px">
+              <div id="fixed" style="width:180px; aspect-ratio: 9 / 10"></div>
+              <div id="stretched" style="aspect-ratio: 3 / 1"></div>
+              <div id="tall" style="width:180px; aspect-ratio: 9 / 10"><div style="height:400px"></div></div>
+            </div>
+            <div style="display:flex; flex-direction:column; align-items:flex-start">
+              <div id="wide" style="height:100px; aspect-ratio: 2 / 1"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        FindBox(root, b => b.Element?.GetAttribute("id") == "fixed")!.Frame.Height.Should().BeApproximately(200, 0.5);
+        FindBox(root, b => b.Element?.GetAttribute("id") == "stretched")!.Frame.Height.Should().BeApproximately(100, 0.5,
+            "a stretched cross size is definite and transfers through the ratio");
+        FindBox(root, b => b.Element?.GetAttribute("id") == "tall")!.Frame.Height.Should().BeApproximately(400, 0.5,
+            "the automatic minimum is the content size, not capped at the transferred size");
+        FindBox(root, b => b.Element?.GetAttribute("id") == "wide")!.Frame.Width.Should().BeApproximately(200, 0.5,
+            "a definite height transfers into the auto cross size");
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-cross-line", section: "9.4")]
+    public void Row_container_min_and_max_height_clamp_its_auto_cross_size()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div id="row" style="display:flex; align-items:center; min-height:68px">
+                <div id="mid" style="height:20px; width:10px"></div>
+                <div id="str" style="align-self:stretch; width:10px"></div>
+              </div>
+              <div id="cap" style="display:flex; align-items:center; max-height:30px"><div id="big" style="height:50px; width:10px"></div></div>
+              <div id="wrapped" style="display:flex; flex-wrap:wrap; align-items:center; min-height:68px"><div id="wmid" style="height:20px; width:10px"></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        Box.Box ById(string id) => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
+        ById("row").Frame.Height.Should().BeApproximately(68, 0.5, "min-height raises the auto cross size");
+        ById("mid").Frame.Y.Should().BeApproximately(24, 0.5, "the single line takes the clamped cross size, so center uses 68px");
+        ById("str").Frame.Height.Should().BeApproximately(68, 0.5);
+        ById("cap").Frame.Height.Should().BeApproximately(30, 0.5, "max-height caps the auto cross size");
+        ById("big").Frame.Y.Should().BeApproximately(-10, 0.5);
+        ById("wrapped").Frame.Height.Should().BeApproximately(68, 0.5);
+        ById("wmid").Frame.Y.Should().BeApproximately(24, 0.5, "align-content: normal stretches the line into the clamped size");
+    }
+
     // ---------- helpers ----------
 
     private static List<Box.Box> FlexChildren(Box.Box root)

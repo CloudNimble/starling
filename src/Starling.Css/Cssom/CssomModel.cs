@@ -1,6 +1,7 @@
 using System.Text;
 using Starling.Css.Parser;
 using Starling.Css.Selectors;
+using Starling.Dom;
 
 namespace Starling.Css.Cssom;
 
@@ -10,33 +11,71 @@ namespace Starling.Css.Cssom;
 /// styles. Declarations are an ordered list; later duplicates win on read but the
 /// CSSOM keeps a single entry per property name.
 /// </summary>
-public sealed class CssomDeclarationBlock
+public sealed class CssomDeclarationBlock : CssStyleProperties
 {
-    private readonly List<Entry> _entries = new();
+    private List<Entry>? _entries;
 
-    public sealed record Entry(string Name, string Value, bool Important);
+    // The parsed declarations, kept until the first edit. They feed the cascade
+    // unchanged, so fallbacks such as `display:-webkit-box; display:flex` survive.
+    private IReadOnlyList<CssDeclaration>? _original;
+
+    // Tokens keeps the parsed value for the cascade, because the serialized
+    // Value does not round-trip every token (strings lose their quotes).
+    private sealed record Entry(string Name, string Value, bool Important, IReadOnlyList<CssComponentValue> Tokens);
 
     public CssomDeclarationBlock() { }
 
     public CssomDeclarationBlock(IEnumerable<CssDeclaration> declarations)
     {
-        foreach (var d in declarations)
+        _original = [.. declarations];
+    }
+
+    private List<Entry> Entries
+    {
+        get
         {
-            var value = SerializeComponentValues(d.Value);
-            SetRaw(d.Name.ToLowerInvariant(), value, d.Important);
+            if (_entries is null)
+            {
+                _entries = [];
+                foreach (var d in _original ?? [])
+                {
+                    SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Value), d.Important, d.Value);
+                }
+            }
+
+            return _entries;
         }
     }
 
-    public int Count => _entries.Count;
+    private void OnEdited()
+    {
+        _original = null;
+        Changed?.Invoke();
+    }
 
-    public string ItemName(int index) =>
-        index >= 0 && index < _entries.Count ? _entries[index].Name : string.Empty;
+    /// <summary>Runs after an edit changes the block. The owning rule sets it
+    /// to update its sheet's cascade rules.</summary>
+    internal Action? Changed { get; set; }
 
-    public string GetPropertyValue(string name)
+    /// <summary>The rule that owns the block. The rule sets it when it adopts the block.</summary>
+    public override CssomStyleRule? ParentRule => Owner;
+
+    internal CssomStyleRule? Owner { get; set; }
+
+    /// <summary>The declarations in cascade form, one per property.</summary>
+    internal IReadOnlyList<CssDeclaration> Declarations => _original ??
+        [.. Entries.Select(e => new CssDeclaration(e.Name, e.Tokens, e.Important))];
+
+    public override int Count => Entries.Count;
+
+    public override string ItemName(int index) =>
+        index >= 0 && index < Entries.Count ? Entries[index].Name : string.Empty;
+
+    public override string GetPropertyValue(string name)
     {
         name = name.Trim();
         var key = name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
-        foreach (var e in _entries)
+        foreach (var e in Entries)
         {
             if (e.Name == key)
             {
@@ -47,11 +86,11 @@ public sealed class CssomDeclarationBlock
         return string.Empty;
     }
 
-    public string GetPropertyPriority(string name)
+    public override string GetPropertyPriority(string name)
     {
         name = name.Trim();
         var key = name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
-        foreach (var e in _entries)
+        foreach (var e in Entries)
         {
             if (e.Name == key)
             {
@@ -64,7 +103,7 @@ public sealed class CssomDeclarationBlock
 
     /// <summary>CSSOM §6.4.2 setProperty: parse + canonicalize the value, and
     /// only store it when it is well-formed; otherwise leave the block unchanged.</summary>
-    public void SetProperty(string name, string value, string? priority)
+    public override void SetProperty(string name, string value, string? priority)
     {
         name = name.Trim();
         var key = name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
@@ -104,32 +143,37 @@ public sealed class CssomDeclarationBlock
 
             stored = canonical;
         }
-        SetRaw(key, stored, important);
+
+        var parsed = new CssParser($"{key}: {value}").ParseDeclarationList();
+        SetRaw(key, stored, important, parsed.Count > 0 ? parsed[0].Value : []);
+        OnEdited();
     }
 
-    private void SetRaw(string key, string value, bool important)
+    private void SetRaw(string key, string value, bool important, IReadOnlyList<CssComponentValue> tokens)
     {
-        for (var i = 0; i < _entries.Count; i++)
+        var entries = Entries;
+        for (var i = 0; i < entries.Count; i++)
         {
-            if (_entries[i].Name == key)
+            if (entries[i].Name == key)
             {
-                _entries[i] = new Entry(key, value, important);
+                entries[i] = new Entry(key, value, important, tokens);
                 return;
             }
         }
-        _entries.Add(new Entry(key, value, important));
+        entries.Add(new Entry(key, value, important, tokens));
     }
 
-    public string RemoveProperty(string name)
+    public override string RemoveProperty(string name)
     {
         name = name.Trim();
         var key = name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
-        for (var i = 0; i < _entries.Count; i++)
+        for (var i = 0; i < Entries.Count; i++)
         {
-            if (_entries[i].Name == key)
+            if (Entries[i].Name == key)
             {
-                var old = _entries[i].Value;
-                _entries.RemoveAt(i);
+                var old = Entries[i].Value;
+                Entries.RemoveAt(i);
+                OnEdited();
                 return old;
             }
         }
@@ -137,12 +181,12 @@ public sealed class CssomDeclarationBlock
     }
 
     /// <summary>CSSOM §6.4.1 cssText getter — "serialize a CSS declaration block".</summary>
-    public string CssText
+    public override string CssText
     {
         get
         {
             var sb = new StringBuilder();
-            foreach (var e in _entries)
+            foreach (var e in Entries)
             {
                 if (sb.Length > 0)
                 {
@@ -161,12 +205,14 @@ public sealed class CssomDeclarationBlock
         }
         set
         {
-            _entries.Clear();
+            Entries.Clear();
             var decls = new CssParser(value ?? string.Empty).ParseDeclarationList();
             foreach (var d in decls)
             {
-                SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Value), d.Important);
+                SetRaw(d.Name.ToLowerInvariant(), SerializeComponentValues(d.Value), d.Important, d.Value);
             }
+
+            OnEdited();
         }
     }
 
@@ -245,19 +291,47 @@ public sealed class CssomDeclarationBlock
     };
 }
 
+/// <summary>The members of CSSOM §6.1.1 StyleSheet that a CSS style sheet shares.</summary>
+public interface IStyleSheet
+{
+    string Type { get; }
+    string? Href { get; }
+    string? Title { get; }
+    bool Disabled { get; set; }
+}
+
 /// <summary>A live CSSOM style rule (CSSOM §6.4 CSSStyleRule) with a mutable
 /// selector text and declaration block.</summary>
 public sealed class CssomStyleRule
 {
+    private StyleRule _source;
+    private string? _selectorText;
+
+    /// <summary>A rule that belongs to no sheet.</summary>
     public CssomStyleRule(string selectorText, CssomDeclarationBlock style)
     {
-        SelectorTextRaw = selectorText;
+        ArgumentNullException.ThrowIfNull(style);
+        var prelude = CssParser.ParseStyleSheet($"{selectorText} {{ }}").Rules.OfType<StyleRule>().FirstOrDefault()?.Prelude ?? [];
+        _source = new StyleRule(prelude, style.Declarations);
         Style = style;
+        Style.Changed = OnStyleChanged;
+        Style.Owner = this;
     }
 
-    /// <summary>The current selector text. Setting goes through
-    /// <see cref="TrySetSelectorText"/>; this holds the canonical serialization.</summary>
-    public string SelectorTextRaw { get; private set; }
+    internal CssomStyleRule(StyleRule source)
+    {
+        _source = source;
+        Style = new CssomDeclarationBlock(source.Declarations) { Changed = OnStyleChanged, Owner = this };
+    }
+
+    /// <summary>Runs after an edit changes the rule. The owning sheet sets it.</summary>
+    internal Action? Changed { get; set; }
+
+    /// <summary>The rule in cascade form, with every CSSOM edit applied.</summary>
+    internal StyleRule CascadeRule => _source;
+
+    /// <summary>The canonical serialization of the current selector.</summary>
+    public string SelectorTextRaw => _selectorText ??= SerializeSelectors(_source.Prelude);
 
     public string SelectorText
     {
@@ -277,44 +351,49 @@ public sealed class CssomStyleRule
     /// canonical serialization.</summary>
     public bool TrySetSelectorText(string value)
     {
-        var parsed = TryParseSelectorList(value);
-        if (parsed is null || parsed.Selectors.Count == 0)
+        if (CssParser.ParseStyleSheet($"{value} {{ }}").Rules.OfType<StyleRule>().FirstOrDefault() is not { } rule
+            || TryParseSelectors(rule.Prelude) is not { } parsed)
         {
             return false;
         }
 
-        SelectorTextRaw = SelectorSerializer.Serialize(parsed);
+        _selectorText = SelectorSerializer.Serialize(parsed);
+        _source = _source with { Prelude = rule.Prelude };
+        Changed?.Invoke();
         return true;
     }
 
-    private static SelectorList? TryParseSelectorList(string source)
+    private void OnStyleChanged()
+    {
+        _source = _source with { Declarations = Style.Declarations };
+        Changed?.Invoke();
+    }
+
+    /// <summary>The selector list of a style rule prelude, or null when the
+    /// prelude is not a valid selector list.</summary>
+    internal static SelectorList? TryParseSelectors(IReadOnlyList<CssComponentValue> prelude)
     {
         try
         {
-            var sheet = CssParser.ParseStyleSheet($"{source} {{ }}");
-            var rule = sheet.Rules.OfType<StyleRule>().FirstOrDefault();
-            if (rule is null)
-            {
-                return null;
-            }
-
-            var list = SelectorParser.ParseSelectorList(rule.Prelude);
-            if (list.Selectors.Count == 0)
-            {
-                return null;
-            }
-            // Reject selectors that failed to fully parse (e.g. an invalid An+B
-            // microsyntax inside :nth-child()).
-            if (!SelectorListIsValid(list))
-            {
-                return null;
-            }
-
-            return list;
+            var list = SelectorParser.ParseSelectorList(prelude);
+            return list.Selectors.Count > 0 && SelectorListIsValid(list) ? list : null;
         }
         catch
         {
             return null;
+        }
+    }
+
+    private static string SerializeSelectors(IReadOnlyList<CssComponentValue> prelude)
+    {
+        try
+        {
+            var list = SelectorParser.ParseSelectorList(prelude);
+            return list.Selectors.Count == 0 ? string.Empty : SelectorSerializer.Serialize(list);
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 
@@ -350,40 +429,80 @@ public sealed class CssomStyleRule
     }
 }
 
-/// <summary>A live CSSOM stylesheet (CSSOM §6.2 CSSStyleSheet) over the rules of
-/// one <c>&lt;style&gt;</c>/<c>&lt;link&gt;</c>. Only style rules are exposed as
-/// CSSStyleRule objects; other rules (at-rules) are preserved as opaque entries
-/// so indices remain stable.</summary>
-public sealed class CssomStyleSheet
+/// <summary>A live CSSOM style sheet (CSSOM §6.1.2 CSSStyleSheet): the sheet of
+/// a <c>&lt;style&gt;</c> element or a constructed sheet. The cascade reads
+/// <see cref="CascadeSheet"/>, so a CSSOM edit changes computed style. Only
+/// style rules are exposed as CSSStyleRule objects; other rules are opaque
+/// entries so indices stay stable.</summary>
+public sealed class CssomStyleSheet : IStyleSheet
 {
-    private readonly List<CssomStyleRule?> _rules = new();
-    private readonly List<string?> _atRuleNames = new();
-
-    public string Type => "text/css";
-    public string? Href => null;
-    public string? Title => null;
-    public bool Disabled => false;
+    // _rules[i] is the CSSOM view of _sources[i] when that rule is a style rule.
+    private readonly List<CssRule> _sources = [];
+    private readonly List<CssomStyleRule?> _rules = [];
+    private readonly HashSet<Node> _adopters = [];
+    private string _text;
+    private bool _disabled;
+    private StyleSheet? _cascade;
 
     public CssomStyleSheet(StyleSheet parsed)
+        : this(parsed, ownerNode: null)
+    {
+    }
+
+    internal CssomStyleSheet(StyleSheet parsed, Element? ownerNode, string? href = null)
     {
         ArgumentNullException.ThrowIfNull(parsed);
+        _text = parsed.Source;
+        OwnerNode = ownerNode;
+        Href = href;
         foreach (var rule in parsed.Rules)
         {
-            if (rule is StyleRule sr)
+            Insert(_rules.Count, rule);
+        }
+
+        _cascade = parsed;
+    }
+
+    private CssomStyleSheet(Document constructorDocument, bool disabled)
+    {
+        _text = string.Empty;
+        ConstructorDocument = constructorDocument;
+        _disabled = disabled;
+    }
+
+    /// <summary>CSSOM §6.1.2 <c>new CSSStyleSheet()</c>: an empty constructed
+    /// sheet that only roots whose node document is
+    /// <paramref name="constructorDocument"/> can adopt.</summary>
+    public static CssomStyleSheet Construct(Document constructorDocument, bool disabled)
+    {
+        ArgumentNullException.ThrowIfNull(constructorDocument);
+        return new(constructorDocument, disabled);
+    }
+
+    /// <summary>The <c>&lt;style&gt;</c> or <c>&lt;link&gt;</c> element of the
+    /// sheet, or null for a constructed sheet.</summary>
+    public Element? OwnerNode { get; }
+
+    /// <summary>The document a constructed sheet was made for, or null when
+    /// the sheet was not constructed.</summary>
+    public Document? ConstructorDocument { get; }
+
+    public string Type => "text/css";
+    /// <summary>The absolute URL a <c>&lt;link&gt;</c> sheet was fetched from;
+    /// null for other sheets.</summary>
+    public string? Href { get; }
+    public string? Title => null;
+
+    /// <summary>A disabled sheet contributes no rules to the cascade.</summary>
+    public bool Disabled
+    {
+        get => _disabled;
+        set
+        {
+            if (_disabled != value)
             {
-                var selectorText = SerializeSelectorPrelude(sr.Prelude);
-                var block = new CssomDeclarationBlock(sr.Declarations);
-                _rules.Add(new CssomStyleRule(selectorText, block));
-                _atRuleNames.Add(null);
-            }
-            else
-            {
-                // At-rule etc. — kept as a placeholder so cssRules indices match
-                // the parsed rule order. Not exposed as a CSSStyleRule, but we keep
-                // the at-rule keyword (e.g. "media", "page") so the binding can
-                // report the correct CSSRule.type (CSSOM §6.4 the CSSRule interface).
-                _rules.Add(null);
-                _atRuleNames.Add(rule is AtRule at ? at.Name?.ToLowerInvariant() : null);
+                _disabled = value;
+                MarkChanged();
             }
         }
     }
@@ -391,11 +510,18 @@ public sealed class CssomStyleSheet
     /// <summary>The style rules, including null placeholders for non-style rules.</summary>
     public IReadOnlyList<CssomStyleRule?> Rules => _rules;
 
+    /// <summary>The rules as the cascade reads them. Each CSSOM edit replaces
+    /// this object.</summary>
+    public StyleSheet CascadeSheet => _cascade ??= new StyleSheet(
+        _text,
+        _disabled ? [] : [.. _sources.Select((source, i) => _rules[i]?.CascadeRule ?? source)],
+        StyleOrigin.Author);
+
     /// <summary>The lowercased at-rule keyword at <paramref name="index"/> when the
     /// rule there is a non-style at-rule (e.g. "media", "page", "font-face",
     /// "namespace", "import", "keyframes", "supports"); otherwise null.</summary>
     public string? AtRuleNameAt(int index) =>
-        index >= 0 && index < _atRuleNames.Count ? _atRuleNames[index] : null;
+        index >= 0 && index < _sources.Count && _sources[index] is AtRule at ? at.Name.ToLowerInvariant() : null;
 
     public int AtRuleTypeAt(int index) => AtRuleNameAt(index) switch
     {
@@ -411,16 +537,95 @@ public sealed class CssomStyleSheet
         _ => 5, // Opaque unknown rules use the font-face placeholder.
     };
 
-    private static string SerializeSelectorPrelude(IReadOnlyList<CssComponentValue> prelude)
+    /// <summary>CSSOM §6.1.2 <c>insertRule</c>. Throws IndexSizeError when
+    /// <paramref name="index"/> is past the end and SyntaxError when
+    /// <paramref name="rule"/> is not exactly one valid rule. Returns the index.</summary>
+    public int InsertRule(string rule, int index)
     {
-        try
+        if ((uint)index > (uint)_rules.Count)
         {
-            var list = SelectorParser.ParseSelectorList(prelude);
-            return list.Selectors.Count == 0 ? string.Empty : SelectorSerializer.Serialize(list);
+            throw DomException.Create("IndexSizeError", $"The index {(uint)index} is past the end of the rule list.");
         }
-        catch
+
+        var parsed = CssParser.ParseStyleSheet(rule ?? string.Empty).Rules;
+        if (parsed is not [var single]
+            || (single is StyleRule style && (!HasBlock(rule!) || CssomStyleRule.TryParseSelectors(style.Prelude) is null))
+            || (single is AtRule at && IsImport(at) && ConstructorDocument is not null))
         {
-            return string.Empty;
+            throw DomException.Create("SyntaxError", $"'{rule}' is not a valid rule for this sheet.");
+        }
+
+        Insert(index, single);
+        MarkChanged();
+        return index;
+    }
+
+    /// <summary>CSSOM §6.1.2 <c>deleteRule</c>. Throws IndexSizeError when no
+    /// rule has <paramref name="index"/>.</summary>
+    public void DeleteRule(int index)
+    {
+        if ((uint)index >= (uint)_rules.Count)
+        {
+            throw DomException.Create("IndexSizeError", $"No rule has the index {(uint)index}.");
+        }
+
+        _sources.RemoveAt(index);
+        _rules.RemoveAt(index);
+        MarkChanged();
+    }
+
+    /// <summary>The legacy <c>removeRule</c>: <see cref="DeleteRule"/>.</summary>
+    public void RemoveRule(int index) => DeleteRule(index);
+
+    /// <summary>CSSOM §6.1.2 <c>replaceSync</c>: replaces every rule with the
+    /// rules of <paramref name="text"/>, without <c>@import</c> rules. Throws
+    /// NotAllowedError on a sheet that was not constructed.</summary>
+    public void ReplaceSync(string text)
+    {
+        if (ConstructorDocument is null)
+        {
+            throw DomException.Create("NotAllowedError", "Only a constructed style sheet can be replaced.");
+        }
+
+        var parsed = CssParser.ParseStyleSheet(text ?? string.Empty);
+        _sources.Clear();
+        _rules.Clear();
+        foreach (var rule in parsed.Rules)
+        {
+            if (rule is not AtRule at || !IsImport(at))
+            {
+                Insert(_rules.Count, rule);
+            }
+        }
+
+        _text = parsed.Source;
+        MarkChanged();
+    }
+
+    internal void AddAdopter(Node root) => _adopters.Add(root);
+
+    internal void RemoveAdopter(Node root) => _adopters.Remove(root);
+
+    private void Insert(int index, CssRule rule)
+    {
+        _sources.Insert(index, rule);
+        _rules.Insert(index, rule is StyleRule style ? new CssomStyleRule(style) { Changed = MarkChanged } : null);
+    }
+
+    private void MarkChanged()
+    {
+        _cascade = null;
+        OwnerNode?.OwnerDocument?.NotifyStyleSheetsChanged();
+        foreach (var root in _adopters)
+        {
+            root.OwnerDocument?.NotifyStyleSheetsChanged();
         }
     }
+
+    // CSS Syntax §5.4.3: a qualified rule that ends before its block is a parse
+    // error, but the parser keeps it.
+    private static bool HasBlock(string rule) =>
+        Tokenizer.CssTokenizer.Tokenize(rule).Any(t => t.Type == Tokenizer.CssTokenType.LeftBrace);
+
+    private static bool IsImport(AtRule rule) => rule.Name.Equals("import", StringComparison.OrdinalIgnoreCase);
 }

@@ -139,7 +139,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         => await FetchAllAsync(document, baseUrl, viewportWidthCssPx: 0, fontSizeCssPx: 16, ct).ConfigureAwait(false);
 
     /// <summary>
-    /// Fetch every <c>&lt;img&gt;</c> in the document. When an element has
+    /// Fetch every <c>&lt;img&gt;</c> and <c>&lt;video poster&gt;</c> in the document. When an element has
     /// <c>srcset</c> (and optionally <c>sizes</c>), pick the best candidate
     /// for the supplied viewport and record the
     /// <see href="https://html.spec.whatwg.org/multipage/images.html#density-corrected-intrinsic-width-and-height">
@@ -185,6 +185,27 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             }
 
             pending.Add((img, correctedW, correctedH, FetchAndDecodeAsync(absolute, ct)));
+        }
+
+        // HTML §4.8.9: a <video>'s poster supplies its natural size and the
+        // picture it paints. Media data is never fetched.
+        foreach (var video in document.GetElementsByTagName("video"))
+        {
+            ct.ThrowIfCancellationRequested();
+            var poster = video.GetAttribute("poster");
+            if (string.IsNullOrWhiteSpace(poster))
+            {
+                continue;
+            }
+
+            var absolute = ResolveAbsolute(poster, baseUrl);
+            if (absolute is null)
+            {
+                ImageFetcherLog.CannotResolveImgSrc(_log, poster);
+                continue;
+            }
+
+            pending.Add((video, 0, 0, FetchAndDecodeAsync(absolute, ct)));
         }
 
         var frames = FetchFramesAsync(document, baseUrl, ct);
@@ -295,13 +316,18 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     }
 
     /// <summary>
-    /// Walk a parsed stylesheet for <c>url(...)</c> references in
-    /// background-image declarations and prefetch each one so paint can resolve
-    /// the URL synchronously when emitting display items. The CSS url() value
-    /// is also indexed verbatim so the paint pipeline's lookup matches without
-    /// the caller needing to re-resolve URLs.
+    /// Walk the stylesheets and the <c>style</c> attributes of
+    /// <paramref name="document"/> (none when it is null) for <c>url(...)</c>
+    /// references in image-valued declarations and prefetch each one so paint
+    /// can resolve the URL synchronously when emitting display items. The CSS
+    /// url() value is also indexed verbatim so the paint pipeline's lookup
+    /// matches without the caller needing to re-resolve URLs.
     /// </summary>
-    public async Task FetchBackgroundsAsync(IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets, StarlingUrl? documentBaseUrl, CancellationToken ct)
+    public async Task FetchBackgroundsAsync(
+        Document? document,
+        IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets,
+        StarlingUrl? documentBaseUrl,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(stylesheets);
 
@@ -316,6 +342,32 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             foreach (var raw in perSheet)
             {
                 rawByBase.TryAdd(raw, sheetBase ?? documentBaseUrl);
+            }
+        }
+
+        if (document is not null)
+        {
+            // CSS Style Attributes §4: url()s in a style attribute resolve
+            // against the document.
+            var inlineUrls = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var element in document.DescendantElements())
+            {
+                var inlineStyle = element.GetAttribute("style");
+                if (string.IsNullOrWhiteSpace(inlineStyle)
+                    || !inlineStyle.Contains("url(", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (var decl in new Starling.Css.Parser.CssParser(inlineStyle).ParseDeclarationList())
+                {
+                    CollectFromDeclaration(decl, inlineUrls);
+                }
+            }
+
+            foreach (var raw in inlineUrls)
+            {
+                rawByBase.TryAdd(raw, documentBaseUrl);
             }
         }
 

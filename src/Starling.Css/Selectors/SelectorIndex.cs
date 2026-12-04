@@ -9,6 +9,9 @@ public sealed class SelectorIndex<T>
     private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _attributes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<SelectorIndexEntry<T>>> _tags = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SelectorIndexEntry<T>> _universal = [];
+    // Selectors whose rightmost compound is keyed only by :root, which matches
+    // only the document element.
+    private readonly List<SelectorIndexEntry<T>> _root = [];
     private int _sequence;
 
     public void Add(SelectorList selectorList, T value)
@@ -81,6 +84,11 @@ public sealed class SelectorIndex<T>
             AddEntries(results, seenSequences, tagEntries, filterPseudoElement, pseudoElement);
         }
 
+        if (_root.Count > 0 && element.OwnerDocument?.DocumentElement == element)
+        {
+            AddEntries(results, seenSequences, _root, filterPseudoElement, pseudoElement);
+        }
+
         AddEntries(results, seenSequences, _universal, filterPseudoElement, pseudoElement);
         results.Sort(static (left, right) => left.Sequence.CompareTo(right.Sequence));
     }
@@ -117,6 +125,9 @@ public sealed class SelectorIndex<T>
                 break;
             case BucketKind.Universal:
                 _universal.Add(entry);
+                break;
+            case BucketKind.Root:
+                _root.Add(entry);
                 break;
         }
     }
@@ -172,6 +183,15 @@ public sealed class SelectorIndex<T>
             if (simple is TypeSelector type)
             {
                 AddUnique(buckets, new Bucket(BucketKind.Tag, type.LocalName));
+                return true;
+            }
+        }
+
+        foreach (var simple in compound.SimpleSelectors)
+        {
+            if (simple is PseudoClassSelector { Name: "root" })
+            {
+                AddUnique(buckets, new Bucket(BucketKind.Root, null));
                 return true;
             }
         }
@@ -237,7 +257,7 @@ public sealed class SelectorIndex<T>
     private static void AddEntries(
         List<SelectorIndexEntry<T>> target,
         HashSet<int> seenSequences,
-        IEnumerable<SelectorIndexEntry<T>> entries,
+        List<SelectorIndexEntry<T>> entries,
         bool filterPseudoElement,
         PseudoElement? pseudoElement)
     {
@@ -262,6 +282,7 @@ public sealed class SelectorIndex<T>
         Attribute,
         Tag,
         Universal,
+        Root,
     }
 
     private readonly record struct Bucket(BucketKind Kind, string? Value)

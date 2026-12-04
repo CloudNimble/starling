@@ -243,13 +243,43 @@ public sealed class ImageSharpBackendTests
             Color: new CssColor(0, 0, 0, 255),
             FontFamilies: new[] { "sans-serif" },
             Bold: false,
-            Italic: false));
+            Italic: false,
+            Variations: []));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 60));
 
         BitmapPixels.CountNonWhite(bmp).Should().BeGreaterThan(0,
             "identity-transform text must produce visible glyphs; an empty canvas would mean the prepared-text path is broken");
+    }
+
+    /// <summary>
+    /// A variable font paints at the weight the display item carries. The text
+    /// is stems only, and the bundled Geist has a wght axis from 100 to 900.
+    /// </summary>
+    [TestMethod]
+    public void Variable_font_text_paints_at_the_requested_weight()
+    {
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+
+        int InkAtWeight(float weight)
+        {
+            var list = new PaintList();
+            list.Add(new DrawText(
+                Text: "lllll",
+                X: 10,
+                Y: 10,
+                FontSize: 48,
+                Color: new CssColor(0, 0, 0, 255),
+                FontFamilies: new[] { "Geist" },
+                Bold: false,
+                Italic: false,
+                Variations: [new Starling.Layout.Text.FontVariation("wght", weight)]));
+            using var bmp = backend.Render(list, new LayoutSize(200, 80));
+            return BitmapPixels.CountNonWhite(bmp);
+        }
+
+        InkAtWeight(900).Should().BeGreaterThan(InkAtWeight(200));
     }
 
     /// <summary>
@@ -273,7 +303,8 @@ public sealed class ImageSharpBackendTests
             UnderlineOffset: 0,
             FontFamilies: new[] { "sans-serif" },
             Bold: false,
-            Italic: false));
+            Italic: false,
+            Variations: []));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 80));
@@ -307,7 +338,8 @@ public sealed class ImageSharpBackendTests
             UnderlineOffset: 0,
             FontFamilies: new[] { "sans-serif" },
             Bold: false,
-            Italic: false));
+            Italic: false,
+            Variations: []));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         RenderedBitmap? bmp = null;
@@ -338,7 +370,8 @@ public sealed class ImageSharpBackendTests
             Blur: 0,
             FontFamilies: new[] { "sans-serif" },
             Bold: false,
-            Italic: false));
+            Italic: false,
+            Variations: []));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 80));
@@ -366,7 +399,8 @@ public sealed class ImageSharpBackendTests
             Blur: 3,
             FontFamilies: new[] { "sans-serif" },
             Bold: false,
-            Italic: false));
+            Italic: false,
+            Variations: []));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         RenderedBitmap? bmp = null;
@@ -376,6 +410,272 @@ public sealed class ImageSharpBackendTests
         {
             BitmapPixels.CountNonWhite(bmp!).Should().BeGreaterThan(0, "a blurred shadow must leave softened pixels");
         }
+    }
+
+    /// <summary>
+    /// A blur radius from layout or style that would size the off-screen glyph
+    /// layer beyond the allocation limit skips the shadow instead of throwing.
+    /// </summary>
+    [TestMethod]
+    public void Text_shadow_with_huge_blur_does_not_throw()
+    {
+        var list = new PaintList();
+        list.Add(new DrawTextShadow(
+            Text: "blur",
+            X: 10,
+            Y: 20,
+            FontSize: 24,
+            Color: new CssColor(0, 0, 0, 255),
+            OffsetX: 0,
+            OffsetY: 0,
+            Blur: 1_000_000,
+            FontFamilies: new[] { "sans-serif" },
+            Bold: false,
+            Italic: false,
+            Variations: []));
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        var act = () =>
+        {
+            using var bmp = backend.Render(list, new LayoutSize(200, 80));
+        };
+
+        act.Should().NotThrow();
+    }
+
+    /// <summary>
+    /// A layout-sized image draw far below the viewport (the github.com
+    /// geometry) must be culled. ImageSharp otherwise resizes the source to the
+    /// full destination size and throws InvalidMemoryOperationException when
+    /// the lazy canvas timeline rasterizes.
+    /// </summary>
+    [TestMethod]
+    public void Oversized_image_draw_outside_viewport_is_culled()
+    {
+        using var red = DecodedImage.CreatePooled(1476, 1260, span => Fill(span, 255, 0, 0, 255));
+        var list = new PaintList();
+        list.Add(new DrawImage(new LayoutRect(0, 676_000, 1_000_000, 853_659), red));
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        RenderedBitmap? bmp = null;
+        var act = () => bmp = backend.Render(list, new LayoutSize(1280, 800));
+
+        act.Should().NotThrow();
+        using (bmp)
+        {
+            BitmapPixels.CountNonWhite(bmp!).Should().Be(0);
+        }
+    }
+
+    /// <summary>
+    /// A layout-sized image draw that covers the viewport paints only its
+    /// visible part, sampled from the right source pixels. The scroll offset
+    /// and device scale both enter the mapping; a wrong crop or offset lands
+    /// on a neighbouring source pixel with a different colour.
+    /// </summary>
+    [TestMethod]
+    public void Oversized_image_draw_paints_visible_part_from_matching_source_pixel()
+    {
+        // 4x4 source; pixel (i, j) has colour (60i, 60j, 128).
+        using var grid = DecodedImage.CreatePooled(4, 4, span =>
+        {
+            for (var j = 0; j < 4; j++)
+            {
+                for (var i = 0; i < 4; i++)
+                {
+                    var o = ((j * 4) + i) * 4;
+                    span[o] = (byte)(60 * i);
+                    span[o + 1] = (byte)(60 * j);
+                    span[o + 2] = 128;
+                    span[o + 3] = 255;
+                }
+            }
+        });
+
+        // Each source pixel covers 100 x 100 CSS px. At scale 2 the image is
+        // 800 x 800 device px, larger than the 600 x 600 target. The centre of
+        // source pixel (1, 2) lands on CSS (1200, 770), which is device
+        // (400, 540) for a viewport scrolled to (1000, 500).
+        var list = new PaintList();
+        list.Add(new DrawImage(new LayoutRect(1050, 520, 400, 400), grid));
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutRect(1000, 500, 300, 300), scale: 2f, opaqueBackground: true);
+
+        var (r, g, b, a) = bmp.GetPixel(400, 540);
+        ((int)r).Should().BeCloseTo(60, 2);
+        ((int)g).Should().BeCloseTo(120, 2);
+        ((int)b).Should().BeCloseTo(128, 2);
+        a.Should().Be(255);
+    }
+
+    /// <summary>
+    /// Items inside a filter layer are culled against the layer, not the outer
+    /// viewport. The image sits at layer x = 1500, past the 1280-px viewport
+    /// width, but the layer starts at page x = -600, so it shows at x = 900.
+    /// </summary>
+    [TestMethod]
+    public void Image_in_filter_layer_is_culled_against_the_layer()
+    {
+        using var red = DecodedImage.CreatePooled(20, 20, span => Fill(span, 255, 0, 0, 255));
+        var list = new PaintList();
+        list.Add(new PushFilter(new LayoutRect(-600, 0, 2000, 100), [new FilterFunction(FilterFunctionKind.Opacity, 1)]));
+        list.Add(new DrawImage(new LayoutRect(900, 40, 20, 20), red));
+        list.Add(PopFilter.Instance);
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(1280, 100));
+
+        bmp.GetPixel(910, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
+
+    /// <summary>
+    /// An offscreen layer that is only partly in the viewport paints its
+    /// visible part exactly as a render of the whole layer does. The viewport
+    /// is scrolled to (120, 70), so a layer window placed at the wrong origin
+    /// shows up as shifted gradient, tiles, or glyphs. At scale 2 the blit
+    /// resamples, so a window that ends at the viewport edge shows a faded seam.
+    /// </summary>
+    [TestMethod]
+    [DataRow("conic", 1f)]
+    [DataRow("text-clip", 1f)]
+    [DataRow("masked-background", 1f)]
+    [DataRow("mask-group-repeat", 1f)]
+    [DataRow("mask-group-space", 1f)]
+    [DataRow("mask-group-round", 1f)]
+    [DataRow("filter-group", 1f)]
+    [DataRow("conic", 2f)]
+    [DataRow("text-clip", 2f)]
+    [DataRow("masked-background", 2f)]
+    [DataRow("mask-group-repeat", 2f)]
+    [DataRow("mask-group-space", 2f)]
+    [DataRow("mask-group-round", 2f)]
+    [DataRow("filter-group", 2f)]
+    public void Partly_visible_layer_matches_the_same_region_of_a_full_render(string kind, float scale)
+    {
+        using var mask = Checkerboard();
+        var list = LayerScene(kind, new LayoutRect(0, 0, 200, 200), mask);
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var full = backend.Render(list, new LayoutRect(0, 0, 200, 200), scale, opaqueBackground: true);
+        using var part = backend.Render(list, new LayoutRect(120, 70, 200, 200), scale, opaqueBackground: true);
+
+        var (dx, dy) = ((int)(120 * scale), (int)(70 * scale));
+        var worst = 0;
+        var painted = 0;
+        for (var y = dy; y < full.Height; y++)
+        {
+            for (var x = dx; x < full.Width; x++)
+            {
+                var a = full.GetPixel(x, y);
+                var b = part.GetPixel(x - dx, y - dy);
+                worst = Math.Max(worst, Math.Max(Math.Max(Math.Abs(a.Item1 - b.Item1), Math.Abs(a.Item2 - b.Item2)),
+                    Math.Max(Math.Abs(a.Item3 - b.Item3), Math.Abs(a.Item4 - b.Item4))));
+                if (a != ((byte)255, (byte)255, (byte)255, (byte)255))
+                {
+                    painted++;
+                }
+            }
+        }
+
+        painted.Should().BeGreaterThan(500, "the compared region must contain painted content");
+        worst.Should().BeLessThanOrEqualTo(2);
+    }
+
+    /// <summary>
+    /// A layer far below the viewport paints nothing, and skipping a group
+    /// also skips the transform and clip brackets inside it: the rectangle
+    /// after the group still paints at its own position, unclipped.
+    /// </summary>
+    [TestMethod]
+    [DataRow("conic")]
+    [DataRow("text-clip")]
+    [DataRow("masked-background")]
+    [DataRow("mask-group-repeat")]
+    [DataRow("filter-group")]
+    public void Offscreen_layer_is_skipped_and_later_items_still_paint(string kind)
+    {
+        using var mask = Checkerboard();
+        var list = LayerScene(kind, new LayoutRect(0, 100_000, 4000, 4000), mask);
+        list.Add(new FillRect(new LayoutRect(10, 10, 20, 20), new CssColor(0, 0, 255, 255), FillRectPixelAlignment.Preserve));
+
+        using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
+        using var bmp = backend.Render(list, new LayoutSize(200, 100));
+
+        bmp.GetPixel(20, 20).Should().Be(((byte)0, (byte)0, (byte)255, (byte)255));
+        BitmapPixels.CountNonWhite(bmp).Should().Be(20 * 20);
+    }
+
+    /// <summary>16 x 16 mask whose 8-px quadrants alternate opaque and transparent.</summary>
+    private static DecodedImage Checkerboard()
+        => DecodedImage.CreatePooled(16, 16, span =>
+        {
+            for (var y = 0; y < 16; y++)
+            {
+                for (var x = 0; x < 16; x++)
+                {
+                    var o = ((y * 16) + x) * 4;
+                    span[o] = span[o + 1] = span[o + 2] = 255;
+                    span[o + 3] = (byte)((x < 8) == (y < 8) ? 255 : 0);
+                }
+            }
+        });
+
+    private static PaintList LayerScene(string kind, LayoutRect box, DecodedImage mask)
+    {
+        var conic = new CssGradient(CssGradientKind.Conic, Repeating: false,
+            new[] { new CssColorStop(new CssColor(255, 0, 0, 255)), new CssColorStop(new CssColor(0, 0, 255, 255)) });
+        var green = new CssColor(0, 160, 0, 255);
+        var radii = new CornerRadii(30, 30, 30, 30, 30, 30, 30, 30);
+        var list = new PaintList();
+        switch (kind)
+        {
+            case "conic":
+                list.Add(new FillGradient(box, conic, radii));
+                break;
+            case "text-clip":
+                list.Add(new FillBackgroundTextClip(box, null, green,
+                    [new ClipGlyphRun("Hello", box.X + 100, box.Y + 110, 48, ["sans-serif"], true, false, [], null)]));
+                break;
+            case "masked-background":
+                list.Add(new FillMaskedBackground(box, conic, new CssColor(0, 0, 0, 0), null, radii, mask, null,
+                    MaskRenderWidth: 30, MaskRenderHeight: 30, MaskOffsetX: 7, MaskOffsetY: 11, MaskRepeat: MaskRepeatMode.Repeat));
+                break;
+            case "mask-group-repeat":
+            case "mask-group-space":
+            case "mask-group-round":
+                var mode = kind switch
+                {
+                    "mask-group-space" => MaskRepeatMode.Space,
+                    "mask-group-round" => MaskRepeatMode.Round,
+                    _ => MaskRepeatMode.Repeat,
+                };
+                list.Add(new PushMask(box, radii, mask, null, 30, 30, 7, 11, mode));
+                AddGroupChildren(list, box, green);
+                list.Add(PopMask.Instance);
+                break;
+            case "filter-group":
+                list.Add(new PushFilter(box, [new FilterFunction(FilterFunctionKind.Blur, 6)]));
+                AddGroupChildren(list, box, green);
+                list.Add(PopFilter.Instance);
+                break;
+        }
+
+        return list;
+    }
+
+    /// <summary>Group content with its own transform and clip brackets, so a
+    /// skipped group must skip whole brackets to keep the stacks balanced.</summary>
+    private static void AddGroupChildren(PaintList list, LayoutRect box, CssColor color)
+    {
+        list.Add(new PushTransform(Matrix2D.Translate(box.X + 40, box.Y + 40)));
+        list.Add(new PushClip(new LayoutRect(0, 0, 150, 150), CornerRadii.None));
+        list.Add(new FillRect(new LayoutRect(-40, -40, box.Width, box.Height), color, FillRectPixelAlignment.Preserve));
+        // The red square starts 5 px left of the partial viewport, inside the
+        // blur halo, so a filter window without its halo margin differs.
+        list.Add(new FillRect(new LayoutRect(75, 60, 50, 50), new CssColor(255, 0, 0, 255), FillRectPixelAlignment.Preserve));
+        list.Add(PopClip.Instance);
+        list.Add(PopTransform.Instance);
     }
 
     private static void Fill(Span<byte> span, byte r, byte g, byte b, byte a)

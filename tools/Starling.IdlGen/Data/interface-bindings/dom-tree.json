@@ -62,6 +62,8 @@
         "toggleAttribute",
         "hasAttribute",
         "hasAttributeNS",
+        "attachShadow",
+        "shadowRoot",
         "closest",
         "matches",
         "webkitMatchesSelector",
@@ -177,7 +179,8 @@
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "Element.setAttribute"
+    "Element.setAttribute",
+    "Element.attachShadow"
   ],
   "notImplemented": [],
   "implementedAs": {
@@ -187,6 +190,7 @@
     "Node.removeChild": "PreRemove",
     "Node.insertBefore": "PreInsert",
     "Element.tagName": "QualifiedTagName",
+    "Element.shadowRoot": "OpenShadowRoot",
     "Element.remove": "RemoveFromParent",
     "CharacterData.remove": "RemoveFromParent",
     "DocumentType.remove": "RemoveFromParent",

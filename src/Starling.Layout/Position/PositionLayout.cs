@@ -368,7 +368,10 @@ internal sealed class PositionLayout
         // box's own padding + border added back — without that, a padded
         // positioned box lost its padding from the frame (and the content
         // width subtraction below removed it a second time).
-        var widthResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true);
+        // An auto width that shrinks to fit takes the empty width of an
+        // inline-size-contained box (css-contain-2 §3.2).
+        var widthResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
+            ?? (props.Left.Resolve(cbDocRect.Width) is null || props.Right.Resolve(cbDocRect.Width) is null ? IntrinsicSizes.ContainedWidth(box) : null);
         var heightResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true), horizontal: false);
         if (widthResolved is { } wr)
         {
@@ -399,6 +402,7 @@ internal sealed class PositionLayout
         // natural height even when `height: auto` and no bottom inset.
         var contentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
         var naturalHeight = _block.LayoutChildren(box, contentWidth);
+        naturalHeight = IntrinsicSizes.ContainedHeight(box) ?? naturalHeight;
 
         // CSS 2.1 §10.6.5 — a replaced element (e.g. <img>) with height:auto takes
         // its height from the intrinsic ratio at the used width, NOT from the
@@ -410,7 +414,8 @@ internal sealed class PositionLayout
             var iw = img.IntrinsicWidth > 0 ? img.IntrinsicWidth : 1;
             var ih = img.IntrinsicHeight > 0 ? img.IntrinsicHeight : 1;
             var replacedContentW = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-            replacedHeight = replacedContentW * (ih / iw) + box.Padding.Vertical + box.Border.Vertical;
+            var replacedContentH = img.Natural == Box.NaturalDimensions.None ? ih : replacedContentW * (ih / iw);
+            replacedHeight = replacedContentH + box.Padding.Vertical + box.Border.Vertical;
         }
 
         // CSS 2.1 §10.6.4 — when height is `auto` but BOTH top and bottom are

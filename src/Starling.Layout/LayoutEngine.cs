@@ -109,6 +109,26 @@ public sealed class LayoutEngine
     }
 
     /// <summary>
+    /// Whether <paramref name="root"/> is still the tree
+    /// <see cref="LayoutDocument(Document, Size, double?)"/> would build at
+    /// <paramref name="nowMs"/>. <paramref name="root"/> must come from a layout
+    /// of <paramref name="document"/> without a timestamp, and the document,
+    /// viewport and resources must not have changed since. Advances
+    /// <paramref name="style"/>'s animation and transition bookkeeping the way
+    /// a layout at <paramref name="nowMs"/> does. False when an animation or
+    /// transition changes any element's style at <paramref name="nowMs"/>.
+    /// </summary>
+    public static bool StaticTreeHoldsAt(StyleEngine style, Document document, BlockBox root, double nowMs)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(root);
+
+        using var _ = StarlingTelemetry.Span("layout", "static_tree_check");
+        return new BoxTreeBuilder(style, images: null, nowMs).StylesMatchStaticTree(document, root);
+    }
+
+    /// <summary>
     /// Re-lays the document out a second time (full rebuild) and compares it to
     /// <paramref name="produced"/>. Today both sides are a full rebuild, so this
     /// is an identity check that proves the harness itself; once the incremental
@@ -138,11 +158,16 @@ public sealed class LayoutEngine
         Activity.Current?.SetTag("layout.viewport_width", viewport.Width);
         Activity.Current?.SetTag("layout.viewport_height", viewport.Height);
 
+        return QueryContainers.Layout(_style, cache => LayoutPass(document, viewport, nowMs, cache));
+    }
+
+    private BlockBox LayoutPass(Document document, Size viewport, double? nowMs, CascadeCache cache)
+    {
         BlockBox root;
         using (StarlingTelemetry.Span("layout", "box_tree_build"))
         {
             var builder = new BoxTreeBuilder(_style, _images, nowMs);
-            root = builder.Build(document);
+            root = builder.Build(document, cache);
         }
 
         BlockLayout block;

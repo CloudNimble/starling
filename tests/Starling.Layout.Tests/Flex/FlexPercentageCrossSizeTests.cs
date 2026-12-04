@@ -53,6 +53,56 @@ public sealed class FlexPercentageCrossSizeTests
         => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
 
     [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#definite-sizes", section: "9.8")]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    public void Percentage_height_against_indefinite_column_container_resolves_to_auto()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div id="col" style="display:flex; flex-direction:column"><div id="pct" style="height:100%"><div style="height:20px"></div></div></div>
+              <div style="display:flex"><div id="menu" style="display:flex; flex-direction:column; height:fit-content"><div id="wrap" style="flex:auto; height:100%; min-height:50%"><div style="height:20px"></div></div></div></div>
+              <div style="display:flex; flex-direction:column; height:200px"><div id="definite" style="height:100%"></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        ById(root, "pct").Frame.Height.Should().BeApproximately(20, 0.5, "100% of an auto-height column behaves as auto");
+        ById(root, "col").Frame.Height.Should().BeApproximately(20, 0.5);
+        ById(root, "wrap").Frame.Height.Should().BeApproximately(20, 0.5, "the percentage min-height has no basis either");
+        ById(root, "menu").Frame.Height.Should().BeApproximately(20, 0.5);
+        ById(root, "definite").Frame.Height.Should().BeApproximately(200, 0.5, "a definite column height still resolves the percentage");
+    }
+
+    [TestMethod]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#column-row-gap", section: "8.1")]
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#min-size-properties", section: "3.2")]
+    public void Calc_percentages_gaps_and_container_min_height_need_a_definite_height()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+              <div style="display:flex">
+                <div id="calc" style="height:calc(100% - 10px); width:5px"></div>
+                <div id="calcmax" style="max-height:calc(10% + 0px); width:5px"><div style="height:100px"></div></div>
+              </div>
+              <div id="cgap" style="display:flex; flex-direction:column; row-gap:10%"><div style="height:5px"></div><div id="cgap2" style="height:5px"></div></div>
+              <div id="rgap" style="display:flex; flex-wrap:wrap; row-gap:10%; width:100px"><div style="height:5px; width:100px"></div><div id="rgap2" style="height:5px; width:100px"></div></div>
+              <div style="display:flex; flex-direction:column; row-gap:10%; height:200px"><div style="height:5px"></div><div id="dgap2" style="height:5px"></div></div>
+              <div style="height:200px"><div id="cmin" style="display:flex; flex-direction:column; min-height:50%; justify-content:center"><div id="cmink" style="height:10px"></div></div></div>
+              <div id="cminind" style="display:flex; flex-direction:column; min-height:50%"><div style="height:10px"></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        ById(root, "calc").Frame.Height.Should().BeApproximately(0, 0.5, "a calc() percentage height against an auto-height row behaves as auto");
+        ById(root, "calcmax").Frame.Height.Should().BeApproximately(100, 0.5, "a calc() percentage max-height against an auto-height row behaves as none");
+        ById(root, "cgap2").Frame.Y.Should().BeApproximately(5, 0.5, "a percentage row-gap against an auto height is 0");
+        ById(root, "cgap").Frame.Height.Should().BeApproximately(10, 0.5);
+        ById(root, "rgap2").Frame.Y.Should().BeApproximately(5, 0.5);
+        ById(root, "dgap2").Frame.Y.Should().BeApproximately(25, 0.5, "a definite 200px height resolves the 10% gap");
+        ById(root, "cmin").Frame.Height.Should().BeApproximately(100, 0.5, "min-height: 50% resolves against the 200px containing block");
+        ById(root, "cmink").Frame.Y.Should().BeApproximately(45, 0.5);
+        ById(root, "cminind").Frame.Height.Should().BeApproximately(10, 0.5, "against an auto containing block the percentage minimum is 0");
+    }
+
+    [TestMethod]
     public void Percentage_height_against_indefinite_row_container_resolves_to_auto()
     {
         // The flex row has `height: auto` (indefinite cross), so the child's

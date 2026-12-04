@@ -75,17 +75,24 @@ internal static partial class MutationObservationBindings
             throw new JsThrow(realm.NewTypeError("MutationObserver.observe: options must be an object"));
         }
 
+        // Web IDL: a dictionary member exists unless its value is undefined. Returns null when it does not exist.
+        static bool? Member(JsObject options, string name)
+        {
+            var value = options.Get(name);
+            return value.IsUndefined ? null : JsValue.ToBoolean(value);
+        }
+
         var o = raw.AsObject;
         var childList = JsValue.ToBoolean(o.Get("childList"));
-        var attributes = JsValue.ToBoolean(o.Get("attributes"));
-        var characterData = JsValue.ToBoolean(o.Get("characterData"));
+        var attributes = Member(o, "attributes");
+        var characterData = Member(o, "characterData");
         var subtree = JsValue.ToBoolean(o.Get("subtree"));
-        var attributeOldValue = JsValue.ToBoolean(o.Get("attributeOldValue"));
-        var characterDataOldValue = JsValue.ToBoolean(o.Get("characterDataOldValue"));
+        var attributeOldValue = Member(o, "attributeOldValue");
+        var characterDataOldValue = Member(o, "characterDataOldValue");
 
         List<string>? attributeFilter = null;
         var afRaw = o.Get("attributeFilter");
-        if (!afRaw.IsUndefined && !afRaw.IsNull)
+        if (!afRaw.IsUndefined)
         {
             if (!afRaw.IsObject || afRaw.AsObject is not JsArray arr)
             {
@@ -99,8 +106,36 @@ internal static partial class MutationObservationBindings
             }
         }
 
-        static ObservedValue Select(bool enabled, bool oldValue) => !enabled ? ObservedValue.Ignore : oldValue ? ObservedValue.ChangesWithOldValue : ObservedValue.Changes;
-        return MutationObserverInit.Create(childList, Select(attributes, attributeOldValue), Select(characterData, characterDataOldValue), subtree, attributeFilter)
+        // DOM §4.3.1 observe() steps 1 to 6.
+        if ((attributeOldValue is not null || attributeFilter is not null) && attributes is null)
+        {
+            attributes = true;
+        }
+
+        if (characterDataOldValue is not null && characterData is null)
+        {
+            characterData = true;
+        }
+
+        static ObservedValue Select(bool? enabled, bool? oldValue) => enabled != true ? ObservedValue.Ignore : oldValue == true ? ObservedValue.ChangesWithOldValue : ObservedValue.Changes;
+        var init = MutationObserverInit.Create(childList, Select(attributes, attributeOldValue), Select(characterData, characterDataOldValue), subtree, attributeFilter)
             ?? throw new JsThrow(realm.NewTypeError("MutationObserver.observe: options must include at least one of childList, attributes, or characterData"));
+
+        if (attributeOldValue == true && attributes == false)
+        {
+            throw new JsThrow(realm.NewTypeError("MutationObserver.observe: attributeOldValue is true but attributes is false"));
+        }
+
+        if (attributeFilter is not null && attributes == false)
+        {
+            throw new JsThrow(realm.NewTypeError("MutationObserver.observe: attributeFilter is present but attributes is false"));
+        }
+
+        if (characterDataOldValue == true && characterData == false)
+        {
+            throw new JsThrow(realm.NewTypeError("MutationObserver.observe: characterDataOldValue is true but characterData is false"));
+        }
+
+        return init;
     }
 }

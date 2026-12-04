@@ -29,6 +29,34 @@ public sealed class CoreWebApiTests
         env.Runtime.GetGlobal("serialized").AsString.Should().Be("q=star+ling&n=1");
     }
 
+    [Spec.SpecFact]
+    [Spec.Spec("url", "https://url.spec.whatwg.org/#dom-url-parse", "6.1")]
+    public void Url_parse_returns_a_URL_or_null_and_canParse_reports_the_same_outcome()
+    {
+        var env = FetchTests.NewEnv("https://example.test/base/index.html");
+        FetchTests.Eval(env.Runtime, """
+            function thrown(call) { try { call(); return 'no-throw'; } catch (e) { return e.constructor.name; } }
+            var relative = URL.parse('../api?b=2', 'https://example.test/base/index.html');
+            var absolute = URL.parse('https://example.test/a#frag');
+            relative.searchParams.set('b', '3');
+            globalThis.parsed = [
+                relative instanceof URL, relative.href, absolute.hash, absolute !== URL.parse('https://example.test/a#frag'),
+                URL.parse('no scheme'), URL.parse('/path'), URL.parse('/path', 'not a base'), URL.parse('/path', undefined),
+                URL.parse.length, thrown(function () { URL.parse(); }), thrown(function () { new URL('/path'); })
+            ].join('|');
+            globalThis.canParse = [
+                URL.canParse('https://example.test/'), URL.canParse('../api', 'https://example.test/base/'),
+                URL.canParse('no scheme'), URL.canParse('/path'), URL.canParse('/path', 'not a base'),
+                URL.canParse('a', '/b'),
+                URL.canParse.length, thrown(function () { URL.canParse(); }),
+                Object.getOwnPropertyNames(URL.prototype).indexOf('canParse')
+            ].join('|');
+        """);
+
+        env.Runtime.GetGlobal("parsed").AsString.Should().Be("true|https://example.test/api?b=3|#frag|true|||||1|TypeError|TypeError");
+        env.Runtime.GetGlobal("canParse").AsString.Should().Be("true|true|false|false|false|false|1|TypeError|-1");
+    }
+
     [TestMethod]
     [Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations")]
     public async Task Buffered_readers_reject_errors_with_intrinsic_promises()

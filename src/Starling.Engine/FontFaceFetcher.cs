@@ -100,12 +100,7 @@ internal sealed class FontFaceFetcher : IDisposable
             ct.ThrowIfCancellationRequested();
             foreach (var source in rule.Sources)
             {
-                if (source is not UrlFontSource url)
-                {
-                    continue;
-                }
-
-                if (!IsLikelyReadableFormat(url.Format))
+                if (source is not UrlFontSource url || !IsSupported(url))
                 {
                     continue;
                 }
@@ -136,71 +131,70 @@ internal sealed class FontFaceFetcher : IDisposable
         FontFaceRegistry registry,
         CancellationToken ct)
     {
-        // CSS Fonts 3 §4.3: the user agent tries each entry in `src` in order
-        // and uses the first that successfully loads. local() sources are
-        // resolved by the system font manager; url() sources go through the
-        // document loader.
+        // CSS Fonts 4 §4.3: the user agent tries each entry in `src` in order
+        // and uses the first that loads. A source in a format or tech this
+        // engine does not support is skipped without a request.
+        var triedUrl = false;
         foreach (var source in rule.Sources)
         {
-            switch (source)
+            if (source is LocalFontSource local
+                && registry.TryAddLocal(rule.FamilyName, rule.Bold, rule.Italic, local.Name, rule.UnicodeRange))
             {
-                case LocalFontSource local:
-                    if (TryRegisterLocal(rule, local.Name, registry))
-                    {
-                        return;
-                    }
-
-                    break;
-                case UrlFontSource url:
-                    if (!IsLikelyReadableFormat(url.Format))
-                    {
-                        continue;
-                    }
-
-                    var bytes = await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false);
-                    if (bytes is null)
-                    {
-                        continue;
-                    }
-
-                    if (registry.TryAdd(rule.FamilyName, rule.Bold, rule.Italic, bytes, rule.UnicodeRange))
-                    {
-                        StarlingTelemetry.Counter("engine.fetch.font", 1);
-                        return;
-                    }
-                    break;
+                return;
             }
+
+            if (source is not UrlFontSource url || !IsSupported(url))
+            {
+                continue;
+            }
+
+            triedUrl = true;
+            var bytes = await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false);
+            if (bytes is null)
+            {
+                continue;
+            }
+
+            if (registry.TryAdd(rule.FamilyName, rule.Bold, rule.Italic, bytes, rule.UnicodeRange))
+            {
+                StarlingTelemetry.Counter("engine.fetch.font", 1);
+                return;
+            }
+
+            FontFaceFetcherLog.FontDecodeFailed(_log, ResolveAbsolute(url.Url, baseUrl)?.ToString() ?? url.Url);
         }
 
-        FontFaceFetcherLog.FontFaceNoUsableSource(_log, rule.FamilyName);
+        if (triedUrl)
+        {
+            FontFaceFetcherLog.FontFaceNoUsableSource(_log, rule.FamilyName);
+        }
+        else
+        {
+            FontFaceFetcherLog.FontFaceNoSupportedSource(_log, rule.FamilyName);
+        }
     }
 
-    private static bool TryRegisterLocal(FontFaceRule rule, string name, FontFaceRegistry registry)
-    {
-        if (string.IsNullOrEmpty(name))
-        {
-            return false;
-        }
-        // local() lookups are best handled by the system font manager at
-        // resolve time, not by us loading bytes. So we leave them for the
-        // FontResolver fallback chain: any system family named in the
-        // cascade's font-family list will be found there anyway. Returning
-        // false here lets the next src entry try — typically a url().
-        return false;
-    }
+    // The technologies SixLabors.Fonts reads. AAT and Graphite shaping, bitmap
+    // colour glyphs, palettes and incremental transfer are not supported.
+    private const FontSourceTechnologies SupportedTechnologies =
+        FontSourceTechnologies.Variations
+        | FontSourceTechnologies.FeaturesOpenType
+        | FontSourceTechnologies.ColorColrV0
+        | FontSourceTechnologies.ColorColrV1
+        | FontSourceTechnologies.ColorSvg;
 
-    private static bool IsLikelyReadableFormat(string? format)
+    private static bool IsSupported(UrlFontSource source)
     {
-        // Keep this as a coarse fetch filter only; FontFaceRegistry.TryAdd
-        // asks SixLabors.Fonts to validate the actual bytes and fall through
-        // to the next src entry when the advertised format is misleading.
-        if (string.IsNullOrEmpty(format))
-        {
-            return true;
-        }
-
-        var f = format.Trim().ToLowerInvariant();
-        return f is "truetype" or "opentype" or "ttf" or "otf" or "woff" or "woff2" or "svg";
+        // A coarse filter on what the author declared. FontFaceRegistry.TryAdd
+        // validates the bytes, so a misleading format() still falls through to
+        // the next src entry.
+        var formatSupported = source.Format
+            is FontSourceFormat.Unset
+            or FontSourceFormat.TrueType
+            or FontSourceFormat.OpenType
+            or FontSourceFormat.Woff
+            or FontSourceFormat.Woff2;
+        return formatSupported && (source.Technologies & ~SupportedTechnologies) == 0;
     }
 
     private async Task<byte[]?> FetchBytesAsync(string href, StarlingUrl? baseUrl, CancellationToken ct)
@@ -296,6 +290,12 @@ internal static partial class FontFaceFetcherLog
 {
     [LoggerMessage(Level = LogLevel.Warning, Message = "@font-face '{FamilyName}' did not resolve to a usable source.")]
     public static partial void FontFaceNoUsableSource(ILogger logger, string familyName);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "@font-face '{FamilyName}' not loaded: no local() source is installed and no url() source has a supported format and tech.")]
+    public static partial void FontFaceNoSupportedSource(ILogger logger, string familyName);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Font decode failed {Url}")]
+    public static partial void FontDecodeFailed(ILogger logger, string url);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve @font-face url('{Href}')")]
     public static partial void CannotResolveFontUrl(ILogger logger, string href);

@@ -49,25 +49,55 @@ internal static class IdlInterfaces
     /// constructor arguments. Preparation converts arguments; the returned
     /// factory runs after new.target's prototype has been resolved.</summary>
     public static JsObject DefineConstructible<T>(JsRealm realm, string name, string? parent, int length, Func<JsValue[], Func<T>> prepare)
-        where T : class =>
-        DefineCore<T>(realm, name, parent, length, (newTarget, args) =>
+        where T : class
+    {
+        JsObject? interfacePrototype = null;
+        interfacePrototype = DefineCore<T>(realm, name, parent, length, (newTarget, args) =>
         {
-            if (!AbstractOperations.IsNativeConstruct(newTarget))
-            {
-                throw new JsThrow(realm.NewTypeError($"Failed to construct '{name}': use 'new'."));
-            }
+            RequireNew(realm, newTarget, name);
 
             // Web IDL converts arguments before observing new.target.prototype,
             // but runs the API's constructor steps after that property access.
             var construct = prepare(args);
-            var prototypeValue = AbstractOperations.Get(realm.ActiveVm, newTarget.AsObject, "prototype");
-            var prototype = prototypeValue.IsObject
-                ? prototypeValue.AsObject
-                : ExistingPrototype(AbstractOperations.GetFunctionRealm(realm, newTarget.AsObject), name);
+            var prototype = NewTargetPrototype(realm, newTarget, name, interfacePrototype!);
             var value = Wrap(realm, construct());
             value.AsObject.SetPrototypeOf(prototype);
             return value;
         });
+        return interfacePrototype;
+    }
+
+    /// <summary>Web IDL §3.7.1: throws a TypeError unless the running constructor
+    /// body of interface <paramref name="name"/> was entered through [[Construct]].
+    /// <paramref name="newTarget"/> is the first argument of that body.</summary>
+    public static void RequireNew(JsRealm realm, JsValue newTarget, string name)
+    {
+        if (!AbstractOperations.IsNativeConstruct(newTarget))
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to construct '{name}': use 'new'."));
+        }
+    }
+
+    /// <summary>The prototype of the object that a constructor of interface
+    /// <paramref name="name"/> creates (Web IDL "internally create a new object
+    /// implementing the interface"): the <c>prototype</c> of new.target, or the
+    /// interface prototype of new.target's function realm when that is not an
+    /// object. <paramref name="interfacePrototype"/> is the interface prototype
+    /// of <paramref name="realm"/>. Throws a TypeError for a call without new.</summary>
+    public static JsObject NewTargetPrototype(JsRealm realm, JsValue newTarget, string name, JsObject interfacePrototype)
+    {
+        RequireNew(realm, newTarget, name);
+        var prototype = AbstractOperations.Get(realm.ActiveVm, newTarget.AsObject, "prototype");
+        if (prototype.IsObject)
+        {
+            return prototype.AsObject;
+        }
+
+        var functionRealm = AbstractOperations.GetFunctionRealm(realm, newTarget.AsObject);
+        return ReferenceEquals(functionRealm, realm)
+            ? interfacePrototype
+            : FindPrototype(functionRealm, name) ?? interfacePrototype;
+    }
 
     private static JsObject DefineCore<T>(JsRealm realm, string name, string? parent, int length, Func<JsValue, JsValue[], JsValue> construct)
         where T : class
@@ -113,24 +143,33 @@ internal static class IdlInterfaces
 
     /// <summary>The prototype of an interface that a hand-written installer
     /// defined, for generated members that extend it.</summary>
-    public static JsObject ExistingPrototype(JsRealm realm, string name)
+    public static JsObject ExistingPrototype(JsRealm realm, string name) =>
+        FindPrototype(realm, name)
+        ?? throw new InvalidOperationException($"The installer of {name} must run before the generated interface bindings.");
+
+    private static JsObject? FindPrototype(JsRealm realm, string name)
     {
         if (State(realm).ByName.TryGetValue(name, out var installed))
         {
             return installed.Prototype;
         }
 
-        if (realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } interfaceObject
-            && interfaceObject.AsObject.GetOwnPropertyDescriptor("prototype")?.Value is { IsObject: true } prototype)
-        {
-            return prototype.AsObject;
-        }
-
-        throw new InvalidOperationException($"The installer of {name} must run before the generated interface bindings.");
+        return realm.GlobalObject.GetOwnPropertyDescriptor(name)?.Value is { IsObject: true } interfaceObject
+            && interfaceObject.AsObject.GetOwnPropertyDescriptor("prototype")?.Value is { IsObject: true } prototype
+            ? prototype.AsObject
+            : null;
     }
 
     public static void Getter(JsRealm realm, JsObject target, string name, Func<JsValue, JsValue> getter) =>
         EventTargetBinding.DefineAccessor(realm, target, name, Translating(realm, (thisValue, _) => getter(thisValue)));
+
+    /// <summary>Web IDL §3.7.6: a read-only <c>[Replaceable]</c> attribute. Assigning to
+    /// it gives the receiver an own data property of that name, so a page can declare
+    /// its own global named like the attribute.</summary>
+    public static void ReplaceableGetter(JsRealm realm, JsObject target, string name, Func<JsValue, JsValue> getter) =>
+        Accessor(realm, target, name, getter, (thisValue, value) =>
+            (thisValue.IsObject ? thisValue.AsObject : realm.GlobalObject).DefineOwnProperty(name,
+                PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true)));
 
     public static void Accessor(JsRealm realm, JsObject target, string name, Func<JsValue, JsValue> get, Action<JsValue, JsValue> set) =>
         EventTargetBinding.DefineAccessor(realm, target, name, Translating(realm, (self, _) => get(self)), Translating(realm, (self, args) =>
@@ -138,6 +177,12 @@ internal static class IdlInterfaces
             set(self, IdlMarshal.Argument(args, 0));
             return JsValue.Undefined;
         }));
+
+    /// <summary>Web IDL §3.7.9: the iterator of an interface with an indexed property
+    /// getter is <c>%Array.prototype.values%</c>.</summary>
+    public static void ArrayValuesIterator(JsRealm realm, JsObject prototype) =>
+        prototype.DefineOwnProperty(SymbolCtor.Iterator,
+            PropertyDescriptor.Data(realm.ArrayPrototype.Get("values"), writable: true, enumerable: false, configurable: true));
 
     /// <summary><paramref name="length"/> is the number of required arguments.</summary>
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>
@@ -182,13 +227,29 @@ internal static class IdlInterfaces
             return JsValue.Object(existing);
         }
 
-        var type = implementation.GetType();
-        var prototype = state.PrototypeByImplementation[type];
-        var wrapper = state.WrapperFactories.TryGetValue(type, out var create)
+        // A subclass of an implementation type takes the prototype and the
+        // wrapper factory of its nearest bound base type.
+        var prototype = Nearest(state.PrototypeByImplementation, implementation.GetType())
+            ?? throw new KeyNotFoundException($"No interface is bound to {implementation.GetType()}.");
+        var wrapper = Nearest(state.WrapperFactories, implementation.GetType()) is { } create
             ? create(prototype, implementation)
             : new PlatformObject(realm, prototype, implementation);
         state.Wrappers.Add(implementation, wrapper);
         return JsValue.Object(wrapper);
+    }
+
+    private static TValue? Nearest<TValue>(Dictionary<Type, TValue> byType, Type? type)
+        where TValue : class
+    {
+        for (; type is not null; type = type.BaseType)
+        {
+            if (byType.TryGetValue(type, out var value))
+            {
+                return value;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The implementation object behind a wrapper, or null when

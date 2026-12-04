@@ -10,6 +10,7 @@ using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
 using LayoutSize = Starling.Layout.Size;
 
 namespace Starling.Paint.Tests;
@@ -301,6 +302,44 @@ public sealed class ObjectFitTransformOriginTests
     }
 
     // ------------------------------------------------------------------
+    // <video> poster
+    // ------------------------------------------------------------------
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules", section: "15.4.1")]
+    public void Video_poster_is_contained_and_centred_by_default()
+    {
+        // 40x40 poster in a 40x20 video: the UA rule `video { object-fit:
+        // contain }` scales it to 20x20 at x 10..30 over the lime body.
+        using var swatch = TopBottomSwatch(40, 40, Red, Blue);
+        using var bmp = Render(
+            "<body style=\"margin:0;background-color:#00ff00\">" +
+            "<video poster=p.png style=\"display:block;width:40px;height:20px\"></video></body>",
+            swatch);
+
+        IsLime(bmp.GetPixel(2, 10)).Should().BeTrue("the left letterbox shows the background");
+        IsLime(bmp.GetPixel(37, 10)).Should().BeTrue("the right letterbox shows the background");
+        IsRed(bmp.GetPixel(20, 4)).Should().BeTrue("the poster's top half is red");
+        IsBlue(bmp.GetPixel(20, 15)).Should().BeTrue("the poster's bottom half is blue");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#embedded-content-rendering-rules", section: "15.4.1")]
+    public void Video_without_poster_paints_its_background_at_the_default_size()
+    {
+        using var bmp = Render(
+            "<body style=\"margin:0;background-color:#00ff00\">" +
+            "<video style=\"background-color:#ff0000;vertical-align:top\">" +
+            "<source src=x.mp4><span style=\"background-color:#0000ff\">fallback</span></video></body>",
+            swatch: null, viewW: 400, viewH: 200);
+
+        IsRed(bmp.GetPixel(2, 2)).Should().BeTrue("fallback content is not rendered over the background");
+        IsRed(bmp.GetPixel(297, 147)).Should().BeTrue("the box fills the 300x150 default object size");
+        IsLime(bmp.GetPixel(303, 75)).Should().BeTrue("the box ends at x = 300");
+        IsLime(bmp.GetPixel(150, 153)).Should().BeTrue("the box ends at y = 150");
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
@@ -434,7 +473,12 @@ public sealed class ObjectFitTransformOriginTests
             return img;
         }
 
-        throw new InvalidOperationException("no <img> in fixture");
+        foreach (var video in document.GetElementsByTagName("video"))
+        {
+            return video;
+        }
+
+        throw new InvalidOperationException("no <img> or <video> in fixture");
     }
 
     private sealed class ManualImageResolver : IImageResolver

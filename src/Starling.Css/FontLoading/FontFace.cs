@@ -173,9 +173,7 @@ public sealed class FontFace
     private static string SerialiseSource(FontFaceSource source) =>
         source switch
         {
-            UrlFontSource u => u.Format is not null
-                ? $"url(\"{u.Url}\") format(\"{u.Format}\")"
-                : $"url(\"{u.Url}\")",
+            UrlFontSource u => $"url(\"{u.Url}\"){FontSourceKeywords.Serialise(u.Format, u.Technologies)}",
             LocalFontSource l => $"local(\"{l.Name}\")",
             _ => string.Empty,
         };

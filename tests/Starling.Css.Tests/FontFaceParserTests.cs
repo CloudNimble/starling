@@ -87,4 +87,103 @@ public sealed class FontFaceParserTests
         var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
     }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-face-src-parsing")]
+    public void Legacy_variations_format_string_means_the_format_with_tech_variations()
+    {
+        var source = SingleUrlSource("""url(a.woff2) format("woff2-variations")""");
+
+        source.Format.Should().Be(FontSourceFormat.Woff2);
+        source.Technologies.Should().Be(FontSourceTechnologies.Variations);
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-face-src-parsing")]
+    public void Format_keyword_and_tech_list_are_parsed()
+    {
+        var source = SingleUrlSource("url(a.otf) format(opentype) tech(variations, color-COLRv1)");
+
+        source.Format.Should().Be(FontSourceFormat.OpenType);
+        source.Technologies.Should().Be(FontSourceTechnologies.Variations | FontSourceTechnologies.ColorColrV1);
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-face-src-parsing")]
+    public void Format_directly_after_url_is_parsed()
+    {
+        var source = SingleUrlSource("""url(a.woff2)format("woff2")""");
+
+        source.Url.Should().Be("a.woff2");
+        source.Format.Should().Be(FontSourceFormat.Woff2);
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-face-src-parsing")]
+    public void Source_with_an_unknown_format_or_tech_is_dropped_and_the_others_stand()
+    {
+        var rule = SingleRule(
+            """
+            url(a.woff2) format("woff2 supports variations"),
+            url(b.woff2) format("no-such-format"),
+            url(c.woff2) tech(no-such-tech),
+            url(d.woff2) format(woff2) junk,
+            url(e.woff2) format("woff2")
+            """);
+
+        rule.Sources.Should().ContainSingle()
+            .Which.Should().BeOfType<UrlFontSource>()
+            .Which.Url.Should().Be("e.woff2");
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-face-src-parsing")]
+    public void Src_with_no_supported_source_leaves_the_earlier_src_in_place()
+    {
+        var sheet = CssParser.ParseStyleSheet(
+            """
+            @font-face {
+                font-family: Foo;
+                src: url(a.ttf);
+                src: url(b.woff2) format("no-such-format");
+            }
+            """);
+
+        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        rule.Sources.Should().ContainSingle()
+            .Which.Should().BeOfType<UrlFontSource>()
+            .Which.Url.Should().Be("a.ttf");
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#local-font-fallback")]
+    public void Generic_family_keyword_is_not_a_local_face_name()
+    {
+        var rule = SingleRule("local(sans-serif), local(Arial), local(Helvetica Neue Bold)");
+
+        rule.Sources.Should().HaveCount(2);
+        rule.Sources[0].Should().BeOfType<LocalFontSource>().Which.Name.Should().Be("Arial");
+        rule.Sources[1].Should().BeOfType<LocalFontSource>().Which.Name.Should().Be("Helvetica Neue Bold");
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#local-font-fallback")]
+    public void Quoted_local_name_that_spells_a_generic_keyword_is_a_face_name()
+    {
+        var rule = SingleRule("""local("serif")""");
+
+        rule.Sources.Should().ContainSingle()
+            .Which.Should().BeOfType<LocalFontSource>()
+            .Which.Name.Should().Be("serif");
+    }
+
+    private static UrlFontSource SingleUrlSource(string src)
+        => SingleRule(src).Sources.Should().ContainSingle()
+            .Which.Should().BeOfType<UrlFontSource>().Subject;
+
+    private static FontFaceRule SingleRule(string src)
+    {
+        var sheet = CssParser.ParseStyleSheet($"@font-face {{ font-family: Foo; src: {src}; }}");
+        return FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+    }
 }

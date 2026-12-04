@@ -1,9 +1,16 @@
 {
   "name": "ResizeObservation",
   "callbacks": ["ResizeObserverCallback"],
-  "interfaces": [{ "name": "ResizeObserver", "implementation": "ResizeObserver" }],
+  "interfaces": [
+    { "name": "ResizeObserver", "implementation": "ResizeObserver" },
+    { "name": "ResizeObserverEntry", "implementation": "ResizeObserverEntry" },
+    { "name": "ResizeObserverSize", "implementation": "ResizeObserverSize" }
+  ],
   "extensions": [],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["ResizeObserver.constructor", "ResizeObserver.observe"],
+  "escapeHatches": [
+    "ResizeObserver.constructor", "ResizeObserver.observe",
+    "ResizeObserverEntry.contentRect", "ResizeObserverEntry.borderBoxSize", "ResizeObserverEntry.contentBoxSize", "ResizeObserverEntry.devicePixelContentBoxSize"
+  ],
   "notImplemented": []
 }

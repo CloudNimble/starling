@@ -87,11 +87,14 @@ public static class DomExceptionBinding
             proto.DefineOwnProperty(c, PropertyDescriptor.Data(JsValue.Number(v), writable: false, enumerable: true, configurable: false));
         }
 
-        var ctor = new JsNativeFunction(realm, "DOMException", 0, (_, args) =>
+        var ctor = new JsNativeFunction(realm, "DOMException", 0, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "DOMException");
             var message = args.Length > 0 && !args[0].IsUndefined ? JsValue.ToStringValue(args[0]) : "";
             var name = args.Length > 1 && !args[1].IsUndefined ? JsValue.ToStringValue(args[1]) : "Error";
-            return JsValue.Object(MakeInstance(realm, name, message));
+            var instance = MakeInstance(realm, name, message);
+            instance.SetPrototypeOf(IdlInterfaces.NewTargetPrototype(realm, newTarget, "DOMException", proto));
+            return JsValue.Object(instance);
         }, isConstructor: true);
         ctor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));

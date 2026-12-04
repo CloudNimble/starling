@@ -12,9 +12,9 @@ using StarlingUrl = global::Starling.Url.Url;
 namespace Starling.Engine;
 
 /// <summary>
-/// Collects every classic <c>&lt;script&gt;</c> element in <see cref="Document"/>
-/// order, resolves its source (inline <c>TextContent</c> or a
-/// fetched <c>src</c>), and exposes the result list. The engine's
+/// Collects every classic <c>&lt;script&gt;</c> element and every import map
+/// in <see cref="Document"/> order, resolves its source (inline
+/// <c>TextContent</c> or a fetched <c>src</c>), and exposes the result list. The engine's
 /// <see cref="StarlingEngine"/> then feeds each entry through a single
 /// <c>JsRuntime</c> so DOM mutations from earlier scripts are visible to later
 /// ones.
@@ -22,8 +22,8 @@ namespace Starling.Engine;
 /// <remarks>
 /// Scope-down for first wiring:
 /// <list type="bullet">
-///   <item>Only classic scripts run. <c>type="module"</c>, <c>importmap</c>,
-///   and anything with a non-empty unrecognised <c>type</c> attribute is
+///   <item>Classic scripts, module scripts and import maps are collected.
+///   Anything else with a non-empty unrecognised <c>type</c> attribute is
 ///   skipped (HTML §4.12.1 "script type").</item>
 ///   <item><c>async</c> and <c>defer</c> are honoured per HTML §4.12.1
 ///   "execute the script element": a <c>defer</c> (no <c>async</c>) script runs
@@ -73,9 +73,10 @@ internal sealed class ScriptFetcher : IDisposable
         _ownsHttp = false;
     }
 
-    /// <summary>Scripts collected in document order. Inline entries carry the
-    /// document URL as their base; external entries carry the URL they were
-    /// fetched from (so syntax errors can be located precisely).</summary>
+    /// <summary>Classic scripts and import maps collected in document order.
+    /// Inline entries carry the document URL as their base; external entries
+    /// carry the URL they were fetched from (so syntax errors can be located
+    /// precisely).</summary>
     public IReadOnlyList<LoadedScript> Scripts => _scripts;
 
     /// <summary>Module scripts (<c>&lt;script type="module"&gt;</c>) collected in
@@ -143,6 +144,24 @@ internal sealed class ScriptFetcher : IDisposable
                 if (phase is ScriptFetchPhase.All or ScriptFetchPhase.Deferred)
                 {
                     pending.Add((script, IsModule: true, LoadModuleAsync(script, baseUrl, ct)));
+                }
+
+                continue;
+            }
+
+            // An import map has no fetch. It joins the ordered scripts so that
+            // it registers at its document position, before any later script
+            // or module resolves a specifier.
+            if (IsImportMapScript(script))
+            {
+                if (phase is ScriptFetchPhase.All or ScriptFetchPhase.Blocking)
+                {
+                    var importMap = new LoadedScript(
+                        script, script.TextContent, baseUrl, IsInline: !script.HasAttribute("src"), ScriptDisposition.None)
+                    {
+                        Kind = LoadedScriptKind.ImportMap,
+                    };
+                    pending.Add((script, IsModule: false, Task.FromResult<LoadedScript?>(importMap)));
                 }
 
                 continue;
@@ -223,7 +242,10 @@ internal sealed class ScriptFetcher : IDisposable
                 return null;
             }
             // Inline scripts have no fetch, so async/defer never delay them.
-            return new LoadedScript(script, inline, baseUrl, IsInline: true, ScriptDisposition.None);
+            return new LoadedScript(script, inline, baseUrl, IsInline: true, ScriptDisposition.None)
+            {
+                Kind = LoadedScriptKind.Classic,
+            };
         }
 
         var absolute = ResolveAbsolute(src, baseUrl);
@@ -262,7 +284,10 @@ internal sealed class ScriptFetcher : IDisposable
             ScriptFetcherLog.DeferringLargeScript(_log, source.Length, disposition.ToString(), absolute.ToString());
             disposition = ScriptDisposition.Async;
         }
-        return new LoadedScript(script, source, absolute, IsInline: false, disposition);
+        return new LoadedScript(script, source, absolute, IsInline: false, disposition)
+        {
+            Kind = LoadedScriptKind.Classic,
+        };
     }
 
     /// <summary>HTML §4.12.1: <c>async</c> takes precedence over <c>defer</c>;
@@ -293,6 +318,14 @@ internal sealed class ScriptFetcher : IDisposable
         return type is not null && type.Trim().Equals("module", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>HTML §4.12.1: <c>type="importmap"</c> (case-insensitively)
+    /// selects an import map.</summary>
+    private static bool IsImportMapScript(Element script)
+    {
+        var type = script.GetAttribute("type");
+        return type is not null && type.AsSpan().Trim().Equals("importmap", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Collect a <c>&lt;script type="module"&gt;</c>. Inline modules
     /// keep their source and the document base URL; external modules record
     /// their resolved <c>src</c> URL so the loader can fetch + parse the import
@@ -309,7 +342,10 @@ internal sealed class ScriptFetcher : IDisposable
                 return null;
             }
 
-            return new LoadedScript(script, inline, baseUrl, IsInline: true, ScriptDisposition.Defer);
+            return new LoadedScript(script, inline, baseUrl, IsInline: true, ScriptDisposition.Defer)
+            {
+                Kind = LoadedScriptKind.Module,
+            };
         }
 
         var absolute = ResolveAbsolute(src, baseUrl);
@@ -328,7 +364,10 @@ internal sealed class ScriptFetcher : IDisposable
             return null;
         }
 
-        return new LoadedScript(script, source, absolute, IsInline: false, ScriptDisposition.Defer);
+        return new LoadedScript(script, source, absolute, IsInline: false, ScriptDisposition.Defer)
+        {
+            Kind = LoadedScriptKind.Module,
+        };
     }
 
     /// <summary>Fetch a module's source through the engine's shared script-fetch
@@ -555,7 +594,22 @@ internal enum ScriptFetchPhase
 /// should be reported against, and how its execution is ordered relative to
 /// document parsing (<see cref="ScriptDisposition"/>).</summary>
 internal sealed record LoadedScript(
-    Element Element, string Source, StarlingUrl? BaseUrl, bool IsInline, ScriptDisposition Disposition);
+    Element Element, string Source, StarlingUrl? BaseUrl, bool IsInline, ScriptDisposition Disposition)
+{
+    public required LoadedScriptKind Kind { get; init; }
+}
+
+/// <summary>How the engine runs a collected <c>&lt;script&gt;</c>.</summary>
+internal enum LoadedScriptKind
+{
+    Unknown = 0,
+    Classic,
+    Module,
+
+    /// <summary><c>type="importmap"</c>: the session merges it into the
+    /// document's import map instead of running it.</summary>
+    ImportMap,
+}
 
 /// <summary>HTML §4.12.1 classic-script execution ordering.</summary>
 internal enum ScriptDisposition

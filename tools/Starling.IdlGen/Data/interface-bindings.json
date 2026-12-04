@@ -6,6 +6,7 @@
     { "name": "Document", "implementation": "Document" },
     { "name": "XMLDocument", "implementation": "Document" },
     { "name": "DocumentFragment", "implementation": "DocumentFragment" },
+    { "name": "ShadowRoot", "implementation": "ShadowRoot" },
     { "name": "Element", "implementation": "Element" },
     { "name": "HTMLElement", "implementation": "Element" },
     { "name": "HTMLButtonElement", "implementation": "Element" },

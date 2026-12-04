@@ -77,6 +77,25 @@ public sealed class PseudoElementTests
     }
 
     [TestMethod]
+    [Spec("css-style-attr", "https://www.w3.org/TR/css-style-attr/#interpret", section: "3")]
+    public void Style_attribute_does_not_apply_to_pseudo_elements()
+    {
+        var doc = new Document();
+        var p = doc.CreateElement("p");
+        p.SetAttribute("style", "height: 50px; color: red");
+        doc.AppendChild(p);
+
+        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("p::before { content: \"\"; }"));
+        var elementStyle = engine.Compute(p);
+        var before = engine.ComputeGeneratedPseudoElement(p, PseudoElement.Before, elementStyle)!;
+
+        // Chrome: height auto (not inherited), color red (inherited from p).
+        before.GetPropertyValue("height").Should().Be("auto");
+        before.GetPropertyValue("color").Should().Be(elementStyle.GetPropertyValue("color"));
+    }
+
+    [TestMethod]
     public void Pseudo_element_must_be_last_simple_selector()
     {
         // ::before.foo is illegal because .foo follows the pseudo-element.

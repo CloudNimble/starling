@@ -17,7 +17,7 @@ namespace Starling.Css.Animations;
 /// update their parameters in place (per CSS Animations 1 §6 — only the
 /// timing properties refresh, not the playback position). The frame
 /// driver calls <see cref="Tick"/> each animation frame; the cascade
-/// reads sampled property values back via <see cref="GetEffective"/>.
+/// reads sampled property values back via <see cref="GetEffective(Element, PropertyId, Func{CssValue, CssValue})"/>.
 /// </para>
 /// </summary>
 public sealed class AnimationEngine
@@ -267,8 +267,15 @@ public sealed class AnimationEngine
         }
     }
 
-    /// <summary>Returns the current sampled value for <paramref name="property"/>, or null if no animation affects it.</summary>
-    public CssValue? GetEffective(Element element, PropertyId property)
+    /// <summary>Returns the current sampled value for <paramref name="property"/>, or null if no animation affects it.
+    /// Keyframe values are used as parsed.</summary>
+    public CssValue? GetEffective(Element element, PropertyId property) => GetEffective(element, property, resolve: null);
+
+    /// <summary>Returns the current sampled value for <paramref name="property"/>, or null if no animation affects it.
+    /// <paramref name="resolve"/> substitutes references in each keyframe value for
+    /// <paramref name="element"/>; when it returns null, the keyframe declaration is
+    /// invalid and is skipped.</summary>
+    public CssValue? GetEffective(Element element, PropertyId property, Func<CssValue, CssValue?>? resolve)
     {
         // Later-listed animations override earlier ones for the same
         // property, per CSS Animations 1 §6. Cascade animations are sampled
@@ -284,7 +291,7 @@ public sealed class AnimationEngine
                     continue;
                 }
 
-                var sample = inst.Sample(property, rule, _nowMs);
+                var sample = inst.Sample(property, rule, _nowMs, resolve);
                 if (sample is not null)
                 {
                     winning = sample;
@@ -296,7 +303,7 @@ public sealed class AnimationEngine
         {
             foreach (var s in slist)
             {
-                var sample = s.Instance.Sample(property, s.Rule, _nowMs);
+                var sample = s.Instance.Sample(property, s.Rule, _nowMs, resolve);
                 if (sample is not null)
                 {
                     winning = sample;
@@ -833,7 +840,7 @@ public sealed class AnimationInstance
     /// fill-mode that doesn't backfill, or after-active without
     /// forwards-fill.
     /// </summary>
-    public CssValue? Sample(PropertyId property, KeyframesRule rule, double nowMs)
+    public CssValue? Sample(PropertyId property, KeyframesRule rule, double nowMs, Func<CssValue, CssValue?>? resolve = null)
     {
         _nowSeenMs = nowMs;
         if (_canceled)
@@ -864,7 +871,7 @@ public sealed class AnimationInstance
             // Spec §3.1: a duration of 0 makes the animation immediately
             // jump to its end state. We surface the keyframe at offset 1
             // (or 0, depending on direction) without further interpolation.
-            return SampleAtProgress(property, rule, _decl.Direction is AnimationDirection.Reverse or AnimationDirection.AlternateReverse ? 0 : 1);
+            return SampleAtProgress(property, rule, _decl.Direction is AnimationDirection.Reverse or AnimationDirection.AlternateReverse ? 0 : 1, resolve);
         }
 
         double progress;
@@ -911,7 +918,7 @@ public sealed class AnimationInstance
             progress = reverse ? 1.0 - iterFraction : iterFraction;
         }
 
-        return SampleAtProgress(property, rule, progress);
+        return SampleAtProgress(property, rule, progress, resolve);
     }
 
     private double StartProgress() => _decl.Direction is AnimationDirection.Reverse or AnimationDirection.AlternateReverse ? 1 : 0;
@@ -935,7 +942,7 @@ public sealed class AnimationInstance
         return endsReversed ? 0 : 1;
     }
 
-    private CssValue? SampleAtProgress(PropertyId property, KeyframesRule rule, double progress)
+    private CssValue? SampleAtProgress(PropertyId property, KeyframesRule rule, double progress, Func<CssValue, CssValue?>? resolve)
     {
         // Bracket by the raw iteration progress. CSS Animations 1 §7.1 says
         // the per-keyframe timing function (and, as a fallback, the
@@ -949,10 +956,10 @@ public sealed class AnimationInstance
         // We need the property-bearing frames only — a keyframe without
         // the property contributes nothing to the segment for it.
         var propertyName = PropertyName(property);
-        KeyframeDeclaration? before = null;
+        CssValue? before = null;
         double beforeOffset = 0;
         TimingFunction? beforeSegmentTiming = null;
-        KeyframeDeclaration? after = null;
+        CssValue? after = null;
         double afterOffset = 1;
         foreach (var frame in rule.Frames)
         {
@@ -962,13 +969,21 @@ public sealed class AnimationInstance
                 continue;
             }
 
+            // CSS Animations 1 §3: a declaration that is invalid at
+            // computed-value time is absent from this keyframe.
+            var value = resolve is null ? decl.Value : resolve(decl.Value);
+            if (value is null)
+            {
+                continue;
+            }
+
             if (frame.Offset <= progress)
             {
-                before = decl;
+                before = value;
                 beforeOffset = frame.Offset;
                 beforeSegmentTiming = frame.SegmentTimingFunction;
             }
-            if (frame.Offset >= progress) { after = decl; afterOffset = frame.Offset; break; }
+            if (frame.Offset >= progress) { after = value; afterOffset = frame.Offset; break; }
         }
         if (before is null && after is null)
         {
@@ -981,7 +996,7 @@ public sealed class AnimationInstance
         var span = afterOffset - beforeOffset;
         if (span <= 1e-9)
         {
-            return before!.Value;
+            return before!;
         }
 
         var segmentP = (progress - beforeOffset) / span;
@@ -991,7 +1006,7 @@ public sealed class AnimationInstance
         var timing = beforeSegmentTiming ?? _decl.TimingFunction;
         segmentP = timing.Evaluate(Math.Clamp(segmentP, 0, 1));
 
-        return Interpolator.Interpolate(property, before!.Value, after!.Value, segmentP);
+        return Interpolator.Interpolate(property, before!, after!, segmentP);
     }
 
     private static KeyframeDeclaration? FindDecl(IReadOnlyList<KeyframeDeclaration> decls, string property)

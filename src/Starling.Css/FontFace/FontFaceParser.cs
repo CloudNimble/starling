@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 
@@ -44,7 +45,7 @@ public static class FontFaceParser
         }
 
         string? family = null;
-        var sources = new List<FontFaceSource>();
+        List<FontFaceSource> sources = [];
         var bold = false;
         var italic = false;
         UnicodeRangeSet? unicodeRange = null;
@@ -57,7 +58,13 @@ public static class FontFaceParser
                     family = ParseFamilyName(decl.Value);
                     break;
                 case "src":
-                    sources.AddRange(ParseSrc(decl.Value));
+                    // A later src replaces an earlier one. A src with no
+                    // supported entry is a parse error and leaves it in place.
+                    if (ParseSrc(decl.Value) is { Count: > 0 } parsed)
+                    {
+                        sources = parsed;
+                    }
+
                     break;
                 case "font-weight":
                     bold = ParseBold(decl.Value);
@@ -251,80 +258,241 @@ public static class FontFaceParser
         return idents.Count == 0 ? null : string.Join(' ', idents);
     }
 
-    private static IEnumerable<FontFaceSource> ParseSrc(IReadOnlyList<CssComponentValue> value)
+    // The legacy string forms of §4.3.1: "<format>-variations" stands for
+    // format(<format>) tech(variations).
+    private static readonly FrozenDictionary<string, FontSourceFormat> s_variationFormatStrings =
+        new Dictionary<string, FontSourceFormat>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["opentype-variations"] = FontSourceFormat.OpenType,
+            ["truetype-variations"] = FontSourceFormat.TrueType,
+            ["woff-variations"] = FontSourceFormat.Woff,
+            ["woff2-variations"] = FontSourceFormat.Woff2,
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    // An unquoted local() name that is one of these is a keyword, not a font
+    // face name (§4.3.3.1).
+    private static readonly FrozenSet<string> s_reservedLocalNames = new[]
     {
-        // src is a comma-separated list of either local(name) or url(...) with
-        // an optional format() hint. Split on top-level commas and parse each
-        // entry.
+        "serif", "sans-serif", "cursive", "fantasy", "monospace", "system-ui", "emoji", "math", "fangsong",
+        "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
+        "initial", "inherit", "unset", "revert", "revert-layer", "default",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Parses a <c>src</c> value per CSS Fonts 4 §4.3.1. The list is forgiving:
+    /// an entry that does not match <c>&lt;font-src&gt;</c>, or that names a
+    /// format or tech the grammar does not define, is dropped and the others
+    /// stand.
+    /// </summary>
+    private static List<FontFaceSource> ParseSrc(IReadOnlyList<CssComponentValue> value)
+    {
+        var sources = new List<FontFaceSource>();
         foreach (var entry in SplitOnComma(value))
         {
-            var source = ParseSrcEntry(entry);
-            if (source is not null)
+            if (ParseSrcEntry(entry) is { } source)
             {
-                yield return source;
+                sources.Add(source);
             }
         }
+
+        return sources;
     }
 
+    // <font-src> = <url> [ format(<font-format>) ]? [ tech(<font-tech>#) ]? | local(<font-family-name>)
     private static FontFaceSource? ParseSrcEntry(IReadOnlyList<CssComponentValue> entry)
     {
-        string? formatHint = null;
-        FontFaceSource? primary = null;
-
-        foreach (var v in entry)
+        var index = 0;
+        var first = NextNonWhitespace(entry, ref index);
+        if (first is CssFunction local && IsNamed(local, "local"))
         {
-            switch (v)
-            {
-                case CssFunction { Name: var name } fn when string.Equals(name, "local", StringComparison.OrdinalIgnoreCase):
-                    primary ??= new LocalFontSource(ExtractStringOrIdent(fn.Values) ?? string.Empty);
-                    break;
-                case CssFunction { Name: var name } fn when string.Equals(name, "url", StringComparison.OrdinalIgnoreCase):
-                    var url = ExtractStringOrIdent(fn.Values);
-                    if (!string.IsNullOrEmpty(url))
-                    {
-                        primary ??= new UrlFontSource(url, null);
-                    }
-
-                    break;
-                case CssFunction { Name: var name } fn when string.Equals(name, "format", StringComparison.OrdinalIgnoreCase):
-                    formatHint = ExtractStringOrIdent(fn.Values);
-                    break;
-                case CssTokenValue { Token: { Type: CssTokenType.Url } urlToken }:
-                    primary ??= new UrlFontSource(urlToken.Value, null);
-                    break;
-            }
+            return NextNonWhitespace(entry, ref index) is null && ParseLocalName(local.Values) is { } name
+                ? new LocalFontSource(name)
+                : null;
         }
 
-        return primary switch
+        var url = first switch
         {
-            UrlFontSource u => new UrlFontSource(u.Url, formatHint),
-            LocalFontSource l => l,
+            CssTokenValue { Token: { Type: CssTokenType.Url } token } => token.Value,
+            CssFunction function when IsNamed(function, "url") => FirstString(function.Values),
             _ => null,
         };
+        if (string.IsNullOrEmpty(url))
+        {
+            return null;
+        }
+
+        var format = FontSourceFormat.Unset;
+        var technologies = FontSourceTechnologies.None;
+        var next = NextNonWhitespace(entry, ref index);
+        if (next is CssFunction formatFunction && IsNamed(formatFunction, "format"))
+        {
+            if (!TryParseFormat(formatFunction.Values, out format, out technologies))
+            {
+                return null;
+            }
+
+            next = NextNonWhitespace(entry, ref index);
+        }
+
+        if (next is CssFunction techFunction && IsNamed(techFunction, "tech"))
+        {
+            if (!TryParseTechList(techFunction.Values, 0, out var listed))
+            {
+                return null;
+            }
+
+            technologies |= listed;
+            next = NextNonWhitespace(entry, ref index);
+        }
+
+        return next is null ? new UrlFontSource(url, format, technologies) : null;
     }
 
-    private static string? ExtractStringOrIdent(IReadOnlyList<CssComponentValue> values)
+    // <font-format> = <string> | collection | embedded-opentype | opentype | svg | truetype | woff | woff2
+    private static bool TryParseFormat(
+        IReadOnlyList<CssComponentValue> values,
+        out FontSourceFormat format,
+        out FontSourceTechnologies technologies)
     {
-        foreach (var v in values)
+        format = FontSourceFormat.Unset;
+        technologies = FontSourceTechnologies.None;
+
+        var index = 0;
+        if (NextNonWhitespace(values, ref index) is not CssTokenValue { Token: var name })
         {
-            if (v is CssTokenValue token)
+            return false;
+        }
+
+        if (name.Type == CssTokenType.String && s_variationFormatStrings.TryGetValue(name.Value, out format))
+        {
+            technologies = FontSourceTechnologies.Variations;
+        }
+        else if (name.Type is not (CssTokenType.String or CssTokenType.Ident)
+            || !FontSourceKeywords.Formats.TryGetValue(name.Value, out format))
+        {
+            return false;
+        }
+
+        var next = NextNonWhitespace(values, ref index);
+        if (next is null)
+        {
+            return true;
+        }
+
+        // Earlier drafts listed the technologies inside format():
+        // format(woff2 supports variations).
+        if (next is CssTokenValue { Token: { Type: CssTokenType.Ident } supports }
+            && supports.Value.Equals("supports", StringComparison.OrdinalIgnoreCase)
+            && TryParseTechList(values, index, out var listed))
+        {
+            technologies |= listed;
+            return true;
+        }
+
+        return false;
+    }
+
+    // <font-tech>#, starting at values[start].
+    private static bool TryParseTechList(
+        IReadOnlyList<CssComponentValue> values,
+        int start,
+        out FontSourceTechnologies technologies)
+    {
+        technologies = FontSourceTechnologies.None;
+        var expectKeyword = true;
+        for (var i = start; i < values.Count; i++)
+        {
+            if (values[i] is not CssTokenValue { Token: var token })
             {
-                if (token.Token.Type == CssTokenType.String)
-                {
-                    return token.Token.Value;
-                }
+                return false;
+            }
 
-                if (token.Token.Type == CssTokenType.Url)
-                {
-                    return token.Token.Value;
-                }
-
-                if (token.Token.Type == CssTokenType.Ident)
-                {
-                    return token.Token.Value;
-                }
+            switch (token.Type)
+            {
+                case CssTokenType.Whitespace:
+                    break;
+                case CssTokenType.Ident when expectKeyword && FontSourceKeywords.Technologies.TryGetValue(token.Value, out var tech):
+                    technologies |= tech;
+                    expectKeyword = false;
+                    break;
+                case CssTokenType.Comma when !expectKeyword:
+                    expectKeyword = true;
+                    break;
+                default:
+                    return false;
             }
         }
+
+        return !expectKeyword;
+    }
+
+    // <font-family-name> = <string> | <custom-ident>+
+    private static string? ParseLocalName(IReadOnlyList<CssComponentValue> values)
+    {
+        string? quoted = null;
+        List<string>? idents = null;
+        foreach (var value in values)
+        {
+            if (value is not CssTokenValue { Token: var token })
+            {
+                return null;
+            }
+
+            switch (token.Type)
+            {
+                case CssTokenType.Whitespace:
+                    break;
+                case CssTokenType.String when quoted is null && idents is null:
+                    quoted = token.Value;
+                    break;
+                case CssTokenType.Ident when quoted is null:
+                    (idents ??= []).Add(token.Value);
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        if (quoted is not null)
+        {
+            return quoted.Length == 0 ? null : quoted;
+        }
+
+        if (idents is null || (idents.Count == 1 && s_reservedLocalNames.Contains(idents[0])))
+        {
+            return null;
+        }
+
+        return string.Join(' ', idents);
+    }
+
+    private static string? FirstString(IReadOnlyList<CssComponentValue> values)
+    {
+        foreach (var value in values)
+        {
+            if (value is CssTokenValue { Token: { Type: CssTokenType.String } token })
+            {
+                return token.Value;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsNamed(CssFunction function, string name)
+        => function.Name.Equals(name, StringComparison.OrdinalIgnoreCase);
+
+    private static CssComponentValue? NextNonWhitespace(IReadOnlyList<CssComponentValue> values, ref int index)
+    {
+        while (index < values.Count)
+        {
+            var value = values[index++];
+            if (value is not CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                return value;
+            }
+        }
+
         return null;
     }
 

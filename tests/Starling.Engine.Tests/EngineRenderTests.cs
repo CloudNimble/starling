@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Starling.Html;
+using Starling.Spec;
 namespace Starling.Engine.Tests;
 
 [TestClass]
@@ -82,6 +83,102 @@ public class EngineRenderTests
             using var rendered = Image.Load<Rgba32>(output);
             CountExact(rendered, new Rgba32(0, 128, 0)).Should().BeGreaterThanOrEqualTo(
                 300, "the 30x20 green PNG (600 px) should land in the output");
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A url() in a style attribute loads like one in a stylesheet, relative
+    /// to the document, including a style attribute that script sets.
+    /// </summary>
+    [TestMethod]
+    [Spec("css-style-attr", "https://www.w3.org/TR/css-style-attr/#interpret", section: "4")]
+    [Spec("css-masking-1", "https://www.w3.org/TR/css-masking-1/#the-mask-image", section: "7.5.1")]
+    [DataRow("<div style=\"width:30px;height:20px;background-image:url('img/swatch.png')\"></div>", true)]
+    [DataRow("<div style=\"width:30px;height:20px;background:url(img/swatch.png) no-repeat\"></div>", true)]
+    [DataRow("<div id=t style=\"width:30px;height:20px\"></div><script>document.getElementById('t').style.backgroundImage = 'url(img/swatch.png)';</script>", true)]
+    [DataRow("<div style=\"width:30px;height:20px;background:#008000;mask-image:url('img/clear.png')\"></div>", false)]
+    [DataRow("<div style=\"width:30px;height:20px;background:#008000;-webkit-mask:url(img/clear.png) 0 0 / contain no-repeat\"></div>", false)]
+    public async Task Render_loads_url_images_from_style_attributes(string body, bool expectGreen)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"starling-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(dir, "img"));
+        var fixture = Path.Combine(dir, "page.html");
+        var output = Path.Combine(dir, "out.png");
+
+        try
+        {
+            using (var swatch = new Image<Rgba32>(30, 20, new Rgba32(0, 128, 0)))
+            {
+                swatch.SaveAsPng(Path.Combine(dir, "img", "swatch.png"));
+            }
+            using (var clear = new Image<Rgba32>(30, 20, new Rgba32(0, 0, 0, 0)))
+            {
+                clear.SaveAsPng(Path.Combine(dir, "img", "clear.png"));
+            }
+            File.WriteAllText(fixture, $"<!doctype html><body style=\"margin:0\">{body}</body>");
+
+            var engine = new StarlingEngine();
+            var result = await engine.RenderAsync(
+                "file://" + fixture.Replace('\\', '/'),
+                new RenderOptions(new ViewportSize(120, 80), 16f),
+                output);
+
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            using var rendered = Image.Load<Rgba32>(output);
+            var green = CountExact(rendered, new Rgba32(0, 128, 0));
+            if (expectGreen)
+            {
+                green.Should().Be(600, "the 30x20 background image fills the element");
+            }
+            else
+            {
+                green.Should().Be(0, "the transparent mask image hides the whole element");
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#attr-video-poster", section: "4.8.9")]
+    public async Task Render_fetches_and_paints_video_poster_via_file_url()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"starling-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var fixture = Path.Combine(dir, "page.html");
+        var output = Path.Combine(dir, "out.png");
+
+        try
+        {
+            using (var poster = new Image<Rgba32>(30, 20, new Rgba32(0, 128, 0)))
+            {
+                poster.SaveAsPng(Path.Combine(dir, "poster.png"));
+            }
+            File.WriteAllText(fixture,
+                "<!doctype html><body><video poster=\"poster.png\" src=\"clip.mp4\"></video></body>");
+
+            var engine = new StarlingEngine();
+            var result = await engine.RenderAsync(
+                "file://" + fixture.Replace('\\', '/'),
+                new RenderOptions(new ViewportSize(320, 180), 16f),
+                output);
+
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            using var rendered = Image.Load<Rgba32>(output);
+            CountExact(rendered, new Rgba32(0, 128, 0)).Should().Be(
+                600, "the 30x20 poster is the video's natural size and paints unscaled");
         }
         finally
         {

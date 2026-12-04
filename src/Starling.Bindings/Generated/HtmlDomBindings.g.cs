@@ -23,6 +23,7 @@ internal static partial class HtmlDomBindings
         InstallNode(realm);
         InstallDocument(realm);
         InstallElement(realm);
+        InstallShadowRoot(realm);
         InstallHTMLButtonElement(realm);
         InstallHTMLElement(realm);
         InstallHTMLInputElement(realm);
@@ -33,6 +34,7 @@ internal static partial class HtmlDomBindings
         InstallHTMLIFrameElement(realm);
         InstallHTMLTemplateElement(realm);
         InstallHTMLStyleElement(realm);
+        InstallHTMLLinkElement(realm);
         InstallHTMLScriptElement(realm);
     }
 
@@ -122,6 +124,15 @@ internal static partial class HtmlDomBindings
             DocumentURL(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "URL"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "documentURI", thisValue =>
             DocumentDocumentURI(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "documentURI"), thisValue.AsObject));
+        IdlInterfaces.Accessor(realm, prototype, "domain", thisValue =>
+            GetDocumentDomain(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "domain"), thisValue.AsObject), (thisValue, value) =>
+            SetDocumentDomain(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "domain"), thisValue.AsObject, value));
+        IdlInterfaces.Getter(realm, prototype, "referrer", thisValue =>
+            DocumentReferrer(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "referrer"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "lastModified", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "lastModified").LastModified));
+        IdlInterfaces.Accessor(realm, prototype, "dir", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "dir").Dir), (thisValue, value) => IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "dir").Dir = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "location", thisValue =>
             DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "defaultView", thisValue =>
@@ -193,6 +204,16 @@ internal static partial class HtmlDomBindings
             IdlMarshal.RequireArguments(realm, args, 1, null, "getElementsByName");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "getElementsByName", 1);
             return DocumentGetElementsByName(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Getter(realm, prototype, "scrollingElement", thisValue =>
+            DocumentScrollingElement(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "scrollingElement"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "elementFromPoint", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "elementFromPoint");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "elementFromPoint");
+            var arg0 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 1));
+            return DocumentElementFromPoint(realm, self, thisValue.AsObject, arg0, arg1);
         });
     }
 
@@ -282,6 +303,12 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getClientRects");
             return ElementGetClientRects(realm, self, thisValue.AsObject);
         });
+        IdlInterfaces.Operation(realm, prototype, "checkVisibility", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "checkVisibility");
+            var arg0 = ToCheckVisibilityOptions(realm, IdlMarshal.Argument(args, 0));
+            return ElementCheckVisibility(realm, self, thisValue.AsObject, arg0);
+        });
         IdlInterfaces.Getter(realm, prototype, "clientWidth", thisValue =>
             ElementClientWidth(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "clientWidth"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "clientHeight", thisValue =>
@@ -332,6 +359,25 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getAnimations");
             return ElementGetAnimations(realm, self, args);
         });
+    }
+
+    private static void InstallShadowRoot(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "ShadowRoot");
+        IdlInterfaces.Getter(realm, prototype, "mode", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "mode").Mode switch { ShadowRootMode.Open => "open", ShadowRootMode.Closed => "closed", _ => throw new InvalidOperationException("Invalid ShadowRootMode.") }));
+        IdlInterfaces.Getter(realm, prototype, "delegatesFocus", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "delegatesFocus").DelegatesFocus));
+        IdlInterfaces.Getter(realm, prototype, "slotAssignment", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "slotAssignment").SlotAssignment switch { SlotAssignmentMode.Manual => "manual", SlotAssignmentMode.Named => "named", _ => throw new InvalidOperationException("Invalid SlotAssignmentMode.") }));
+        IdlInterfaces.Getter(realm, prototype, "clonable", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "clonable").Clonable));
+        IdlInterfaces.Getter(realm, prototype, "serializable", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "serializable").Serializable));
+        IdlInterfaces.Getter(realm, prototype, "host", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "host").Host));
+        IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
     }
 
     private static void InstallHTMLButtonElement(JsRealm realm)
@@ -501,6 +547,13 @@ internal static partial class HtmlDomBindings
             HTMLStyleElementSheet(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLStyleElement", "sheet"), thisValue.AsObject));
     }
 
+    private static void InstallHTMLLinkElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        IdlInterfaces.Getter(realm, prototype, "sheet", thisValue =>
+            HTMLLinkElementSheet(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLLinkElement", "sheet"), thisValue.AsObject));
+    }
+
     private static void InstallHTMLScriptElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
@@ -540,37 +593,6 @@ internal static partial class HtmlDomBindings
         {
             var self = implementation;
             return JsValue.Boolean(self.HasFeature());
-        });
-    }
-
-    internal static void InstallCSSStyleProperties(JsRealm realm, JsObject prototype, Element implementation)
-    {
-        IdlInterfaces.Accessor(realm, prototype, "cssText", thisValue =>
-            IdlMarshal.WrapString(implementation.CssText), (thisValue, value) => implementation.CssText = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Operation(realm, prototype, "getPropertyValue", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleProperties", "getPropertyValue");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.GetPropertyValue(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "setProperty", 2, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 2, "CSSStyleProperties", "setProperty");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var arg1 = (IdlMarshal.Argument(args, 1).IsNull ? "" : IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
-            var value2 = IdlMarshal.Argument(args, 2);
-            var arg2 = value2.IsUndefined ? "" : (value2.IsNull ? "" : IdlMarshal.ToDomString(realm, value2));
-            self.SetProperty(arg0, arg1, arg2);
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Operation(realm, prototype, "removeProperty", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleProperties", "removeProperty");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.RemoveProperty(arg0));
         });
     }
 
@@ -654,6 +676,17 @@ internal static partial class HtmlDomBindings
             JsValue.Number(unchecked((uint)implementation.Size)));
     }
 
+    private static CheckVisibilityOptions ToCheckVisibilityOptions(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "CheckVisibilityOptions");
+        var checkOpacity = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "checkOpacity"));
+        var checkVisibilityCSS = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "checkVisibilityCSS"));
+        var contentVisibilityAuto = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "contentVisibilityAuto"));
+        var opacityProperty = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "opacityProperty"));
+        var visibilityProperty = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "visibilityProperty"));
+        return new CheckVisibilityOptions(CheckOpacity: checkOpacity, CheckVisibilityCSS: checkVisibilityCSS, ContentVisibilityAuto: contentVisibilityAuto, OpacityProperty: opacityProperty, VisibilityProperty: visibilityProperty);
+    }
+
     private static partial JsValue NodeBaseURI(JsRealm realm, Node self, JsObject wrapper);
 
     private static partial JsValue DocumentImplementation(JsRealm realm, Document self, JsObject wrapper);
@@ -676,6 +709,12 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentDocumentURI(JsRealm realm, Document self, JsObject wrapper);
 
+    private static partial JsValue GetDocumentDomain(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial void SetDocumentDomain(JsRealm realm, Document self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue DocumentReferrer(JsRealm realm, Document self, JsObject wrapper);
+
     private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper);
 
     private static partial JsValue DocumentDefaultView(JsRealm realm, Document self, JsObject wrapper);
@@ -686,9 +725,15 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string @elementName);
 
+    private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double @x, double @y);
+
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue ElementCheckVisibility(JsRealm realm, Element self, JsObject wrapper, CheckVisibilityOptions @options);
 
     private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper);
 
@@ -745,6 +790,8 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string @property);
 

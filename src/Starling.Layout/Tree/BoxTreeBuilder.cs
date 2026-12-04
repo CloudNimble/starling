@@ -1,3 +1,4 @@
+using System.Buffers;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
@@ -42,7 +43,8 @@ internal sealed class BoxTreeBuilder
             ? _style.ComputeWithAnimations(el, t, context: null, cache)
             : _style.Compute(el, context: null, cache);
 
-    public BlockBox Build(Document document)
+    // cache holds styles to reuse, such as those a query container pass kept.
+    public BlockBox Build(Document document, CascadeCache? cache = null)
     {
         ArgumentNullException.ThrowIfNull(document);
 
@@ -57,10 +59,10 @@ internal sealed class BoxTreeBuilder
             return new BlockBox(style: null, element: null);
         }
 
-        // One cache per box-tree-build pass: the cascade for a given element
+        // One cache per box-tree-build pass unless the caller passes one: the cascade for a given element
         // is identical across every visit during this traversal, so we can
         // memoize and skip the ancestor recursion on the hot path.
-        var cache = new CascadeCache();
+        cache ??= new CascadeCache();
         // Pre-cascade the whole DOM in parallel by depth. After this, every
         // _style.Compute(element, ..., cache) call below is a cache hit and
         // the box-tree walk is pure CPU-bound traversal. Falls through to
@@ -81,6 +83,98 @@ internal sealed class BoxTreeBuilder
         return rootBox;
     }
 
+    /// <summary>
+    /// Runs the style pass of <see cref="Build"/> at the frame timestamp over
+    /// <paramref name="staticRoot"/>, a tree built from the same document and
+    /// cascade inputs without a timestamp. Composes the same elements
+    /// <see cref="Build"/> would, so animations register and transition
+    /// snapshots seed as they do in a real build. Returns false at the first
+    /// element whose composed style is not its static style: the tree is then
+    /// stale and the caller must build a new one.
+    /// </summary>
+    public bool StylesMatchStaticTree(Document document, BlockBox staticRoot)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(staticRoot);
+
+        if (_nowMs is not { } nowMs)
+        {
+            throw new InvalidOperationException("A frame timestamp is required.");
+        }
+
+        var root = document.DocumentElement;
+        if (root is null)
+        {
+            return true;
+        }
+
+        // The boxes already hold the static cascade, so only elements that
+        // produced no box are cascaded here.
+        var cache = new CascadeCache();
+        SeedStaticStyles(staticRoot, cache);
+        return KeepsStaticStyle(root, cache, nowMs, out _) && ChildrenKeepStaticStyle(root, cache, nowMs);
+    }
+
+    private static void SeedStaticStyles(Box.Box box, CascadeCache cache)
+    {
+        if (box.Element is { } element && box.Style is { } style)
+        {
+            cache.Set(element, style);
+        }
+
+        foreach (var child in box.Children)
+        {
+            SeedStaticStyles(child, cache);
+        }
+    }
+
+    private bool KeepsStaticStyle(Element element, CascadeCache cache, double nowMs, out ComputedStyle staticStyle)
+    {
+        staticStyle = _style.Compute(element, context: null, cache);
+        return ReferenceEquals(_style.Compositor.Compose(element, staticStyle, nowMs), staticStyle);
+    }
+
+    // Visits the elements BuildChildren and BuildElementInto compute a style
+    // for: the flat tree children, where a display:none subtree, a replaced
+    // element and a form control stop the descent, so it stops here too.
+    private bool ChildrenKeepStaticStyle(Node parentNode, CascadeCache cache, double nowMs)
+    {
+        foreach (var child in FlatTree.Children(parentNode))
+        {
+            if (child is not Element element)
+            {
+                continue;
+            }
+
+            if (!KeepsStaticStyle(element, cache, nowMs, out var style))
+            {
+                return false;
+            }
+
+            var display = DisplayKeyword(style);
+            if (display == "none")
+            {
+                continue;
+            }
+
+            if (display != "contents"
+                && (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(element.LocalName, "svg", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase)
+                    || element.LocalName is "select" or "textarea"))
+            {
+                continue;
+            }
+
+            if (!ChildrenKeepStaticStyle(element, cache, nowMs))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private void BuildChildren(Node parentNode, ComputedStyle parentStyle, Box.Box parentBox, CascadeCache cache)
     {
         // CSS Flexbox §4 / Grid §6: the in-flow children of a flex or grid
@@ -91,7 +185,9 @@ internal sealed class BoxTreeBuilder
         // WrapInlinesInAnonymousBlocks, collapsing the whole row into one item.
         var blockifyChildren = EstablishesFlexOrGridItems(parentStyle);
 
-        for (var child = parentNode.FirstChild; child is not null; child = child.NextSibling)
+        // CSS Shadow 1 §4.1: boxes come from the flat tree, so a host builds
+        // its shadow tree and a slot its assigned nodes.
+        foreach (var child in FlatTree.Children(parentNode))
         {
             switch (child)
             {
@@ -156,6 +252,11 @@ internal sealed class BoxTreeBuilder
             AppendReplaced(element, elementStyle, parentBox, frame);
             return;
         }
+        if (string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase))
+        {
+            BuildVideo(element, elementStyle, parentBox);
+            return;
+        }
         // inline-flex / inline-grid are inline-LEVEL but establish a flex/grid
         // formatting context internally: they place as atomic inlines in their
         // parent's line box (shrink-to-fit), so they're InlineBoxes here. When
@@ -214,6 +315,11 @@ internal sealed class BoxTreeBuilder
     /// </summary>
     public Box.Box? RebuildElementSubtree(Element element, ComputedStyle? parentStyle, bool blockifyParent)
     {
+        if (_elementMap is not null && _elementMap.TryGetValue(element, out var old) && old.IsInlineSplitPiece)
+        {
+            return null;
+        }
+
         var cache = new CascadeCache();
         _style.PrecomputeTree(element, cache);
         // A scratch parent collects the build output; we only keep the single
@@ -226,6 +332,11 @@ internal sealed class BoxTreeBuilder
         }
 
         var box = scratch.Children[0];
+        if (box is InlineBox inline && NeedsInlineSplit(inline))
+        {
+            return null; // the split changes the parent's child list
+        }
+
         WrapInlinesInAnonymousBlocks(box);
         box.Parent = null;
         return box;
@@ -242,10 +353,20 @@ internal sealed class BoxTreeBuilder
     /// detected and rebuilt; only style-unchanged subtrees are reused, which keeps
     /// it sound for sibling/positional selectors. Returns false (asking the caller
     /// to fall back to a full rebuild) for a <c>display:contents</c> child, whose
-    /// hoisting this localized path doesn't handle.
+    /// hoisting this localized path doesn't handle, and for a shadow host or a
+    /// slot, whose boxes do not come from its DOM children.
     /// </summary>
     public bool SpliceChildren(Element parentElement, Box.Box parentBox)
     {
+        // A split inline's children are spread over several pieces and its
+        // blocks sit in the enclosing block, so only a full build is sound.
+        if (parentElement.ShadowRoot is not null
+            || FlatTree.IsSlotElement(parentElement)
+            || parentBox.IsInlineSplitPiece)
+        {
+            return false;
+        }
+
         var cache = new CascadeCache();
         _style.PrecomputeTree(parentElement, cache);
         var blockify = EstablishesFlexOrGridItems(parentBox.Style);
@@ -253,6 +374,13 @@ internal sealed class BoxTreeBuilder
         // The element boxes currently contributed by this parent's DOM children,
         // for pruning the ones whose nodes were removed.
         var oldElementBoxes = CollectChildElementBoxes(parentBox);
+        foreach (var old in oldElementBoxes)
+        {
+            if (old.IsInlineSplitPiece || (old.Element?.ParentNode is { } domParent && domParent != parentElement))
+            {
+                return false;
+            }
+        }
 
         var newChildren = new List<Box.Box>();
         var kept = new HashSet<Element>();
@@ -324,6 +452,17 @@ internal sealed class BoxTreeBuilder
             if (old.Element is { } e && !kept.Contains(e))
             {
                 PruneElementEntries(old);
+            }
+        }
+
+        if (IsNonAtomicInline(parentBox))
+        {
+            foreach (var c in newChildren)
+            {
+                if (IsInFlowBlock(c) || (c is InlineBox ib && NeedsInlineSplit(ib)))
+                {
+                    return false; // the parent itself now splits
+                }
             }
         }
 
@@ -471,11 +610,11 @@ internal sealed class BoxTreeBuilder
         // An inline-flex / inline-grid box establishes a flex/grid context, so
         // its raw text/inline runs must still be wrapped into anonymous items —
         // otherwise a bare TextBox becomes a flex item the formatting context
-        // can't lay out (the text silently vanishes).
-        if (parent.Kind == BoxKind.Inline && !HasBlockLevelChild(parent)
-            && !EstablishesFlexOrGridItems(parent.Style))
+        // can't lay out (the text silently vanishes). A plain inline never
+        // wraps: the enclosing block splits it around its block children.
+        if (parent.Kind == BoxKind.Inline && !EstablishesFlexOrGridItems(parent.Style))
         {
-            return false;
+            return !IsNonAtomicInline(parent) && (HasBlockLevelChild(parent) || HasInlineChildToSplit(parent));
         }
 
         return true;
@@ -491,6 +630,7 @@ internal sealed class BoxTreeBuilder
     /// </summary>
     private static void WrapDirectChildren(Box.Box parent)
     {
+        SplitInlinesAroundBlocks(parent);
         var newChildren = new List<Box.Box>();
         AnonymousBlockBox? bucket = null;
         foreach (var child in parent.Children)
@@ -534,6 +674,150 @@ internal sealed class BoxTreeBuilder
         }
     }
 
+    /// <summary>
+    /// CSS 2.1 §9.2.1.1: an inline box that contains an in-flow block-level
+    /// box is broken around it. Replaces each such child of
+    /// <paramref name="parent"/> with its inline pieces and the blocks
+    /// between them, so the blocks join the block flow of
+    /// <paramref name="parent"/> and the pieces keep the inline's style.
+    /// </summary>
+    private static void SplitInlinesAroundBlocks(Box.Box parent)
+    {
+        if (!HasInlineChildToSplit(parent))
+        {
+            return;
+        }
+
+        var children = parent.Children.ToList();
+        parent.Children.Clear();
+        foreach (var child in children)
+        {
+            if (child is InlineBox inline && NeedsInlineSplit(inline))
+            {
+                foreach (var part in SplitInline(inline))
+                {
+                    parent.AppendChild(part);
+                }
+            }
+            else
+            {
+                parent.AppendChild(child);
+            }
+        }
+    }
+
+    /// <summary>The pieces of <paramref name="inline"/> and the in-flow
+    /// blocks between them, in order. Pieces that would hold only collapsible
+    /// white space are dropped: their line box would be empty. The first piece
+    /// stays, without children, when no other piece does.</summary>
+    private static List<Box.Box> SplitInline(InlineBox inline)
+    {
+        var parts = new List<Box.Box>();
+        var children = inline.Children.ToList();
+        inline.Children.Clear();
+        inline.IsInlineSplitPiece = true;
+        InlineBox? piece = null;
+        var pieceCount = 0;
+
+        foreach (var child in children)
+        {
+            var hoisted = child is InlineBox nested && NeedsInlineSplit(nested)
+                ? SplitInline(nested)
+                : [child];
+            foreach (var part in hoisted)
+            {
+                if (IsInFlowBlock(part))
+                {
+                    FlushPiece(piece, parts);
+                    piece = null;
+                    parts.Add(part);
+                }
+                else
+                {
+                    piece ??= NewPiece(inline, pieceCount++);
+                    piece.AppendChild(part);
+                }
+            }
+        }
+
+        FlushPiece(piece, parts);
+        if (inline.Element is not null && !HasPieceOf(inline, parts))
+        {
+            // Every piece was dropped. The element keeps its first, now empty,
+            // box so geometry reads and hit tests can still find it.
+            inline.Children.Clear();
+            parts.Insert(0, inline);
+        }
+
+        return parts;
+
+        static bool HasPieceOf(InlineBox inline, List<Box.Box> parts)
+        {
+            foreach (var part in parts)
+            {
+                if (part is InlineBox { IsInlineSplitPiece: true } piece && ReferenceEquals(piece.Element, inline.Element))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        static InlineBox NewPiece(InlineBox inline, int index)
+            => index == 0 ? inline : new InlineBox(inline.Style, inline.Element) { Hints = inline.Hints, IsInlineSplitPiece = true };
+
+        static void FlushPiece(InlineBox? piece, List<Box.Box> parts)
+        {
+            if (piece is not null && !IsCollapsibleWhitespaceOnly(piece.Children))
+            {
+                parts.Add(piece);
+            }
+        }
+    }
+
+    private static bool HasInlineChildToSplit(Box.Box parent)
+    {
+        foreach (var child in parent.Children)
+        {
+            if (child is InlineBox inline && NeedsInlineSplit(inline))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True when <paramref name="inline"/> is a plain inline with an
+    /// in-flow block-level descendant reached through plain inlines only.
+    /// Floats and absolutely positioned boxes do not split it.</summary>
+    private static bool NeedsInlineSplit(InlineBox inline)
+    {
+        if (!IsNonAtomicInline(inline))
+        {
+            return false;
+        }
+
+        foreach (var child in inline.Children)
+        {
+            if (IsInFlowBlock(child) || (child is InlineBox nested && NeedsInlineSplit(nested)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsNonAtomicInline(Box.Box box)
+        => box is InlineBox && box.Style is { } style && DisplayKeyword(style) == "inline";
+
+    private static bool IsInFlowBlock(Box.Box box)
+        => box.Kind == BoxKind.BlockContainer
+            && !Block.BlockLayout.IsOutOfFlow(box.Style)
+            && box.Style?.Get(PropertyId.Float) is not CssKeyword { Name: "left" or "right" };
+
     private static bool HasBlockLevelChild(Box.Box parent)
     {
         foreach (var child in parent.Children)
@@ -561,7 +845,7 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
-        if (IsCollapsibleWhitespaceOnly(bucket))
+        if (IsCollapsibleWhitespaceOnly(bucket.Children))
         {
             return;
         }
@@ -570,11 +854,15 @@ internal sealed class BoxTreeBuilder
         newChildren.Add(bucket);
     }
 
-    private static bool IsCollapsibleWhitespaceOnly(AnonymousBlockBox bucket)
+    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r\f");
+
+    private static bool IsCollapsibleWhitespaceOnly(List<Box.Box> children)
     {
-        foreach (var child in bucket.Children)
+        foreach (var child in children)
         {
-            if (child is not TextBox text || !string.IsNullOrWhiteSpace(text.Text))
+            // CSS Text 3 §4.1: only space, tab and segment breaks collapse;
+            // a no-break space is content.
+            if (child is not TextBox text || text.Text.AsSpan().ContainsAnyExcept(CollapsibleWhiteSpace))
             {
                 return false;
             }
@@ -643,6 +931,39 @@ internal sealed class BoxTreeBuilder
     }
 
     /// <summary>
+    /// Build a <c>&lt;video&gt;</c> as a replaced <see cref="ImageBox"/> that
+    /// paints its poster (HTML §4.8.9, §15.4.1). Its children are source
+    /// selection and fallback content, so they get no boxes. Without a poster
+    /// the box has no natural size or ratio: an absent <c>width</c>/<c>height</c>
+    /// attribute takes the 300x150 default object size per axis.
+    /// </summary>
+    private void BuildVideo(Element video, ComputedStyle style, Box.Box parentBox)
+    {
+        ImageBox box;
+        if (_images.TryResolve(video, out var poster))
+        {
+            var (width, height) = ResolveImageSize(video, poster);
+            box = new ImageBox(style, video, width, height, poster.Source);
+        }
+        else
+        {
+            var width = ParseDimensionAttribute(video.GetAttribute("width"));
+            var height = ParseDimensionAttribute(video.GetAttribute("height"));
+            // Both attributes also map to `aspect-ratio: auto w / h`.
+            var natural = width is not null && height is not null ? NaturalDimensions.Size : NaturalDimensions.None;
+            box = new ImageBox(style, video, width ?? 300, height ?? 150, source: null, natural);
+        }
+
+        box.Hints = StackingContextResolver.Resolve(box, style);
+        if (_elementMap is not null)
+        {
+            _elementMap[video] = box;
+        }
+
+        parentBox.AppendChild(box);
+    }
+
+    /// <summary>
     /// Build an inline <c>&lt;svg&gt;</c>. We rasterize it through the image
     /// resolver (which serializes the subtree and runs the managed SVG
     /// rasterizer) and place the result as a replaced <see cref="ImageBox"/>,
@@ -671,7 +992,8 @@ internal sealed class BoxTreeBuilder
             // when its CSS size is `auto`). The viewBox dims still feed the ratio.
             var ratioOnly = string.IsNullOrEmpty(svg.GetAttribute("width"))
                 && string.IsNullOrEmpty(svg.GetAttribute("height"));
-            var svgBox = new ImageBox(style, svg, width, height, resolved.Source, ratioOnly);
+            var svgBox = new ImageBox(style, svg, width, height, resolved.Source,
+                ratioOnly ? NaturalDimensions.RatioOnly : NaturalDimensions.Size);
             svgBox.Hints = StackingContextResolver.Resolve(svgBox, style);
             if (_elementMap is not null)
             {
@@ -851,7 +1173,7 @@ internal sealed class BoxTreeBuilder
     /// <summary>
     /// CSS Content 3 §2 — synthesize a <c>::before</c>/<c>::after</c> box for
     /// <paramref name="element"/> when an author rule sets a renderable
-    /// <c>content</c>. The pseudo-element box is inline and carries the generated
+    /// <c>content</c>. The pseudo-element box carries the generated
     /// text as a child <see cref="TextBox"/> styled by the pseudo's own cascade
     /// (so e.g. <c>::before { color: red }</c> tints the generated glyph).
     /// </summary>
@@ -880,17 +1202,21 @@ internal sealed class BoxTreeBuilder
             return; // none/normal/unrenderable (e.g. counter()).
         }
 
-        // The generated box is an inline box; its text inherits the pseudo's
-        // computed style. Empty strings still generate a (zero-width) box per
-        // spec, but contribute no fragment, so we keep the TextBox.
-        var inline = new InlineBox(pseudoStyle, element: null);
+        // The generated box follows the pseudo's display like an element box
+        // (CSS Pseudo 4 §2.1); its text inherits the pseudo's computed style.
+        // Empty strings still generate a box per spec, but contribute no
+        // fragment, so we keep the TextBox.
+        var display = DisplayKeyword(pseudoStyle);
+        Box.Box generated = display is "inline" or "inline-block" or "inline-flex" or "inline-grid" && !EstablishesFlexOrGridItems(elementStyle)
+            ? new InlineBox(pseudoStyle, element: null)
+            : new BlockBox(pseudoStyle, element: null);
         // Pseudo boxes promote like element boxes (M12-03): a `filter`/
         // `transform`/z-index ::before (the decorative-glow pattern) must become
         // its own compositor layer, or its filter re-runs inside every tile of
         // the parent layer's raster.
-        inline.Hints = StackingContextResolver.Resolve(inline, pseudoStyle);
-        inline.AppendChild(new TextBox(text, pseudoStyle));
-        box.AppendChild(inline);
+        generated.Hints = StackingContextResolver.Resolve(generated, pseudoStyle);
+        generated.AppendChild(new TextBox(text, pseudoStyle));
+        box.AppendChild(generated);
     }
 
     /// <summary>

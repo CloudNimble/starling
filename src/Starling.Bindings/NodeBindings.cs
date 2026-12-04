@@ -81,42 +81,33 @@ public static class NodeBindings
         // ---- ChildNode + ParentNode mixins (DOM §4.2.1). Defined on Node.prototype
         // so Element/CharacterData/etc. inherit them; node-or-string args coerce to
         // Text nodes. Built on the host insert/remove primitives.
+        // The Node methods run as one DOM operation each, so custom element
+        // reactions run once, after the last insertion.
         EventTargetBinding.DefineMethod(realm, nodeProto, "before", (thisV, args) =>
         {
-            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: { } parent } node)
+            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: not null } node)
             {
-                foreach (var n in CoerceNodes(realm, node, args))
-                {
-                    parent.InsertBefore(n, node);
-                }
+                node.Before(CoerceNodes(realm, node, args));
             }
 
             return JsValue.Undefined;
         }, length: 1);
         EventTargetBinding.DefineMethod(realm, nodeProto, "after", (thisV, args) =>
         {
-            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: { } parent } node)
+            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: not null } node)
             {
-                var refNode = node.NextSibling;
-                foreach (var n in CoerceNodes(realm, node, args))
-                {
-                    parent.InsertBefore(n, refNode);
-                }
+                node.After(CoerceNodes(realm, node, args));
             }
+
             return JsValue.Undefined;
         }, length: 1);
         EventTargetBinding.DefineMethod(realm, nodeProto, "replaceWith", (thisV, args) =>
         {
-            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: { } parent } node)
+            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: not null } node)
             {
-                var refNode = node.NextSibling;
-                var nodes = CoerceNodes(realm, node, args);
-                node.RemoveFromParent();
-                foreach (var n in nodes)
-                {
-                    parent.InsertBefore(n, refNode);
-                }
+                node.ReplaceWith(CoerceNodes(realm, node, args));
             }
+
             return JsValue.Undefined;
         }, length: 1);
         EventTargetBinding.DefineMethod(realm, nodeProto, "remove", (thisV, _) =>
@@ -128,10 +119,7 @@ public static class NodeBindings
         {
             if (DomWrappers.UnwrapNode(thisV) is { } node)
             {
-                foreach (var n in CoerceNodes(realm, node, args))
-                {
-                    node.AppendChild(n);
-                }
+                node.Append(CoerceNodes(realm, node, args));
             }
 
             return JsValue.Undefined;
@@ -140,29 +128,18 @@ public static class NodeBindings
         {
             if (DomWrappers.UnwrapNode(thisV) is { } node)
             {
-                var refNode = node.FirstChild;
-                foreach (var n in CoerceNodes(realm, node, args))
-                {
-                    node.InsertBefore(n, refNode);
-                }
+                node.Prepend(CoerceNodes(realm, node, args));
             }
+
             return JsValue.Undefined;
         }, length: 1);
         EventTargetBinding.DefineMethod(realm, nodeProto, "replaceChildren", (thisV, args) =>
         {
             if (DomWrappers.UnwrapNode(thisV) is { } node)
             {
-                var nodes = CoerceNodes(realm, node, args);
-                while (node.FirstChild is { } c)
-                {
-                    c.RemoveFromParent();
-                }
-
-                foreach (var n in nodes)
-                {
-                    node.AppendChild(n);
-                }
+                node.ReplaceChildren(CoerceNodes(realm, node, args));
             }
+
             return JsValue.Undefined;
         }, length: 1);
 
@@ -300,8 +277,10 @@ public static class NodeBindings
         EventTargetBinding.DefineAccessor(realm, nodeProto, "wholeText",
             (thisV, _) => DomWrappers.UnwrapNode(thisV) is Text t ? JsValue.String(t.Data) : JsValue.Undefined);
 
+        // Web IDL interface objects are constructors, so a class can extend
+        // them; constructing one without a constructor operation throws.
         var nodeCtor = new JsNativeFunction(realm, "Node", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
+            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: true);
         nodeCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(nodeProto), writable: false, enumerable: false, configurable: false));
         nodeProto.DefineOwnProperty("constructor",
@@ -328,7 +307,7 @@ public static class NodeBindings
             return CallInherited(realm, thisV, args, realm.NodePrototype!, "appendChild");
         }, length: 1);
         var elCtor = new JsNativeFunction(realm, "Element", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
+            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: true);
         elCtor.SetPrototypeOf(realm.NodeConstructor);
         elCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(elProto), writable: false, enumerable: false, configurable: false));
@@ -341,8 +320,7 @@ public static class NodeBindings
         // HTMLElement.prototype — the base of every HTML element's real
         // interface chain (→ Element → Node → EventTarget → Object).
         var htmlElProto = new JsObject(elProto);
-        var htmlElCtor = new JsNativeFunction(realm, "HTMLElement", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
+        var htmlElCtor = HtmlElementConstructor(realm, "HTMLElement");
         htmlElCtor.SetPrototypeOf(realm.ElementConstructor);
         htmlElCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(htmlElProto), writable: false, enumerable: false, configurable: false));
@@ -365,7 +343,7 @@ public static class NodeBindings
             // The interface object inherits from the interface object of the parent.
             var parentPrototype = protosByInterface[parent];
             protosByInterface[interfaceName] = InstallElementInterface(realm, parentPrototype, interfaceName,
-                parentPrototype.Get("constructor").AsObject);
+                parentPrototype.Get("constructor").AsObject, htmlConstructor: true);
         }
 
         var tagMap = new Dictionary<string, JsObject>(Generated.DeclarativeMembersGenerated.HtmlTags.Length, StringComparer.OrdinalIgnoreCase);
@@ -376,6 +354,7 @@ public static class NodeBindings
 
         // An HTML element with a tag that is not in the map is an HTMLUnknownElement.
         realm.HtmlUnknownElementPrototype = protosByInterface["HTMLUnknownElement"];
+        InstallImageFactory(realm, protosByInterface["HTMLImageElement"]);
 
         // SVG 2 SVGElement and MathML Core MathMLElement: the base
         // interfaces of non-HTML elements. Frameworks test `el instanceof
@@ -416,11 +395,14 @@ public static class NodeBindings
         JsRealm realm,
         JsObject parentPrototype,
         string interfaceName,
-        JsObject? parentConstructor = null)
+        JsObject? parentConstructor = null,
+        bool htmlConstructor = false)
     {
         var proto = new JsObject(parentPrototype);
-        var ctor = new JsNativeFunction(realm, interfaceName, 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
+        var ctor = htmlConstructor
+            ? HtmlElementConstructor(realm, interfaceName)
+            : new JsNativeFunction(realm, interfaceName, 0, (_, _) =>
+                throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: true);
         ctor.SetPrototypeOf(parentConstructor ?? realm.HtmlElementConstructor ?? realm.ElementConstructor);
         ctor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
@@ -429,6 +411,43 @@ public static class NodeBindings
         realm.GlobalObject.DefineOwnProperty(interfaceName,
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
         return proto;
+    }
+
+    // HTML §4.8.3: Image is a legacy factory function of HTMLImageElement, so
+    // its prototype property is HTMLImageElement.prototype.
+    private static void InstallImageFactory(JsRealm realm, JsObject imagePrototype)
+    {
+        var image = new JsNativeFunction(realm, "Image", 0, (newTarget, args) =>
+        {
+            IdlInterfaces.RequireNew(realm, newTarget, "Image");
+            var element = WindowBinding.AssociatedDocument(realm).CreateElement("img");
+            for (var i = 0; i < 2 && i < args.Length; i++)
+            {
+                if (!args[i].IsUndefined)
+                {
+                    element.SetAttribute(i == 0 ? "width" : "height",
+                        AbstractOperations.ToUint32(realm, args[i]).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+            }
+
+            var wrapper = DomWrappers.Wrap(realm, element);
+            wrapper.SetPrototypeOf(IdlInterfaces.NewTargetPrototype(realm, newTarget, "HTMLImageElement", imagePrototype));
+            return JsValue.Object(wrapper);
+        }, isConstructor: true);
+        image.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(imagePrototype), writable: false, enumerable: false, configurable: false));
+        realm.GlobalObject.DefineOwnProperty("Image",
+            PropertyDescriptor.Data(JsValue.Object(image), writable: true, enumerable: false, configurable: true));
+    }
+
+    // An interface object with [HTMLConstructor]: HTMLElement and the HTML
+    // element interfaces, which construct custom elements.
+    private static JsNativeFunction HtmlElementConstructor(JsRealm realm, string interfaceName)
+    {
+        JsNativeFunction? ctor = null;
+        ctor = new JsNativeFunction(realm, interfaceName, 0, (thisV, _) =>
+            CustomElementsBinding.ConstructHtmlElement(realm, ctor!, thisV), isConstructor: true);
+        return ctor;
     }
 
     // =====================================================================
@@ -447,11 +466,14 @@ public static class NodeBindings
 
         // DOM §4.5 — "new Document()" creates an XML document (no HTML semantics).
         // Not blocked in the spec; creating a Document via the constructor is valid.
-        var docCtor = new JsNativeFunction(realm, "Document", 0, (_, _) =>
+        var docCtor = new JsNativeFunction(realm, "Document", 0, (newTarget, _) =>
         {
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "Document", docProto);
             // DOM §4.5 — new Document() creates a new empty XML document.
             var doc = new Document();
-            return JsValue.Object(DomWrappers.Wrap(realm, doc));
+            var wrapper = DomWrappers.Wrap(realm, doc);
+            wrapper.SetPrototypeOf(prototype);
+            return JsValue.Object(wrapper);
         }, isConstructor: true);
         docCtor.SetPrototypeOf(realm.NodeConstructor!);
         docCtor.DefineOwnProperty("prototype",
@@ -750,14 +772,16 @@ public static class NodeBindings
         var textProto = new JsObject(cdProto);
         realm.TextPrototype = textProto;
 
-        var textCtor = new JsNativeFunction(realm, "Text", 1, (_, args) =>
+        var textCtor = new JsNativeFunction(realm, "Text", 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "Text");
             var data = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
             // Create a detached text node (ownerDocument is null).
             var doc = realm.DocumentPrototype is not null
                 ? new Document()
                 : new Document();
-            return JsValue.Object(DomWrappers.WrapWithProto(realm, new Text(data), textProto));
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "Text", textProto);
+            return JsValue.Object(DomWrappers.WrapWithProto(realm, new Text(data), prototype));
         }, isConstructor: true);
         textCtor.SetPrototypeOf(cdCtor);
         textCtor.DefineOwnProperty("prototype",
@@ -771,10 +795,12 @@ public static class NodeBindings
         // Comment prototype inherits from CharacterData.prototype.
         var commentProto = new JsObject(cdProto);
         realm.CommentPrototype = commentProto;
-        var commentCtor = new JsNativeFunction(realm, "Comment", 1, (_, args) =>
+        var commentCtor = new JsNativeFunction(realm, "Comment", 1, (newTarget, args) =>
         {
+            IdlInterfaces.RequireNew(realm, newTarget, "Comment");
             var data = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
-            return JsValue.Object(DomWrappers.WrapWithProto(realm, new Comment(data), commentProto));
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "Comment", commentProto);
+            return JsValue.Object(DomWrappers.WrapWithProto(realm, new Comment(data), prototype));
         }, isConstructor: true);
         commentCtor.SetPrototypeOf(cdCtor);
         commentCtor.DefineOwnProperty("prototype",
@@ -801,11 +827,12 @@ public static class NodeBindings
         // DocumentFragment inherits from Node.prototype.
         var dfProto = new JsObject(realm.NodePrototype!);
         realm.DocumentFragmentPrototype = dfProto;
-        var dfCtor = new JsNativeFunction(realm, "DocumentFragment", 0, (_, _) =>
+        var dfCtor = new JsNativeFunction(realm, "DocumentFragment", 0, (newTarget, _) =>
         {
+            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "DocumentFragment", dfProto);
             // DOM §4.7 — the DocumentFragment constructor creates a detached fragment.
             var doc = new Document();
-            return JsValue.Object(DomWrappers.WrapWithProto(realm, doc.CreateDocumentFragment(), dfProto));
+            return JsValue.Object(DomWrappers.WrapWithProto(realm, doc.CreateDocumentFragment(), prototype));
         }, isConstructor: true);
         dfCtor.SetPrototypeOf(realm.NodeConstructor!);
         dfCtor.DefineOwnProperty("prototype",
@@ -816,10 +843,10 @@ public static class NodeBindings
         realm.GlobalObject.DefineOwnProperty("DocumentFragment",
             PropertyDescriptor.Data(JsValue.Object(dfCtor), writable: true, enumerable: false, configurable: true));
 
-        // DOM §4.8 ShadowRoot interface object. This DOM has no shadow roots
-        // (no attachShadow), so it has no instances, but frameworks test
-        // `root instanceof ShadowRoot` unguarded (Vue's v-model does).
+        // DOM §4.8 ShadowRoot interface object. Only attachShadow creates an
+        // instance.
         var shadowRootProto = new JsObject(dfProto);
+        realm.ShadowRootPrototype = shadowRootProto;
         var shadowRootCtor = MakeIllegalCtor(realm, "ShadowRoot");
         shadowRootCtor.SetPrototypeOf(dfCtor);
         shadowRootCtor.DefineOwnProperty("prototype",
@@ -1099,34 +1126,10 @@ public static class NodeBindings
         }
     }
 
-    /// <summary>Build an inline-style CSSStyleDeclaration-shaped object for
-    /// an element's style attribute. Property reads/writes parse/serialize
-    /// the element's `style` attribute as a flat CSS property bag.
-    /// Spec: CSSOM §6.1 CSSStyleDeclaration with cssText / getPropertyValue /
-    /// setProperty / removeProperty plus camelCase shorthand accessors.</summary>
-    internal static JsObject BuildInlineStyleDecl(JsRealm realm, Element element)
-    {
-        var obj = new JsObject(realm.ObjectPrototype);
-        HtmlDomBindings.InstallCSSStyleProperties(realm, obj, element);
-        foreach (var kebab in AllInlineStyleProperties)
-        {
-            var capturedKebab = kebab;
-            var camel = KebabToCamel(kebab);
-            // Kebab accessor
-            EventTargetBinding.DefineAccessor(realm, obj, capturedKebab,
-                (_, _) => JsValue.String(InlineStyleProperties.Get(element, capturedKebab)),
-                (_, a) => { InlineStyleProperties.Set(element, capturedKebab, a.Length > 0 ? JsValue.ToStringValue(a[0]) : ""); return JsValue.Undefined; });
-            // CamelCase accessor (only if different from kebab)
-            if (camel != capturedKebab)
-            {
-                EventTargetBinding.DefineAccessor(realm, obj, camel,
-                    (_, _) => JsValue.String(InlineStyleProperties.Get(element, capturedKebab)),
-                    (_, a) => { InlineStyleProperties.Set(element, capturedKebab, a.Length > 0 ? JsValue.ToStringValue(a[0]) : ""); return JsValue.Undefined; });
-            }
-        }
-
-        return obj;
-    }
+    /// <summary>The CSSStyleProperties object of an element's inline style
+    /// (CSSOM §6.7.1 ElementCSSInlineStyle).</summary>
+    internal static JsObject BuildInlineStyleDecl(JsRealm realm, Element element) =>
+        CssomBinding.BuildDeclaration(realm, new InlineStyleDeclaration(element));
 
     /// <summary>CSS Typed OM 1 §6.3 — a mutable <c>StylePropertyMap</c> over the
     /// element's inline <c>style</c> attribute. <c>get</c>/<c>getAll</c> return
@@ -1146,7 +1149,7 @@ public static class NodeBindings
     internal static JsObject BuildComputedStyleMap(JsRealm realm, Element element)
     {
         var map = new JsObject(realm.ObjectPrototype);
-        var properties = new ComputedStyleProperties(WindowBinding.LayoutHostForRealm(realm), element, InlineStylePropertyNames);
+        var properties = new ComputedStyleProperties(WindowBinding.LayoutHostForRealm(realm), element, Starling.Css.Properties.PropertyRegistry.LonghandNames);
         HtmlDomBindings.InstallStylePropertyMapReadOnly(realm, map, properties);
         InstallStyleMapForEach(realm, map, properties.Entries);
         return map;
@@ -1202,10 +1205,6 @@ public static class NodeBindings
         return sb.ToString();
     }
 
-    /// <summary>The kebab-case CSS property names exposed as camelCase/kebab
-    /// accessors on a CSSStyleDeclaration. Shared with <see cref="CssomBinding"/>.</summary>
-    internal static IReadOnlyList<string> InlineStylePropertyNames => CoreInlineStyleNames;
-
     /// <summary>Public kebab→camel converter shared with <see cref="CssomBinding"/>.</summary>
     internal static string KebabToCamelPublic(string kebab) => KebabToCamel(kebab);
 
@@ -1234,38 +1233,6 @@ public static class NodeBindings
         realm.GlobalObject.DefineOwnProperty("Attr",
             PropertyDescriptor.Data(JsValue.Object(attrCtor), writable: true, enumerable: false, configurable: true));
     }
-
-    // Comprehensive list of CSS properties exposed via element.style.X
-    private static readonly string[] CoreInlineStyleNames =
-    [
-        "display", "visibility", "opacity", "position", "top", "right", "bottom", "left",
-        "z-index", "width", "height", "min-width", "min-height", "max-width", "max-height",
-        "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
-        "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
-        "border", "border-width", "border-style", "border-color",
-        "border-top", "border-right", "border-bottom", "border-left",
-        "border-radius", "box-shadow", "outline",
-        "background", "background-color", "background-image", "background-clip",
-        "color", "font-size", "font-family", "font-weight", "font-style", "line-height",
-        "text-align", "text-decoration", "text-transform", "white-space",
-        "flex", "flex-direction", "flex-wrap", "justify-content", "align-items", "align-self",
-        "gap", "row-gap", "column-gap",
-        "overflow", "overflow-x", "overflow-y",
-        "cursor", "pointer-events",
-        "transform", "transition", "animation",
-        "float", "clear",
-        "filter", "backdrop-filter",
-        "zoom",
-        "content", "list-style", "list-style-type",
-    ];
-
-    // The seed list above plus every property the CSS engine knows, so
-    // el.style.<anyProp> reflects per CSSOM §6.3 (camel-cased IDL attributes).
-    private static readonly string[] AllInlineStyleProperties =
-        CoreInlineStyleNames
-            .Concat(Starling.Css.Properties.PropertyRegistry.All.Select(Starling.Css.Properties.PropertyRegistry.Name))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
 
     // =====================================================================
     //  CharacterData / Text / Comment / DocumentFragment interfaces
