@@ -85,11 +85,15 @@ int32_t starling_render(starling_session *session, uint8_t *buffer, size_t capac
 /*
  * Sets device pixels per CSS pixel, for example 2.0 on a Retina display. Scripts read it as
  * window.devicePixelRatio. Works before the first load. Fails when scale is not finite and positive, or
- * when the frame would exceed 2 GiB.
+ * when the frame would exceed 2 GiB, and then keeps the previous scale. Same thread rule as other calls.
  */
 int32_t starling_set_device_scale(starling_session *session, double scale);
 
-/* Writes the pixel width and height the next starling_render will produce, without painting. Works before the first load. */
+/*
+ * Writes the width and height in device pixels that the next starling_render will produce, without laying
+ * out or painting. Works before the first load. Returns 0, or -1 on failure with width and height unwritten.
+ * Same thread rule as other calls.
+ */
 int32_t starling_frame_size(starling_session *session, int32_t *width, int32_t *height);
 
 /*
@@ -97,6 +101,7 @@ int32_t starling_frame_size(starling_session *session, int32_t *width, int32_t *
  * return the same pixels, or -1 on failure. Navigation, resize, device scale, scroll, focus and hover
  * changes, DOM changes and running animations set it; a successful starling_render clears it.
  * Returns 0 before the first load. Cheaper than starling_render: it neither lays out nor paints.
+ * Same thread rule as other calls.
  */
 int32_t starling_needs_render(starling_session *session);
 

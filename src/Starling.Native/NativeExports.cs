@@ -163,6 +163,12 @@ public static unsafe partial class NativeExports
             }
 
             using var frame = page.RenderAsync().GetAwaiter().GetResult();
+            *width = frame.Width;
+            *height = frame.Height;
+            if ((nuint)frame.Rgba.Length > capacity)
+            {
+                return Fail($"Buffer holds {capacity} bytes; the frame needs {frame.Rgba.Length}.");
+            }
 
             frame.Rgba.CopyTo(new Span<byte>(buffer, frame.Rgba.Length));
             return Ok;

@@ -189,6 +189,21 @@ public sealed class PageSessionFrameTests
         (await session.NeedsRenderAsync()).Should().BeFalse();
     }
 
+    [TestMethod]
+    public async Task Typing_into_a_focused_input_marks_the_frame_dirty()
+    {
+        using var files = new Pages();
+        var url = files.Write("input.html", "<input id=field style='font-size:20px'>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.FocusAsync("#field");
+        await RenderAsync(session);
+
+        await session.TypeTextAsync("Hi");
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+    }
+
     private static async Task RenderAsync(PageSession session)
     {
         using var frame = await session.RenderAsync();
