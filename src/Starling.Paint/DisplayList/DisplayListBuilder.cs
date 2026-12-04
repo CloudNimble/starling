@@ -1524,6 +1524,30 @@ public sealed class DisplayListBuilder
         var style = EffectiveStyle(imageBox, styleOverride);
         var fitName = style?.Get(PropertyId.ObjectFit) is CssKeyword fitKeyword ? fitKeyword.Name : "fill";
 
+        // CSS Backgrounds 3 §5.3: replaced content is clipped to the curve of
+        // the content box, which the border and padding shrink.
+        var contentRect = new Rect(contentX, contentY, contentW, contentH);
+        var clipRadii = style is null
+            ? default
+            : ShrinkRadiiPerSide(
+                ReadCornerRadii(style, imageBox.Frame.Width, imageBox.Frame.Height),
+                imageBox.Border.Top + imageBox.Padding.Top,
+                imageBox.Border.Right + imageBox.Padding.Right,
+                imageBox.Border.Bottom + imageBox.Padding.Bottom,
+                imageBox.Border.Left + imageBox.Padding.Left);
+        void Draw(DrawImage image, Rect dest)
+        {
+            if (clipRadii.IsZero)
+            {
+                Emit(list, image, dest, current, cull);
+                return;
+            }
+
+            list.Add(new PushClip(contentRect, clipRadii));
+            Emit(list, image, dest, current, cull);
+            list.Add(PopClip.Instance);
+        }
+
         // Natural size in CSS px. A ratio-only intrinsic size (e.g. an SVG
         // with only a viewBox) has no definite natural size: contain/cover
         // still work off the ratio, while `none` degrades to fill and
@@ -1582,8 +1606,7 @@ public sealed class DisplayListBuilder
         // emitted before object-fit existed.
         if (imgX == contentX && imgY == contentY && fitW == contentW && fitH == contentH)
         {
-            var bounds = new Rect(contentX, contentY, contentW, contentH);
-            Emit(list, new DrawImage(bounds, decoded), bounds, current, cull);
+            Draw(new DrawImage(contentRect, decoded), contentRect);
             return;
         }
 
@@ -1610,7 +1633,7 @@ public sealed class DisplayListBuilder
         var srcH = destH * scaleY;
 
         var dest = new Rect(destX, destY, destW, destH);
-        Emit(list, new DrawImage(dest, decoded, new Rect(srcX, srcY, srcW, srcH)), dest, current, cull);
+        Draw(new DrawImage(dest, decoded, new Rect(srcX, srcY, srcW, srcH)), dest);
     }
 
     /// <summary>

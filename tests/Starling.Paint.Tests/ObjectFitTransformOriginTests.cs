@@ -116,6 +116,24 @@ public sealed class ObjectFitTransformOriginTests
     }
 
     [TestMethod]
+    [Spec("css-backgrounds-3", "https://drafts.csswg.org/css-backgrounds-3/#corner-clipping", section: "5.3")]
+    [DataRow("object-fit:fill")]
+    [DataRow("object-fit:cover")]
+    public void Border_radius_clips_the_replaced_image_to_its_curve(string fitStyle)
+    {
+        var (ox, oy) = ImageBoxOrigin();
+        // border-radius:50% on the 40x20 box is an ellipse with radii 20 and
+        // 10. The corner pixel lies outside it; (2,10) lies inside it.
+        using var swatch = SolidSwatch(40, 20, Red);
+        using var bmp = Render(ImgDoc($"border-radius:50%;{fitStyle}"), swatch);
+
+        IsLime(bmp.GetPixel(ox + 1, oy + 1)).Should().BeTrue("the rounded corner clips the image away");
+        IsLime(bmp.GetPixel(ox + 38, oy + 18)).Should().BeTrue("every corner is clipped");
+        IsRed(bmp.GetPixel(ox + 2, oy + 10)).Should().BeTrue("the image still fills the ellipse");
+        IsRed(bmp.GetPixel(ox + 20, oy + 1)).Should().BeTrue("the top edge midpoint is inside the ellipse");
+    }
+
+    [TestMethod]
     public void Scale_down_picks_none_when_the_image_is_smaller()
     {
         var (ox, oy) = ImageBoxOrigin();
