@@ -71,7 +71,7 @@ public sealed class StyleEnginePunctedResolutionTests
 
         var engine = new StyleEngine(includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { width: 50cqw; }"));
-        engine.ContainerSizeLookup = el => el == container ? (400, 200) : null;
+        engine.ContainerSizeLookup = el => el == container ? new QueryContainer(400, 200) : null;
 
         var style = engine.Compute(child);
         style.GetLength(PropertyId.Width).Value.Should().Be(200);
@@ -88,7 +88,7 @@ public sealed class StyleEnginePunctedResolutionTests
 
         var engine = new StyleEngine(includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { height: 50cqh; }"));
-        engine.ContainerSizeLookup = el => el == container ? (400, 600) : null;
+        engine.ContainerSizeLookup = el => el == container ? new QueryContainer(400, 600) : null;
 
         var style = engine.Compute(child);
         style.GetLength(PropertyId.Height).Value.Should().Be(300);
@@ -105,7 +105,7 @@ public sealed class StyleEnginePunctedResolutionTests
 
         var engine = new StyleEngine(includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { width: 100cqmin; }"));
-        engine.ContainerSizeLookup = el => el == container ? (500, 200) : null;
+        engine.ContainerSizeLookup = el => el == container ? new QueryContainer(500, 200) : null;
 
         var style = engine.Compute(child);
         style.GetLength(PropertyId.Width).Value.Should().Be(200);
@@ -125,7 +125,7 @@ public sealed class StyleEnginePunctedResolutionTests
         var engine = new StyleEngine(includeUserAgentStyleSheet: false);
         engine.AddStyleSheet(CssParser.ParseStyleSheet("p { width: 50cqw; }"));
         // parent is NOT a container, grandparent IS.
-        engine.ContainerSizeLookup = el => el == grandparent ? (1000, 400) : null;
+        engine.ContainerSizeLookup = el => el == grandparent ? new QueryContainer(1000, 400) : null;
 
         var style = engine.Compute(child);
         style.GetLength(PropertyId.Width).Value.Should().Be(500);

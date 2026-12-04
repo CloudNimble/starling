@@ -160,9 +160,9 @@ public sealed class StyleEngineIndexTests
         var engine = new StyleEngine(includeUserAgentStyleSheet: false)
         {
             ContainerSizeLookup = el => el == wide
-                ? (500, 200)
+                ? new QueryContainer(500, 200)
                 : el == narrow
-                    ? (300, 200)
+                    ? new QueryContainer(300, 200)
                     : null,
         };
         engine.AddStyleSheet(CssParser.ParseStyleSheet("""

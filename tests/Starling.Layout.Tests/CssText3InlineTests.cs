@@ -193,7 +193,7 @@ public sealed class CssText3InlineTests
             new Size(2000, 600));
 
         var texts = Fragments(root).Where(f => !string.IsNullOrWhiteSpace(f.Text)).Select(f => f.Text).ToList();
-        texts.Should().Contain("MANAGE COOKIES");
+        texts.Should().ContainInOrder("MANAGE", "COOKIES");
         texts.Should().Contain("plain");
     }
 

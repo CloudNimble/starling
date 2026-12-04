@@ -414,6 +414,39 @@ public sealed class SizingKeywordsTests
         FindBoxById(root, "t")!.Frame.Width.Should().BeApproximately(TextWidth("cell text") + 24 + 2, 0.01);
     }
 
+    [Spec("css2", "https://www.w3.org/TR/CSS2/visudet.html#inlineblock-width", section: "10.3.9")]
+    [TestMethod]
+    public void Inline_block_shrinks_to_the_available_width()
+    {
+        // 11 words of 33.28px with 4.48px spaces: 410.88px on one line, 8 words
+        // (297.6px) fit 300px.
+        const string text = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk";
+        var root = Layout(
+            $"""
+            <body style="margin:0; font-size:16px">
+              <div style="width:300px"><span id="alone" style="display:inline-block">{text}</span></div>
+              <div style="width:300px">lead <span id="after" style="display:inline-block">{text}</span></div>
+              <div style="width:300px"><button id="button" style="font-size:16px">{text}</button></div>
+              <div style="width:300px"><table id="table"><tr><td>{text}</td></tr></table></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        var alone = FindBoxById(root, "alone")!;
+        alone.Frame.Width.Should().Be(300, "the max-content width is wider than the available 300px");
+        alone.Frame.Height.Should().BeApproximately(2 * 16 * 1.2, 0.01);
+        Texts(alone).Where(t => t != " ").Should().HaveCount(11);
+
+        var after = FindBoxById(root, "after")!;
+        (after.Frame.X, after.Frame.Width).Should().Be((0d, 300d), "it takes the whole line below \"lead\"");
+
+        var button = FindBoxById(root, "button")!;
+        button.Frame.Width.Should().Be(300);
+        (button.Frame.Height - button.Padding.Vertical - button.Border.Vertical).Should().BeApproximately(2 * 16 * 1.2, 0.01);
+
+        FindBoxById(root, "table")!.Frame.Width.Should().Be(300);
+    }
+
     private static List<string> Texts(Box.Box box)
         => box is TextBox tb
             ? [.. tb.Fragments.Select(f => f.Text)]

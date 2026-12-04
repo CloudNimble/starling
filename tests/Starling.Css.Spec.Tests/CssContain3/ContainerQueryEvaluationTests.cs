@@ -28,7 +28,7 @@ public sealed class ContainerQueryEvaluationTests
         container.AppendChild(child);
         var engine = new StyleEngine
         {
-            ContainerSizeLookup = el => el == container ? (containerWidth, containerHeight) : null,
+            ContainerSizeLookup = el => el == container ? new QueryContainer(containerWidth, containerHeight) : null,
         };
         engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
         return (engine, child);
@@ -65,12 +65,11 @@ public sealed class ContainerQueryEvaluationTests
     }
 
     [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-rule", section: "5.1")]
-    [PendingFact("named container matching not implemented — the nearest query container is used regardless of the rule's <container-name>", trackingWp: "wp:spec-css-contain-3")]
+    [SpecFact]
     public void Named_container_query_only_matches_the_named_container()
     {
-        // `@container wrong-name (min-width: 400px)` should NOT match when the
-        // nearest container is not named `wrong-name`. The current impl ignores
-        // the name and matches the nearest container.
+        // `@container nonexistent (min-width: 400px)` does not match when no
+        // ancestor container has that name.
         var (engine, child) = Setup("@container nonexistent (min-width: 400px) { p { color: red; } }", 500, 200);
         engine.Compute(child).GetColor(PropertyId.Color).Should().NotBe(Red);
     }

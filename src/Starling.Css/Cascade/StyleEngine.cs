@@ -143,31 +143,31 @@ public sealed class StyleEngine
     /// real shaping-aware backend should replace this.</summary>
     public IFontMetricsProvider FontMetrics { get; set; } = new HeuristicFontMetricsProvider();
 
-    /// <summary>Content-box size of each query container, used for <c>cq*</c> units
-    /// and <c>@container</c> size queries. Returns null for an element that is not a
-    /// size container. <c>Height</c> is null for an <c>inline-size</c> container,
-    /// which answers only the inline (horizontal) axis. Each axis uses the nearest
-    /// ancestor that answers it, else the small viewport (CSS Containment 3 §5.1).
+    /// <summary>Each size query container, used for <c>cq*</c> units and
+    /// <c>@container</c> size queries. Returns null for an element that is not a
+    /// size container. For <c>cq*</c> units and unnamed queries each axis uses the
+    /// nearest ancestor that answers it, else the small viewport (CSS Containment 3
+    /// §5.1); a named query uses the nearest ancestor with that name (§3.2).
     /// Layout sets this after it lays the containers out.</summary>
-    public Func<Element, (double Width, double? Height)?>? ContainerSizeLookup { get; set; }
+    public Func<Element, QueryContainer?>? ContainerSizeLookup { get; set; }
 
     /// <summary>When set, receives each computed style that read a query container
     /// size through a <c>cq*</c> unit or an <c>@container</c> query, with the element
-    /// it was computed for and the container size it read: null on an axis that no
-    /// query container answers. Pseudo-element styles record their originating
-    /// element.</summary>
-    public System.Collections.Concurrent.ConcurrentDictionary<ComputedStyle, (Element Element, double? Width, double? Height)>? ContainerSizeReads { get; set; }
+    /// it was computed for and the container sizes it read. Pseudo-element styles
+    /// record their originating element.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)>? ContainerSizeReads { get; set; }
 
     /// <summary>The query container size <paramref name="element"/> resolves
-    /// <c>cq*</c> units and <c>@container</c> queries against under the current
-    /// <see cref="ContainerSizeLookup"/>. An axis is null when no ancestor
-    /// answers it.</summary>
-    public (double? Width, double? Height) ContainerSizeFor(Element element) => FindContainerSize(element);
+    /// <c>cq*</c> units and unnamed <c>@container</c> queries against when
+    /// <paramref name="name"/> is null, else queries for that container name,
+    /// under the current <see cref="ContainerSizeLookup"/>. An axis is null when
+    /// no container answers it.</summary>
+    public (double? Width, double? Height) ContainerSizeFor(Element element, string? name) => FindContainerSize(element, name);
 
-    // The container size the cascade on this thread read since the last style
+    // The container sizes the cascade on this thread read since the last style
     // it finished, for ContainerSizeReads.
     [ThreadStatic]
-    private static (Element Element, double? Width, double? Height)? t_containerRead;
+    private static (Element Element, List<ContainerRead> Reads)? t_containerRead;
 
     /// <summary>Adds a sheet with no scope root. A user agent or user sheet
     /// applies in every tree. An author sheet applies to the elements that are
@@ -880,7 +880,7 @@ public sealed class StyleEngine
     private bool ReadsSameContainerSize(Element element, ComputedStyle shared)
         => ContainerSizeReads is not { } reads
             || !reads.TryGetValue(shared, out var read)
-            || FindContainerSize(element) == (read.Width, read.Height);
+            || read.Reads.All(r => FindContainerSize(element, r.Name) == (r.Width, r.Height));
 
     private bool CanReuseSharedStyle(
         Element element,
@@ -1396,8 +1396,7 @@ public sealed class StyleEngine
 
             if (recordRead && CssCalcResolver.UsesContainerUnits(values[property]))
             {
-                var (readWidth, readHeight) = FindContainerSize(element);
-                t_containerRead = (element, readWidth, readHeight);
+                RecordContainerRead(element, name: null);
                 recordRead = false;
             }
 
@@ -1439,11 +1438,11 @@ public sealed class StyleEngine
     {
         // CSS Containment 3 §5.1: an axis with no eligible query container uses
         // the small viewport.
-        var (width, height) = FindContainerSize(element);
+        var (width, height) = FindContainerSize(element, name: null);
         return (width ?? _mediaContext.ViewportWidthPx, height ?? _mediaContext.ViewportHeightPx);
     }
 
-    private (double? Width, double? Height) FindContainerSize(Element element)
+    private (double? Width, double? Height) FindContainerSize(Element element, string? name)
     {
         double? width = null;
         double? height = null;
@@ -1454,11 +1453,41 @@ public sealed class StyleEngine
                  anc is not null && (width is null || height is null);
                  anc = FlatTree.InheritanceParent(anc))
             {
-                if (lookup(anc) is { } size)
+                if (lookup(anc) is not { } container)
                 {
-                    width ??= size.Width;
-                    height ??= size.Height;
+                    continue;
                 }
+
+                // CSS Containment 3 §3.2: a named query selects the nearest
+                // container with that name; names are case-sensitive.
+                if (name is not null)
+                {
+                    if (container.Names.Contains(name, StringComparer.Ordinal))
+                    {
+                        return (container.Width, container.Height);
+                    }
+
+                    continue;
+                }
+
+                width ??= container.Width;
+                height ??= container.Height;
+            }
+        }
+
+        return (width, height);
+    }
+
+    private (double? Width, double? Height) RecordContainerRead(Element element, string? name)
+    {
+        var (width, height) = FindContainerSize(element, name);
+        if (ContainerSizeReads is not null)
+        {
+            t_containerRead ??= (element, []);
+            var read = new ContainerRead(name, width, height);
+            if (!t_containerRead.Value.Reads.Contains(read))
+            {
+                t_containerRead.Value.Reads.Add(read);
             }
         }
 
@@ -1466,17 +1495,13 @@ public sealed class StyleEngine
     }
 
     // CSS Containment 3 §5: evaluate an `@container` size query against the
-    // element's query container. The optional leading container-name is stripped.
-    // Name matching is not implemented yet, so the nearest container is used. The
-    // remaining condition is a size feature query evaluated against the container
-    // box (reusing the media-feature evaluator with a container-sized context).
-    private bool ContainerQueryMatches(MediaQueryList queryList, Element element)
+    // element's query container: the nearest one with the rule's container name,
+    // or the nearest one per axis without a name. The condition is a size feature
+    // query evaluated against the container box (reusing the media-feature
+    // evaluator with a container-sized context).
+    private bool ContainerQueryMatches(string? name, MediaQueryList queryList, Element element)
     {
-        var (width, height) = FindContainerSize(element);
-        if (ContainerSizeReads is not null)
-        {
-            t_containerRead = (element, width, height);
-        }
+        var (width, height) = RecordContainerRead(element, name);
 
         // CSS Containment 3 §3.2: with no eligible query container the query
         // is unknown, which does not match.
@@ -1725,7 +1750,7 @@ public sealed class StyleEngine
 
                     break;
                 case RuleConditionKind.Container:
-                    if (condition.QueryList is null || !ContainerQueryMatches(condition.QueryList, element))
+                    if (condition.QueryList is null || !ContainerQueryMatches(condition.ContainerName, condition.QueryList, element))
                     {
                         return false;
                     }
@@ -2819,13 +2844,16 @@ internal sealed class RuleCondition
                 SupportsResult = TryEvaluateSupports(rule.Prelude);
                 break;
             case RuleConditionKind.Container:
-                QueryList = TryParseContainerQueryList(rule.Prelude);
+                (ContainerName, QueryList) = TryParseContainerQueryList(rule.Prelude);
                 break;
         }
     }
 
     public RuleConditionKind Kind { get; }
     public MediaQueryList? QueryList { get; }
+
+    /// <summary>The <c>&lt;container-name&gt;</c> of a container rule, or null.</summary>
+    public string? ContainerName { get; }
     public bool SupportsResult { get; }
 
     private static MediaQueryList? TryParseMediaQueryList(IReadOnlyList<CssComponentValue> values)
@@ -2852,8 +2880,9 @@ internal sealed class RuleCondition
         }
     }
 
-    private static MediaQueryList? TryParseContainerQueryList(IReadOnlyList<CssComponentValue> prelude)
+    private static (string? Name, MediaQueryList? Query) TryParseContainerQueryList(IReadOnlyList<CssComponentValue> prelude)
     {
+        string? name = null;
         var conditionStart = 0;
         for (var i = 0; i < prelude.Count; i++)
         {
@@ -2866,6 +2895,7 @@ internal sealed class RuleCondition
             if (prelude[i] is CssTokenValue { Token: { Type: CssTokenType.Ident, Value: var ident } }
                 && !ident.Equals("not", StringComparison.OrdinalIgnoreCase))
             {
+                name = ident;
                 conditionStart = i + 1;
             }
 
@@ -2874,7 +2904,7 @@ internal sealed class RuleCondition
 
         if (conditionStart >= prelude.Count)
         {
-            return null;
+            return (name, null);
         }
 
         var condition = new List<CssComponentValue>(prelude.Count - conditionStart);
@@ -2883,6 +2913,6 @@ internal sealed class RuleCondition
             condition.Add(prelude[i]);
         }
 
-        return TryParseMediaQueryList(condition);
+        return (name, TryParseMediaQueryList(condition));
     }
 }

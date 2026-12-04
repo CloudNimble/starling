@@ -24,7 +24,7 @@ internal static class QueryContainers
 
     // The sizes the last layout of each document converged on. Script-forced
     // layouts rebuild the document many times with the same container sizes.
-    private static readonly ConditionalWeakTable<Document, Dictionary<Element, (double Width, double? Height)>> s_converged = new();
+    private static readonly ConditionalWeakTable<Document, Dictionary<Element, QueryContainer>> s_converged = new();
 
     /// <summary>Run <paramref name="layoutPass"/> (style, box tree, layout) until the
     /// measured container sizes match the sizes it was styled with. The first pass
@@ -91,11 +91,23 @@ internal static class QueryContainers
         }
     }
 
-    private static Func<Element, (double Width, double? Height)?> Lookup(
-        Dictionary<Element, (double Width, double? Height)> sizes)
+    private static Func<Element, QueryContainer?> Lookup(Dictionary<Element, QueryContainer> sizes)
         => el => sizes.TryGetValue(el, out var size) ? size : null;
 
-    private static ConcurrentDictionary<ComputedStyle, (Element Element, double? Width, double? Height)> NewReads()
+    private static bool ReadsChanged(StyleEngine style, Element element, IReadOnlyList<ContainerRead> reads)
+    {
+        foreach (var read in reads)
+        {
+            if (style.ContainerSizeFor(element, read.Name) != (read.Width, read.Height))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> NewReads()
         => new(ReferenceEqualityComparer.Instance);
 
     // Removes from cache every style that reads a container size the current
@@ -106,12 +118,12 @@ internal static class QueryContainers
     private static bool Invalidate(
         StyleEngine style,
         CascadeCache cache,
-        ref ConcurrentDictionary<ComputedStyle, (Element Element, double? Width, double? Height)> reads)
+        ref ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> reads)
     {
         var changed = false;
         foreach (var (_, read) in reads)
         {
-            if (style.ContainerSizeFor(read.Element) != (read.Width, read.Height))
+            if (ReadsChanged(style, read.Element, read.Reads))
             {
                 changed = true;
                 break;
@@ -124,7 +136,7 @@ internal static class QueryContainers
         foreach (var (element, computed) in cache.ElementEntries)
         {
             if (reads.TryGetValue(computed, out var read)
-                && style.ContainerSizeFor(element) != (read.Width, read.Height))
+                && ReadsChanged(style, element, read.Reads))
             {
                 stale.Add(element);
             }
@@ -189,9 +201,9 @@ internal static class QueryContainers
         }
     }
 
-    private static Dictionary<Element, (double Width, double? Height)> Measure(BlockBox root)
+    private static Dictionary<Element, QueryContainer> Measure(BlockBox root)
     {
-        var sizes = new Dictionary<Element, (double Width, double? Height)>();
+        var sizes = new Dictionary<Element, QueryContainer>();
         var stack = new Stack<Box.Box>();
         stack.Push(root);
         while (stack.Count > 0)
@@ -213,22 +225,32 @@ internal static class QueryContainers
 
             var width = box.Frame.Width - box.Padding.Horizontal - box.Border.Horizontal;
             var height = box.Frame.Height - box.Padding.Vertical - box.Border.Vertical;
+            var names = ContainerNames(s.Get(PropertyId.ContainerName));
             if (type == "size")
             {
-                sizes.TryAdd(element, (width, height));
+                sizes.TryAdd(element, new QueryContainer(width, height) { Names = names });
             }
             else if (s.Get(PropertyId.WritingMode) is CssKeyword { Name: "horizontal-tb" })
             {
-                sizes.TryAdd(element, (width, null));
+                sizes.TryAdd(element, new QueryContainer(width, null) { Names = names });
             }
         }
 
         return sizes;
     }
 
+    // CSS Containment 3 §4.2: none | <custom-ident>+, compared as written.
+    private static IReadOnlyList<string> ContainerNames(CssValue value) => value switch
+    {
+        CssKeyword { Name: "none" } => [],
+        CssKeyword k => [k.Ident],
+        CssValueList list => [.. list.Values.OfType<CssKeyword>().Select(k => k.Ident)],
+        _ => [],
+    };
+
     private static bool SameSizes(
-        Dictionary<Element, (double Width, double? Height)> a,
-        Dictionary<Element, (double Width, double? Height)> b)
+        Dictionary<Element, QueryContainer> a,
+        Dictionary<Element, QueryContainer> b)
     {
         if (a.Count != b.Count)
         {
@@ -237,7 +259,10 @@ internal static class QueryContainers
 
         foreach (var (element, size) in a)
         {
-            if (!b.TryGetValue(element, out var other) || other != size)
+            if (!b.TryGetValue(element, out var other)
+                || other.Width != size.Width
+                || other.Height != size.Height
+                || !other.Names.SequenceEqual(size.Names, StringComparer.Ordinal))
             {
                 return false;
             }

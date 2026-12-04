@@ -86,6 +86,7 @@ public static class UaStyleSheet
         }
         a { color: blue; text-decoration: underline; }
         u, ins { text-decoration: underline; }
+        s, strike, del { text-decoration: line-through; }
         b, strong { font-weight: 700; }
 
         /* HTML §15.3.13: <details>/<summary> defaults. Each is block-level, and

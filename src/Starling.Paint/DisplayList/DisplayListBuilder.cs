@@ -80,6 +80,10 @@ public sealed class DisplayListBuilder
     // blended twice. Null when no canvas rect was supplied or no box donates.
     private Box? _canvasDonor;
 
+    // Per line of each inline formatting context, the end of its last ink; a
+    // space before it carries text decorations. Built once per Build call.
+    private readonly Dictionary<Box, Dictionary<double, double>> _lineInkEnds = new(ReferenceEqualityComparer.Instance);
+
     public DisplayListBuilder() : this(CancellationToken.None) { }
 
     public DisplayListBuilder(CancellationToken abort)
@@ -115,6 +119,7 @@ public sealed class DisplayListBuilder
         ArgumentNullException.ThrowIfNull(root);
         var list = new DisplayList();
         _canvasDonor = null;
+        _lineInkEnds.Clear();
         if (canvasRect is { Width: > 0, Height: > 0 } canvas)
         {
             // CSS 2.1 §14.2 — the root element's background paints the whole
@@ -193,6 +198,7 @@ public sealed class DisplayListBuilder
         // Layer slices never own the canvas; clear any donor left by a prior
         // Build call on a reused builder so no slice drops its background.
         _canvasDonor = null;
+        _lineInkEnds.Clear();
         var slice = new LayerSlice(sliceRoot, isLayerBoundary);
         // Like the root transform, the slice root's `filter` chain is owned by its
         // layer (CompositorLayer.Filters) and applied once at composite time, so
@@ -2540,7 +2546,7 @@ public sealed class DisplayListBuilder
         }
     }
 
-    private static void EmitTextFragments(TextBox text, double x, double y, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
+    private void EmitTextFragments(TextBox text, double x, double y, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
         if (text.Fragments.Count == 0)
         {
@@ -2571,8 +2577,21 @@ public sealed class DisplayListBuilder
 
         foreach (var frag in text.Fragments)
         {
-            if (frag.Text.Length == 0 || string.IsNullOrWhiteSpace(frag.Text))
+            if (frag.Text.Length == 0)
             {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(frag.Text))
+            {
+                // CSS Text 3 §4.1.2: a space at the end of a line is removed,
+                // so only a space with content after it on its line carries the
+                // decorations.
+                if (decorations.Count > 0 && frag.Width > 0 && LineInkEnd(text, frag.Y) > frag.X + frag.Width)
+                {
+                    EmitDecorations(frag);
+                }
+
                 continue;
             }
 
@@ -2631,11 +2650,16 @@ public sealed class DisplayListBuilder
                 spec.Variations,
                 frag.Shaped), glyphBounds, current, cull);
 
-            if (frag.Width <= 0)
+            if (frag.Width > 0)
             {
-                continue;
+                EmitDecorations(frag);
             }
+        }
 
+        void EmitDecorations(TextFragment frag)
+        {
+            var baselineY = y + frag.Y + frag.Baseline;
+            var glyphBounds = new Rect(x + frag.X, baselineY - fontSize, frag.Width, fontSize * 1.3d);
             foreach (var decoration in decorations)
             {
                 // Decoration position/thickness depend on real font metrics, so
@@ -2657,6 +2681,51 @@ public sealed class DisplayListBuilder
                     spec.Bold,
                     spec.Italic,
                     spec.Variations), glyphBounds, current, cull);
+            }
+        }
+    }
+
+    /// <summary>The right end of the last non-white-space text on the line at
+    /// <paramref name="lineY"/> of <paramref name="text"/>'s inline formatting
+    /// context, or negative infinity when the line has none.</summary>
+    private double LineInkEnd(TextBox text, double lineY)
+    {
+        Box context = text.Parent!;
+        while (context is InlineBox && context.Parent is { } parent
+            && context.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
+            && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(context.Style))
+        {
+            context = parent;
+        }
+
+        if (!_lineInkEnds.TryGetValue(context, out var ends))
+        {
+            ends = [];
+            Collect(context, ends);
+            _lineInkEnds.Add(context, ends);
+        }
+
+        return ends.TryGetValue(lineY, out var end) ? end : double.NegativeInfinity;
+
+        static void Collect(Box box, Dictionary<double, double> ends)
+        {
+            foreach (var child in box.Children)
+            {
+                if (child is TextBox t)
+                {
+                    foreach (var f in t.Fragments)
+                    {
+                        if (!string.IsNullOrWhiteSpace(f.Text))
+                        {
+                            ends[f.Y] = Math.Max(ends.GetValueOrDefault(f.Y, double.NegativeInfinity), f.X + f.Width);
+                        }
+                    }
+                }
+                else if (child is InlineBox && child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
+                    && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(child.Style))
+                {
+                    Collect(child, ends);
+                }
             }
         }
     }

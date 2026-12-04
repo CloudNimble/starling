@@ -873,6 +873,12 @@ internal sealed class InlineLayout
     {
         ResolveAtomicBoxModel(box, availableWidth);
 
+        // CSS 2.1 §10.3.9: shrink-to-fit is
+        // min(max(min-content, available), max-content), where the available
+        // width is the containing block's less this box's own edges, not the
+        // space left on the current line.
+        var shrinkAvailable = Math.Max(0, availableWidth - box.Margin.Horizontal - box.Border.Horizontal - box.Padding.Horizontal);
+
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
         var lineHeight = ResolveLineHeight(box.Style, fontSize, spec);
@@ -909,9 +915,7 @@ internal sealed class InlineLayout
                 var measureFlex = new Starling.Layout.Flex.FlexLayout(measureBlock, viewport);
                 measureFlex.Layout(box, measureWidth, null);
                 var maxContent = Block.IntrinsicSizes.ContentExtent(box);
-
-                var available = Math.Max(0, availableWidth - cursorX);
-                subWidth = Math.Min(maxContent, available);
+                subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => measureFlex.Layout(box, 0, null));
             }
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
@@ -959,8 +963,7 @@ internal sealed class InlineLayout
                 var measureLayout = new Block.BlockLayout(_measurer, viewport);
                 measureLayout.LayoutChildren(box, measureWidth, measure: true);
                 var maxContent = Block.IntrinsicSizes.ContentExtent(box);
-                var available = Math.Max(0, availableWidth - cursorX);
-                subWidth = Math.Min(maxContent, available);
+                subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => measureLayout.LayoutChildren(box, 0, measure: true));
             }
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
@@ -970,7 +973,7 @@ internal sealed class InlineLayout
             contentWidth = subWidth;
             contentHeight = consumed;
         }
-        else if (HasNonTextInlineChild(box) || containedWidth is not null)
+        else if (HasNonTextInlineChild(box) || containedWidth is not null || !IsSingleLineFormControl(box))
         {
             // Inline-block whose children are inline-level non-text (nested
             // inline-blocks, <br>, <img>, spans). The text-only path would
@@ -995,8 +998,7 @@ internal sealed class InlineLayout
                 const double measureWidth = 1_000_000d;
                 this.Layout(box, measureWidth, measure: true);
                 var maxContent = Block.IntrinsicSizes.ContentExtent(box);
-                var available = Math.Max(0, availableWidth - cursorX);
-                subWidth = Math.Min(maxContent, available);
+                subWidth = ShrinkToFit(box, maxContent, shrinkAvailable, () => this.Layout(box, 0, measure: true));
             }
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
@@ -1058,6 +1060,25 @@ internal sealed class InlineLayout
         placedAtomics.Add(box);
         cursorX += outerWidth + box.Margin.Horizontal;
     }
+
+    /// <summary>The used width when the max-content width exceeds the available
+    /// width: the min-content width that <paramref name="layoutAtZero"/> leaves
+    /// on <paramref name="box"/>, or the available width when it is wider.</summary>
+    private static double ShrinkToFit(InlineBox box, double maxContent, double available, Action layoutAtZero)
+    {
+        if (maxContent <= available)
+        {
+            return maxContent;
+        }
+
+        layoutAtZero();
+        return Math.Max(Block.IntrinsicSizes.ContentExtent(box), available);
+    }
+
+    /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c>,
+    /// <c>&lt;select&gt;</c> and <c>&lt;textarea&gt;</c>.</summary>
+    private static bool IsSingleLineFormControl(InlineBox box)
+        => box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" or "select" or "textarea" };
 
     /// <summary>
     /// Measure and place the inline-block's direct text children, returning

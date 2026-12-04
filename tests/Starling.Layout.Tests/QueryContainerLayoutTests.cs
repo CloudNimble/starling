@@ -97,6 +97,35 @@ public sealed class QueryContainerLayoutTests
     }
 
     [TestMethod]
+    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-rule", section: "3.2")]
+    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-name", section: "4.2")]
+    public void Named_query_selects_the_nearest_container_with_that_name()
+    {
+        var root = Layout(
+            """
+            .q { height: 5px; }
+            .named { container: sig / inline-size; width: 600px; }
+            .listed { container: other sig / inline-size; width: 600px; }
+            .unnamed { container-type: inline-size; width: 600px; }
+            .typeless { container-name: sig; width: 600px; }
+            .narrow { container: sig / inline-size; width: 300px; }
+            @container sig (width >= 28.5rem) { .q { height: 44px; } }
+            """,
+            """
+            <div class=named><div class=q id=k1></div></div>
+            <div class=unnamed><div class=q id=k3></div></div>
+            <div class=typeless><div class=q id=k7></div></div>
+            <div class=unnamed><div class=typeless><div class=q id=k8></div></div></div>
+            <div class=listed><div class=q id=k9></div></div>
+            <div class=named><div class=unnamed style="width:300px"><div class=q id=k10></div></div></div>
+            <div class=named><div class=narrow><div class=q id=k11></div></div></div>
+            """);
+
+        string[] ids = ["k1", "k3", "k7", "k8", "k9", "k10", "k11"];
+        ids.Select(id => FindBox(root, id)!.Frame.Height).Should().Equal(44, 5, 5, 5, 44, 44, 5);
+    }
+
+    [TestMethod]
     [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
     public void Cqh_resolves_against_a_ratio_sized_container()
     {

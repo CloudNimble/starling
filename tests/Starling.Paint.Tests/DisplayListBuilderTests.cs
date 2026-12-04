@@ -181,6 +181,62 @@ public sealed class DisplayListBuilderTests
     }
 
     [TestMethod]
+    [Spec("css-text-decor-3", "https://www.w3.org/TR/css-text-decor-3/#line-decoration", section: "2")]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-phase-2", section: "4.1.2")]
+    public void Underline_runs_through_spaces_between_words_but_not_a_space_at_a_line_end()
+    {
+        var dl = BuildList(
+            """
+            <body style="margin:0">
+            <p style="margin:0"><a href="#">aa <span>bb</span> cc</a></p>
+            <p style="margin:0; width:60px"><u>dddd eeee</u></p>
+            </body>
+            """,
+            new Size(600, 300));
+
+        var texts = dl.Items.OfType<DrawText>().ToList();
+        var lines = dl.Items.OfType<DrawTextDecoration>()
+            .GroupBy(d => d.BaselineY)
+            .Select(g => g.OrderBy(d => d.X).ToList())
+            .ToList();
+
+        List<DrawTextDecoration> LineOf(string word)
+        {
+            var text = texts.Single(t => t.Text == word);
+            return lines.Single(l => l[0].BaselineY > text.Y && l[0].BaselineY < text.Y + 24);
+        }
+
+        // One continuous underline from "aa" to "cc".
+        var link = LineOf("aa");
+        link[0].X.Should().BeApproximately(texts.Single(t => t.Text == "aa").X, 0.01);
+        for (var i = 1; i < link.Count; i++)
+        {
+            link[i].X.Should().BeApproximately(link[i - 1].X + link[i - 1].Width, 0.01, "no gap between words");
+        }
+
+        var cc = texts.Single(t => t.Text == "cc");
+        (link[^1].X + link[^1].Width).Should().BeApproximately(cc.X + dl.Items.OfType<DrawTextDecoration>().Single(d => Math.Abs(d.X - cc.X) < 0.01).Width, 0.01);
+
+        // "dddd" wraps away from "eeee": its trailing space ends the line and is not underlined.
+        LineOf("dddd").Should().ContainSingle();
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#phrasing-content-3", section: "15.3.4")]
+    public void S_strike_and_del_are_struck_through()
+    {
+        var dl = BuildList("<body><s>one</s> <strike>two</strike> <del>three</del></body>", new Size(600, 300));
+
+        var texts = dl.Items.OfType<DrawText>().ToList();
+        foreach (var word in new[] { "one", "two", "three" })
+        {
+            var text = texts.Single(t => t.Text == word);
+            dl.Items.OfType<DrawTextDecoration>().Should().Contain(
+                d => Math.Abs(d.X - text.X) < 0.01 && d.Lines == TextDecorationLines.LineThrough, word);
+        }
+    }
+
+    [TestMethod]
     public void Line_through_emits_line_through_decoration()
     {
         var dl = BuildList(
