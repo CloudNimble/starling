@@ -19,7 +19,10 @@ typedef struct starling_session starling_session;
 /* Viewport in CSS pixels. Returns NULL on failure. */
 starling_session *starling_session_create(int32_t width, int32_t height);
 
-/* Waits for any active call, then frees the session. NULL and a destroyed session are ignored. */
+/*
+ * Cancels a navigate, back, forward or reload in flight as starling_stop does, waits for any active call,
+ * then frees the session. NULL and a destroyed session are ignored.
+ */
 void starling_session_destroy(starling_session *session);
 
 /* Loads an http, https or file URL (UTF-8). */
@@ -91,8 +94,10 @@ const char *starling_last_error(void);
 #define STARLING_ERROR_BUFFER_TOO_SMALL 5 /* The buffer passed to starling_url, starling_title or starling_render was too small. */
 
 /*
- * Code of the last call on this session that returned -1. A later success does not clear it. Returns -1
- * when session is NULL or destroyed. Safe from any thread, even while another call on the session blocks.
+ * Code of the last call on this session that returned -1. A later success does not clear it. Any later
+ * failure replaces it, including a starling_url or starling_title call with capacity 0 that sizes a buffer.
+ * Returns -1 when session is NULL or destroyed. Safe from any thread, even while another call on the
+ * session blocks.
  */
 int32_t starling_session_error_code(starling_session *session);
 

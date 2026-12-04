@@ -157,9 +157,8 @@ static struct {
     atomic_int done;
 } hung;
 
-static void *navigate_hung(void *unused) {
-    (void)unused;
-    hung.status = api.navigate(s, hung.url);
+static void *navigate_hung(void *session) {
+    hung.status = api.navigate(session, hung.url);
     if (hung.status != 0) {
         snprintf(hung.error, sizeof hung.error, "%s", api.last_error());
     }
@@ -167,8 +166,8 @@ static void *navigate_hung(void *unused) {
     return NULL;
 }
 
-/* Navigates to a local socket that accepts connections but never answers, then stops the load from this thread. */
-static void expect_stop(void) {
+/* Listens on a local socket that accepts connections but never answers, and points hung.url at it. */
+static int listen_hung(void) {
     int listener = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     socklen_t size = sizeof addr;
@@ -178,9 +177,15 @@ static void expect_stop(void) {
         exit(1);
     }
     snprintf(hung.url, sizeof hung.url, "http://127.0.0.1:%d/", ntohs(addr.sin_port));
+    return listener;
+}
 
+/* Navigates to the hung socket on a second thread, then stops the load from this thread. */
+static void expect_stop(void) {
+    int listener = listen_hung();
+    atomic_store(&hung.done, 0);
     pthread_t thread;
-    pthread_create(&thread, NULL, navigate_hung, NULL);
+    pthread_create(&thread, NULL, navigate_hung, s);
     usleep(500 * 1000);
     int blocked = !atomic_load(&hung.done);
     double stopped = now_ms();
@@ -216,11 +221,14 @@ static void *stop_loop(void *unused) {
 
 /*
  * Destroys sessions while a second thread calls starling_stop on them in a loop, during destroy and after it
- * returns. Every third session has a page loaded so destroy has a page to free. A watchdog ends a hang.
+ * returns. Every third session has a page loaded so destroy has a page to free, and every tenth is blocked
+ * in a navigation to the hung socket on a third thread. A watchdog ends a hang.
  */
 static void expect_stop_during_destroy(const char *url) {
     enum { ITERATIONS = 300 };
     alarm(120);
+    int listener = listen_hung();
+    int blocked = 0, unblocked = 0;
     double started = now_ms();
     starling_session *previous = NULL;
     int reused = 0;
@@ -232,23 +240,39 @@ static void expect_stop_during_destroy(const char *url) {
             fprintf(stderr, "navigate: %s\n", api.last_error());
             exit(1);
         }
+        pthread_t loader;
+        int loading = i % 10 == 5;
+        if (loading) {
+            atomic_store(&hung.done, 0);
+            pthread_create(&loader, NULL, navigate_hung, session);
+            usleep(50 * 1000);
+            blocked += !atomic_load(&hung.done);
+        }
         atomic_store(&doomed, session);
         atomic_store(&stopping, 1);
         long base = atomic_load(&stops);
         pthread_t thread;
         pthread_create(&thread, NULL, stop_loop, NULL);
-        while (atomic_load(&stops) < base + 10) {}
+        /* A blocked session is destroyed at once, so destroy itself must end its load. */
+        while (!loading && atomic_load(&stops) < base + 10) {}
         api.destroy(session);
         long after = atomic_load(&stops) + 10;
         while (atomic_load(&stops) < after) {}
         atomic_store(&stopping, 0);
         pthread_join(thread, NULL);
+        if (loading) {
+            pthread_join(loader, NULL);
+            unblocked += hung.status == -1;
+        }
         previous = session;
     }
     alarm(0);
-    printf("%-12s %d sessions, %ld stops in %.0f ms, %d reused handles%s\n", "stop/destroy", ITERATIONS,
-           atomic_load(&stops), now_ms() - started, reused, reused ? " WRONG" : "");
-    failures += reused != 0;
+    close(listener);
+    int ok = !reused && blocked == ITERATIONS / 10 && unblocked == blocked;
+    printf("%-12s %d sessions, %ld stops in %.0f ms, %d reused handles, %d of %d blocked loads ended%s\n",
+           "stop/destroy", ITERATIONS, atomic_load(&stops), now_ms() - started, reused, unblocked, blocked,
+           ok ? "" : " WRONG");
+    failures += !ok;
 }
 
 #define LOAD(name) \
