@@ -22,7 +22,7 @@ pub enum Command {
     Resize { width: u32, height: u32 },
     /// Device pixels per CSS pixel.
     DeviceScale(f64),
-    /// Inserts text without key events.
+    /// Each character fires `keydown` and `keyup` with no modifiers.
     TypeText(String),
     /// `key` is a DOM key name such as `Enter` or `a`.
     PressKey { key: String, modifiers: Modifiers },

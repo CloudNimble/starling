@@ -203,7 +203,9 @@ impl Session {
         })
     }
 
-    /// Fails with `ErrorCode::NoTextFocus` when no text control has focus. Fires no key events.
+    /// Fires `keydown`, inserts, then fires `keyup` for each character. Fails with
+    /// `ErrorCode::NoTextFocus` when a character found no focused text control, after every
+    /// key event has fired.
     pub fn type_text(&mut self, text: &str) -> Result<(), Error> {
         let text = c_string(text)?;
         self.check(unsafe { starling_type_text(self.0.as_ptr(), text.as_ptr()) })
