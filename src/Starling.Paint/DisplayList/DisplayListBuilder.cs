@@ -669,6 +669,13 @@ public sealed class DisplayListBuilder
             // of the right-aligned chevron).
             EmitFormControlChrome(box, frameX, frameY, activeList, current, cull, style);
         }
+        else if (selfVisible
+            && box is InlineBox { Metrics: { } inlineMetrics }
+            && EffectiveStyle(box, styleOverride) is { } inlineStyle
+            && inlineStyle.Get(PropertyId.Display) is CssKeyword { Name: "inline" })
+        {
+            EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle);
+        }
 
         // Inline content: text fragments live on TextBoxes, positioned in their
         // anonymous-block parent's content box.
@@ -2409,6 +2416,127 @@ public sealed class DisplayListBuilder
             var dotRect = new Rect(x + (w - d) / 2d, y + (h - d) / 2d, d, d);
             var r = d / 2d;
             Emit(list, new FillRoundedRect(dotRect, CornerRadii.Uniform(r, r, r, r), color), dotRect, current, cull);
+        }
+    }
+
+    /// <summary>One line's share of a <c>display:inline</c> box, in the inline
+    /// formatting context's coordinates. <see cref="InkRight"/> excludes white
+    /// space; it is <see cref="double.NegativeInfinity"/> when the line has none.</summary>
+    private record struct InlineLineExtent(double Y, double BaselineY, double Left, double Right, double InkRight);
+
+    /// <summary>
+    /// Paints the background color and border of a <c>display:inline</c> box,
+    /// which has no frame of its own. Each line fragment surrounds the box's
+    /// content area on that line (CSS 2.1 §10.6.1) with its block-axis padding
+    /// and border; under <c>box-decoration-break: slice</c> only the first
+    /// fragment has the start edge and only the last has the end edge (CSS
+    /// Break 3 §5.4).
+    /// </summary>
+    private static void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style)
+    {
+        var padding = metrics.Padding;
+        var border = metrics.Border;
+        var bg = style.GetColor(PropertyId.BackgroundColor);
+        var paintsBackground = bg.A > 0 && !IsTextClip(style);
+        var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
+        if (!paintsBackground && !hasBorder)
+        {
+            return;
+        }
+
+        var lines = new List<InlineLineExtent>();
+        CollectInlineLineExtents(box, lines);
+
+        var top = padding.Top + border.Top;
+        var height = top + metrics.ContentAreaHeight + padding.Bottom + border.Bottom;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            var first = i == 0;
+            var last = i == lines.Count - 1;
+
+            // CSS Text 3 §4.1.2: the collapsible space where a line breaks is
+            // removed, so a fragment the box continues past ends at its last ink.
+            var right = last ? line.Right : line.InkRight;
+            if (double.IsNegativeInfinity(right))
+            {
+                continue;
+            }
+
+            var left = line.Left - (first ? padding.Left + border.Left : 0);
+            right += last ? padding.Right + border.Right : 0;
+            var rect = new Rect(x + left, y + line.BaselineY - metrics.ContentAreaAscent - top, right - left, height);
+            if (rect.Width <= 0)
+            {
+                continue;
+            }
+
+            if (paintsBackground)
+            {
+                Emit(list, new FillRect(rect, bg, FillRectPixelAlignment.Preserve), rect, current, cull);
+            }
+
+            if (hasBorder)
+            {
+                Emit(list, new DrawBorderSides(
+                    rect, default,
+                    border.Top,
+                    last ? border.Right : 0,
+                    border.Bottom,
+                    first ? border.Left : 0,
+                    style.GetColor(PropertyId.BorderTopColor),
+                    style.GetColor(PropertyId.BorderRightColor),
+                    style.GetColor(PropertyId.BorderBottomColor),
+                    style.GetColor(PropertyId.BorderLeftColor),
+                    ReadBorderSideStyle(style, PropertyId.BorderTopStyle),
+                    ReadBorderSideStyle(style, PropertyId.BorderRightStyle),
+                    ReadBorderSideStyle(style, PropertyId.BorderBottomStyle),
+                    ReadBorderSideStyle(style, PropertyId.BorderLeftStyle)), rect, current, cull);
+            }
+        }
+    }
+
+    /// <summary>Groups the text fragments of <paramref name="box"/> and of the
+    /// <c>display:inline</c> boxes inside it by line, in line order.</summary>
+    private static void CollectInlineLineExtents(Box box, List<InlineLineExtent> lines)
+    {
+        foreach (var child in box.Children)
+        {
+            switch (child)
+            {
+                case TextBox text:
+                    foreach (var frag in text.Fragments)
+                    {
+                        AddToLine(lines, frag);
+                    }
+
+                    break;
+                case InlineBox nested when nested.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
+                    && !Starling.Layout.Block.BlockLayout.IsOutOfFlow(nested.Style):
+                    CollectInlineLineExtents(nested, lines);
+                    break;
+            }
+        }
+
+        static void AddToLine(List<InlineLineExtent> lines, TextFragment frag)
+        {
+            var inkRight = string.IsNullOrWhiteSpace(frag.Text) ? double.NegativeInfinity : frag.X + frag.Width;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                var line = lines[i];
+                if (line.Y.Equals(frag.Y))
+                {
+                    lines[i] = line with
+                    {
+                        Left = Math.Min(line.Left, frag.X),
+                        Right = Math.Max(line.Right, frag.X + frag.Width),
+                        InkRight = Math.Max(line.InkRight, inkRight),
+                    };
+                    return;
+                }
+            }
+
+            lines.Add(new InlineLineExtent(frag.Y, frag.Y + frag.Baseline, frag.X, frag.X + frag.Width, inkRight));
         }
     }
 

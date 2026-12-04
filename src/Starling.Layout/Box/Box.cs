@@ -211,7 +211,24 @@ public sealed class AnonymousBlockBox : Box
 public sealed class InlineBox : Box
 {
     public InlineBox(ComputedStyle? style, Element? element) : base(BoxKind.Inline, style, element) { }
+
+    /// <summary>
+    /// The line fragment geometry of a <c>display:inline</c> box. Null for
+    /// an atomic inline and until inline layout places the box.
+    /// </summary>
+    public InlineBoxMetrics? Metrics { get; internal set; }
 }
+
+/// <summary>
+/// What a <c>display:inline</c> box paints around each of its line fragments,
+/// in CSS px. <see cref="ContentAreaAscent"/> is the distance from the top of
+/// the content area to the baseline, and <see cref="ContentAreaHeight"/> the
+/// content area's height, both from the box's own font (CSS 2.1 §10.6.1).
+/// <see cref="Padding"/> and <see cref="Border"/> surround the content area;
+/// the box's <see cref="Box.Padding"/> and <see cref="Box.Border"/> stay zero
+/// because its content shares the line's coordinates.
+/// </summary>
+public sealed record InlineBoxMetrics(double ContentAreaAscent, double ContentAreaHeight, Edges Padding, Edges Border);
 
 public sealed class TextBox : Box
 {

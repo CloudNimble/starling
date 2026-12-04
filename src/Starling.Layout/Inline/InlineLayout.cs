@@ -102,10 +102,14 @@ internal sealed class InlineLayout
 
         var firstLine = true;
 
+        // Start edges of inline boxes placed since the last word. They move
+        // with that word when it wraps, as no break opportunity separates them.
+        double pendingStartEdge = 0;
+
         // Line state saved while an out-of-flow box lays out its content.
         var outOfFlowDepth = 0;
         var hasInFlow = false;
-        (double X, double Y, double LineHeight, bool FirstLine) savedLine = default;
+        (double X, double Y, double LineHeight, bool FirstLine, double PendingStartEdge) savedLine = default;
 
         foreach (var run in runs)
         {
@@ -113,7 +117,7 @@ internal sealed class InlineLayout
             {
                 if (oof.Begin && outOfFlowDepth++ == 0)
                 {
-                    savedLine = (cursorX, cursorY, currentLineHeight, firstLine);
+                    savedLine = (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge);
                 }
 
                 if (oof.Begin && outOfFlowDepth == 1)
@@ -126,7 +130,27 @@ internal sealed class InlineLayout
                 }
                 else if (!oof.Begin && --outOfFlowDepth == 0)
                 {
-                    (cursorX, cursorY, currentLineHeight, firstLine) = savedLine;
+                    (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge) = savedLine;
+                }
+
+                continue;
+            }
+
+            if (run is InlineBoxEdgeRun edge)
+            {
+                // CSS 2.1 §10.3.1 / §8.4: inline-axis padding and border take
+                // space at the box's start and end edges; the block-axis ones
+                // do not change the line box (CSS 2.1 §10.6.1).
+                if (edge.Begin)
+                {
+                    var metrics = ResolveInlineBoxMetrics(edge.Box, availableWidth);
+                    var start = metrics.Padding.Left + metrics.Border.Left;
+                    cursorX += start;
+                    pendingStartEdge += start;
+                }
+                else if (edge.Box.Metrics is { } metrics)
+                {
+                    cursorX += metrics.Padding.Right + metrics.Border.Right;
                 }
 
                 continue;
@@ -140,15 +164,17 @@ internal sealed class InlineLayout
             {
                 case TextRun text:
                     LayoutText(text, container.Style, availableWidth, baseline,
-                        fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, indent);
+                        fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, indent);
                     break;
                 case ImageRun image:
                     LayoutImage(image.Box, availableWidth,
                         placedImages, ref cursorX, ref cursorY, ref currentLineHeight);
+                    pendingStartEdge = 0;
                     break;
                 case AtomicRun atomic:
                     LayoutAtomic(atomic.Box, availableWidth, lineHeight, strutBaseline,
                         placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight);
+                    pendingStartEdge = 0;
                     break;
                 case LineBreakRun:
                     // <br>: a forced line break. Close the current line and
@@ -157,6 +183,7 @@ internal sealed class InlineLayout
                     cursorX = 0;
                     currentLineHeight = lineHeight;
                     firstLine = false;
+                    pendingStartEdge = 0;
                     break;
             }
         }
@@ -201,6 +228,7 @@ internal sealed class InlineLayout
         ref double cursorY,
         ref double currentLineHeight,
         ref bool firstLine,
+        ref double pendingStartEdge,
         double indent)
     {
         var effectiveStyle = run.Style ?? containerStyle;
@@ -235,6 +263,7 @@ internal sealed class InlineLayout
                 cursorX = 0;
                 currentLineHeight = localLineHeight;
                 firstLine = false;
+                pendingStartEdge = 0;
             }
 
             currentLineHeight = Math.Max(currentLineHeight, localLineHeight);
@@ -244,7 +273,7 @@ internal sealed class InlineLayout
                 LayoutToken(run.Owner, token, ws, breakMode, availableWidth,
                     localFontSize, localSpec, localLineHeight, localBaseline,
                     letterSpacing, wordSpacing,
-                    fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, indent);
+                    fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, indent);
             }
         }
     }
@@ -319,6 +348,7 @@ internal sealed class InlineLayout
         ref double cursorY,
         ref double currentLineHeight,
         ref bool firstLine,
+        ref double pendingStartEdge,
         double indent)
     {
         if (token.Text.Length == 0)
@@ -327,7 +357,8 @@ internal sealed class InlineLayout
         }
 
         var lineOrigin = firstLine ? indent : 0;
-        var atLineStart = cursorX <= lineOrigin + 0.0001;
+        var contentX = cursorX - pendingStartEdge;
+        var atLineStart = contentX <= lineOrigin + 0.0001;
 
         if (token.IsSpace)
         {
@@ -350,6 +381,7 @@ internal sealed class InlineLayout
             AddFragment(owner, fragments,
                 new TextFragment(token.Text, cursorX, cursorY, spaceWidth, currentLineHeight, baseline, token.Shaped));
             cursorX += spaceWidth;
+            pendingStartEdge = 0;
             return;
         }
 
@@ -361,11 +393,11 @@ internal sealed class InlineLayout
         // final word a hair over and trigger a spurious wrap. Allow a fraction
         // of a pixel of slack so exact-fit content stays on one line.
         const double wrapTolerance = 0.05;
-        if (ws.Wrap && cursorX > lineOrigin && cursorX + width > availableWidth + wrapTolerance)
+        if (ws.Wrap && contentX > lineOrigin && cursorX + width > availableWidth + wrapTolerance)
         {
             // Soft-wrap: move to a new line before this word.
             cursorY += currentLineHeight;
-            cursorX = 0;
+            cursorX = pendingStartEdge;
             currentLineHeight = lineHeight;
             firstLine = false;
         }
@@ -373,7 +405,9 @@ internal sealed class InlineLayout
         // If a single word still overflows the line and breaking inside words is
         // allowed (overflow-wrap: anywhere/break-word or word-break: break-all),
         // split it character-by-character at the available width.
-        if (ws.Wrap && breakMode != BreakMode.None && width > availableWidth && cursorX <= 0.0001)
+        var lineHasContent = cursorX - pendingStartEdge > 0.0001;
+        pendingStartEdge = 0;
+        if (ws.Wrap && breakMode != BreakMode.None && width > availableWidth && !lineHasContent)
         {
             LayoutBrokenWord(owner, token.Text, availableWidth, fontSize, spec,
                 lineHeight, baseline, letterSpacing,
@@ -535,17 +569,47 @@ internal sealed class InlineLayout
                 continue;
             }
 
-            // Word: maximal run of non-space characters.
+            // Word: a run of non-space characters up to the next space or
+            // break opportunity after a hyphen.
             var wordStart = i;
             while (i < segment.Length && segment[i] != ' ' && segment[i] != '\t')
             {
                 i++;
+                if (IsBreakAfterHyphen(segment, i))
+                {
+                    break;
+                }
             }
 
             var word = segment[wordStart..i];
             var wordShaped = canSlice ? whole.Slice(wordStart, i) : _measurer.Shape(word, fontSize, spec);
             yield return new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0, LetterCount: CountLetters(word));
         }
+    }
+
+    /// <summary>
+    /// True when a soft wrap is allowed at <paramref name="index"/>, just after
+    /// a U+002D HYPHEN-MINUS (UAX #14 class HY). It is allowed before a letter.
+    /// Before a digit, LB25 (HY × NU) keeps a minus sign with its number, but
+    /// the tailoring browsers use allows the break when a letter or digit
+    /// precedes the hyphen, as in "ABC-123". Other characters get no break,
+    /// which keeps the no-break rules before closing punctuation and
+    /// combining marks (LB9, LB13).
+    /// </summary>
+    private static bool IsBreakAfterHyphen(string text, int index)
+    {
+        if (index >= text.Length || text[index - 1] != '-')
+        {
+            return false;
+        }
+
+        var next = text[index];
+        if (char.IsAsciiDigit(next))
+        {
+            return index >= 2 && char.IsAsciiLetterOrDigit(text[index - 2]);
+        }
+
+        return char.IsLetter(next);
     }
 
     /// <summary>Number of typographic letter units a letter-spacing extra is added after.</summary>
@@ -1119,18 +1183,43 @@ internal sealed class InlineLayout
             ResolveLength(box.Style, PropertyId.MarginBottom, basis) ?? 0,
             ResolveLength(box.Style, PropertyId.MarginLeft, basis) ?? 0);
 
-        box.Padding = new Edges(
-            ResolveLength(box.Style, PropertyId.PaddingTop, basis) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingRight, basis) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingBottom, basis) ?? 0,
-            ResolveLength(box.Style, PropertyId.PaddingLeft, basis) ?? 0);
-
-        box.Border = new Edges(
-            ResolveBorderWidth(box.Style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle),
-            ResolveBorderWidth(box.Style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle),
-            ResolveBorderWidth(box.Style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle),
-            ResolveBorderWidth(box.Style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle));
+        box.Padding = ResolvePadding(box.Style, basis);
+        box.Border = ResolveBorder(box.Style);
     }
+
+    /// <summary>
+    /// Resolves a <c>display:inline</c> box's padding and border, which take
+    /// space at its edges and paint around each line fragment, and its
+    /// content area from its own font. They stay off <see cref="Box.Box.Padding"/>
+    /// and <see cref="Box.Box.Border"/>, which offset a box's content origin:
+    /// the content of an inline box shares the line's coordinates.
+    /// </summary>
+    private InlineBoxMetrics ResolveInlineBoxMetrics(InlineBox box, double containerWidth)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var metrics = new InlineBoxMetrics(
+            _measurer.Baseline(fontSize, spec),
+            _measurer.NormalLineHeight(fontSize, spec),
+            ResolvePadding(box.Style, Block.IntrinsicSizes.PercentageBasis(containerWidth)),
+            ResolveBorder(box.Style));
+        box.Metrics = metrics;
+        return metrics;
+    }
+
+    private Edges ResolvePadding(ComputedStyle? style, double? basis)
+        => new(
+            ResolveLength(style, PropertyId.PaddingTop, basis) ?? 0,
+            ResolveLength(style, PropertyId.PaddingRight, basis) ?? 0,
+            ResolveLength(style, PropertyId.PaddingBottom, basis) ?? 0,
+            ResolveLength(style, PropertyId.PaddingLeft, basis) ?? 0);
+
+    private Edges ResolveBorder(ComputedStyle? style)
+        => new(
+            ResolveBorderWidth(style, PropertyId.BorderTopWidth, PropertyId.BorderTopStyle),
+            ResolveBorderWidth(style, PropertyId.BorderRightWidth, PropertyId.BorderRightStyle),
+            ResolveBorderWidth(style, PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle),
+            ResolveBorderWidth(style, PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle));
 
     /// <summary>
     /// css-sizing-3 §5.2: clamp an atomic inline's content width by
@@ -1911,6 +2000,10 @@ internal sealed class InlineLayout
     /// nothing to the line (CSS 2.1 §9.4.2).</summary>
     private sealed record OutOfFlowRun(Box.Box Box, bool Begin) : InlineRun;
 
+    /// <summary>The start or end edge of a <c>display:inline</c> box, where its
+    /// inline-axis padding and border take space on the line.</summary>
+    private sealed record InlineBoxEdgeRun(InlineBox Box, bool Begin) : InlineRun;
+
     private static void Flatten(Box.Box box, List<InlineRun> runs)
     {
         foreach (var child in box.Children)
@@ -1937,6 +2030,11 @@ internal sealed class InlineLayout
                     break;
                 case InlineBox ib when IsAtomicInline(ib):
                     runs.Add(new AtomicRun(ib));
+                    break;
+                case InlineBox ib when !outOfFlow && ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
+                    runs.Add(new InlineBoxEdgeRun(ib, Begin: true));
+                    Flatten(ib, runs);
+                    runs.Add(new InlineBoxEdgeRun(ib, Begin: false));
                     break;
                 case InlineBox ib:
                     Flatten(ib, runs);

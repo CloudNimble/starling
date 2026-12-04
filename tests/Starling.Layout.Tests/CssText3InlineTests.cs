@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Spec;
 
 namespace Starling.Layout.Tests;
 
@@ -290,5 +291,39 @@ public sealed class CssText3InlineTests
             new Size(40, 600));
 
         LineCount(Fragments(root)).Should().Be(1);
+    }
+
+    // ---- line breaking ----------------------------------------------------
+
+    private static List<string> LineTexts(IEnumerable<TextFragment> frags)
+        => [.. frags.GroupBy(f => Math.Round(f.Y, 2))
+            .OrderBy(g => g.Key)
+            .Select(g => string.Concat(g.OrderBy(f => f.X).Select(f => f.Text)).Trim())];
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#line-break-details", section: "5.1")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#HY")]
+    public void Soft_wrap_breaks_after_a_hyphen_between_letters()
+    {
+        // DefaultTextMeasurer at 16px: "well-" ≈ 41px, "known" ≈ 47px and
+        // "co-op" ≈ 41px, so each fits a 60px line but no two of them do.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:60px\">well-known co-op</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("well-", "known", "co-op");
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB25", section: "LB25")]
+    public void Soft_wrap_keeps_a_minus_sign_with_its_digits()
+    {
+        // HY × NU holds for "-12" after a space. As in browsers, a hyphen
+        // between a letter and a digit ("ab-12") still allows a break.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:20px\">ab-12 x -12</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("ab-", "12", "x", "-12");
     }
 }
