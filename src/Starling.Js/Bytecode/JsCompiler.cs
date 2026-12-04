@@ -1715,7 +1715,7 @@ public sealed partial class JsCompiler
         // callee sees args in slots 0..N-1.
         // wp:M3-81 — a function declaration is never an arrow, so its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
-        BindFunctionParameters(fd.Params, markInitializer: true, selfName: null);
+        BindFunctionParameters(fd.Params, markInitializer: true, selfName: null, derivedConstructor: false);
         SeparateBodyVarsFromParameters(fd.Params, fd.Body.Body);
         // Captured `var` bindings must exist as locals before we compile any
         // nested function body that might resolve them as upvalues. Pre-allocate
@@ -6364,7 +6364,7 @@ public sealed partial class JsCompiler
         // parameter list is not (arrows have no own `arguments` binding).
         sub.BindFunctionParameters(fe.Params, markInitializer: !isArrow,
             selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, fe.Body.Body)
-                ? selfName : null);
+                ? selfName : null, derivedConstructor: false);
         sub.SeparateBodyVarsFromParameters(fe.Params, fe.Body.Body);
         // Pre-allocate captured vars as cell slots
         // BEFORE hoisting, so a hoisted inner function that writes an outer var
@@ -6741,14 +6741,15 @@ public sealed partial class JsCompiler
     /// <summary>§10.2.1.1 — when a nested arrow reads <c>this</c>, materialize
     /// this (non-arrow) function's <c>this</c> into a captured Cell under the
     /// synthetic <see cref="LexicalThisName"/> binding so the arrow closure
-    /// resolves it as an upvalue. Run in the prologue (after parameter binding)
-    /// once <c>LoadThis</c> is valid. For a base/ordinary function the
+    /// resolves it as an upvalue. Run in the prologue once <c>LoadThis</c> is
+    /// valid: before parameter defaults when an arrow in them reads <c>this</c>,
+    /// otherwise after parameter binding. For a base/ordinary function the
     /// frame's <c>this</c> is already bound here; a derived constructor binds
     /// <c>this</c> only at <c>super()</c>, so its store is (re)emitted after
     /// <see cref="Opcode.BindThis"/> via <see cref="StoreLexicalThisCell"/>.</summary>
     private void MaybeBindLexicalThis()
     {
-        if (!IsNameCaptured(LexicalThisName))
+        if (!IsNameCaptured(LexicalThisName) || _scopes[^1].ContainsKey(LexicalThisName))
         {
             return;
         }
@@ -6830,7 +6831,7 @@ public sealed partial class JsCompiler
     }
 
     private void BindFunctionParameters(IReadOnlyList<Expression> parameters, bool markInitializer,
-        string? selfName)
+        string? selfName, bool derivedConstructor)
     {
         // wp:M3-81 — §sec-performeval-rules-in-initializer: a direct eval inside a
         // (non-arrow) function's parameter default initializer is subject to the
@@ -6898,6 +6899,22 @@ public sealed partial class JsCompiler
         if (selfName is not null)
         {
             MaybeBindSelfName(selfName);
+        }
+
+        // §10.2.11 — `this` is bound before the formals are evaluated, so an
+        // arrow in a parameter default reads this function's `this`. Bind the
+        // lexical-this cell here for the same slot-order reason as `arguments`;
+        // the later bind call sees the scope entry and no-ops.
+        if (markInitializer && CaptureAnalysis.ReferencesThisInNestedArrow(parameters, Array.Empty<Statement>()))
+        {
+            if (derivedConstructor)
+            {
+                BindDerivedLexicalThis();
+            }
+            else
+            {
+                MaybeBindLexicalThis();
+            }
         }
 
         // §10.2.11 parameter TDZ — when any default exists, every

@@ -61,7 +61,7 @@ public sealed partial class JsCompiler
     /// <see cref="StoreLexicalThisCell"/> fills after <c>super()</c>.</summary>
     private void BindDerivedLexicalThis()
     {
-        if (!IsNameCaptured(LexicalThisName))
+        if (!IsNameCaptured(LexicalThisName) || _scopes[^1].ContainsKey(LexicalThisName))
         {
             return;
         }
@@ -536,7 +536,7 @@ public sealed partial class JsCompiler
 
         // wp:M3-81 — a class constructor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
-        sub.BindFunctionParameters(parameters, markInitializer: true, selfName: null);
+        sub.BindFunctionParameters(parameters, markInitializer: true, selfName: null, derivedConstructor: hasExtends);
         sub.SeparateBodyVarsFromParameters(parameters, bodyBlock.Body);
 
         if (synthesizedDerived)
@@ -614,7 +614,7 @@ public sealed partial class JsCompiler
         sub.RunCaptureAnalysisForFunction(md.Params, md.Body.Body);
         // wp:M3-81 — a class method/accessor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
-        sub.BindFunctionParameters(md.Params, markInitializer: true, selfName: null);
+        sub.BindFunctionParameters(md.Params, markInitializer: true, selfName: null, derivedConstructor: false);
         sub.SeparateBodyVarsFromParameters(md.Params, md.Body.Body);
         sub.PreallocateCapturedVarBindings(md.Body.Body);
         sub.HoistVarDeclarations(md.Body.Body);

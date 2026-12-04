@@ -647,7 +647,7 @@ internal sealed class CaptureAnalysis
                     return true;
                 }
 
-                if (tr.Handler is not null && tr.Handler.Body.Body.Any(FindArrowThisStmt))
+                if (tr.Handler is not null && (FindArrowThisExpr(tr.Handler.Param) || tr.Handler.Body.Body.Any(FindArrowThisStmt)))
                 {
                     return true;
                 }
@@ -656,10 +656,10 @@ internal sealed class CaptureAnalysis
             case LabeledStatement ls: return FindArrowThisStmt(ls.Body);
             case WithStatement ws: return FindArrowThisExpr(ws.Object) || FindArrowThisStmt(ws.Body);
             case VariableDeclaration vd:
-                return vd.Declarations.Any(d => FindArrowThisExpr(d.Init));
+                return vd.Declarations.Any(d => FindArrowThisExpr(d.Id) || FindArrowThisExpr(d.Init));
             // Ordinary nested function/class declarations have their own `this`.
             case FunctionDeclaration: return false;
-            case ClassDeclaration cd: return ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(FindArrowThisExpr);
+            case ClassDeclaration cd: return ClassThisExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(FindArrowThisExpr);
             default: return false;
         }
     }
@@ -723,9 +723,14 @@ internal sealed class CaptureAnalysis
             case SpreadElement sp: return FindArrowThisExpr(sp.Argument);
             // Ordinary nested function expressions / classes have their own `this`.
             case FunctionExpression: return false;
-            case ClassExpression cls: return ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(FindArrowThisExpr);
+            case ClassExpression cls: return ClassThisExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(FindArrowThisExpr);
             case SuperPropertyExpression sp2: return sp2.Computed && FindArrowThisExpr(sp2.Property);
             case SuperCallExpression scx: return scx.Arguments.Any(FindArrowThisExpr);
+            case AwaitExpression aw: return FindArrowThisExpr(aw.Argument);
+            case YieldExpression yld: return FindArrowThisExpr(yld.Argument);
+            case PrivateInExpression pin: return FindArrowThisExpr(pin.Object);
+            case ImportCallExpression imp: return FindArrowThisExpr(imp.Specifier) || FindArrowThisExpr(imp.Options);
+            case ArrayPattern or ObjectPattern: return PatternExpressions(e).Any(FindArrowThisExpr);
             default: return false;
         }
     }
@@ -812,7 +817,7 @@ internal sealed class CaptureAnalysis
                     return true;
                 }
 
-                if (tr.Handler is not null && tr.Handler.Body.Body.Any(ThisRefStmt))
+                if (tr.Handler is not null && (ThisRefExpr(tr.Handler.Param) || tr.Handler.Body.Body.Any(ThisRefStmt)))
                 {
                     return true;
                 }
@@ -821,10 +826,10 @@ internal sealed class CaptureAnalysis
             case LabeledStatement ls: return ThisRefStmt(ls.Body);
             case WithStatement ws: return ThisRefExpr(ws.Object) || ThisRefStmt(ws.Body);
             case VariableDeclaration vd:
-                return vd.Declarations.Any(d => ThisRefExpr(d.Init));
+                return vd.Declarations.Any(d => ThisRefExpr(d.Id) || ThisRefExpr(d.Init));
             // An ordinary nested function/class declaration has its own `this`.
             case FunctionDeclaration: return false;
-            case ClassDeclaration cd: return ClassOuterExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(ThisRefExpr);
+            case ClassDeclaration cd: return ClassThisExpressions(cd.BaseClass, cd.Decorators, cd.Body).Any(ThisRefExpr);
             default: return false;
         }
     }
@@ -889,11 +894,16 @@ internal sealed class CaptureAnalysis
                 };
             // Ordinary nested function expressions / classes have their own `this`.
             case FunctionExpression: return false;
-            case ClassExpression cls: return ClassOuterExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(ThisRefExpr);
+            case ClassExpression cls: return ClassThisExpressions(cls.BaseClass, cls.Decorators, cls.Body).Any(ThisRefExpr);
             // `super.x` / `super[k]` / `super(...)` implicitly read the lexical
             // `this`, so they also require the captured binding.
             case SuperPropertyExpression: return true;
             case SuperCallExpression: return true;
+            case AwaitExpression aw: return ThisRefExpr(aw.Argument);
+            case YieldExpression yld: return ThisRefExpr(yld.Argument);
+            case PrivateInExpression pin: return ThisRefExpr(pin.Object);
+            case ImportCallExpression imp: return ThisRefExpr(imp.Specifier) || ThisRefExpr(imp.Options);
+            case ArrayPattern or ObjectPattern: return PatternExpressions(e).Any(ThisRefExpr);
             default: return false;
         }
     }
@@ -1534,6 +1544,72 @@ internal sealed class CaptureAnalysis
 
         _freeNames.Add((parameters, bodyKey), free);
         return free;
+    }
+
+    /// <summary>The class expressions that read the surrounding <c>this</c>:
+    /// <see cref="ClassOuterExpressions"/> plus every computed element key.</summary>
+    private static IEnumerable<Expression> ClassThisExpressions(Expression? baseClass, IReadOnlyList<Expression> decorators,
+        ClassBody body)
+    {
+        foreach (var e in ClassOuterExpressions(baseClass, decorators, body))
+        {
+            yield return e;
+        }
+
+        foreach (var m in body.Methods)
+        {
+            if (m.Computed)
+            {
+                yield return m.Key;
+            }
+        }
+
+        foreach (var f in body.Fields)
+        {
+            if (f.Computed)
+            {
+                yield return f.Key;
+            }
+        }
+    }
+
+    /// <summary>The targets, defaults and computed keys of a destructuring
+    /// pattern, each of which may read <c>this</c>.</summary>
+    private static IEnumerable<Expression?> PatternExpressions(Expression pattern)
+    {
+        switch (pattern)
+        {
+            case ArrayPattern arr:
+                foreach (var el in arr.Elements)
+                {
+                    switch (el)
+                    {
+                        case ArrayPatternBindingElement binding:
+                            yield return binding.Target;
+                            yield return binding.Default;
+                            break;
+                        case ArrayPatternRestElement rest:
+                            yield return rest.Target;
+                            break;
+                    }
+                }
+
+                break;
+            case ObjectPattern obj:
+                foreach (var prop in obj.Properties)
+                {
+                    if (prop.Computed)
+                    {
+                        yield return prop.Key;
+                    }
+
+                    yield return prop.Target;
+                    yield return prop.Default;
+                }
+
+                yield return obj.Rest?.Argument;
+                break;
+        }
     }
 
     /// <summary>The heritage and every decorator of a class: the expressions
