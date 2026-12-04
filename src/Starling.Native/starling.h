@@ -70,6 +70,37 @@ int32_t starling_type_text(starling_session *session, const char *text);
 /* Presses a DOM key name such as "Enter" or "Backspace" (UTF-8) on the focused element, or the document. No modifiers. */
 int32_t starling_press_key(starling_session *session, const char *key);
 
+/* Modifier keys held during a key press or pointer button call. Combine them with |. */
+#define STARLING_MODIFIER_SHIFT   UINT32_C(1)
+#define STARLING_MODIFIER_CONTROL UINT32_C(2)
+#define STARLING_MODIFIER_ALT     UINT32_C(4)
+#define STARLING_MODIFIER_META    UINT32_C(8)
+
+/* Pointer buttons, numbered as the DOM MouseEvent.button value. */
+#define STARLING_BUTTON_PRIMARY   0
+#define STARLING_BUTTON_MIDDLE    1
+#define STARLING_BUTTON_SECONDARY 2
+
+/*
+ * Presses a DOM key name (UTF-8) on the focused element, or the document, with the modifiers held. keydown and
+ * keyup carry shiftKey, ctrlKey, altKey and metaKey. Unless keydown is cancelled: Tab moves focus forward and
+ * Shift+Tab backward, without Control, Alt or Meta; a one-character key inserts into a focused text control,
+ * without Control, Alt or Meta. starling_type_text fires no keydown or keyup; send each character here to get
+ * them. Fails on a NULL key or a modifier bit outside STARLING_MODIFIER_*.
+ */
+int32_t starling_press_key_with_modifiers(starling_session *session, const char *key, uint32_t modifiers);
+
+/*
+ * Press and release a STARLING_BUTTON_* at viewport CSS pixel (x, y), with the modifiers held. Down dispatches
+ * mousedown; a primary down also focuses a form control or tabindex element under the point. The button stays
+ * held, and starling_pointer_move reports it in buttons, until up for the same button. Up dispatches mouseup,
+ * then click when the button is primary and up lands on the element that received the primary down. A click
+ * can follow a link, which loads before up returns. Fail on an unknown button or a modifier bit outside
+ * STARLING_MODIFIER_*. Neither selects text.
+ */
+int32_t starling_pointer_down(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);
+int32_t starling_pointer_up(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);
+
 /*
  * Paints the viewport into buffer as top-down, straight-alpha RGBA, width * 4 bytes per row.
  * Always writes width and height. Returns 0, or -1 when capacity is too small or paint fails.

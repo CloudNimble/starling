@@ -8,7 +8,7 @@ using Starling.Engine;
 namespace Starling.Native;
 
 /// <summary>C entry points over <see cref="PageSession"/>. See starling.h for the contract.</summary>
-public static unsafe class NativeExports
+public static unsafe partial class NativeExports
 {
     private const int Ok = 0;
     private const int Failed = -1;
