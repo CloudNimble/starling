@@ -147,6 +147,14 @@ internal sealed class BoxTreeBuilder
             BuildSvg(element, elementStyle, parentBox);
             return;
         }
+        // An iframe whose child document the resolver rasterized is a replaced
+        // box; one without a raster keeps the generic element path.
+        if (string.Equals(element.LocalName, "iframe", StringComparison.OrdinalIgnoreCase)
+            && _images.TryResolve(element, out var frame))
+        {
+            AppendReplaced(element, elementStyle, parentBox, frame);
+            return;
+        }
         // inline-flex / inline-grid are inline-LEVEL but establish a flex/grid
         // formatting context internally: they place as atomic inlines in their
         // parent's line box (shrink-to-fit), so they're InlineBoxes here. When
@@ -604,18 +612,7 @@ internal sealed class BoxTreeBuilder
     {
         if (_images.TryResolve(img, out var resolved))
         {
-            var (width, height) = ResolveImageSize(img, resolved);
-            var box = new ImageBox(style, img, width, height, resolved.Source);
-            // Replaced elements establish a stacking-context layer just like any
-            // other element — without this, opacity / transform / filter on an
-            // <img> never reach the compositor and paint at full strength.
-            box.Hints = StackingContextResolver.Resolve(box, style);
-            if (_elementMap is not null)
-            {
-                _elementMap[img] = box;
-            }
-
-            parentBox.AppendChild(box);
+            AppendReplaced(img, style, parentBox, resolved);
             return;
         }
 
@@ -626,6 +623,22 @@ internal sealed class BoxTreeBuilder
         }
 
         parentBox.AppendChild(new TextBox(label, style));
+    }
+
+    private void AppendReplaced(Element element, ComputedStyle style, Box.Box parentBox, ResolvedImage resolved)
+    {
+        var (width, height) = ResolveImageSize(element, resolved);
+        var box = new ImageBox(style, element, width, height, resolved.Source);
+        // Replaced elements establish a stacking-context layer just like any
+        // other element — without this, opacity / transform / filter on an
+        // <img> never reach the compositor and paint at full strength.
+        box.Hints = StackingContextResolver.Resolve(box, style);
+        if (_elementMap is not null)
+        {
+            _elementMap[element] = box;
+        }
+
+        parentBox.AppendChild(box);
     }
 
     /// <summary>

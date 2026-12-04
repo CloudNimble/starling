@@ -32,7 +32,7 @@ namespace Starling.Engine;
 /// <see cref="BrowserSession"/> layers navigation history, cookies, and
 /// interactive page reuse on top of this engine.
 /// </remarks>
-public sealed class StarlingEngine
+public sealed partial class StarlingEngine
 {
     private const int MaxRedirects = 10;
 
@@ -217,7 +217,7 @@ public sealed class StarlingEngine
             return Fail(parseDomErr);
         }
 
-        using var images = new ImageFetcher(_loggerFactory, http);
+        using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, http));
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
         using var scripts = new ScriptFetcher(_loggerFactory, http);
 
@@ -659,7 +659,7 @@ public sealed class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http);
+            var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, http));
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
             // The page's shared scroll store:
