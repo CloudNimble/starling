@@ -399,6 +399,12 @@ public class Element : Node
             // Notify mutation observers (DOM §4.3) with the pre-change value.
             d.AttributeMutated?.Invoke(this, attrName, oldValue);
             d.ResourceAttributeChanged?.Invoke(this, attrName);
+            // HTML §4.2.4, §4.2.6: a style or link sheet's media list follows
+            // its media attribute.
+            if (attrName == "media" && LocalName is "style" or "link")
+            {
+                d.NotifyStyleSheetsChanged();
+            }
             if (IsEventHandlerAttributeName(attribute))
             {
                 d.NoteEventHandlerAttribute(this, attribute.LocalName);

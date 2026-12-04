@@ -127,6 +127,25 @@ public sealed class StyleSheetTests
         doc.StyleSheetVersion.Should().BeGreaterThan(version, "the link inside the removed subtree leaves the document too");
     }
 
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#update-a-style-block", section: "4.2.6")]
+    [SpecFact]
+    public void Changing_the_media_attribute_of_a_style_or_link_element_invalidates_the_document()
+    {
+        var (doc, _) = Paragraph();
+        var style = doc.CreateElement("style");
+        var link = doc.CreateElement("link");
+        doc.DocumentElement!.AppendChild(style);
+        doc.DocumentElement.AppendChild(link);
+
+        var version = doc.StyleSheetVersion;
+        style.SetAttribute("media", "all");
+        doc.StyleSheetVersion.Should().BeGreaterThan(version);
+
+        version = doc.StyleSheetVersion;
+        link.SetAttribute("media", "print");
+        doc.StyleSheetVersion.Should().BeGreaterThan(version);
+    }
+
     [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
     [SpecFact]
     public void Edits_to_an_adopted_or_style_element_sheet_invalidate_the_document()

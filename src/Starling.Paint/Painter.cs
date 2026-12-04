@@ -634,7 +634,7 @@ public sealed class Painter
                 // its cascade form carries every CSSOM edit.
                 if (element.Sheet is { } sheet)
                 {
-                    AddScoped(style, sheet.CascadeSheet, scope);
+                    AddScoped(style, WithMediaAttribute(sheet.CascadeSheet, element), scope);
                 }
             }
             else if (element.LocalName == "link" && externalStylesheet is not null)
@@ -642,7 +642,7 @@ public sealed class Painter
                 var sheet = externalStylesheet(element);
                 if (sheet is not null)
                 {
-                    AddScoped(style, sheet, scope);
+                    AddScoped(style, WithMediaAttribute(sheet, element), scope);
                 }
             }
 
@@ -665,6 +665,29 @@ public sealed class Painter
                 AddScoped(style, adopted.CascadeSheet, node as ShadowRoot);
             }
         }
+    }
+
+    private static readonly ConditionalWeakTable<StyleSheet, StyleSheet> s_mediaSheets = new();
+
+    /// <summary>HTML §4.2.4, §4.2.6: the <c>media</c> attribute of a
+    /// <c>&lt;style&gt;</c> or <c>&lt;link&gt;</c> element conditions its
+    /// sheet; an absent or empty attribute means all media. The conditioned
+    /// copy is cached per sheet, so the cascade keeps reusing its index.</summary>
+    private static StyleSheet WithMediaAttribute(StyleSheet sheet, Element owner)
+    {
+        if (owner.GetAttribute("media") is not { } media || string.IsNullOrWhiteSpace(media))
+        {
+            return sheet;
+        }
+
+        if (s_mediaSheets.TryGetValue(sheet, out var cached) && cached.Media == media)
+        {
+            return cached;
+        }
+
+        var conditioned = sheet with { Media = media };
+        s_mediaSheets.AddOrUpdate(sheet, conditioned);
+        return conditioned;
     }
 
     private static void AddScoped(StyleEngine style, StyleSheet sheet, ShadowRoot? scope)

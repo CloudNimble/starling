@@ -609,7 +609,7 @@ public sealed class StyleEngine
             log,
             currentLayerPath: null,
             parentSelectors: null,
-            conditions: [],
+            conditions: sheet.Media is { } media ? [SheetMediaCondition(media)] : [],
             ref sourceOrder);
         index.UsesHasOrEmpty = SheetUsesHasOrEmpty(index);
         var attributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -618,6 +618,14 @@ public sealed class StyleEngine
         index.Dependencies = SelectorDependencies.Of(index.SelectorLists);
         return index;
     }
+
+    // Text that does not parse as one media rule prelude, such as one with
+    // a brace, matches nothing.
+    private static RuleCondition SheetMediaCondition(string media)
+        => new(RuleConditionKind.Media, ParseMediaRule(media) ?? ParseMediaRule("not all")!);
+
+    private static AtRule? ParseMediaRule(string media)
+        => CssParser.ParseStyleSheet($"@media {media} {{}}").Rules is [AtRule { Name: "media" } rule] ? rule : null;
 
     private static void IndexRules(
         SheetIndex index,

@@ -5,7 +5,14 @@ namespace Starling.Css.Parser;
 public sealed record StyleSheet(
     string Source,
     IReadOnlyList<CssRule> Rules,
-    StyleOrigin Origin = StyleOrigin.Author);
+    StyleOrigin Origin = StyleOrigin.Author)
+{
+    /// <summary>The media query list the sheet's style rules apply under,
+    /// such as the <c>media</c> attribute of its <c>&lt;style&gt;</c> or
+    /// <c>&lt;link&gt;</c> element (HTML §4.2.4, §4.2.6); null for all media.
+    /// The cascade evaluates it against the current media context.</summary>
+    public string? Media { get; init; }
+}
 
 public abstract record CssRule;
 
