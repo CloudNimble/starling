@@ -140,4 +140,49 @@ public sealed class VarCycleDetectionTests
         style.GetPropertyValue("--d").Should().Be("blue");
         style.GetColor(PropertyId.Color).Should().Be(s_blue);
     }
+
+    [SpecFact]
+    public void Cycle_closed_at_the_bottom_of_a_deep_tree_spans_every_level()
+    {
+        // Each of twelve nested elements declares one link of the chain
+        // --v11 → --v10 → … → --v0 = blue. The deepest element closes the cycle
+        // with --v0: var(--v11), so every link is guaranteed-invalid there while
+        // its parent still resolves the whole chain.
+        const int depth = 12;
+        var css = new System.Text.StringBuilder(".l0 { --v0: blue; }");
+        for (var i = 1; i < depth; i++)
+        {
+            css.Append(System.Globalization.CultureInfo.InvariantCulture, $" .l{i} {{ --v{i}: var(--v{i - 1}); color: var(--v{i}, red); }}");
+        }
+
+        css.Append(System.Globalization.CultureInfo.InvariantCulture, $" .l{depth - 1} {{ --v0: var(--v{depth - 1}); }}");
+
+        var doc = new Document();
+        Node parent = doc;
+        var levels = new List<Element>();
+        for (var i = 0; i < depth; i++)
+        {
+            var element = doc.CreateElement("div");
+            element.ClassList.Add($"l{i}");
+            parent.AppendChild(element);
+            levels.Add(element);
+            parent = element;
+        }
+
+        var engine = new StyleEngine();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(css.ToString()));
+
+        var aboveBottom = engine.Compute(levels[depth - 2]);
+        aboveBottom.GetPropertyValue("--v0").Should().Be("blue");
+        aboveBottom.GetPropertyValue("--v1").Should().Be("blue");
+        aboveBottom.GetColor(PropertyId.Color).Should().Be(s_blue);
+
+        var bottom = engine.Compute(levels[depth - 1]);
+        for (var i = 0; i < depth; i++)
+        {
+            bottom.GetPropertyValue($"--v{i}").Should().BeEmpty();
+        }
+
+        bottom.GetColor(PropertyId.Color).Should().Be(s_red);
+    }
 }

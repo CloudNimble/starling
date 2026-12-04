@@ -7,19 +7,39 @@ namespace Starling.Css.Cascade;
 
 public sealed class ComputedStyle
 {
-    private readonly IReadOnlyDictionary<PropertyId, CssValue> _values;
+    // Indexed by PropertyId and holding every property. Thousands of styles
+    // stay alive for a whole layout pass, so this is an array, not a map.
+    private readonly CssValue[] _values;
 
     internal ComputedStyle(
         IReadOnlyDictionary<PropertyId, CssValue> values,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
+        : this(ToArray(values), customProperties)
+    {
+    }
+
+    private ComputedStyle(
+        CssValue[] values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {
         _values = values;
         CustomProperties = customProperties;
     }
 
+    private static CssValue[] ToArray(IReadOnlyDictionary<PropertyId, CssValue> values)
+    {
+        var array = new CssValue[PropertyRegistry.All.Count];
+        foreach (var (id, value) in values)
+        {
+            array[(int)id] = value;
+        }
+
+        return array;
+    }
+
     public IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> CustomProperties { get; }
 
-    public CssValue Get(PropertyId property) => _values[property];
+    public CssValue Get(PropertyId property) => _values[(int)property];
 
     /// <summary>
     /// Value-equality over the resolved property map — true when every property
@@ -36,14 +56,14 @@ public sealed class ComputedStyle
             return true;
         }
 
-        if (other is null || _values.Count != other._values.Count)
+        if (other is null)
         {
             return false;
         }
 
-        foreach (var (id, value) in _values)
+        for (var i = 0; i < _values.Length; i++)
         {
-            if (!other._values.TryGetValue(id, out var v) || !CssValueEquality.DeepEquals(value, v))
+            if (!CssValueEquality.DeepEquals(_values[i], other._values[i]))
             {
                 return false;
             }
@@ -54,9 +74,9 @@ public sealed class ComputedStyle
 
     public bool TryGet(PropertyId property, out CssValue value)
     {
-        if (_values.TryGetValue(property, out var v))
+        if ((uint)property < (uint)_values.Length)
         {
-            value = v;
+            value = _values[(int)property];
             return true;
         }
         value = default!;
@@ -76,15 +96,10 @@ public sealed class ComputedStyle
             return this;
         }
 
-        var merged = new Dictionary<PropertyId, CssValue>(_values.Count);
-        foreach (var kv in _values)
-        {
-            merged[kv.Key] = kv.Value;
-        }
-
+        var merged = (CssValue[])_values.Clone();
         foreach (var kv in overrides)
         {
-            merged[kv.Key] = kv.Value;
+            merged[(int)kv.Key] = kv.Value;
         }
 
         return new ComputedStyle(merged, CustomProperties);
@@ -104,12 +119,13 @@ public sealed class ComputedStyle
     /// </summary>
     public ComputedStyle ForAnonymousChild()
     {
-        var values = new Dictionary<PropertyId, CssValue>(_values.Count);
-        foreach (var kv in _values)
+        var values = new CssValue[_values.Length];
+        for (var i = 0; i < values.Length; i++)
         {
-            values[kv.Key] = PropertyRegistry.Inherits(kv.Key)
-                ? kv.Value
-                : PropertyRegistry.InitialValue(kv.Key);
+            var id = (PropertyId)i;
+            values[i] = PropertyRegistry.Inherits(id)
+                ? _values[i]
+                : PropertyRegistry.InitialValue(id);
         }
 
         return new ComputedStyle(values, CustomProperties);

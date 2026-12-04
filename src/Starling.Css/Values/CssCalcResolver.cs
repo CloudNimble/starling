@@ -20,10 +20,23 @@ public static class CssCalcResolver
             CssPercentage pct => ctx.HasPercentageBasis
                 ? new CssLength(pct.Value / 100.0 * ctx.PercentageBasisPx, CssLengthUnit.Px)
                 : pct,
-            CssValueList list => new CssValueList(list.Values.Select(v => Resolve(v, ctx)).ToList()),
-            CssFunctionValue fn => new CssFunctionValue(fn.Name, fn.Arguments.Select(a => Resolve(a, ctx)).ToList()),
+            CssValueList list => new CssValueList(ResolveEach(list.Values, ctx)),
+            CssFunctionValue fn => new CssFunctionValue(fn.Name, ResolveEach(fn.Arguments, ctx)),
             _ => value,
         };
+
+    // A loop, not a lambda: a lambda's closure would be allocated on every
+    // Resolve call, including the many that return the value unchanged.
+    private static List<CssValue> ResolveEach(IReadOnlyList<CssValue> values, CssResolutionContext ctx)
+    {
+        var resolved = new List<CssValue>(values.Count);
+        foreach (var value in values)
+        {
+            resolved.Add(Resolve(value, ctx));
+        }
+
+        return resolved;
+    }
 
     /// <summary>True when resolving <paramref name="value"/> reads the query
     /// container size: it holds a <c>cq*</c> length.</summary>

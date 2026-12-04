@@ -18,6 +18,8 @@ internal sealed class InlineLayout
     private readonly ITextMeasurer _measurer;
     private readonly Size? _viewport;
     private double? _percentageHeightBasis;
+    private readonly Dictionary<TextBox, RunTokens> _tokens = new(ReferenceEqualityComparer.Instance);
+    private readonly Stack<List<(TextBox Owner, int Index)>> _fragmentLists = new();
 
     public InlineLayout(ITextMeasurer measurer, Size? viewport = null)
     {
@@ -82,7 +84,8 @@ internal sealed class InlineLayout
 
         double cursorX = 0, cursorY = 0;
         double currentLineHeight = lineHeight;
-        var fragments = new List<(TextBox Owner, int Index)>();
+        // Atomic inlines re-enter this method, so each call takes its own list.
+        var fragments = _fragmentLists.TryPop(out var pooled) ? pooled : [];
         var placedImages = new List<ImageBox>();
         var placedAtomics = new List<InlineBox>();
 
@@ -172,6 +175,8 @@ internal sealed class InlineLayout
             AlignLines(container.Style, availableWidth, fragments, placedImages, placedAtomics);
         }
 
+        fragments.Clear();
+        _fragmentLists.Push(fragments);
         return contentHeight;
     }
 
@@ -209,23 +214,7 @@ internal sealed class InlineLayout
         var tabSize = ResolveTabSize(effectiveStyle, localFontSize, localSpec);
         var breakMode = ResolveBreakMode(effectiveStyle);
 
-        // CSS Text 3 §2.1 — `text-transform` rewrites the rendered text before
-        // measuring/shaping so the produced glyphs and advances match the
-        // transformed string the painter will draw.
-        var text = TextTransformer.Apply(run.Text, TextTransformer.Resolve(effectiveStyle));
-        if (text.Length == 0)
-        {
-            return;
-        }
-
-        // Segment the run into "lines" on forced breaks (preserved newlines),
-        // then lay each segment out as a sequence of break-separated tokens.
-        // For collapsing modes the whole run is a single segment with whitespace
-        // collapsed to single spaces.
-        var segments = ws.PreserveNewlines
-            ? SplitOnNewlines(text)
-            : new[] { ws.CollapseSpaces ? NormalizeWhitespace(text) : text };
-
+        var segments = SegmentTokens(run, effectiveStyle, ws, tabSize, localFontSize, localSpec);
         for (var s = 0; s < segments.Length; s++)
         {
             if (s > 0)
@@ -237,10 +226,9 @@ internal sealed class InlineLayout
                 firstLine = false;
             }
 
-            var segment = segments[s];
             currentLineHeight = Math.Max(currentLineHeight, localLineHeight);
 
-            foreach (var token in Tokenize(segment, ws, tabSize, localFontSize, localSpec))
+            foreach (var token in segments[s])
             {
                 LayoutToken(run.Owner, token, ws, breakMode, availableWidth,
                     localFontSize, localSpec, localLineHeight, localBaseline,
@@ -249,6 +237,54 @@ internal sealed class InlineLayout
             }
         }
     }
+
+    /// <summary>
+    /// The tokens of each forced-break segment of <paramref name="run"/>, or no
+    /// segment when the run's rendered text is empty. They depend on the run's
+    /// text and style alone, and flex and grid sizing lay the same run out many
+    /// times per pass at different widths, so each run is tokenized once.
+    /// </summary>
+    private Token[][] SegmentTokens(
+        TextRun run,
+        ComputedStyle? style,
+        WhiteSpaceMode ws,
+        double tabSize,
+        double fontSize,
+        FontSpec spec)
+    {
+        if (_tokens.TryGetValue(run.Owner, out var cached)
+            && ReferenceEquals(cached.Text, run.Text)
+            && ReferenceEquals(cached.Style, style))
+        {
+            return cached.Segments;
+        }
+
+        // CSS Text 3 §2.1 — `text-transform` rewrites the rendered text before
+        // measuring/shaping so the produced glyphs and advances match the
+        // transformed string the painter will draw.
+        var text = TextTransformer.Apply(run.Text, TextTransformer.Resolve(style));
+        Token[][] segments = [];
+        if (text.Length > 0)
+        {
+            // Segment the run into "lines" on forced breaks (preserved newlines),
+            // then split each segment into break-separated tokens. For
+            // collapsing modes the whole run is a single segment with whitespace
+            // collapsed to single spaces.
+            var parts = ws.PreserveNewlines
+                ? SplitOnNewlines(text)
+                : new[] { ws.CollapseSpaces ? NormalizeWhitespace(text) : text };
+            segments = new Token[parts.Length][];
+            for (var i = 0; i < parts.Length; i++)
+            {
+                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec)];
+            }
+        }
+
+        _tokens[run.Owner] = new RunTokens(run.Text, style, segments);
+        return segments;
+    }
+
+    private sealed record RunTokens(string Text, ComputedStyle? Style, Token[][] Segments);
 
     /// <summary>
     /// Place one token (a word, a run of preserved spaces, or a tab) onto the

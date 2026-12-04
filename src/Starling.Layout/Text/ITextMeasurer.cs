@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
@@ -113,6 +114,15 @@ public sealed record FontSpec(
             return Default;
         }
 
+        // A computed style never changes, and layout asks for the spec of the
+        // same style once per text run and per intrinsic-size probe.
+        return s_byStyle.GetValue(style, Build);
+    }
+
+    private static readonly ConditionalWeakTable<ComputedStyle, FontSpec> s_byStyle = new();
+
+    private static FontSpec Build(ComputedStyle style)
+    {
         var bold = IsBold(style);
         var italic = IsItalic(style);
         var variations = ExtractVariations(style);

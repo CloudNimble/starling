@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Animations;
@@ -202,14 +203,15 @@ public sealed class StyleEngine
     {
         _sheets.Add(sheet);
         RegisterLayers(sheet.Rules, layerOrder, currentPath: null);
-        var index = BuildSheetIndex(sheet, _loggerFactory, layerOrder);
-        _sheetIndexes[sheet] = index;
-        if (!_structuralRebuildSensitive && SheetUsesHasOrEmpty(index))
+        var index = s_sheetIndexes.GetValue(sheet, s => BuildSheetIndex(s, _loggerFactory));
+        foreach (var layerPath in index.AnonymousLayers)
         {
-            _structuralRebuildSensitive = true;
+            layerOrder.RegisterLayer(layerPath);
         }
 
-        CollectReferencedAttributes(index, _referencedAttributes);
+        _sheetIndexes[sheet] = index;
+        _structuralRebuildSensitive |= index.UsesHasOrEmpty;
+        _referencedAttributes.UnionWith(index.ReferencedAttributes);
         RegisterKeyframesFromSheet(sheet);
         RebuildCounterStyles();
         RebuildRegisteredProperties();
@@ -226,11 +228,11 @@ public sealed class StyleEngine
         }
 
         _sheetIndexes.Remove(sheet);
-        _structuralRebuildSensitive = _sheetIndexes.Values.Any(SheetUsesHasOrEmpty);
+        _structuralRebuildSensitive = _sheetIndexes.Values.Any(index => index.UsesHasOrEmpty);
         _referencedAttributes.Clear();
         foreach (var idx in _sheetIndexes.Values)
         {
-            CollectReferencedAttributes(idx, _referencedAttributes);
+            _referencedAttributes.UnionWith(idx.ReferencedAttributes);
         }
 
         UnregisterKeyframesFromSheet(sheet);
@@ -405,13 +407,30 @@ public sealed class StyleEngine
     /// Per-sheet cascade plan. Style rules are flattened through
     /// <c>@media</c>/<c>@supports</c>/<c>@container</c>/<c>@layer</c> and CSS
     /// nesting, then bucketed by the rightmost simple selector so per-element
-    /// cascade starts from candidates instead of walking every rule.
+    /// cascade starts from candidates instead of walking every rule. Built once
+    /// per sheet object and shared by every engine that adds the sheet: a CSSOM
+    /// edit replaces the sheet object.
     /// </summary>
     private sealed class SheetIndex
     {
         public SelectorIndex<IndexedStyleRule> Selectors { get; } = new();
+
+        /// <summary>The entries of <see cref="Selectors"/> whose rule declares
+        /// <c>content</c>, which decides whether a pseudo-element generates a box.</summary>
+        public SelectorIndex<IndexedStyleRule> ContentSelectors { get; } = new();
+
         public List<SelectorList> SelectorLists { get; } = [];
+
+        /// <summary>The anonymous <c>@layer</c> paths, in the order an engine
+        /// adding the sheet must register them.</summary>
+        public List<string> AnonymousLayers { get; } = [];
+
+        public bool UsesHasOrEmpty { get; set; }
+
+        public IReadOnlyCollection<string> ReferencedAttributes { get; set; } = [];
     }
+
+    private static readonly ConditionalWeakTable<StyleSheet, SheetIndex> s_sheetIndexes = new();
 
     /// <summary>The author sheets whose tree context is one shadow tree.
     /// Cascade layers are ordered within a context (CSS Cascade 5 §6.4).</summary>
@@ -434,7 +453,7 @@ public sealed class StyleEngine
         public string? LayerPath { get; } = layerPath;
     }
 
-    private static SheetIndex BuildSheetIndex(StyleSheet sheet, ILoggerFactory loggerFactory, LayerOrder layerOrder)
+    private static SheetIndex BuildSheetIndex(StyleSheet sheet, ILoggerFactory loggerFactory)
     {
         var index = new SheetIndex();
         var sourceOrder = 0;
@@ -443,11 +462,14 @@ public sealed class StyleEngine
             index,
             sheet.Rules,
             log,
-            layerOrder,
             currentLayerPath: null,
             parentSelectors: null,
             conditions: [],
             ref sourceOrder);
+        index.UsesHasOrEmpty = SheetUsesHasOrEmpty(index);
+        var attributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        CollectReferencedAttributes(index, attributes);
+        index.ReferencedAttributes = attributes;
         return index;
     }
 
@@ -455,7 +477,6 @@ public sealed class StyleEngine
         SheetIndex index,
         IReadOnlyList<CssRule> rules,
         ILogger log,
-        LayerOrder layerOrder,
         string? currentLayerPath,
         SelectorList? parentSelectors,
         IReadOnlyList<RuleCondition> conditions,
@@ -490,6 +511,10 @@ public sealed class StyleEngine
                             sourceOrder++,
                             currentLayerPath);
                         index.Selectors.Add(parsed, indexedRule);
+                        if (RuleDeclaresContent(styleRule))
+                        {
+                            index.ContentSelectors.Add(parsed, indexedRule);
+                        }
                     }
                     if (styleRule.NestedRulesOrEmpty.Count > 0)
                     {
@@ -497,7 +522,6 @@ public sealed class StyleEngine
                             index,
                             styleRule.NestedRulesOrEmpty,
                             log,
-                            layerOrder,
                             currentLayerPath,
                             parsed,
                             conditions,
@@ -509,7 +533,6 @@ public sealed class StyleEngine
                         index,
                         atRule.Rules,
                         log,
-                        layerOrder,
                         currentLayerPath,
                         parentSelectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Media, atRule)),
@@ -520,7 +543,6 @@ public sealed class StyleEngine
                         index,
                         atRule.Rules,
                         log,
-                        layerOrder,
                         currentLayerPath,
                         parentSelectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Supports, atRule)),
@@ -531,7 +553,6 @@ public sealed class StyleEngine
                         index,
                         atRule.Rules,
                         log,
-                        layerOrder,
                         currentLayerPath,
                         parentSelectors,
                         AppendCondition(conditions, new RuleCondition(RuleConditionKind.Container, atRule)),
@@ -550,7 +571,7 @@ public sealed class StyleEngine
                         layerPath = Combine(
                             currentLayerPath,
                             "__anon" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(atRule).ToString());
-                        layerOrder.RegisterLayer(layerPath);
+                        index.AnonymousLayers.Add(layerPath);
                     }
                     else
                     {
@@ -561,7 +582,6 @@ public sealed class StyleEngine
                         index,
                         atRule.Rules,
                         log,
-                        layerOrder,
                         layerPath,
                         parentSelectors,
                         conditions,
@@ -1063,7 +1083,7 @@ public sealed class StyleEngine
             return false;
         }
 
-        sheetIndex.Selectors.GetCandidates(
+        sheetIndex.ContentSelectors.GetCandidates(
             element,
             selectorScratch,
             selectorScratchSeen,
@@ -1073,8 +1093,7 @@ public sealed class StyleEngine
         foreach (var entry in selectorScratch)
         {
             var indexedRule = entry.Value;
-            if (RuleDeclaresContent(indexedRule.Rule)
-                && ConditionsMatch(indexedRule.Conditions, element)
+            if (ConditionsMatch(indexedRule.Conditions, element)
                 && SelectorMatcher.Matches(entry.Selector, element, context))
             {
                 return true;
@@ -1241,7 +1260,7 @@ public sealed class StyleEngine
                 winners[kvp.Key] = best;
             }
         }
-        var customWinners = new Dictionary<string, CustomPropertyValue>(StringComparer.Ordinal);
+        var customWinners = new Dictionary<string, IReadOnlyList<CssComponentValue>>(StringComparer.Ordinal);
         foreach (var kvp in customCandidates)
         {
             CustomPropertyValue? best = null;
@@ -1255,31 +1274,24 @@ public sealed class StyleEngine
 
             if (best is not null)
             {
-                customWinners[kvp.Key] = best;
+                customWinners[kvp.Key] = best.Value;
             }
         }
 
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties = inheritedCustomProperties;
         if (customWinners.Count > 0)
         {
-            var mergedCustomProperties = new Dictionary<string, IReadOnlyList<CssComponentValue>>(
-                inheritedCustomProperties,
-                StringComparer.Ordinal);
-            foreach (var pair in customWinners)
-            {
-                mergedCustomProperties[pair.Key] = pair.Value.Value;
-            }
-
             // CSS Variables L1 §3.3: a custom property whose var() references form a
             // cycle is invalid at computed-value time and computes to the
             // guaranteed-invalid value. Drop every property in a cycle from the map
             // so it reads as undefined — any var() pointing at it then takes its
             // fallback, or makes the using property invalid-at-computed-value-time.
-            RemoveCyclicCustomProperties(mergedCustomProperties, customWinners.Keys);
-            customProperties = mergedCustomProperties;
+            customProperties = RemoveCyclicCustomProperties(
+                CustomPropertyMap.Create(inheritedCustomProperties, customWinners),
+                customWinners.Keys);
         }
 
-        var values = new Dictionary<PropertyId, CssValue>();
+        var values = new Dictionary<PropertyId, CssValue>(PropertyRegistry.All.Count);
         foreach (var property in PropertyRegistry.All)
         {
             CssValue value;
@@ -1961,7 +1973,12 @@ public sealed class StyleEngine
                 continue;
             }
 
-            foreach (var parsed in PropertyRegistry.Parse(declaration))
+            // A sheet's declarations outlive this compute and parse the same way
+            // for every element they match. An inline style is parsed per call.
+            var parsedDeclarations = inline
+                ? PropertyRegistry.Parse(declaration)
+                : s_parsedDeclarations.GetValue(declaration, ParseDeclaration);
+            foreach (var parsed in parsedDeclarations)
             {
                 var candidate = new CascadedValue(
                     parsed.Value,
@@ -1984,6 +2001,11 @@ public sealed class StyleEngine
             }
         }
     }
+
+    private static readonly ConditionalWeakTable<CssDeclaration, PropertyDeclaration[]> s_parsedDeclarations = new();
+
+    private static PropertyDeclaration[] ParseDeclaration(CssDeclaration declaration)
+        => [.. PropertyRegistry.Parse(declaration)];
 
     private static bool TryParseWideKeyword(IReadOnlyList<CssComponentValue> values, out string keyword)
     {
@@ -2103,7 +2125,7 @@ public sealed class StyleEngine
         {
             CssPendingSubstitution pending => ResolvePendingSubstitution(pending, customProperties, element),
             CssVarReference var when customProperties.TryGetValue(var.Name, out var tokens) =>
-                ResolveReferences(CssValueParser.Parse(tokens), customProperties, element),
+                ResolveReferences(s_parsedCustomValues.GetValue(tokens, CssValueParser.Parse), customProperties, element),
             CssVarReference { Fallback: not null } var => ResolveReferences(var.Fallback, customProperties, element),
             CssEnvReference env when EnvironmentVariables.TryGetValue(env, out var envTokens) =>
                 ResolveReferences(CssValueParser.Parse(envTokens), customProperties, element),
@@ -2113,12 +2135,32 @@ public sealed class StyleEngine
             CssUnsubstitutedFont font => MathSubstitution.ResolveFont(font, customProperties, element) ?? value,
             CssAttrReference attr => attr.Resolve(element.GetAttribute)
                 ?? (attr.Fallback is null ? value : ResolveReferences(attr.Fallback, customProperties, element)),
-            CssValueList list => new CssValueList(list.Values.Select(v => ResolveReferences(v, customProperties, element)).ToList()),
+            CssValueList list => new CssValueList(ResolveEach(list.Values, customProperties, element)),
             CssFunctionValue function => new CssFunctionValue(
                 function.Name,
-                function.Arguments.Select(v => ResolveReferences(v, customProperties, element)).ToList()),
+                ResolveEach(function.Arguments, customProperties, element)),
             _ => value,
         };
+
+    // A loop, not a lambda: a lambda's closure would be allocated on every
+    // ResolveReferences call, including the many with nothing to resolve.
+    private static List<CssValue> ResolveEach(
+        IReadOnlyList<CssValue> values,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        Element element)
+    {
+        var resolved = new List<CssValue>(values.Count);
+        foreach (var value in values)
+        {
+            resolved.Add(ResolveReferences(value, customProperties, element));
+        }
+
+        return resolved;
+    }
+
+    // Custom property values are shared token lists, inherited by every
+    // descendant, so each parses once instead of once per var() per element.
+    private static readonly ConditionalWeakTable<IReadOnlyList<CssComponentValue>, CssValue> s_parsedCustomValues = new();
 
     /// <summary>
     /// True if <paramref name="value"/> still carries a <see cref="CssVarReference"/>
@@ -2139,7 +2181,8 @@ public sealed class StyleEngine
 
     /// <summary>
     /// CSS Variables L1 §3.3: detect cycles in the custom-property dependency
-    /// graph and remove every custom property that takes part in one. Each edge
+    /// graph and return a copy of the map without every custom property that
+    /// takes part in one, or the map itself when it has no cycle. Each edge
     /// runs from a custom property to every other custom property named by a
     /// var() anywhere in its token stream (including inside fallbacks — a var()
     /// in a fallback still counts as a reference per the §3.3 cycle algorithm).
@@ -2149,8 +2192,8 @@ public sealed class StyleEngine
     /// <paramref name="declaredNames"/> are the keys this element's own
     /// declarations set; every other entry must come unchanged from the parent.
     /// </summary>
-    private static void RemoveCyclicCustomProperties(
-        Dictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+    private static IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> RemoveCyclicCustomProperties(
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
         IReadOnlyCollection<string> declaredNames)
     {
         // The inherited properties hold no cycle, because computing the parent
@@ -2159,15 +2202,18 @@ public sealed class StyleEngine
         // can prove there is none without visiting the rest of the map.
         if (FindCyclicCustomProperties(customProperties, declaredNames).Count == 0)
         {
-            return;
+            return customProperties;
         }
 
         // Where cycles overlap, the visit order decides which of their members
         // the search flags, so removal uses a search of the whole map in map order.
-        foreach (var name in FindCyclicCustomProperties(customProperties, customProperties.Keys))
+        var acyclic = new Dictionary<string, IReadOnlyList<CssComponentValue>>(customProperties, StringComparer.Ordinal);
+        foreach (var name in FindCyclicCustomProperties(acyclic, acyclic.Keys))
         {
-            customProperties.Remove(name);
+            acyclic.Remove(name);
         }
+
+        return acyclic;
     }
 
     /// <summary>Depth-first search of the custom-property dependency graph from
@@ -2175,7 +2221,7 @@ public sealed class StyleEngine
     /// <paramref name="customProperties"/>. Returns the visited properties found
     /// on a cycle.</summary>
     private static HashSet<string> FindCyclicCustomProperties(
-        Dictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
+        IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties,
         IReadOnlyCollection<string> starts)
     {
         // Iterative DFS with three colours (white/grey/black) so we can flag

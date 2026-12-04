@@ -57,6 +57,10 @@ public sealed class SelectorIndex<T>
 
         results.Clear();
         seenSequences.Clear();
+        if (_sequence == 0)
+        {
+            return;
+        }
 
         if (!string.IsNullOrEmpty(element.Id) && _ids.TryGetValue(element.Id, out var idEntries))
         {

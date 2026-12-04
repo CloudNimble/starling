@@ -63,6 +63,27 @@ public sealed class CascadeLayersTests
     }
 
     [TestMethod]
+    public void A_sheet_added_to_a_second_engine_keeps_its_anonymous_layer()
+    {
+        var doc = new Document();
+        var p = doc.CreateElement("p");
+        doc.AppendChild(p);
+        var sheet = CssParser.ParseStyleSheet("""
+            @layer { p { color: red !important; } }
+            p { color: blue !important; }
+            """);
+
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+            engine.AddStyleSheet(sheet);
+
+            // Among !important declarations a layered one beats an unlayered one.
+            engine.Compute(p).GetColor(PropertyId.Color).Should().Be(new CssColor(255, 0, 0));
+        }
+    }
+
+    [TestMethod]
     public void Important_layered_beats_important_unlayered()
     {
         // CSS Cascade 5: among !important, layered styles win over unlayered.
