@@ -335,6 +335,11 @@ internal static class IntrinsicSizes
                     ib.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline-block" or "inline-flex" or "inline-grid" }:
                     max = Math.Max(max, ib.Frame.X + ib.Frame.Width + ib.Margin.Right);
                     break;
+                case BlockBox bb when BlockLayout.IsFloat(bb.Style):
+                    // A float is sized to fit its content, so its frame is
+                    // content extent under any probe.
+                    max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
+                    break;
                 case BlockBox bb when !inInline && bb.Style?.Get(PropertyId.Width) is CssLength:
                     // A block child with a fixed (length) width keeps that
                     // width under any probe, so its border-box frame is

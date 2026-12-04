@@ -262,9 +262,9 @@ internal sealed class BoxTreeBuilder
         // parent's line box (shrink-to-fit), so they're InlineBoxes here. When
         // the parent itself blockifies its children (a flex/grid container), the
         // child becomes a block-level item regardless.
-        // CSS Display 3 §2.7: an absolutely positioned box is blockified.
+        // CSS Display 3 §2.7: an absolutely positioned or floated box is blockified.
         var isInlineLevel = display is "inline" or "inline-block" or "inline-flex" or "inline-grid";
-        Box.Box box = isInlineLevel && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(elementStyle)
+        Box.Box box = isInlineLevel && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(elementStyle) && !Block.BlockLayout.IsFloat(elementStyle)
             ? new InlineBox(elementStyle, element)
             : new BlockBox(elementStyle, element);
         box.Hints = StackingContextResolver.Resolve(box, elementStyle);
@@ -768,8 +768,12 @@ internal sealed class BoxTreeBuilder
             // A replaced child of a flex/grid container is an item itself; only
             // contiguous text runs share an anonymous item (CSS Flexbox §4,
             // CSS Grid 2 §6).
+            // A float joins the inline content around it, where it is placed
+            // on its line (CSS 2.2 §9.5.1); FlushBucket takes it back out
+            // when the bucket holds no inline content.
             var isInline = child.Kind is BoxKind.Inline or BoxKind.Text
-                || (inlineContext && ((child.Kind == BoxKind.Replaced && !IsInFlowBlock(child)) || Block.BlockLayout.IsInlineLevelOutOfFlow(child)));
+                || (inlineContext && ((child.Kind == BoxKind.Replaced && !IsInFlowBlock(child)) || Block.BlockLayout.IsInlineLevelOutOfFlow(child)
+                    || (bucket is not null && IsFloatBox(child))));
             if (isInline)
             {
                 // An anonymous wrapper inherits only inherited (text) properties
@@ -988,6 +992,20 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
+        if (bucket.Children.TrueForAll(c => IsFloatBox(c) || IsCollapsibleWhitespaceOnly([c])))
+        {
+            foreach (var child in bucket.Children)
+            {
+                if (IsFloatBox(child))
+                {
+                    child.Parent = parent;
+                    newChildren.Add(child);
+                }
+            }
+
+            return;
+        }
+
         bucket.Parent = parent;
         newChildren.Add(bucket);
     }
@@ -1012,6 +1030,9 @@ internal sealed class BoxTreeBuilder
         }
         return true;
     }
+
+    // A text box carries its parent's style, so only an element box floats.
+    private static bool IsFloatBox(Box.Box box) => box is not TextBox && Block.BlockLayout.IsFloat(box.Style);
 
     private static bool IsBlockLevelDisplay(string display)
         => display is not ("none" or "contents") && !display.StartsWith("inline", StringComparison.Ordinal);

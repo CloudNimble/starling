@@ -897,9 +897,10 @@ public sealed class LayoutSession
             return false;
         }
 
-        if (newBox.Kind != oldBox.Kind)
+        if (newBox.Kind != oldBox.Kind || BlockLayout.IsFloat(newBox.Style) != BlockLayout.IsFloat(oldBox.Style))
         {
-            // A level change buckets the parent's children again.
+            // A level change buckets the parent's children again, and so does
+            // a float change: a float joins the inline content around it.
             var parentBox = slot.Kind == BoxKind.AnonymousBlock ? slot.Parent : slot;
             if (parentBox is null || !builder.SpliceLevelChange(parentBox, oldBox, newBox, styles))
             {

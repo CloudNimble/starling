@@ -33,6 +33,7 @@ public sealed class MarginCollapseTests
     [DataRow("margin-bottom:-10px", "<div class=c style='height:20px;margin-bottom:45px'></div>", 60d, 20d, 60d, 115d)]
     [DataRow("contain:layout", "<div class=c style='height:20px;margin-top:40px'></div>", 60d, 60d, 100d, 120d)]
     [DataRow("", "<div class=c style='height:20px;margin-top:-50px'></div>", 10d, 20d, 10d, 30d)]
+    [DataRow("margin-bottom:50px", "<div class=c style='float:left;width:20px;height:20px;margin:10px 0'></div>", 60d, 0d, 70d, 80d)]
     public void Parent_and_child_margins_collapse_unless_the_parent_separates_them(string parentStyle, string content, double parentY, double parentHeight, double childY, double nextY)
     {
         // Chrome: each case sits in a flow-root container after a 30px box

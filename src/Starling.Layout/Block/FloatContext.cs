@@ -1,90 +1,160 @@
 namespace Starling.Layout.Block;
 
 /// <summary>
-/// CSS 2.1 §9.5 float bookkeeping for a single block formatting context.
-/// Tracks active <c>float: left</c> and <c>float: right</c> boxes by their
-/// outer rect (margin box) so subsequent floats know where to wrap and
-/// <c>clear</c> on subsequent in-flow content can push past them.
+/// The floats of one block formatting context (CSS 2.2 §9.4.1, §9.5), by
+/// their margin boxes in the coordinates of the context root's content box.
+/// Blocks inside the root that do not establish a context of their own share
+/// it through a <see cref="FloatSpace"/>.
 /// </summary>
 internal sealed class FloatContext
 {
-    private readonly double _containerWidth;
-    private readonly List<Rect> _left = new();
-    private readonly List<Rect> _right = new();
+    private readonly List<Rect> _left = [];
+    private readonly List<Rect> _right = [];
 
-    public FloatContext(double containerWidth)
-    {
-        _containerWidth = containerWidth;
-    }
+    // Insertion order across both sides, so a relayout can remove the floats
+    // a box placed (see Rollback).
+    private readonly List<bool> _order = [];
+
+    /// <summary>The top of the last placed float. CSS 2.2 §9.5.1 rule 5: a
+    /// float's top is not above an earlier float's.</summary>
+    private double _lastTop = double.NegativeInfinity;
+    private readonly Stack<double> _lastTops = new();
+
+    public int Count => _order.Count;
 
     /// <summary>
-    /// The lowest x value at which a horizontal line drawn at <paramref name="y"/>
-    /// would not intersect any active left float — i.e. the x at which a left-
-    /// aligned line of content (or a wrapping left float) would start.
+    /// The edges of the space left between the floats over the band
+    /// [<paramref name="top"/>, <paramref name="top"/> + <paramref name="height"/>),
+    /// within the containing block's edges <paramref name="left"/> and
+    /// <paramref name="right"/>. A zero height asks about the line at
+    /// <paramref name="top"/>.
     /// </summary>
-    public double LeftEdgeAt(double y)
+    public (double Left, double Right) EdgesAt(double top, double height, double left, double right)
     {
-        var edge = 0d;
+        var bottom = top + Math.Max(height, 0.01);
         foreach (var f in _left)
         {
-            if (y >= f.Y && y < f.Bottom)
+            if (f.Y < bottom && f.Bottom > top && f.Height > 0)
             {
-                edge = Math.Max(edge, f.Right);
+                left = Math.Max(left, f.Right);
             }
         }
 
-        return edge;
-    }
-
-    /// <summary>The right counterpart to <see cref="LeftEdgeAt"/>.</summary>
-    public double RightEdgeAt(double y)
-    {
-        var edge = _containerWidth;
         foreach (var f in _right)
         {
-            if (y >= f.Y && y < f.Bottom)
+            if (f.Y < bottom && f.Bottom > top && f.Height > 0)
             {
-                edge = Math.Min(edge, f.X);
+                right = Math.Min(right, f.X);
             }
         }
 
-        return edge;
+        return (left, right);
     }
 
-    public double AvailableAt(double y) => Math.Max(0, RightEdgeAt(y) - LeftEdgeAt(y));
+    /// <summary>True when a float's margin box reaches below <paramref name="y"/>.</summary>
+    public bool HasFloatsBelow(double y)
+    {
+        foreach (var f in _left)
+        {
+            if (f.Bottom > y)
+            {
+                return true;
+            }
+        }
+
+        foreach (var f in _right)
+        {
+            if (f.Bottom > y)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
-    /// Place a left-floated box of size <paramref name="width"/> ×
-    /// <paramref name="height"/> at the earliest y ≥ <paramref name="startY"/>
-    /// where it fits between the active floats. Returns the chosen outer-rect.
+    /// The first y at or below <paramref name="top"/> where a box
+    /// <paramref name="width"/> wide fits between the floats for
+    /// <paramref name="height"/>, or where no float narrows the containing
+    /// block. A box wider than the containing block fits only there.
     /// </summary>
-    public Rect PlaceLeft(double startY, double width, double height)
+    public double FitY(double top, double width, double height, double left, double right)
     {
-        var y = NextFitY(startY, width);
-        var x = LeftEdgeAt(y);
-        var rect = new Rect(x, y, width, height);
-        _left.Add(rect);
-        return rect;
+        var y = top;
+        while (true)
+        {
+            var (l, r) = EdgesAt(y, height, left, right);
+            if (r - l + 0.01 >= width || (l <= left && r >= right))
+            {
+                return y;
+            }
+
+            var next = NextBottom(y, y + Math.Max(height, 0.01));
+            if (next is not { } n)
+            {
+                return y;
+            }
+
+            y = n;
+        }
     }
 
-    public Rect PlaceRight(double startY, double width, double height)
+    /// <summary>The lowest float bottom below <paramref name="y"/> of the
+    /// floats that intersect [<paramref name="y"/>, <paramref name="bottom"/>),
+    /// or null when none does.</summary>
+    public double? NextBottom(double y, double bottom)
     {
-        var y = NextFitY(startY, width);
-        var x = RightEdgeAt(y) - width;
-        var rect = new Rect(x, y, width, height);
-        _right.Add(rect);
+        double? next = null;
+        foreach (var f in _left)
+        {
+            Consider(f);
+        }
+
+        foreach (var f in _right)
+        {
+            Consider(f);
+        }
+
+        return next;
+
+        void Consider(Rect f)
+        {
+            if (f.Y < bottom && f.Bottom > y && f.Height > 0 && (next is null || f.Bottom < next))
+            {
+                next = f.Bottom;
+            }
+        }
+    }
+
+    /// <summary>
+    /// CSS 2.2 §9.5.1: places a float with the given margin box size at or
+    /// below <paramref name="top"/>, as far to its side as it goes within the
+    /// containing block's edges, and returns its margin box.
+    /// </summary>
+    public Rect Place(bool left, double top, double width, double height, double containerLeft, double containerRight)
+    {
+        top = Math.Max(top, _lastTop);
+        var y = FitY(top, width, height, containerLeft, containerRight);
+        // Only the start of the float's band has to fit: earlier floats start
+        // no lower than this one, so none narrows the band further down.
+        var (l, r) = EdgesAt(y, 0, containerLeft, containerRight);
+        var rect = new Rect(left ? l : r - width, y, width, height);
+        (left ? _left : _right).Add(rect);
+        _order.Add(left);
+        _lastTops.Push(_lastTop);
+        _lastTop = y;
         return rect;
     }
 
     /// <summary>
-    /// CSS 2.1 §9.5.2 — return the y past the bottom of every active float of
-    /// the requested side(s). Used to satisfy <c>clear</c> on subsequent
-    /// in-flow blocks.
+    /// CSS 2.2 §9.5.2: the y below every float on <paramref name="side"/>
+    /// (left, right or both), or negative infinity when there is none.
     /// </summary>
     public double ClearY(string side)
     {
-        var y = 0d;
-        if (side == "left" || side == "both")
+        var y = double.NegativeInfinity;
+        if (side is "left" or "both")
         {
             foreach (var f in _left)
             {
@@ -92,7 +162,7 @@ internal sealed class FloatContext
             }
         }
 
-        if (side == "right" || side == "both")
+        if (side is "right" or "both")
         {
             foreach (var f in _right)
             {
@@ -103,62 +173,28 @@ internal sealed class FloatContext
         return y;
     }
 
-    /// <summary>
-    /// Maximum bottom edge of any active float — used by the float-containing
-    /// BFC to grow its content height to enclose its floats (§10.6.7).
-    /// </summary>
-    public double MaxFloatBottom()
+    /// <summary>The lowest float bottom, for a root that grows to hold its
+    /// floats (CSS 2.2 §10.6.7), or 0 with no floats.</summary>
+    public double MaxFloatBottom() => Math.Max(0, ClearY("both"));
+
+    /// <summary>Removes the floats placed after the context held
+    /// <paramref name="count"/>.</summary>
+    public void Rollback(int count)
     {
-        var y = 0d;
-        foreach (var f in _left)
+        while (_order.Count > count)
         {
-            y = Math.Max(y, f.Bottom);
+            var left = _order[^1];
+            _order.RemoveAt(_order.Count - 1);
+            var list = left ? _left : _right;
+            list.RemoveAt(list.Count - 1);
+            _lastTop = _lastTops.Pop();
         }
-
-        foreach (var f in _right)
-        {
-            y = Math.Max(y, f.Bottom);
-        }
-
-        return y;
-    }
-
-    private double NextFitY(double startY, double width)
-    {
-        var y = startY;
-        // Walk down through float-band boundaries until a horizontal segment of
-        // `width` fits between the current left + right edges.
-        var safety = 0;
-        while (AvailableAt(y) + 0.5 < width)
-        {
-            var next = double.PositiveInfinity;
-            foreach (var f in _left)
-            {
-                if (f.Bottom > y && f.Bottom < next)
-                {
-                    next = f.Bottom;
-                }
-            }
-
-            foreach (var f in _right)
-            {
-                if (f.Bottom > y && f.Bottom < next)
-                {
-                    next = f.Bottom;
-                }
-            }
-
-            if (double.IsPositiveInfinity(next))
-            {
-                break;
-            }
-
-            y = next;
-            if (++safety > 10_000)
-            {
-                break;
-            }
-        }
-        return y;
     }
 }
+
+/// <summary>
+/// A <see cref="FloatContext"/> seen from a box inside its root:
+/// <paramref name="X"/> and <paramref name="Y"/> are the box's content-box
+/// origin in the root's content coordinates.
+/// </summary>
+internal readonly record struct FloatSpace(FloatContext Context, double X, double Y);

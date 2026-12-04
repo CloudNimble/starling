@@ -1,7 +1,10 @@
 using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
+using Starling.Common.Image;
+using Starling.Dom;
 using Starling.Layout.Box;
+using Starling.Layout.Tree;
 using Starling.Spec;
 namespace Starling.Layout.Tests;
 
@@ -171,7 +174,215 @@ public sealed class FloatLayoutTests
         t3.Frame.X.Should().BeApproximately(t1.Frame.X, 0.5);
     }
 
+    // The default test measurer gives 'a', 'b' and 'c' 8.32px and a space
+    // 4.48px at 16px, so "aaaa aaaa" is 71.04px wide.
+    private const string Text = "font:16px/20px Arial";
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#floats", section: "9.5")]
+    [DataRow("float:left;width:100px;height:30px", "", 100d, 100d, 40d)]
+    [DataRow("float:right;width:100px;height:30px", "", 0d, 0d, 40d)]
+    [DataRow("float:left;width:100px;height:50px", "<br>aaaa<br>aaaa<br>aaaa", 100d, 0d, 100d)]
+    [DataRow("float:left;width:200px;height:30px", "", 0d, 75.52d, 50d)]
+    public void Line_boxes_beside_a_float_are_shortened(string floatStyle, string more, double firstX, double lastX, double height)
+    {
+        // Chrome: in a 200px block, three "aaaa" words fit one line (108.8px);
+        // beside a 100px float only two fit, and a line that is still beside
+        // the float starts after it. A float as wide as the block leaves no
+        // room, so the lines move below it.
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div style="width:200px">
+              <div style="{floatStyle}"></div><p id="p" style="margin:0">aaaa aaaa aaaa{more}</p>
+            </div></body>
+            """, new Size(800, 600));
+
+        var p = FindById(root, "p")!;
+        var fragments = Words(p);
+        fragments[0].X.Should().BeApproximately(firstX, 0.01, "the first line starts beside a left float");
+        fragments[^1].X.Should().BeApproximately(lastX, 0.01, "a line below the float starts at the block's edge");
+        p.Frame.Height.Should().BeApproximately(height, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#floats", section: "9.5")]
+    public void Lines_fit_between_a_left_and_a_right_float()
+    {
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div style="width:200px">
+              <div style="float:left;width:50px;height:50px"></div><div id="r" style="float:right;width:60px;height:50px"></div>
+              <p id="p" style="margin:0">aaaa aaaa aaaa</p><p id="q" style="margin:0;text-align:right">aaaa</p>
+            </div></body>
+            """, new Size(800, 600));
+
+        // The 90px between the floats holds "aaaa aaaa" (71.04px).
+        var words = Words(FindById(root, "p")!);
+        words[0].X.Should().BeApproximately(50, 0.01);
+        words[^1].X.Should().BeApproximately(50, 0.01, "the second line is also beside both floats");
+        words[^1].Y.Should().BeApproximately(20, 0.01);
+        Words(FindById(root, "q")!)[0].X.Should().BeApproximately(140 - 33.28, 0.01, "text aligns to the right float");
+        FindById(root, "r")!.Frame.X.Should().BeApproximately(140, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#floats", section: "9.5")]
+    public void A_float_inside_a_block_shortens_the_lines_of_a_later_sibling()
+    {
+        // The float's block does not establish a block formatting context, so
+        // the float stays in its parent's context and reaches the paragraph.
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div style="width:200px">
+              <div id="d"><div style="float:left;width:100px;height:30px"></div></div>
+              <p id="p" style="margin:0">aaaa aaaa aaaa</p>
+            </div></body>
+            """, new Size(800, 600));
+
+        FindById(root, "d")!.Frame.Height.Should().Be(0);
+        Words(FindById(root, "p")!)[0].X.Should().BeApproximately(100, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#normal-block", section: "10.6.3")]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#root-height", section: "10.6.7")]
+    [DataRow("", 0d)]
+    [DataRow("overflow:hidden", 40d)]
+    [DataRow("display:flow-root", 40d)]
+    [DataRow("display:inline-block", 40d)]
+    public void Only_a_block_formatting_context_root_grows_to_hold_its_floats(string style, double height)
+    {
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div id="b" style="{style}"><div style="float:left;width:20px;height:20px;margin:10px 0"></div></div></body>
+            """, new Size(800, 600));
+
+        FindById(root, "b")!.Frame.Height.Should().BeApproximately(height, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#float-position", section: "9.5.1")]
+    [DataRow("<span id=f style='float:right'>bbb</span>", 175.04d, 0d, 0d)]
+    [DataRow("<a id=f style='float:left' href=#>bbb</a>", 0d, 0d, 24.96d)]
+    [DataRow("<span id=f style='float:left;width:150px'>bbb</span>", 0d, 20d, 0d)]
+    public void A_float_in_inline_content_leaves_the_line(string floated, double floatX, double floatY, double textX)
+    {
+        // Chrome: the floated inline is blockified and placed at the top of
+        // the current line when it fits beside the text already there,
+        // which moves that text past a left float; otherwise it goes below
+        // the line. The line keeps one line's height.
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div id="d" style="width:200px">aaaa aaaa {floated} cccc</div></body>
+            """, new Size(800, 600));
+
+        var f = FindById(root, "f")!;
+        f.Frame.X.Should().BeApproximately(floatX, 0.01);
+        f.Frame.Y.Should().BeApproximately(floatY, 0.01);
+        f.Frame.Height.Should().BeApproximately(20, 0.01);
+        Words(FindById(root, "d")!)[0].X.Should().BeApproximately(textX, 0.01);
+        FindById(root, "d")!.Frame.Height.Should().BeApproximately(20, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#float-position", section: "9.5.1")]
+    public void A_floated_image_does_not_raise_its_line()
+    {
+        var engine = new LayoutEngine(new StyleEngine(), images: new ImageOfSize(40, 30));
+        var root = engine.LayoutDocument(HtmlParser.Parse($"""
+            <body style="margin:0;{Text}"><div id="d" style="width:200px"><img id="f" style="display:block;float:right" src="x.png">beside</div></body>
+            """), new Size(800, 600));
+
+        var image = FindById(root, "f")!;
+        image.Frame.Should().Be(new Rect(160, 0, 40, 30));
+        FindById(root, "d")!.Frame.Height.Should().BeApproximately(20, 0.01);
+    }
+
+    private sealed class ImageOfSize(double width, double height) : IImageResolver
+    {
+        public bool TryResolve(Element element, out ResolvedImage image)
+        {
+            image = new ResolvedImage(width, height, DecodedImage.CreatePooled((int)width, (int)height, span => span.Fill(0xff)));
+            return true;
+        }
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#flow-control", section: "9.5.2")]
+    [DataRow("clear:left;margin-top:10px;height:10px", 50d)]
+    [DataRow("clear:left;margin-top:70px;height:10px", 70d)]
+    [DataRow("clear:right;margin-top:10px;height:10px", 10d)]
+    [DataRow("float:left;clear:left;width:10px;height:10px", 50d)]
+    public void Clearance_puts_the_border_edge_at_the_float_bottom(string style, double y)
+    {
+        // Chrome: clearance places the border edge at the float's bottom, so
+        // a top margin smaller than the float does not add to it.
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div style="width:200px;display:flow-root">
+              <div style="float:left;width:100px;height:50px"></div><div id="c" style="{style}"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        FindById(root, "c")!.Frame.Y.Should().BeApproximately(y, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#floats", section: "9.5")]
+    [DataRow("overflow:hidden;height:10px", 100d, 0d, 100d)]
+    [DataRow("display:flow-root;height:10px", 100d, 0d, 100d)]
+    [DataRow("display:flow-root;height:10px;width:150px", 0d, 50d, 150d)]
+    [DataRow("display:flex;height:10px", 100d, 0d, 100d)]
+    [DataRow("height:10px", 0d, 0d, 200d)]
+    public void A_block_formatting_context_root_does_not_overlap_a_float(string style, double x, double y, double width)
+    {
+        // Chrome: an auto-width root is narrowed beside the float; one too
+        // wide for the space moves below it. A plain block overlaps it.
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div style="width:200px">
+              <div style="float:left;width:100px;height:50px"></div><div id="b" style="{style}"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var b = FindById(root, "b")!;
+        b.Frame.X.Should().BeApproximately(x, 0.01);
+        b.Frame.Y.Should().BeApproximately(y, 0.01);
+        b.Frame.Width.Should().BeApproximately(width, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visuren.html#block-formatting", section: "9.4.1")]
+    [DataRow("display:flex")]
+    [DataRow("display:grid")]
+    public void A_flex_or_grid_item_holds_its_own_floats(string container)
+    {
+        var root = Layout($"""
+            <body style="margin:0;{Text}"><div style="{container};width:200px">
+              <div id="i"><div style="float:left;width:50px;height:40px"></div>aaaa</div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var item = FindById(root, "i")!;
+        item.Frame.Height.Should().BeApproximately(40, 0.01);
+        Words(item)[0].X.Should().BeApproximately(50, 0.01);
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /// <summary>The non-space text fragments in <paramref name="box"/>, in tree order.</summary>
+    private static List<TextFragment> Words(Box.Box box)
+    {
+        var result = new List<TextFragment>();
+        Collect(box);
+        return result;
+
+        void Collect(Box.Box b)
+        {
+            if (b is TextBox text)
+            {
+                result.AddRange(text.Fragments.Where(f => !string.IsNullOrWhiteSpace(f.Text)));
+            }
+
+            foreach (var child in b.Children)
+            {
+                Collect(child);
+            }
+        }
+    }
 
     private static Box.Box? FindById(Box.Box root, string id)
     {

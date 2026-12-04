@@ -94,6 +94,12 @@ public abstract class Box
     internal Block.MarginStrut CollapsedMarginBottom;
     internal bool MarginsCollapseThrough;
 
+    /// <summary>True when the last layout of this box placed floats into the
+    /// block formatting context it sits in or was narrowed by floats there.
+    /// Its layout then depends on more than its constraint space, so the
+    /// reuse paths lay it out again.</summary>
+    internal bool TouchesFloats;
+
     // ---- Incremental-layout cache (see Starling.Layout.Incremental) ----------
     //
     // These back constraint-space-keyed subtree reuse. They are written only on
