@@ -78,7 +78,7 @@ internal sealed class BoxTreeBuilder
         }
 
         rootBox.Hints = StackingContextResolver.Resolve(rootBox, rootStyle, isRoot: true);
-        BuildChildren(root, rootStyle, rootBox, cache);
+        BuildChildren(root, rootStyle, rootBox, EstablishesFlexOrGridItems(rootStyle), cache);
         WrapInlinesInAnonymousBlocks(rootBox);
         return rootBox;
     }
@@ -175,16 +175,16 @@ internal sealed class BoxTreeBuilder
         return true;
     }
 
-    private void BuildChildren(Node parentNode, ComputedStyle parentStyle, Box.Box parentBox, CascadeCache cache)
+    // CSS Flexbox §4 / Grid §6: the in-flow children of a flex or grid
+    // container are *blockified* — an inline-level child computes its
+    // display to the equivalent block-level box and becomes its own flex/
+    // grid item. Without this an inline child (e.g. a nav's <a>) would be
+    // merged with its siblings into a single anonymous block by
+    // WrapInlinesInAnonymousBlocks, collapsing the whole row into one item.
+    // blockifyChildren follows parentBox, not parentNode: the children of a
+    // display:contents element land in its parent's box (CSS Display 3 §2.7).
+    private void BuildChildren(Node parentNode, ComputedStyle parentStyle, Box.Box parentBox, bool blockifyChildren, CascadeCache cache)
     {
-        // CSS Flexbox §4 / Grid §6: the in-flow children of a flex or grid
-        // container are *blockified* — an inline-level child computes its
-        // display to the equivalent block-level box and becomes its own flex/
-        // grid item. Without this an inline child (e.g. a nav's <a>) would be
-        // merged with its siblings into a single anonymous block by
-        // WrapInlinesInAnonymousBlocks, collapsing the whole row into one item.
-        var blockifyChildren = EstablishesFlexOrGridItems(parentStyle);
-
         // CSS Shadow 1 §4.1: boxes come from the flat tree, so a host builds
         // its shadow tree and a slot its assigned nodes.
         foreach (var child in FlatTree.Children(parentNode))
@@ -231,7 +231,7 @@ internal sealed class BoxTreeBuilder
         element.OwnerDocument?.NoteBoxBuilt(element);
         if (display == "contents")
         {
-            BuildChildren(element, elementStyle, parentBox, cache);
+            BuildChildren(element, elementStyle, parentBox, blockifyChildren, cache);
             return;
         }
         if (string.Equals(element.LocalName, "img", StringComparison.OrdinalIgnoreCase))
@@ -296,7 +296,7 @@ internal sealed class BoxTreeBuilder
         }
         else
         {
-            BuildChildren(element, elementStyle, box, cache);
+            BuildChildren(element, elementStyle, box, EstablishesFlexOrGridItems(elementStyle), cache);
         }
         // ::after after children.
         AppendPseudoElement(element, elementStyle, box, PseudoElement.After, cache);

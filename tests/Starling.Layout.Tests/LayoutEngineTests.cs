@@ -102,6 +102,38 @@ public sealed class LayoutEngineTests
     }
 
     [TestMethod]
+    [Spec("css-display-3", "https://www.w3.org/TR/css-display-3/#transformations", section: "2.7")]
+    [Spec("css-flexbox-1", "https://www.w3.org/TR/css-flexbox-1/#flex-items", section: "4")]
+    [Spec("css-grid-1", "https://www.w3.org/TR/css-grid-1/#grid-items", section: "6")]
+    public void Children_of_a_display_contents_element_in_a_flex_or_grid_container_are_blockified()
+    {
+        // Chrome: the links become flex and grid items with their padding in
+        // their 32px height, and the span keeps its 30px height.
+        var root = Layout(
+            """
+            <body style="margin:0; font:16px/20px Arial">
+            <div id="f1" style="display:flex; align-items:center; height:50px"><div style="display:contents"><a id="a1" style="padding:6px 10px">Sign in</a></div></div>
+            <div id="f2" style="display:flex"><span style="display:contents"><span id="s1" style="width:40px; height:30px">x</span>tail</span></div>
+            <div id="g1" style="display:grid; grid-template-columns:100px 100px"><div style="display:contents"><a id="a3" style="padding:6px 10px">one</a><a id="a4">two</a></div></div>
+            <div id="f3" style="display:flex"><div style="display:contents"><div style="display:contents"><a id="a5" style="padding:6px 10px; margin-top:7px">deep</a></div></div></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        var a1 = FindBoxById(root, "a1")!;
+        a1.Should().BeOfType<BlockBox>();
+        a1.Frame.Height.Should().Be(32);
+        a1.Frame.Y.Should().Be(9);
+        FindBoxById(root, "s1")!.Frame.Should().Match<Rect>(r => r.Width == 40 && r.Height == 30);
+        FindBoxById(root, "f2")!.Frame.Height.Should().Be(30);
+        FindBoxById(root, "a3")!.Frame.Width.Should().Be(100);
+        FindBoxById(root, "a4")!.Frame.X.Should().Be(100);
+        FindBoxById(root, "g1")!.Frame.Height.Should().Be(32);
+        FindBoxById(root, "a5")!.Frame.Y.Should().Be(7);
+        FindBoxById(root, "f3")!.Frame.Height.Should().Be(39);
+    }
+
+    [TestMethod]
     public void Body_height_grows_to_contain_children()
     {
         var root = Layout(
