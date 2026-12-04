@@ -29,11 +29,6 @@ public sealed class TransitionEngine
 {
     private readonly Dictionary<(Element, PropertyId), ActiveTransition> _active
         = new(ActiveKeyComparer.Instance);
-    // Last value seen per (element, property): the baseline for
-    // OnComputedValueChanged, whose callers do not track the before-change
-    // style, and the value GetEffective reports once a transition has ended.
-    private readonly Dictionary<(Element, PropertyId), CssValue> _lastEffective
-        = new(ActiveKeyComparer.Instance);
 
     private double _nowMs;
 
@@ -108,28 +103,6 @@ public sealed class TransitionEngine
     }
 
     /// <summary>
-    /// Reports a property value for <paramref name="element"/> when the caller
-    /// does not track the before-change style. The engine compares
-    /// <paramref name="newValue"/> with the last value it saw for the pair. The
-    /// first report only records the value, because the initial style starts no
-    /// transition (CSS Transitions 1 §3).
-    /// </summary>
-    public void OnComputedValueChanged(
-        Element element,
-        PropertyId property,
-        CssValue newValue,
-        Func<PropertyId, CssValue?> readProperty)
-    {
-        if (!_lastEffective.TryGetValue((element, property), out var previous))
-        {
-            _lastEffective[(element, property)] = newValue;
-            return;
-        }
-
-        OnValueChanged(element, property, previous, newValue, readProperty);
-    }
-
-    /// <summary>
     /// Reports that <paramref name="property"/> changed from
     /// <paramref name="previousValue"/>, its value in the before-change style,
     /// to <paramref name="newValue"/>. Starts a transition when the matching
@@ -158,7 +131,6 @@ public sealed class TransitionEngine
         if (!TryReadLayer(property, readProperty, out var layer)
             || !Interpolator.CanInterpolate(property, fromValue, newValue))
         {
-            _lastEffective[key] = newValue;
             if (prior is not null)
             {
                 // It leaves the set of running transitions early, so
@@ -199,20 +171,14 @@ public sealed class TransitionEngine
     }
 
     /// <summary>
-    /// Returns the current effective value for the (element, property)
-    /// pair, or null if the engine has never seen this pair. The cascade
-    /// calls this after running its compute step and substitutes the
-    /// returned value into the final ComputedStyle.
+    /// Returns the current sample of the transition in flight for the
+    /// (element, property) pair, or null when none is in flight and the
+    /// cascaded value applies.
     /// </summary>
     public CssValue? GetEffective(Element element, PropertyId property)
     {
         var key = (element, property);
-        if (_active.TryGetValue(key, out var t))
-        {
-            return Sample(t, _nowMs);
-        }
-
-        return _lastEffective.TryGetValue(key, out var v) ? v : null;
+        return _active.TryGetValue(key, out var t) ? Sample(t, _nowMs) : null;
     }
 
     /// <summary>
@@ -240,8 +206,6 @@ public sealed class TransitionEngine
         List<(Element, PropertyId)>? toRemove = null;
         foreach (var (key, t) in _active)
         {
-            var sample = Sample(t, _nowMs);
-            _lastEffective[key] = sample;
             if (!t.StartEventFired && _nowMs >= t.StartMs + t.DelayMs)
             {
                 // The playback head entered the active phase: transitionstart
@@ -324,9 +288,9 @@ public sealed class TransitionEngine
     }
 
     /// <summary>
-    /// Clear all active transitions and the effective-value table for
-    /// <paramref name="element"/>. Called by the host when an element is
-    /// detached so we don't leak Element references through the dictionary.
+    /// Cancel every transition in flight for <paramref name="element"/>.
+    /// Called by the host when an element is detached so we don't leak
+    /// Element references through the dictionary.
     /// </summary>
     public void Forget(Element element)
     {
@@ -337,18 +301,12 @@ public sealed class TransitionEngine
             QueueEvent(AnimationEventKind.TransitionCancel, _active[k]);
             _active.Remove(k);
         }
-        var keys2 = _lastEffective.Keys.Where(k => ReferenceEquals(k.Item1, element)).ToList();
-        foreach (var k in keys2)
-        {
-            _lastEffective.Remove(k);
-        }
     }
 
     /// <summary>Reset the engine to an empty state — primarily for tests.</summary>
     public void Reset()
     {
         _active.Clear();
-        _lastEffective.Clear();
         _pendingEvents.Clear();
         _nowMs = 0;
     }

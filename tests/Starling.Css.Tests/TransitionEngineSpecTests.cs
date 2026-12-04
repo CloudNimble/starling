@@ -36,14 +36,11 @@ public sealed class TransitionEngineSpecTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props(
-            duration: new CssTime(0, CssTimeUnit.Milliseconds)));
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(0, CssTimeUnit.Milliseconds)));
 
         engine.ActiveCount.Should().Be(0);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
-            .Should().Be(1);
+        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
     }
 
     // CSS Transitions 1 §3 — transition-property: all should match every
@@ -55,14 +52,10 @@ public sealed class TransitionEngineSpecTests
         var engine = new TransitionEngine();
         var el = new Element("div");
 
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Width,
-            new CssLength(0, CssLengthUnit.Px), Props());
-
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
-        engine.OnComputedValueChanged(el, PropertyId.Width,
-            new CssLength(200, CssLengthUnit.Px), Props(
+        engine.OnValueChanged(
+            el, PropertyId.Width, new CssLength(0, CssLengthUnit.Px), new CssLength(200, CssLengthUnit.Px), Props(
                 duration: new CssTime(200, CssTimeUnit.Milliseconds)));
 
         engine.ActiveCount.Should().Be(2);
@@ -75,8 +68,7 @@ public sealed class TransitionEngineSpecTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(100, CssTimeUnit.Milliseconds)));
 
         engine.Tick(100).Should().Be(1);
@@ -93,12 +85,11 @@ public sealed class TransitionEngineSpecTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(100, CssTimeUnit.Milliseconds)));
         engine.Tick(100); // complete
 
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(1), new CssNumber(0), Props(
             duration: new CssTime(100, CssTimeUnit.Milliseconds)));
 
         engine.ActiveCount.Should().Be(1);

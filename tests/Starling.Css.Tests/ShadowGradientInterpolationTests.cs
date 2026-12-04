@@ -386,8 +386,7 @@ public sealed class ShadowGradientInterpolationTests
         var from = new CssBoxShadow([Shadow(0, 0, 0, 0, new CssColor(0, 0, 0, 255))]);
         var to = new CssBoxShadow([Shadow(16, 16, 8, 0, new CssColor(0, 0, 0, 255))]);
 
-        engine.OnComputedValueChanged(el, PropertyId.BoxShadow, from, Props());
-        engine.OnComputedValueChanged(el, PropertyId.BoxShadow, to, Props());
+        engine.OnValueChanged(el, PropertyId.BoxShadow, from, to, Props());
         engine.ActiveCount.Should().Be(1);
 
         engine.Tick(100); // half of the 200ms duration, linear easing

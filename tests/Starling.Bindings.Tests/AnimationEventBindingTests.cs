@@ -99,8 +99,7 @@ public sealed class AnimationEventBindingTests
 
         var animations = new AnimationEngine();
         var transitions = new TransitionEngine();
-        transitions.OnComputedValueChanged(child, PropertyId.Opacity, new CssNumber(0), TransitionProps(200));
-        transitions.OnComputedValueChanged(child, PropertyId.Opacity, new CssNumber(1), TransitionProps(200));
+        transitions.OnValueChanged(child, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), TransitionProps(200));
         AnimationEventDispatcher.DispatchPending(animations, transitions); // transitionrun
 
         transitions.Tick(100);
@@ -127,11 +126,10 @@ public sealed class AnimationEventBindingTests
 
         var animations = new AnimationEngine();
         var transitions = new TransitionEngine();
-        transitions.OnComputedValueChanged(child, PropertyId.Opacity, new CssNumber(0), TransitionProps(200));
-        transitions.OnComputedValueChanged(child, PropertyId.Opacity, new CssNumber(1), TransitionProps(200));
+        transitions.OnValueChanged(child, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), TransitionProps(200));
         transitions.Tick(100);
         // Reverse mid-flight: the in-flight transition cancels.
-        transitions.OnComputedValueChanged(child, PropertyId.Opacity, new CssNumber(0), TransitionProps(200));
+        transitions.OnValueChanged(child, PropertyId.Opacity, new CssNumber(1), new CssNumber(0), TransitionProps(200));
         AnimationEventDispatcher.DispatchPending(animations, transitions);
 
         Eval(runtime, "result = log.join('|');").AsString

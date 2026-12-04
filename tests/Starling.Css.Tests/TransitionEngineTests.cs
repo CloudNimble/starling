@@ -25,24 +25,12 @@ public sealed class TransitionEngineTests
     }
 
     [TestMethod]
-    public void First_value_does_not_fire_a_transition()
-    {
-        var engine = new TransitionEngine();
-        var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props());
-        engine.ActiveCount.Should().Be(0);
-        engine.GetEffective(el, PropertyId.Opacity).Should().Be(new CssNumber(1));
-    }
-
-    [TestMethod]
     public void Changed_value_starts_a_transition_and_reaches_target_after_duration()
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        // Prime: initial value 0
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        // Change: target 1, duration 200ms
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        // Change: 0 to 1, duration 200ms
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
         engine.ActiveCount.Should().Be(1);
 
@@ -55,12 +43,16 @@ public sealed class TransitionEngineTests
         ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
             .Should().BeApproximately(0.5, 1e-6);
 
-        // After the duration: snap to target and complete.
+        // Just before the end the sample is almost at the target.
+        engine.Tick(199);
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+            .Should().BeApproximately(0.995, 1e-6);
+
+        // After the duration the transition completes and the cascaded target applies.
         var completed = engine.Tick(200);
         completed.Should().Be(1);
         engine.ActiveCount.Should().Be(0);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
-            .Should().BeApproximately(1, 1e-6);
+        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
     }
 
     [TestMethod]
@@ -68,8 +60,7 @@ public sealed class TransitionEngineTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(100, CssTimeUnit.Milliseconds),
             delay: new CssTime(50, CssTimeUnit.Milliseconds)));
 
@@ -82,9 +73,8 @@ public sealed class TransitionEngineTests
             .Should().BeApproximately(0.5, 1e-6);
 
         engine.Tick(150);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
-            .Should().BeApproximately(1, 1e-6);
         engine.ActiveCount.Should().Be(0);
+        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
     }
 
     [TestMethod]
@@ -92,13 +82,10 @@ public sealed class TransitionEngineTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props(
-            property: new CssKeyword("color")));
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             property: new CssKeyword("color")));
         engine.ActiveCount.Should().Be(0);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
-            .Should().Be(1);
+        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
     }
 
     [TestMethod]
@@ -106,9 +93,7 @@ public sealed class TransitionEngineTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props(
-            property: new CssKeyword("none")));
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             property: new CssKeyword("none")));
         engine.ActiveCount.Should().Be(0);
     }
@@ -118,8 +103,7 @@ public sealed class TransitionEngineTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
         engine.Tick(100); // halfway; sample ~ 0.5
         var midway = ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value;
@@ -127,7 +111,7 @@ public sealed class TransitionEngineTests
 
         // New target appears while in flight — From should be the current
         // sample, not the original 0.
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(1), new CssNumber(0), Props(
             duration: new CssTime(100, CssTimeUnit.Milliseconds)));
 
         // Immediately after the interrupt the effective value still matches
@@ -141,8 +125,7 @@ public sealed class TransitionEngineTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(100, CssTimeUnit.Milliseconds)));
         engine.ActiveCount.Should().Be(1);
         engine.Forget(el);
@@ -154,7 +137,7 @@ public sealed class TransitionEngineTests
     public void Re_cascading_the_same_target_each_frame_does_not_restart_the_transition()
     {
         // Regression: the live hover loop re-runs the cascade every animation
-        // frame, calling OnComputedValueChanged with the SAME target while a
+        // frame, reporting the SAME change again while a
         // transition is in flight. The transition must keep its original start
         // and settle after its duration — restarting StartMs every frame means it
         // never completes, which flickers the hovered element (see the animations
@@ -163,21 +146,19 @@ public sealed class TransitionEngineTests
         var el = new Element("div");
         var props = Props(duration: new CssTime(200, CssTimeUnit.Milliseconds));
 
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), props); // prime base
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), props); // start 0 -> 1
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), props); // start 0 -> 1
         engine.ActiveCount.Should().Be(1);
 
         // Per-frame re-cascade to the same target (1) across the 200ms duration.
         for (double t = 16; t <= 200; t += 16)
         {
             engine.Tick(t);
-            engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), props);
+            engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), props);
         }
 
         engine.Tick(220);
         engine.ActiveCount.Should().Be(0,
             "a transition re-cascaded to the same target must still settle, not restart every frame");
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
-            .Should().BeApproximately(1, 1e-6, "the settled value is the target");
+        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull("the cascaded target applies once it settles");
     }
 }

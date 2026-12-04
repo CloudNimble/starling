@@ -75,8 +75,7 @@ public sealed class AnimationEventTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
 
         // transitionrun at creation — the start of the (zero-length) delay.
@@ -110,8 +109,7 @@ public sealed class AnimationEventTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(100, CssTimeUnit.Milliseconds),
             delay: new CssTime(100, CssTimeUnit.Milliseconds)));
 
@@ -138,15 +136,14 @@ public sealed class AnimationEventTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
         Drain(engine); // discard the first run + start bookkeeping
         engine.Tick(100);
         Drain(engine);
 
         // Reverse to a new target mid-flight: the old transition cancels.
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(1), new CssNumber(0), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
 
         var events = Drain(engine);
@@ -163,8 +160,7 @@ public sealed class AnimationEventTests
     {
         var engine = new TransitionEngine();
         var el = new Element("div");
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(0), Props());
-        engine.OnComputedValueChanged(el, PropertyId.Opacity, new CssNumber(1), Props(
+        engine.OnValueChanged(el, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
         Drain(engine);
         engine.Tick(50);
@@ -283,8 +279,7 @@ public sealed class AnimationEventTests
         parent.AddEventListener("transitionend", received.Add);
         parent.AddEventListener("animationend", received.Add);
 
-        transitions.OnComputedValueChanged(child, PropertyId.Opacity, new CssNumber(0), Props());
-        transitions.OnComputedValueChanged(child, PropertyId.Opacity, new CssNumber(1), Props(
+        transitions.OnValueChanged(child, PropertyId.Opacity, new CssNumber(0), new CssNumber(1), Props(
             duration: new CssTime(200, CssTimeUnit.Milliseconds)));
         animations.RegisterKeyframes(SimpleFade());
         animations.OnAnimationsCascaded(child, new[] { Decl(durationMs: 100) });
