@@ -90,9 +90,9 @@ public sealed class StyleEngine
     /// <summary>The elements whose style can change when the attribute
     /// <paramref name="name"/> of <paramref name="element"/> changes from
     /// <paramref name="oldValue"/> (null when absent) to its current value,
-    /// through selectors alone. Valid for <c>class</c>, <c>data-*</c> and
-    /// <c>aria-*</c>, which no property or pseudo-class reads otherwise except
-    /// the element's own <c>attr()</c>.</summary>
+    /// through selectors alone. An attribute a pseudo-class reads reaches the
+    /// document. Box building and layout read other attributes, such as an
+    /// <c>li</c> element's <c>value</c>, which the caller must handle.</summary>
     public StyleChangeReach AttributeChangeReach(Element element, string name, string? oldValue)
     {
         ArgumentNullException.ThrowIfNull(element);
@@ -116,6 +116,10 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(child);
         return Dependencies.ChildListChangeReach(parent, child, interactive: InteractionContext is not null);
     }
+
+    /// <summary>The elements whose style can change when an element starts or
+    /// stops matching <c>:defined</c>.</summary>
+    public StyleChangeReach DefinedChangeReach() => Dependencies.PseudoClassChangeReach("defined");
 
     /// <summary>Whether any selector uses <c>:empty</c>.</summary>
     public bool UsesEmpty => Dependencies.UsesEmpty;

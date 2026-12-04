@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
 using Starling.Css.Selectors;
 using Starling.Dom;
 
@@ -30,6 +31,13 @@ internal sealed class SelectorDependencies
         "hover", "active", "focus", "focus-visible", "focus-within", "target", "target-within",
     ];
 
+    // Attributes that SelectorMatcher reads for pseudo-classes.
+    private static readonly HashSet<string> s_pseudoClassAttributes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "checked", "contenteditable", "dir", "disabled", "href", "indeterminate", "lang", "placeholder",
+        "readonly", "required", "selected", "type", "value",
+    };
+
     private static readonly HashSet<string> s_structuralPseudoClasses =
     [
         "empty", "first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type",
@@ -41,6 +49,8 @@ internal sealed class SelectorDependencies
     private readonly HashSet<string> _hasAttributeNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _siblingClassNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _siblingAttributeNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _hasPseudoClasses = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _siblingPseudoClasses = new(StringComparer.Ordinal);
     private readonly List<HasDependency> _has = [];
     private bool _nestedHas;
 
@@ -81,6 +91,8 @@ internal sealed class SelectorDependencies
         _hasAttributeNames.UnionWith(other._hasAttributeNames);
         _siblingClassNames.UnionWith(other._siblingClassNames);
         _siblingAttributeNames.UnionWith(other._siblingAttributeNames);
+        _hasPseudoClasses.UnionWith(other._hasPseudoClasses);
+        _siblingPseudoClasses.UnionWith(other._siblingPseudoClasses);
         _has.AddRange(other._has);
         _nestedHas |= other._nestedHas;
         UsesEmpty |= other.UsesEmpty;
@@ -91,6 +103,11 @@ internal sealed class SelectorDependencies
     /// <paramref name="oldValue"/> to its current value.</summary>
     public StyleChangeReach AttributeChangeReach(Element element, string name, string? oldValue)
     {
+        if (s_pseudoClassAttributes.Contains(name))
+        {
+            return StyleChangeReach.Document;
+        }
+
         if (!string.Equals(name, "class", StringComparison.Ordinal))
         {
             return Reach(_hasAttributeNames.Contains(name), _siblingAttributeNames.Contains(name));
@@ -216,10 +233,17 @@ internal sealed class SelectorDependencies
         return false;
     }
 
+    /// <summary>The elements whose style can change when an element starts or
+    /// stops matching the pseudo-class <paramref name="name"/>.</summary>
+    public StyleChangeReach PseudoClassChangeReach(string name)
+        => Reach(_hasPseudoClasses.Contains(name), _siblingPseudoClasses.Contains(name));
+
     private static StyleChangeReach Reach(bool inHas, bool inSibling)
         => inHas ? StyleChangeReach.Document
             : inSibling ? StyleChangeReach.ParentSubtree
             : StyleChangeReach.Subtree;
+
+    private static readonly SearchValues<char> s_whitespace = SearchValues.Create(" \t\n\f\r");
 
     private static HashSet<string> Tokens(string? value)
         => value is null
@@ -308,12 +332,24 @@ internal sealed class SelectorDependencies
 
     private static bool HasClassIgnoringCase(Element element, string className)
     {
-        foreach (var token in Tokens(element.GetAttribute("class")))
+        var rest = element.GetAttribute("class").AsSpan();
+        while (!rest.IsEmpty)
         {
-            if (string.Equals(token, className, StringComparison.OrdinalIgnoreCase))
+            var start = rest.IndexOfAnyExcept(s_whitespace);
+            if (start < 0)
+            {
+                return false;
+            }
+
+            rest = rest[start..];
+            var end = rest.IndexOfAny(s_whitespace);
+            var token = end < 0 ? rest : rest[..end];
+            if (token.Equals(className, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
+
+            rest = end < 0 ? [] : rest[end..];
         }
 
         return false;
@@ -375,6 +411,7 @@ internal sealed class SelectorDependencies
                     break;
                 case PseudoClassSelector pseudo:
                     UsesEmpty |= pseudo.Name == "empty";
+                    Add(pseudo.Name, has is not null, sibling, _hasPseudoClasses, _siblingPseudoClasses);
                     switch (pseudo.Argument)
                     {
                         case SelectorList nested when pseudo.Name == "has":

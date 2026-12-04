@@ -79,7 +79,7 @@ public class Element : Node
             field = value;
             if (OwnerDocument is { } d)
             {
-                d.NoteStyleInputChange();
+                d.NoteCustomElementStateChange(this);
                 d.BumpMutationVersion();
                 d.BumpLayoutInvalidationVersion();
                 d.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);

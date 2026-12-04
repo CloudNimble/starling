@@ -112,9 +112,12 @@ public sealed class Document : Node
 
     private const int MaxStyleChanges = 4096;
     private readonly List<StyleChange> _styleChanges = [];
-    // Subtrees removed since the last drain. A reader inspects them as they
-    // were at the removal, so a later change inside one makes the log incomplete.
-    private readonly HashSet<Node> _removedSubtrees = [];
+    // The roots of trees outside the document that hold nodes removed from it
+    // since the last drain, with the parent each removal reported. A reader
+    // inspects a removed subtree as it was at the removal, so a node leaving
+    // one is reported as removed from that parent, and any other change
+    // inside one makes the log incomplete.
+    private readonly Dictionary<Node, Node> _removedSubtrees = [];
     private bool _styleLogRecording;
     private bool _styleLogComplete;
 
@@ -148,18 +151,12 @@ public sealed class Document : Node
     internal void NoteAttributeWrite(Element element, AttrNode attribute, string? oldValue)
     {
         var name = attribute.Name;
-        if (attribute.Namespace is null
-            && (name == "class"
-                || name.StartsWith("data-", StringComparison.Ordinal)
-                || name.StartsWith("aria-", StringComparison.Ordinal)))
-        {
-            NoteStyleChange(element, new AttributeChange(element, name, oldValue));
-        }
-        else
-        {
-            NoteStyleChange(element, change: null);
-        }
+        NoteStyleChange(
+            element,
+            attribute.Namespace is null && name != "id" ? new AttributeChange(element, name, oldValue) : null);
     }
+
+    internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
 
     internal void NoteChildInserted(Node parent, Node child)
         => NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
@@ -169,7 +166,7 @@ public sealed class Document : Node
         NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildRemovedChange(parent, child));
         if (_styleLogRecording && _styleLogComplete && parent.IsConnectedToDocument)
         {
-            _removedSubtrees.Add(child);
+            _removedSubtrees[child] = parent;
         }
     }
 
@@ -201,16 +198,50 @@ public sealed class Document : Node
         {
             // A tree outside the document styles nothing until it is inserted,
             // and its insertion is recorded.
-            if (_removedSubtrees.Count > 0
-                && (_removedSubtrees.Contains(TreeRoot(target))
-                    || (change is ChildInsertedChange inserted && _removedSubtrees.Contains(inserted.Child))))
+            NoteDetachedChange(target, change);
+            return;
+        }
+
+        Append(change);
+    }
+
+    private void NoteDetachedChange(Node target, StyleChange? change)
+    {
+        if (_removedSubtrees.Count == 0)
+        {
+            return;
+        }
+
+        var root = TreeRoot(target);
+        if (!_removedSubtrees.TryGetValue(root, out var removedFrom))
+        {
+            // A removed subtree that joins another detached tree now has that
+            // tree's root.
+            if (change is ChildInsertedChange inserted && _removedSubtrees.TryGetValue(inserted.Child, out var parent))
             {
-                NoteStyleInputChange();
+                _removedSubtrees[root] = parent;
             }
 
             return;
         }
 
+        switch (change)
+        {
+            case ChildRemovedChange removed:
+                _removedSubtrees[removed.Child] = removedFrom;
+                Append(new ChildRemovedChange(removedFrom, removed.Child));
+                break;
+            case ChildInsertedChange:
+                // The removed subtree only gains nodes to inspect.
+                break;
+            default:
+                NoteStyleInputChange();
+                break;
+        }
+    }
+
+    private void Append(StyleChange? change)
+    {
         if (change is null || _styleChanges.Count == MaxStyleChanges)
         {
             NoteStyleInputChange();

@@ -250,7 +250,7 @@ internal static class QueryContainers
     }
 
     // Evicts root and every element whose style inherits through it.
-    private static void RemoveSubtree(CascadeCache cache, Element root)
+    internal static void RemoveSubtree(CascadeCache cache, Element root)
     {
         var stack = new Stack<Element>();
         stack.Push(root);

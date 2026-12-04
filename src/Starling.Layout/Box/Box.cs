@@ -109,6 +109,13 @@ public abstract class Box
     internal double? CachedMaxContentWidth;
 
     /// <summary>
+    /// Max-content width of this grid item at an indefinite height. It is a
+    /// separate slot because a grid measures a flex or grid container by its
+    /// children's frames, not by <see cref="CachedMaxContentWidth"/>'s extent.
+    /// </summary>
+    internal double? CachedGridMaxContentWidth;
+
+    /// <summary>
     /// The min- and max-content width of a blockified text-entry
     /// <c>&lt;input&gt;</c>: the width its <c>size</c> attribute asks for, not
     /// the width of its value. Set when the box lays out; null for other boxes.

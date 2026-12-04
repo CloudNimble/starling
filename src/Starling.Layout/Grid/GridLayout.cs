@@ -1644,8 +1644,22 @@ internal sealed class GridLayout
             return _block.ReplacedSize(image, measureWidth).Width;
         }
 
+        // The probe is fixed, so a clean subtree measures the same again. Not
+        // probing also keeps the item's final-layout reuse key, which the
+        // probe would clear.
+        if (height is null && !item.SubtreeDirty && item.CachedGridMaxContentWidth is { } cached)
+        {
+            return cached;
+        }
+
         _block.LayoutItem(item, measureWidth, height, measure: true);
-        return UsedContentWidth(item);
+        var width = UsedContentWidth(item);
+        if (height is null)
+        {
+            item.CachedGridMaxContentWidth = width;
+        }
+
+        return width;
     }
 
     /// <summary>

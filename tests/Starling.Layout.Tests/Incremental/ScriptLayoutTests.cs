@@ -72,6 +72,8 @@ public sealed class ScriptLayoutTests
     [DataRow("<div id=t style=\"font-size:10px\"><p>some text that wraps when it grows</p></div>", "font-size:40px", DisplayName = "font size reaches inherited text")]
     [DataRow("<div style=\"display:flex\"><div id=t style=\"width:10px\">a</div><div style=\"flex:1\">b</div></div>", "width:100px", DisplayName = "flex item resizes its sibling")]
     [DataRow("<div style=\"display:grid;grid-template-columns:auto 1fr\"><div id=t style=\"width:10px\">a</div><div>b</div></div>", "width:200px", DisplayName = "grid item resizes its track")]
+    [DataRow("<div style=\"display:grid;grid-template-columns:auto 1fr\"><div><p>x <span id=t style=\"display:inline-block;width:10px\">a</span></p></div><div>b</div></div>", "display:inline-block;width:200px", DisplayName = "deep write resizes an auto grid track")]
+    [DataRow("<div style=\"display:grid;grid-template-columns:auto auto;align-items:start\"><div style=\"display:flex\"><span>aaa bbb</span><span>ccc</span></div><div id=t style=\"height:5px\">x</div></div><div>after</div>", "height:15px;width:300px", DisplayName = "write in one grid item keeps a clean item's track")]
     [DataRow("<div id=t style=\"float:left;width:50px;height:50px\"></div><p>text beside the float wraps around it</p>", "float:left;width:300px;height:80px", DisplayName = "float pushes text")]
     [DataRow("<div id=t style=\"display:none\">x</div><div>after</div>", "display:block", DisplayName = "hidden element appears")]
     [DataRow("<div id=t>x</div><div>after</div>", "display:none", DisplayName = "element disappears")]
@@ -454,6 +456,116 @@ public sealed class ScriptLayoutTests
             "<div class=b><div id=q></div><div id=k class=k></div></div>",
             d => Get(d, "q").AppendChild(Div(d, "w")));
         yield return Row(
+            "attribute write inside a hidden element",
+            Box,
+            "<div style=\"display:none\"><meta id=a name=x content=a></div><div id=k class=k></div>",
+            d => Get(d, "a").SetAttribute("content", "b"));
+        yield return Row(
+            "attribute write inside a hidden element reaches a :has() anchor",
+            Box + ".p:has([title=y]) .k { width: 50px; }",
+            "<div class=p><div style=\"display:none\"><span id=a title=x></span></div><div id=k class=k></div></div>",
+            d => Get(d, "a").SetAttribute("title", "y"));
+        yield return Row(
+            "checked write inside a hidden element reaches a :has() anchor",
+            Box + ".p:has(:checked) .k { width: 50px; }",
+            "<div class=p><div style=\"display:none\"><input id=a type=checkbox></div><div id=k class=k></div></div>",
+            d => Get(d, "a").SetAttribute("checked", ""));
+        yield return Row(
+            "attribute write inside an element shown in the same batch",
+            Box + ".on > .h { display: block; } .h { display: none; } img { display: block; }",
+            "<div id=g><div class=h><img id=a width=10 height=10></div></div><div id=k class=k></div>",
+            d =>
+            {
+                Get(d, "g").SetAttribute("class", "on");
+                Get(d, "a").SetAttribute("width", "40");
+            });
+        yield return Row(
+            "list item value renumbers its later siblings",
+            "li { height: 10px; }",
+            "<ol><li id=a>a</li><li>b</li></ol>",
+            d => Get(d, "a").SetAttribute("value", "7"));
+        yield return Row(
+            "start write on a visible ordered list",
+            "li { height: 10px; }",
+            "<ol id=a><li>a</li><li>b</li></ol><div>after</div>",
+            d => Get(d, "a").SetAttribute("start", "70000"));
+        yield return Row(
+            "height write on a visible canvas",
+            "canvas { display: block; }",
+            "<canvas id=a width=10 height=10></canvas><div>after</div>",
+            d => Get(d, "a").SetAttribute("height", "40"));
+        yield return Row(
+            "attribute write on an element inside an svg",
+            "",
+            "<svg width=20 height=20><rect id=a width=5 height=5></rect></svg><div>after</div>",
+            d => Get(d, "a").SetAttribute("height", "10"));
+        yield return Row(
+            "attribute write on an svg element",
+            "",
+            "<p>a <svg id=a width=20 height=20><rect width=5 height=5></rect></svg> b</p><div>after</div>",
+            d => Get(d, "a").SetAttribute("width", "60"));
+        yield return Row(
+            "insert into a hidden element",
+            Box,
+            "<div id=h style=\"display:none\"><span>x</span></div><div id=k class=k></div>",
+            d => Get(d, "h").AppendChild(Div(d, "k")));
+        yield return Row(
+            "insert into a hidden element that an :empty rule shows",
+            Box + ".h { display: none; } .h:empty { display: block; height: 6px; }",
+            "<div><div id=h class=h><span id=a>x</span></div></div><div id=k class=k></div>",
+            d => Get(d, "a").RemoveFromParent());
+        yield return Row(
+            "insert into a hidden element that a :has() rule shows",
+            Box + ".h { display: none; } .h:has(> .on) { display: block; height: 6px; }",
+            "<div><div id=h class=h><span>x</span></div></div><div id=k class=k></div>",
+            d => Get(d, "h").AppendChild(Div(d, "on")));
+        yield return Row(
+            "node moved out of a removed subtree into a detached tree",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q><span id=r><b id=a class=on></b></span></div><div id=k class=k></div></div>",
+            d =>
+            {
+                var a = Get(d, "a");
+                Get(d, "r").RemoveFromParent();
+                d.CreateElement("div").AppendChild(a);
+            });
+        yield return Row(
+            "node moved out of a removed subtree into the document",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q><span id=r><b id=a class=on></b></span></div><div id=k class=k></div></div><div id=z></div>",
+            d =>
+            {
+                var a = Get(d, "a");
+                Get(d, "r").RemoveFromParent();
+                Get(d, "z").AppendChild(a);
+            });
+        yield return Row(
+            "node moved out of a removed subtree and written",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q><span id=r><b id=a class=on></b></span></div><div id=k class=k></div></div>",
+            d =>
+            {
+                var a = Get(d, "a");
+                Get(d, "r").RemoveFromParent();
+                d.CreateElement("div").AppendChild(a);
+                a.SetAttribute("class", "off");
+            });
+        yield return Row(
+            "attribute write shows the written element",
+            Box + ".h { display: none; } .h[title=y] { display: block; height: 9px; }",
+            "<div><div id=a class=h title=x></div></div><div id=k class=k></div>",
+            d => Get(d, "a").SetAttribute("title", "y"));
+        yield return Row(
+            "text moved out of a removed subtree empties nothing it left",
+            Box + ".e:empty + .k { width: 50px; }",
+            "<div><div id=e class=e><span id=r>x</span></div><div id=k class=k></div></div><div id=z></div>",
+            d =>
+            {
+                var r = Get(d, "r");
+                r.RemoveFromParent();
+                Get(d, "z").AppendChild(r.FirstChild!);
+            });
+        yield return Row(
             "write to a detached element and insert it",
             Box + ".on { width: 50px; }",
             "<div id=p></div>",
@@ -545,6 +657,25 @@ public sealed class ScriptLayoutTests
         var relaid = ForScript(session, document);
 
         LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
+    }
+
+    [TestMethod]
+    public void Write_below_an_element_restyled_by_the_previous_layout_inherits_its_new_style()
+    {
+        var sheet = CssParser.ParseStyleSheet(".on { font-size: 20px; } .k { width: 10em; height: 1px; }");
+        var document = Parse("<div id=a style=\"font-size:10px\"><div><div id=k class=k></div></div></div><div id=after></div>");
+        var session = new LayoutSession(Engine(sheet));
+        ForScript(session, document);
+
+        document.GetElementById("a")!.SetAttribute("class", "on");
+        document.GetElementById("a")!.SetAttribute("style", "");
+        ForScript(session, document);
+        document.GetElementById("k")!.SetAttribute("style", "height:2px");
+        var relaid = ForScript(session, document);
+
+        Find(relaid, "k").Frame.Width.Should().Be(200);
+        LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
+        FirstStyleDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
     }
 
     [TestMethod]

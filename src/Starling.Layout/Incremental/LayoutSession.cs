@@ -2,6 +2,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common.Diagnostics;
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout.Block;
 using Starling.Layout.Box;
@@ -61,6 +63,9 @@ public sealed class LayoutSession
 
     // Set while the retained tree is what a script layout from scratch builds.
     private ScriptBuild? _scriptBuild;
+
+    // The cascade cache of the last full build's final pass.
+    private CascadeCache? _builtStyles;
 
     public LayoutSession(StyleEngine style, IImageResolver? images = null, ILoggerFactory? loggerFactory = null)
     {
@@ -209,7 +214,7 @@ public sealed class LayoutSession
                 && built is not null
                 && viewport == _viewport
                 && built.Holds(_style, measurer, _images)
-                && RestyleChanged(changes))
+                && RestyleChanged(changes, built.Styles))
             {
                 var scoped = scroll is not null && cachesWereCoherent;
                 RunLayout(measurer, viewport, abort, incremental: true, scrollSink: scoped ? _relaidScrollers : null);
@@ -245,6 +250,7 @@ public sealed class LayoutSession
                 _scriptBuild = new ScriptBuild(inputs, sizes, _style.ContainerSizeLookup, measurer, _images.Version)
                 {
                     Drains = document.StyleChangeDrains,
+                    Styles = _builtStyles!,
                 };
             }
 
@@ -260,7 +266,7 @@ public sealed class LayoutSession
     // restyle. Returns false when a change can restyle more than subtrees or
     // a subtree cannot be rebuilt in place. A change under a node that has
     // since left the document is covered by that node's removal.
-    private bool RestyleChanged(IReadOnlyList<StyleChange> changes)
+    private bool RestyleChanged(IReadOnlyList<StyleChange> changes, CascadeCache styles)
     {
         if (changes.Count == 0)
         {
@@ -282,6 +288,10 @@ public sealed class LayoutSession
         }
 
         var roots = new List<Node>(changes.Count);
+        // Roots whose own style the changes keep.
+        var keptRoots = new List<Node>();
+        // Nodes whose changes are sound only when nothing at or below them renders.
+        var hiddenOnly = new List<Node>();
         foreach (var change in changes)
         {
             switch (change)
@@ -296,24 +306,32 @@ public sealed class LayoutSession
                     break;
 
                 case AttributeChange write:
-                    switch (_style.AttributeChangeReach(write.Element, write.Name, write.OldValue))
+                    if (!AddReachRoot(roots, write.Element, _style.AttributeChangeReach(write.Element, write.Name, write.OldValue)))
                     {
-                        case StyleChangeReach.Subtree:
-                            roots.Add(write.Element);
-                            break;
-                        case StyleChangeReach.ParentSubtree when write.Element.ParentNode is { } siblings:
-                            roots.Add(siblings);
-                            break;
-                        case StyleChangeReach.ParentSubtree:
-                            break;
-                        default:
-                            return false;
+                        return false;
+                    }
+
+                    // Box building and layout read other attributes, beyond the
+                    // element's subtree in cases such as an li element's value.
+                    // An svg element's attributes reach only the outer svg's
+                    // replaced box.
+                    if (!IsReadOnlyBySelectors(write.Name))
+                    {
+                        (write.Element.NamespaceURI == SvgNamespace ? roots : hiddenOnly).Add(write.Element);
+                    }
+
+                    break;
+
+                case CustomElementStateChange state:
+                    if (!AddReachRoot(roots, state.Element, _style.DefinedChangeReach()))
+                    {
+                        return false;
                     }
 
                     break;
 
                 case ChildInsertedChange inserted:
-                    if (!AddChildListRoot(roots, inserted.Parent, inserted.Child, changedChildren))
+                    if (!AddChildListRoot(roots, keptRoots, inserted.Parent, inserted.Child, changedChildren))
                     {
                         return false;
                     }
@@ -321,7 +339,7 @@ public sealed class LayoutSession
                     break;
 
                 case ChildRemovedChange removed:
-                    if (!AddChildListRoot(roots, removed.Parent, removed.Child, changedChildren))
+                    if (!AddChildListRoot(roots, keptRoots, removed.Parent, removed.Child, changedChildren))
                     {
                         return false;
                     }
@@ -332,7 +350,14 @@ public sealed class LayoutSession
                     if (text.ParentNode is { } holder)
                     {
                         var emptinessChanged = _style.UsesEmpty && wasEmpty != (text.Data.Length == 0);
-                        roots.Add(emptinessChanged ? holder.ParentNode ?? holder : holder);
+                        if (emptinessChanged)
+                        {
+                            roots.Add(holder.ParentNode ?? holder);
+                        }
+                        else
+                        {
+                            keptRoots.Add(holder);
+                        }
                     }
 
                     break;
@@ -342,10 +367,36 @@ public sealed class LayoutSession
             }
         }
 
-        return RebuildRoots(roots);
+        return RebuildRoots(roots, keptRoots, hiddenOnly, styles);
     }
 
-    private bool AddChildListRoot(List<Node> roots, Node parent, Node child, HashSet<Node>? changedChildren)
+    private static bool AddReachRoot(List<Node> roots, Element element, StyleChangeReach reach)
+    {
+        switch (reach)
+        {
+            case StyleChangeReach.Subtree:
+                roots.Add(element);
+                return true;
+            case StyleChangeReach.ParentSubtree:
+                if (element.ParentNode is { } parent)
+                {
+                    roots.Add(parent);
+                }
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsReadOnlyBySelectors(string attribute)
+        => attribute == "class"
+            || attribute.StartsWith("data-", StringComparison.Ordinal)
+            || attribute.StartsWith("aria-", StringComparison.Ordinal);
+
+    private const string SvgNamespace = "http://www.w3.org/2000/svg";
+
+    private bool AddChildListRoot(List<Node> roots, List<Node> keptRoots, Node parent, Node child, HashSet<Node>? changedChildren)
     {
         var reach = _style.ChildListChangeReach(parent, child);
         if (reach == StyleChangeReach.Document)
@@ -357,7 +408,15 @@ public sealed class LayoutSession
         // through sibling combinators, its siblings'.
         var parentMatchChanges = reach == StyleChangeReach.ParentSubtree
             || (_style.UsesEmpty && !HasUnchangedContent(parent, changedChildren));
-        roots.Add(parentMatchChanges ? Up(parent) ?? parent : parent);
+        if (parentMatchChanges)
+        {
+            roots.Add(Up(parent) ?? parent);
+        }
+        else
+        {
+            keptRoots.Add(parent);
+        }
+
         return true;
     }
 
@@ -381,12 +440,20 @@ public sealed class LayoutSession
         return false;
     }
 
-    private bool RebuildRoots(List<Node> roots)
+    private bool RebuildRoots(List<Node> roots, List<Node> keptRoots, List<Node> hiddenOnly, CascadeCache styles)
     {
-        var elements = new HashSet<Element>();
-        foreach (var root in roots)
+        foreach (var node in hiddenOnly)
         {
-            if (!root.IsConnected)
+            if (node.IsConnected && !IsHidden(node, styles, ownStyleKept: false))
+            {
+                return false;
+            }
+        }
+
+        var elements = new HashSet<Element>();
+        foreach (var root in roots.Concat(keptRoots))
+        {
+            if (!root.IsConnected || IsHidden(root, styles, ownStyleKept: keptRoots.Contains(root)))
             {
                 continue;
             }
@@ -401,7 +468,7 @@ public sealed class LayoutSession
 
         foreach (var element in elements)
         {
-            if (!HasAncestorIn(element, elements) && !RebuildWithin(element))
+            if (!HasAncestorIn(element, elements) && !RebuildWithin(element, styles))
             {
                 return false;
             }
@@ -410,15 +477,38 @@ public sealed class LayoutSession
         return true;
     }
 
+    // True when the retained style of an ancestor, or of the node when the
+    // changes keep its style, has display: none. Either nothing at or below
+    // the node renders, or that style is stale because the element lies in a
+    // restyled subtree, whose rebuild covers the node.
+    private static bool IsHidden(Node node, CascadeCache styles, bool ownStyleKept)
+    {
+        for (var n = ownStyleKept ? node : Up(node); n is not null; n = Up(n))
+        {
+            if (n is Element ancestor
+                && styles.TryGet(ancestor, out var style)
+                && style.Get(PropertyId.Display) is CssKeyword { Name: var display }
+                && display.Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // A level change or split re-buckets the parent's children, so a refused
     // rebuild retries at the nearest ancestors with boxes before the caller
-    // rebuilds the document.
-    private bool RebuildWithin(Element element)
+    // rebuilds the document. The styles outside the rebuilt subtree stay valid
+    // in the retained cache, since the changes restyle only that subtree.
+    private bool RebuildWithin(Element element, CascadeCache styles)
     {
         const int MaxAncestorRetries = 3;
+        styles.ClearShared();
         for (var attempt = 0; attempt <= MaxAncestorRetries; attempt++)
         {
-            if (RebuildAndSplice(element, nowMs: null))
+            QueryContainers.RemoveSubtree(styles, element);
+            if (RebuildAndSplice(element, nowMs: null, styles))
             {
                 return true;
             }
@@ -472,8 +562,12 @@ public sealed class LayoutSession
         ITextMeasurer Measurer,
         int ImageVersion)
     {
-        /// <summary>The inline style write log drain count after that layout.</summary>
+        /// <summary>The style change log drain count after that layout.</summary>
         public required int Drains { get; init; }
+
+        /// <summary>The computed styles the tree holds, which a restyle
+        /// updates in place.</summary>
+        public required CascadeCache Styles { get; init; }
 
         public bool Holds(StyleEngine style, ITextMeasurer measurer, IImageResolver images)
             => ReferenceEquals(measurer, Measurer)
@@ -606,6 +700,7 @@ public sealed class LayoutSession
             _textMap.Clear();
             var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
             _root = builder.Build(document, cache);
+            _builtStyles = cache;
             RunLayout(measurer, viewport, abort, incremental: true);
             return _root;
         });
@@ -654,7 +749,7 @@ public sealed class LayoutSession
                     break;
 
                 case LayoutChangeKind.LayoutRelevantAttr:
-                    if (m.Target is not Element attrEl || !RebuildAndSplice(attrEl, nowMs))
+                    if (m.Target is not Element attrEl || !RebuildAndSplice(attrEl, nowMs, new CascadeCache()))
                     {
                         return false;
                     }
@@ -746,7 +841,7 @@ public sealed class LayoutSession
             return true; // no box (display:none) — nothing to do
         }
 
-        return RebuildAndSplice(el, nowMs);
+        return RebuildAndSplice(el, nowMs, new CascadeCache());
     }
 
     /// <summary>
@@ -757,7 +852,7 @@ public sealed class LayoutSession
     /// no longer produces a single box — cases where the parent's structure
     /// would shift.
     /// </summary>
-    private bool RebuildAndSplice(Element element, double? nowMs)
+    private bool RebuildAndSplice(Element element, double? nowMs, CascadeCache styles)
     {
         if (!_elementMap.TryGetValue(element, out var oldBox))
         {
@@ -780,7 +875,7 @@ public sealed class LayoutSession
         // A level flip would re-bucket the parent's anonymous wrapping, so it
         // falls back to a full rebuild.
         var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
-        var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style));
+        var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style), styles);
         if (newBox is null || newBox.Kind != oldBox.Kind)
         {
             return false;

@@ -15,9 +15,9 @@ public abstract record StyleChange
 /// <summary>The element's <c>style</c> attribute changed.</summary>
 public sealed record InlineStyleChange(Element Element) : StyleChange;
 
-/// <summary>The element's <c>class</c>, <c>data-*</c> or <c>aria-*</c>
-/// attribute changed. <paramref name="OldValue"/> is null when the attribute
-/// was absent.</summary>
+/// <summary>An attribute of the element without a namespace changed, other
+/// than <c>style</c> and <c>id</c>. <paramref name="OldValue"/> is null when
+/// the attribute was absent.</summary>
 public sealed record AttributeChange(Element Element, string Name, string? OldValue) : StyleChange;
 
 /// <summary><paramref name="Child"/> was inserted into <paramref name="Parent"/>.
@@ -25,9 +25,15 @@ public sealed record AttributeChange(Element Element, string Name, string? OldVa
 public sealed record ChildInsertedChange(Node Parent, Node Child) : StyleChange;
 
 /// <summary><paramref name="Child"/> was removed from <paramref name="Parent"/>.
-/// Its subtree is as it was at the removal unless it was inserted again.</summary>
+/// Unless it was inserted again, its subtree holds every node it held at the
+/// removal, except nodes that left it, which the log reports as removed from
+/// the same parent.</summary>
 public sealed record ChildRemovedChange(Node Parent, Node Child) : StyleChange;
 
 /// <summary>The text node's data changed. <paramref name="WasEmpty"/> tells
 /// whether the data was empty before the change.</summary>
 public sealed record TextChange(Text Text, bool WasEmpty) : StyleChange;
+
+/// <summary>The element's custom element state changed, which decides whether
+/// it matches <c>:defined</c>.</summary>
+public sealed record CustomElementStateChange(Element Element) : StyleChange;

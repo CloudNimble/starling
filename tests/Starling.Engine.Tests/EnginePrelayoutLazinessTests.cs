@@ -57,6 +57,31 @@ public sealed class EnginePrelayoutLazinessTests
         outcome.DisplayText.Should().Contain("w=140");
     }
 
+    [TestMethod]
+    [DataRow("x-a:defined + .k { width: 50px; }", "<x-a></x-a><div id=k class=k></div>", DisplayName = "sibling of the upgraded element")]
+    [DataRow(".p:has(x-a:defined) .k { width: 50px; }", "<div class=p><div><x-a></x-a></div><div id=k class=k></div></div>", DisplayName = "descendant of a :has() anchor")]
+    [DataRow("x-a:not(:defined) .k { width: 50px; }", "<x-a><div id=k class=k></div></x-a>", DisplayName = "descendant of the upgraded element")]
+    public async Task Geometry_read_after_a_custom_element_upgrade_matches_defined_rules(string rule, string body)
+    {
+        var expected = rule.Contains(":not(", StringComparison.Ordinal) ? 10 : 50;
+        var html = $$"""
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } {{rule}}</style></head>
+            <body>{{body}}<p id='out'>?</p>
+            <script>
+                var k = document.getElementById('k');
+                var before = k.getBoundingClientRect().width;
+                customElements.define('x-a', class extends HTMLElement {});
+                document.getElementById('out').textContent = 'w=' + before + ',' + k.getBoundingClientRect().width;
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain($"w={60 - expected},{expected}");
+    }
+
     private static async Task<(RenderOutcome Outcome, PrelayoutProbe Probe)> RenderAsync(string html)
     {
         var tempHtml = Path.Combine(Path.GetTempPath(), $"starling-prelayout-{Guid.NewGuid():N}.html");

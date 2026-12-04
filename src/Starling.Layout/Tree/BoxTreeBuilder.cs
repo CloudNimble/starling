@@ -318,15 +318,16 @@ internal sealed class BoxTreeBuilder
     /// <c>display:contents</c>) — the caller falls back to a full rebuild in that
     /// case, since the parent's box structure would change. Anonymous-block
     /// wrapping is applied to the rebuilt subtree so it matches a full build.
+    /// <paramref name="cache"/> must hold no entry for the subtree; the
+    /// subtree's new styles are added to it.
     /// </summary>
-    public Box.Box? RebuildElementSubtree(Element element, ComputedStyle? parentStyle, bool blockifyParent)
+    public Box.Box? RebuildElementSubtree(Element element, ComputedStyle? parentStyle, bool blockifyParent, CascadeCache cache)
     {
         if (_elementMap is not null && _elementMap.TryGetValue(element, out var old) && old.IsInlineSplitPiece)
         {
             return null;
         }
 
-        var cache = new CascadeCache();
         _style.PrecomputeTree(element, cache);
         // A scratch parent collects the build output; we only keep the single
         // child box (if exactly one was produced).
