@@ -99,7 +99,12 @@ public sealed partial class PageSession : IAsyncDisposable
             var scroll = page.ScrollState.Root;
             page.Scripting?.UpdateIntersectionObservations(scroll.OffsetX, scroll.OffsetY,
                 page.Viewport.Width, page.Viewport.Height);
-            Relayout();
+            // Animation and transition listeners run here and may change the page, so tick before comparing.
+            _engine.PrepareAnimationFrame(page, _frameTimeMs);
+            if (CurrentFrameInputs() != _laidOutInputs)
+            {
+                Relayout();
+            }
             return State();
         }, ct);
 
@@ -224,6 +229,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _page = old.Relayout(root, old.Style, viewport);
         AdoptScriptLayout();
         old.Dispose();
+        _laidOutInputs = CurrentFrameInputs();
     }
 
     private void AdoptScriptLayout()

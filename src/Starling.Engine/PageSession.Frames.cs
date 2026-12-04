@@ -9,6 +9,11 @@ public sealed partial class PageSession
 {
     private FrameInputs? _renderedInputs;
 
+    // The inputs of the last layout this session ran. A load's own layout does not count: it runs
+    // without a frame clock and records no starting values for transitions, so the first advance
+    // on a new document lays it out again.
+    private FrameInputs? _laidOutInputs;
+
     /// <summary>
     /// Sets device pixels per CSS pixel. Layout and input stay in CSS pixels. Works before the first
     /// navigation; a loaded page sees the new <c>window.devicePixelRatio</c> at once.
@@ -30,7 +35,8 @@ public sealed partial class PageSession
     /// <summary>
     /// False only when the next <see cref="RenderAsync"/> would return the same pixels as the last one.
     /// True after a navigation, resize, scale change, scroll, focus or hover change, DOM change, or while
-    /// an animation or transition runs. False before any page has loaded.
+    /// an animation or transition runs. A script that runs every frame without changing the DOM leaves
+    /// it false. False before any page has loaded.
     /// </summary>
     public Task<bool> NeedsRenderAsync(CancellationToken ct = default)
         => ReadAsync(() => CurrentFrameInputs() != _renderedInputs, ct);
@@ -54,6 +60,7 @@ public sealed partial class PageSession
     }
 
     // Everything a CPU frame reads besides the layout tree, which Relayout rebuilds from these.
+    // AdvanceAsync lays the page out again only when one of them differs from the last layout.
     private FrameInputs? CurrentFrameInputs()
     {
         if (_page is not { } page)

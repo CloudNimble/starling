@@ -204,6 +204,259 @@ public sealed class PageSessionFrameTests
         (await session.NeedsRenderAsync()).Should().BeTrue();
     }
 
+    [TestMethod]
+    [DataRow("requestAnimationFrame(tick);", "")]
+    [DataRow("requestAnimationFrame(tick);", "box.style.backgroundColor = 'rgb(255, 0, 0)';")]
+    [DataRow("requestAnimationFrame(tick);", "box.className = 'box';")]
+    [DataRow("requestAnimationFrame(tick);", "box.getBoundingClientRect();")]
+    [DataRow("setTimeout(tick, 16);", "")]
+    [DataRow("setTimeout(tick, 16);", "box.style.backgroundColor = 'rgb(255, 0, 0)';")]
+    public async Task Script_loop_that_changes_no_pixels_stays_clean(string schedule, string work)
+    {
+        using var files = new Pages();
+        var url = files.Write("noop-loop.html", $$"""
+            <style>body{margin:0}.box{width:40px;height:40px}</style>
+            <div id=box class=box style="background-color: rgb(255, 0, 0)"></div>
+            <script>
+            var box = document.getElementById('box');
+            var ticks = 0;
+            function tick(){ ticks++; {{work}} {{schedule}} }
+            tick();
+            document.addEventListener('click', function(){ document.title = String(ticks); });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await RenderAsync(session);
+        var ticksAtRender = int.Parse((await session.ClickAsync(10, 10)).Value.Title!);
+        await RenderAsync(session);
+
+        foreach (var time in new long[] { 100, 150, 200, 250, 1_000 })
+        {
+            await session.AdvanceAsync(time);
+            (await session.NeedsRenderAsync()).Should().BeFalse($"the loop changed no pixels by {time} ms");
+        }
+
+        var ticksAtEnd = int.Parse((await session.ClickAsync(10, 10)).Value.Title!);
+        ticksAtEnd.Should().BeGreaterThan(ticksAtRender, "the loop must keep running for the check to mean anything");
+    }
+
+    [TestMethod]
+    [DataRow("requestAnimationFrame(tick);")]
+    [DataRow("setTimeout(tick, 16);")]
+    public async Task Script_loop_that_changes_a_colour_is_stale_after_each_change(string schedule)
+    {
+        using var files = new Pages();
+        var url = files.Write("colour-loop.html", $$"""
+            <style>body{margin:0}div{width:40px;height:40px;background-color:rgb(255,0,0)}</style>
+            <div id=box></div>
+            <script>
+            var box = document.getElementById('box');
+            var blue = false;
+            function tick(){
+              blue = !blue;
+              box.style.backgroundColor = blue ? 'rgb(0, 0, 255)' : 'rgb(255, 0, 0)';
+              {{schedule}}
+            }
+            document.addEventListener('click', tick);
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(10, 10);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        var expected = Blue;
+        using (var first = await session.RenderAsync())
+        {
+            first.GetPixel(10, 10).Should().Be(expected);
+        }
+
+        foreach (var time in new long[] { 20, 40, 60, 80 })
+        {
+            await session.AdvanceAsync(time);
+            expected = expected == Blue ? Red : Blue;
+
+            (await session.NeedsRenderAsync()).Should().BeTrue($"the colour changed at {time} ms");
+            using var frame = await session.RenderAsync();
+            frame.GetPixel(10, 10).Should().Be(expected);
+        }
+    }
+
+    [TestMethod]
+    public async Task Host_changes_mark_the_frame_dirty_while_a_no_op_loop_runs()
+    {
+        using var files = new Pages();
+        var url = files.Write("busy.html", """
+            <style>body{margin:0}div{height:400px;background:linear-gradient(#ff0000,#0000ff)}</style>
+            <input id=field><div></div>
+            <script>
+            function frame(){ requestAnimationFrame(frame); }
+            frame();
+            setInterval(function(){}, 16);
+            </script>
+            """);
+        var next = files.Write("next.html", "<p>next</p>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        long time = 0;
+
+        async Task SettleAsync()
+        {
+            await RenderAsync(session);
+            time += 50;
+            await session.AdvanceAsync(time);
+            (await session.NeedsRenderAsync()).Should().BeFalse();
+        }
+
+        await SettleAsync();
+        await session.ScrollAsync(10, 10, 0, 50);
+        (await session.NeedsRenderAsync()).Should().BeTrue("the page scrolled");
+        await SettleAsync();
+        await session.ScrollToAsync(0, 0);
+        await session.FocusAsync("#field");
+        (await session.NeedsRenderAsync()).Should().BeTrue("focus moved");
+        await SettleAsync();
+        await session.TypeTextAsync("Hi");
+        (await session.NeedsRenderAsync()).Should().BeTrue("text was typed");
+        await SettleAsync();
+        await session.ResizeAsync(new ViewportSize(210, 60));
+        (await session.NeedsRenderAsync()).Should().BeTrue("the viewport changed");
+        await SettleAsync();
+        (await session.NavigateAsync(next)).IsOk.Should().BeTrue();
+        (await session.NeedsRenderAsync()).Should().BeTrue("a new page loaded");
+    }
+
+    [TestMethod]
+    [DataRow("transform", "translateY(6px)")]
+    [DataRow("transform", "translateX(0) scale(1)")]
+    [DataRow("box-shadow", "0 0 4px rgb(0,0,0)")]
+    [DataRow("background-image", "linear-gradient(#ff0000,#0000ff)")]
+    [DataRow("opacity", ".5")]
+    public async Task Declared_transition_at_rest_stays_clean(string property, string value)
+    {
+        using var files = new Pages();
+        var url = files.Write("rest.html", $$"""
+            <style>body{margin:0}div{width:40px;height:40px;background:#ff0000;{{property}}:{{value}};transition:{{property}} 500ms}</style>
+            <div></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await RenderAsync(session);
+
+        foreach (var time in new long[] { 50, 100, 600, 1_200 })
+        {
+            await session.AdvanceAsync(time);
+            (await session.NeedsRenderAsync()).Should().BeFalse($"no value changed by {time} ms");
+        }
+    }
+
+    [TestMethod]
+    public async Task Animation_without_keyframes_stays_clean()
+    {
+        using var files = new Pages();
+        var url = files.Write("missing.html", """
+            <style>div{width:40px;height:40px;background:#ff0000;animation:missing 1s linear infinite}</style><div></div>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await RenderAsync(session);
+
+        foreach (var time in new long[] { 100, 600, 1_200 })
+        {
+            await session.AdvanceAsync(time);
+            (await session.NeedsRenderAsync()).Should().BeFalse($"no animation runs at {time} ms");
+        }
+    }
+
+    [TestMethod]
+    public async Task Transform_transition_is_dirty_while_running_then_settles_clean()
+    {
+        using var files = new Pages();
+        var url = files.Write("slide.html", """
+            <style>
+            body{margin:0;background:#0000ff}
+            div{width:20px;height:20px;background:#ff0000;transform:translateX(0);transition:transform 200ms linear}
+            .moved{transform:translateX(40px)}
+            </style>
+            <div></div>
+            <script>document.addEventListener('click', function(){ document.querySelector('div').className = 'moved'; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+        await session.ClickAsync(5, 5);
+        await RenderAsync(session);
+
+        await session.AdvanceAsync(200);
+        (await session.NeedsRenderAsync()).Should().BeTrue("the box is halfway");
+        using (var halfway = await session.RenderAsync())
+        {
+            halfway.GetPixel(5, 10).Should().Be(Blue);
+            halfway.GetPixel(30, 10).Should().Be(Red);
+        }
+        await session.AdvanceAsync(500);
+        (await session.NeedsRenderAsync()).Should().BeTrue("the last frame differs from the one mid-transition");
+        using (var done = await session.RenderAsync())
+        {
+            done.GetPixel(30, 10).Should().Be(Blue);
+            done.GetPixel(50, 10).Should().Be(Red);
+        }
+        foreach (var time in new long[] { 600, 700, 1_300 })
+        {
+            await session.AdvanceAsync(time);
+            (await session.NeedsRenderAsync()).Should().BeFalse($"the transition ended before {time} ms");
+        }
+    }
+
+    [TestMethod]
+    [DataRow("document.getElementById('box').style.backgroundColor = 'rgb(0, 0, 255)';")]
+    [DataRow("document.getElementById('box').className = 'blue';")]
+    [DataRow("document.getElementById('label').setAttribute('data-label', 'generated text');")]
+    [DataRow("document.getElementById('link').removeAttribute('href');")]
+    [DataRow("document.getElementById('pic').setAttribute('alt', 'a much longer replacement text');")]
+    [DataRow("document.getElementById('field').value = 'typed by script';")]
+    [DataRow("document.getElementById('check').checked = true;")]
+    [DataRow("document.getElementById('field').focus();")]
+    [DataRow("window.scrollTo(0, 30);")]
+    [DataRow("document.getElementById('scroller').scrollTop = 30;")]
+    [DataRow("document.getElementById('area').value = 'typed by script';")]
+    [DataRow("document.getElementById('choice').selectedIndex = 1;")]
+    [DataRow("document.getElementById('more').open = true;")]
+    [DataRow("document.getElementById('box').setAttribute('hidden', '');")]
+    [DataRow("document.getElementById('box').textContent = 'text';")]
+    public async Task Timer_change_that_affects_pixels_reaches_the_next_frame(string change)
+    {
+        using var files = new Pages();
+        var url = files.Write("change.html", $$"""
+            <style>#box{width:40px;height:40px;background-color:rgb(255,0,0)}
+            body{margin:0;height:400px}.blue{background-color:rgb(0,0,255) !important}
+            input:focus{outline:4px solid rgb(0,0,255)}a:link{color:rgb(255,0,0)}
+            #label::after{content:attr(data-label)}</style>
+            <div id=box></div><p id=label></p><a id=link href="https://example.com/">link</a>
+            <input id=field><input id=check type=checkbox><img id=pic alt=x src="missing.png">
+            <textarea id=area></textarea><select id=choice><option>one<option>two</select>
+            <details id=more><summary>more</summary><p>detail</p></details>
+            <div id=scroller style="width:60px;height:30px;overflow:auto"><p>a</p><p>b</p><p>c</p><p>d</p></div>
+            <script>document.addEventListener('click', function(){
+              setTimeout(function(){ {{change}} }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(250, 280);
+        using var before = await session.RenderAsync();
+
+        await session.AdvanceAsync(50);
+        (await session.NeedsRenderAsync()).Should().BeFalse();
+        await session.AdvanceAsync(150);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeFalse("the change is visible");
+    }
+
     private static async Task RenderAsync(PageSession session)
     {
         using var frame = await session.RenderAsync();
