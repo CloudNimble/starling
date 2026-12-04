@@ -44,7 +44,6 @@ struct PointerDown { double x, y; int32_t button; uint32_t modifiers; };
 struct PointerUp { double x, y; int32_t button; uint32_t modifiers; };
 struct PointerMove { double x, y; };
 struct Scroll { double x, y, delta_x, delta_y; };
-// Fails until a page has loaded, so post it only after that.
 struct Resize { int32_t width, height; };
 struct DeviceScale { double device_pixels_per_css_pixel; };
 struct TypeText { std::string utf8; };

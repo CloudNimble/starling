@@ -412,7 +412,7 @@ int main(int argc, char **argv) {
     int32_t texture_height = 0;
 
     {
-        // A session takes no resize before its first load, so it starts at the page area's size in CSS pixels.
+        // The page area in CSS pixels, so the first page lays out once.
         int window_width = 0;
         int window_height = 0;
         glfwGetWindowSize(window, &window_width, &window_height);
@@ -506,7 +506,7 @@ int main(int argc, char **argv) {
             const ImVec2 shown(io.DisplaySize.x, io.DisplaySize.y - page_top);
             const int32_t width = static_cast<int32_t>(shown.x / scale);
             const int32_t height = static_cast<int32_t>(shown.y / scale);
-            if (status.has_page && width > 0 && height > 0 && (width != page_width || height != page_height)) {
+            if (width > 0 && height > 0 && (width != page_width || height != page_height)) {
                 page_width = width;
                 page_height = height;
                 engine.post(Resize{width, height});
