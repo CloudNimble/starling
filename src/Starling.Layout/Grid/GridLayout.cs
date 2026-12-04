@@ -212,7 +212,8 @@ internal sealed class GridLayout
                 colSizes = SizeTracks(colTracks, colContrib, colMin, availableWidth, columnGap, stretchCols);
             }
 
-            colX = TrackPositions(colSizes, colTracks, columnGap, out _);
+            colX = TrackPositions(colSizes, colTracks, columnGap, out var totalWidth);
+            DistributeContent(colX, colTracks, availableWidth, totalWidth, Keyword(style, PropertyId.JustifyContent));
         }
 
         // --- Item inline sizes, block-axis contributions ---------------------
@@ -309,6 +310,8 @@ internal sealed class GridLayout
             rowGap = ResolveGap(style, PropertyId.RowGap, totalHeight);
             rowY = TrackPositions(rowSizes, rowTracks, rowGap, out _);
         }
+
+        DistributeContent(rowY, rowTracks, explicitHeight, totalHeight, Keyword(style, PropertyId.AlignContent));
 
         // §12.1 step 3: with the rows sized, a percentage height resolves
         // against the item's grid area. Content that depends on that height,
@@ -1462,6 +1465,55 @@ internal sealed class GridLayout
         }
         total = anyVisible ? cursor - gap : 0;
         return pos;
+    }
+
+    /// <summary>
+    /// css-align-3 §5.3: moves the tracks by the free space a definite
+    /// container leaves around them. Overflow is unsafe, so a negative free
+    /// space centres or end-aligns tracks past the start edge. The space-*
+    /// values fall back to start when there is no free space to share.
+    /// </summary>
+    private static void DistributeContent(double[] pos, TrackDef[] defs, double? available, double total, string? keyword)
+    {
+        if (available is not { } size)
+        {
+            return;
+        }
+
+        var visible = 0;
+        foreach (var def in defs)
+        {
+            if (!def.Collapsed)
+            {
+                visible++;
+            }
+        }
+
+        var free = size - total;
+        var share = free > 0 ? free : 0;
+        var (offset, between) = keyword switch
+        {
+            "center" => (free / 2, 0d),
+            "end" or "flex-end" or "right" => (free, 0d),
+            "space-between" when visible > 1 => (0d, share / (visible - 1)),
+            "space-around" when visible > 0 => (share / visible / 2, share / visible),
+            "space-evenly" => (share / (visible + 1), share / (visible + 1)),
+            _ => (0d, 0d),
+        };
+        if (offset == 0 && between == 0)
+        {
+            return;
+        }
+
+        var before = 0;
+        for (var i = 0; i < pos.Length; i++)
+        {
+            pos[i] += offset + (before * between);
+            if (!defs[i].Collapsed)
+            {
+                before++;
+            }
+        }
     }
 
     /// <summary>Extent of a grid area along one axis, internal gaps included.</summary>

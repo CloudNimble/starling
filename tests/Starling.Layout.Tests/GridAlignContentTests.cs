@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Spec;
 
 namespace Starling.Layout.Tests;
 
@@ -46,6 +47,47 @@ public sealed class GridAlignContentTests
 
         var a = ById(root, "a")!;
         a.Frame.Y.Should().BeApproximately(0, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#distribution-grid", "5.3 Content distribution in grid containers")]
+    [DataRow("center", 30, 20, 50, 30)]
+    [DataRow("end", 60, 40, 80, 50)]
+    [DataRow("space-between", 0, 0, 80, 50)]
+    [DataRow("space-around", 15, 10, 65, 40)]
+    [DataRow("space-evenly", 20, 13.33, 60, 36.67)]
+    public void Content_alignment_distributes_free_space_around_the_tracks(string keyword, double firstX, double firstY, double lastX, double lastY)
+    {
+        // Two 20px columns in 100px and two 10px rows in 60px leave 60px and
+        // 40px of free space for justify-content and align-content.
+        var root = Layout($$"""
+            <body><div style="display:grid; grid-template-columns:20px 20px; grid-template-rows:10px 10px; width:100px; height:60px; justify-content:{{keyword}}; align-content:{{keyword}}">
+              <div id="first"></div><div></div><div></div><div id="last"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var first = ById(root, "first")!.Frame;
+        var last = ById(root, "last")!.Frame;
+        first.X.Should().BeApproximately(firstX, 0.01);
+        first.Y.Should().BeApproximately(firstY, 0.01);
+        last.X.Should().BeApproximately(lastX, 0.01);
+        last.Y.Should().BeApproximately(lastY, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css-align-3", "https://drafts.csswg.org/css-align-3/#overflow-values", "4.4 Overflow alignment")]
+    public void Centered_track_wider_than_the_content_box_overflows_both_sides()
+    {
+        // A 16px icon column centred in a 28px button with 8px side padding:
+        // the 12px content box is 4px too narrow, so the track starts at -2px.
+        var root = Layout("""
+            <body><div style="display:grid; place-content:center; grid-template-columns:16px; width:28px; height:28px; padding:0 8px; box-sizing:border-box">
+              <div id="icon" style="height:16px"></div>
+            </div></body>
+            """, new Size(800, 600));
+
+        var icon = ById(root, "icon")!.Frame;
+        (icon.X, icon.Y).Should().Be((-2d, 6d));
     }
 
     private static Box.Box? ById(Box.Box root, string id)
