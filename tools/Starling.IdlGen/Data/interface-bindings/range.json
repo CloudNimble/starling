@@ -9,9 +9,9 @@
     { "interface": "Document", "members": ["createRange"] }
   ],
   "associatedDocumentConstructors": ["Range"],
-  "escapeHatches": [],
-  "notImplemented": [
+  "escapeHatches": [
     "Range.getBoundingClientRect",
     "Range.getClientRects"
-  ]
+  ],
+  "notImplemented": []
 }

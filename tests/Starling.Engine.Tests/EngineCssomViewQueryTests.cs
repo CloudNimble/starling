@@ -142,6 +142,42 @@ public sealed class EngineCssomViewQueryTests
         standards.DisplayText.Should().Contain("CSS1Compat:html");
     }
 
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", "9")]
+    public async Task Range_text_rects_have_one_rect_per_line_at_the_laid_out_text_position()
+    {
+        // Chrome's values. The text starts inside #box's border and padding
+        // (13+3+7, 40+3+5); the span's 30px padding separates the two text
+        // nodes; the space that wraps "aaaa bbbb" does not widen the first line.
+        var html = @"<!doctype html><html><body style='margin:0;font:16px/20px monospace'>
+            <p id='out' style='margin:0;height:20px'>?</p>
+            <div id='box' style='position:absolute;left:13px;top:40px;border:3px solid;padding:5px 7px;width:600px'>abc <span style='padding-left:30px'>x</span></div>
+            <div id='narrow' style='position:absolute;left:0;top:100px;width:5ch'>aaaa bbbb</div>
+            <div id='word' style='position:absolute;left:0;top:200px'>aaaa</div>
+            <div id='words' style='position:absolute;left:0;top:300px'>one two three</div>
+            <script>
+                function textRange(node) { var r = document.createRange(); r.selectNodeContents(node); return r; }
+                var box = document.getElementById('box');
+                var abc = textRange(box.firstChild).getClientRects();
+                var x = textRange(box.lastChild.firstChild).getBoundingClientRect();
+                var narrow = textRange(document.getElementById('narrow').firstChild).getClientRects();
+                var word = textRange(document.getElementById('word').firstChild).getBoundingClientRect();
+                var words = textRange(document.getElementById('words').firstChild).getClientRects();
+                document.getElementById('out').textContent = [
+                    'origin=' + abc[0].left + ',' + Math.floor(abc[0].top),
+                    'gap=' + Math.round((x.left - abc[0].right) * 10) / 10,
+                    'lines=' + narrow.length,
+                    'firstLine=' + (Math.abs(narrow[0].width - word.width) < 0.01),
+                    'oneLine=' + words.length
+                ].join(' ');
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("origin=23,48 gap=30 lines=2 firstLine=true oneLine=1");
+    }
+
     private static async Task<RenderOutcome> RenderHtmlAsync(string html)
     {
         var tempHtml = Path.Combine(Path.GetTempPath(), $"starling-cssom-view-{Guid.NewGuid():N}.html");

@@ -1275,8 +1275,9 @@ public sealed class DomRange : IAbstractRange
     }
 
     /// <summary>A node is "contained" in this range when both its boundary
-    /// points fall strictly inside the range (DOM §4.6 "node containment").</summary>
-    private bool IsContainedInRange(Node n)
+    /// points fall inside the range (DOM §5.5 "contained"). Does not check
+    /// that <paramref name="n"/> shares the range's root.</summary>
+    public bool IsContainedInRange(Node n)
     {
         // start-of-range &lt;= start-of-node AND end-of-node &lt;= end-of-range
         if (ComparePoints(StartContainer, StartOffset,

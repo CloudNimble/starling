@@ -199,7 +199,7 @@ internal sealed class BoxTreeBuilder
                         continue;
                     }
 
-                    var textBox = new TextBox(data, parentStyle);
+                    var textBox = new TextBox(data, parentStyle) { TextNode = text };
                     if (_textMap is not null)
                     {
                         _textMap[text] = textBox;
@@ -561,7 +561,7 @@ internal sealed class BoxTreeBuilder
                     }
                     else
                     {
-                        var fresh = new TextBox(t.Data, parentBox.Style);
+                        var fresh = new TextBox(t.Data, parentBox.Style) { TextNode = t };
                         if (_textMap is not null)
                         {
                             _textMap[t] = fresh;

@@ -301,6 +301,10 @@ public sealed class TextBox : Box
     /// muted placeholder gray instead of the element's <c>color</c>.</summary>
     public bool IsPlaceholder { get; init; }
 
+    /// <summary>The DOM text node this run renders, or null for generated text
+    /// such as markers, pseudo-element content and form-control labels.</summary>
+    public Starling.Dom.Text? TextNode { get; init; }
+
     /// <summary>
     /// Populated by the inline formatting context: one entry per line fragment
     /// drawn from this text run. Painter consumes this list.

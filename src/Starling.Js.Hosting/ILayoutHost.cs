@@ -37,6 +37,13 @@ public interface ILayoutHost
     /// only post-snapshot).</summary>
     bool TryGetBoundingClientRect(Element element, out LayoutRect rect);
 
+    /// <summary>One rect per line fragment of <paramref name="text"/>, in
+    /// content order and in the coordinate space of
+    /// <see cref="TryGetBoundingClientRect"/>. Each rect spans the fragment's
+    /// advance width and its line box height. Empty when the node has no
+    /// rendered text. Default: empty.</summary>
+    IReadOnlyList<LayoutRect> GetTextClientRects(Text text) => [];
+
     /// <summary>Metrics modelled on the HTMLElement layout
     /// properties: <c>offsetWidth</c> / <c>offsetHeight</c> include the
     /// border box; <c>offsetTop</c> / <c>offsetLeft</c> are relative to

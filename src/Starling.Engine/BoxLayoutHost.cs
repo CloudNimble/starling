@@ -30,6 +30,7 @@ namespace Starling.Engine;
 internal sealed class BoxLayoutHost : ILayoutHost
 {
     private readonly Dictionary<Element, Box> _boxByElement = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Text, TextBox> _boxByText = new(ReferenceEqualityComparer.Instance);
     private readonly Document? _document;
     /// <summary>Recompute delegate. The string argument is the trigger reason
     /// — the binding entry that forced layout (e.g. <c>"offsetWidth"</c>,
@@ -209,6 +210,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _root = root;
         _style = style;
         _boxByElement.Clear();
+        _boxByText.Clear();
         Index(root);
         _cascadeCache = new CascadeCache();
         _laidOutVersion = _document?.LayoutInvalidationVersion ?? 0;
@@ -242,6 +244,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _root = root;
         _style = style;
         _boxByElement.Clear();
+        _boxByText.Clear();
         // A fresh StyleEngine means every ancestor cascade we previously
         // cached is stale — entries are tied to the old engine's selector
         // index / sheet ordering. Drop the cache so it rebuilds against the
@@ -292,6 +295,11 @@ internal sealed class BoxLayoutHost : ILayoutHost
             _boxByElement[e] = box;
         }
 
+        if (box is TextBox { TextNode: { } text } textBox)
+        {
+            _boxByText[text] = textBox;
+        }
+
         foreach (var child in box.Children)
         {
             Index(child);
@@ -309,6 +317,47 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
         rect = default;
         return false;
+    }
+
+    public IReadOnlyList<LayoutRect> GetTextClientRects(Text text)
+    {
+        EnsureFresh("getClientRects");
+        if (!_boxByText.TryGetValue(text, out var box) || box.Fragments.Count == 0)
+        {
+            return [];
+        }
+
+        // Fragment X/Y are relative to the text box's frame, as the painter
+        // draws them. Inline layout splits a line's text into word and space
+        // fragments; a text node has one rect per line, so fragments that share
+        // a line are merged. A space that ends a wrapped line is removed (CSS
+        // Text 3 §4.1.2), so it does not widen that line's rect.
+        var (x, y) = BorderEdgeInDocument(box);
+        var fragments = box.Fragments;
+        var rects = new List<LayoutRect>();
+        for (var i = 0; i < fragments.Count; i++)
+        {
+            var fragment = fragments[i];
+            var wrapsAfter = i + 1 < fragments.Count && fragments[i + 1].Y != fragment.Y;
+            if (wrapsAfter && rects.Count > 0 && string.IsNullOrWhiteSpace(fragment.Text)
+                && rects[^1].Y == y + fragment.Y)
+            {
+                continue;
+            }
+
+            var rect = new LayoutRect(x + fragment.X, y + fragment.Y, fragment.Width, fragment.Height);
+            if (rects.Count > 0 && rects[^1].Y == rect.Y)
+            {
+                var line = rects[^1];
+                var left = Math.Min(line.Left, rect.Left);
+                rects[^1] = new LayoutRect(left, line.Y, Math.Max(line.Right, rect.Right) - left, Math.Max(line.Height, rect.Height));
+                continue;
+            }
+
+            rects.Add(rect);
+        }
+
+        return rects;
     }
 
     public bool IsLayoutCurrent =>

@@ -320,6 +320,100 @@ public sealed class CssomViewBindingTests
         Eval(rt, "result = document.documentElement.scrollTop;").AsNumber.Should().Be(300);
     }
 
+    // Document-space rects (CSS px) for the Range geometry tests. #d is the
+    // range's container, so it is never selected; #e's parent #s is selected,
+    // so #e contributes nothing of its own; #sep lies past the range's end.
+    private static (JsRuntime Runtime, FakeScrollHost Host) NewRangeGeometrySession()
+    {
+        var doc = Starling.Html.HtmlParser.Parse(
+            "<html><body><div id='d'>ab<span id='s'><em id='e'>cd</em></span><b id='sep'>/</b></div>" +
+            "<i id='z1'></i><i id='z2'></i><i id='n'></i></body></html>");
+        Element Id(string id) => doc.GetElementById(id)!;
+        var host = new FakeScrollHost();
+        host.Rects[Id("d")] = new LayoutRect(0, 0, 500, 100);
+        host.Rects[Id("s")] = new LayoutRect(50, 20, 40, 18);
+        host.Rects[Id("e")] = new LayoutRect(52, 21, 30, 16);
+        host.Rects[Id("sep")] = new LayoutRect(95, 20, 8, 18);
+        host.Rects[Id("z1")] = new LayoutRect(5, 6, 0, 10);
+        host.Rects[Id("z2")] = new LayoutRect(100, 200, 0, 0);
+        host.Rects[Id("n")] = new LayoutRect(50, 60, 10, 10);
+        host.TextRects[(Text)Id("d").FirstChild!] = [new LayoutRect(10, 20, 30, 18), new LayoutRect(10, 38, 25, 18)];
+        host.TextRects[(Text)Id("e").FirstChild!] = [new LayoutRect(53, 22, 28, 15)];
+        host.TextRects[(Text)Id("sep").FirstChild!] = [new LayoutRect(95, 20, 8, 18)];
+
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"),
+            new WindowInstallOptions(InnerWidth: 800, InnerHeight: 600, LayoutHost: host));
+        return (runtime, host);
+    }
+
+    private const string RectText = """
+        function rect(r) { return [r.x, r.y, r.width, r.height].join(','); }
+        function rects(list) { return Array.prototype.map.call(list, rect).join(';'); }
+        function byId(id) { return document.getElementById(id); }
+        """;
+
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", section: "9")]
+    [SpecFact]
+    public void Range_getClientRects_lists_selected_elements_without_selected_parents_and_selected_text_in_order()
+    {
+        var (rt, _) = NewRangeGeometrySession();
+        Eval(rt, RectText + """
+            var r = document.createRange();
+            r.selectNodeContents(byId('d'));
+            r.setEndBefore(byId('sep'));
+            result = rects(r.getClientRects());
+            """).AsString.Should().Be("10,20,30,18;10,38,25,18;50,20,40,18;53,22,28,15");
+    }
+
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getboundingclientrect", section: "9")]
+    [SpecFact]
+    public void Range_getBoundingClientRect_unites_the_client_rects()
+    {
+        var (rt, _) = NewRangeGeometrySession();
+        Eval(rt, RectText + """
+            var r = document.createRange();
+            r.selectNodeContents(byId('d'));
+            r.setEndBefore(byId('sep'));
+            var b = r.getBoundingClientRect();
+            result = rect(b) + '|' + [b.top, b.right, b.bottom, b.left].join(',');
+            """).AsString.Should().Be("10,20,80,36|20,90,56,10");
+    }
+
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getboundingclientrect", section: "9")]
+    [SpecFact]
+    public void Range_getBoundingClientRect_skips_empty_rects_unless_every_rect_is_empty()
+    {
+        var (rt, _) = NewRangeGeometrySession();
+        Eval(rt, RectText + """
+            var allEmpty = document.createRange();
+            allEmpty.setStartBefore(byId('z1'));
+            allEmpty.setEndAfter(byId('z2'));
+            var mixed = document.createRange();
+            mixed.setStartBefore(byId('z1'));
+            mixed.setEndAfter(byId('n'));
+            result = [rects(allEmpty.getClientRects()), rect(allEmpty.getBoundingClientRect()),
+                rect(mixed.getBoundingClientRect())].join('|');
+            """).AsString.Should().Be("5,6,0,10;100,200,0,0|5,6,0,10|50,60,10,10");
+    }
+
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", section: "9")]
+    [SpecFact]
+    public void Range_geometry_is_empty_for_a_range_outside_the_document_or_without_selected_nodes()
+    {
+        var (rt, _) = NewRangeGeometrySession();
+        Eval(rt, RectText + """
+            var detached = document.createElement('div');
+            detached.appendChild(document.createTextNode('xy'));
+            var outside = document.createRange();
+            outside.selectNodeContents(detached);
+            var collapsed = document.createRange();
+            collapsed.setStart(byId('d'), 1);
+            result = [outside.getClientRects().length, rect(outside.getBoundingClientRect()),
+                collapsed.getClientRects().length, rect(collapsed.getBoundingClientRect())].join('|');
+            """).AsString.Should().Be("0|0,0,0,0|0|0,0,0,0");
+    }
+
     /// <summary>ILayoutHost fake with real scroll-state semantics: per-element
     /// scrollers with clamp-on-write offsets, plus a root entry — the same
     /// contract BoxLayoutHost implements over the engine's ScrollStateStore.
@@ -332,11 +426,15 @@ public sealed class CssomViewBindingTests
         }
 
         public readonly Dictionary<Element, LayoutRect> Rects = new();
+        public readonly Dictionary<Text, LayoutRect[]> TextRects = new();
         public readonly Dictionary<Element, Scroller> Scrollers = new();
         public Scroller Root = new();
 
         public bool TryGetBoundingClientRect(Element element, out LayoutRect rect)
             => Rects.TryGetValue(element, out rect);
+
+        public IReadOnlyList<LayoutRect> GetTextClientRects(Text text)
+            => TextRects.GetValueOrDefault(text, []);
 
         public bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics)
         {

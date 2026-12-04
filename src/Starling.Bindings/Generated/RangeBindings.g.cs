@@ -208,6 +208,16 @@ internal static partial class RangeBindings
         });
         IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
             JsValue.String(IdlMarshal.Receiver<DomRange>(realm, thisValue, "Range", "toString").Stringify()));
+        IdlInterfaces.Operation(realm, prototype, "getClientRects", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DomRange>(realm, thisValue, "Range", "getClientRects");
+            return RangeGetClientRects(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getBoundingClientRect", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DomRange>(realm, thisValue, "Range", "getBoundingClientRect");
+            return RangeGetBoundingClientRect(realm, self, thisValue.AsObject);
+        });
         IdlInterfaces.Operation(realm, prototype, "createContextualFragment", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<DomRange>(realm, thisValue, "Range", "createContextualFragment");
@@ -236,4 +246,8 @@ internal static partial class RangeBindings
         var startOffset = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.RequiredMember(realm, dictionary, "StaticRangeInit", "startOffset"));
         return new StaticRangeInit(EndContainer: endContainer, EndOffset: endOffset, StartContainer: startContainer, StartOffset: startOffset);
     }
+
+    private static partial JsValue RangeGetClientRects(JsRealm realm, DomRange self, JsObject wrapper);
+
+    private static partial JsValue RangeGetBoundingClientRect(JsRealm realm, DomRange self, JsObject wrapper);
 }
