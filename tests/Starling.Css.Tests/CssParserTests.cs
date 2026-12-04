@@ -83,6 +83,43 @@ public sealed class CssParserTests
     }
 
     [TestMethod]
+    [Spec("css-syntax-3", "https://drafts.csswg.org/css-syntax-3/", "5.5.2")]
+    [Spec("css-syntax-3", "https://drafts.csswg.org/css-syntax-3/", "5.5.3")]
+    [DataRow("@position-try --a { margin: 0; right: anchor(right); } .x { color: red; }")]
+    [DataRow("@foo a { margin: 0; } .x { color: red; }")]
+    [DataRow("@foo a { .y { color: blue; } margin: 0; } .x { color: red; }")]
+    [DataRow("@media all { color: red; } .x { color: red; }")]
+    [DataRow("@media all { .q } .x { color: red; }")]
+    [DataRow("@media all { @foo bar } .x { color: red; }")]
+    [DataRow(".p { color: red; @foo } .x { color: red; }")]
+    public void Closing_brace_ends_a_block_whatever_it_holds(string css)
+    {
+        var sheet = CssParser.ParseStyleSheet(css);
+
+        sheet.Rules.OfType<StyleRule>().Should().ContainSingle(r => IsClassRule(r, "x"))
+            .Which.Declarations.Should().ContainSingle(d => d.Name == "color");
+    }
+
+    [TestMethod]
+    [Spec("css-syntax-3", "https://drafts.csswg.org/css-syntax-3/", "5.5.3")]
+    public void Closing_brace_ends_an_unknown_at_rule_inside_a_layer()
+    {
+        var sheet = CssParser.ParseStyleSheet("""
+            @layer l { @position-try --a { margin: 0; } .x { color: red; } }
+            .z { color: red; }
+            """);
+
+        var layer = sheet.Rules.OfType<AtRule>().Should().ContainSingle(r => r.Name == "layer").Subject;
+        layer.Rules.OfType<StyleRule>().Should().ContainSingle(r => IsClassRule(r, "x"));
+        sheet.Rules.OfType<StyleRule>().Should().ContainSingle(r => IsClassRule(r, "z"));
+    }
+
+    private static bool IsClassRule(StyleRule rule, string className)
+        => rule.Prelude.Where(v => v is not CssTokenValue { Token.Type: CssTokenType.Whitespace }).ToList() is
+            [CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '.' } }, CssTokenValue { Token.Type: CssTokenType.Ident } ident] &&
+            ident.Token.Value == className;
+
+    [TestMethod]
     public void At_rule_with_only_prelude_and_semicolon_has_no_block()
     {
         var sheet = CssParser.ParseStyleSheet("@import url(a.css);");

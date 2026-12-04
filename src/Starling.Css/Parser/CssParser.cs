@@ -64,7 +64,7 @@ public sealed class CssParser
             if (allowNesting && Current.Type == CssTokenType.AtKeyword)
             {
                 // Nested at-rule inside a style rule.
-                nestedRules.Add(ConsumeAtRule(insideStyleRule: true));
+                nestedRules.Add(ConsumeAtRule(RuleContext.StyleRuleBlock));
                 continue;
             }
 
@@ -77,7 +77,11 @@ public sealed class CssParser
 
             if (allowNesting && LooksLikeNestedRuleStart())
             {
-                nestedRules.Add(ConsumeQualifiedRule(allowNested: true));
+                if (ConsumeQualifiedRule(insideBlock: true) is { } nestedRule)
+                {
+                    nestedRules.Add(nestedRule);
+                }
+
                 continue;
             }
 
@@ -140,7 +144,7 @@ public sealed class CssParser
 
             if (Current.Type == CssTokenType.AtKeyword)
             {
-                var atRule = ConsumeAtRule(insideStyleRule: false);
+                var atRule = ConsumeAtRule(topLevel ? RuleContext.Stylesheet : RuleContext.AtRuleBlock);
                 // CSS Syntax 3 §8.1: @charset is not a real at-rule. The decode
                 // layer may honor a leading @charset, but it never appears in the
                 // CSSOM rule list — drop it here so cssRules excludes it.
@@ -152,20 +156,24 @@ public sealed class CssParser
                 continue;
             }
 
-            rules.Add(ConsumeQualifiedRule(allowNested: false));
+            if (ConsumeQualifiedRule(insideBlock: !topLevel) is { } rule)
+            {
+                rules.Add(rule);
+            }
         }
 
         return rules;
     }
 
-    private AtRule ConsumeAtRule(bool insideStyleRule)
+    private AtRule ConsumeAtRule(RuleContext context)
     {
         var name = Current.Value;
         _position++;
-        var prelude = ConsumeComponentValuesUntil(
-            preserveWhitespace: false,
-            CssTokenType.Semicolon,
-            CssTokenType.LeftBrace);
+        // CSS Syntax 3 §5.5.2: inside a block, an unmatched `}` ends the at-rule and is
+        // left for the enclosing block, so the rules after that block still parse.
+        var prelude = context == RuleContext.Stylesheet
+            ? ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace)
+            : ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
         if (Current.Type == CssTokenType.Semicolon)
         {
             _position++;
@@ -197,8 +205,7 @@ public sealed class CssParser
         // its body is a mix of declarations and nested rules, the same as the parent style rule.
         // We wrap bare declarations in a synthetic StyleRule with `&` as prelude so the
         // cascade walker treats them as applying to the parent selector.
-        if (insideStyleRule && name is "media" or "supports" or "layer" ||
-            insideStyleRule && IsConditionalAtRule(name))
+        if (context == RuleContext.StyleRuleBlock && IsConditionalAtRule(name))
         {
             var (decls, nested) = ParseDeclarationsAndNested(allowNesting: true);
             var combined = new List<CssRule>();
@@ -231,15 +238,18 @@ public sealed class CssParser
         return new StyleRule(prelude, declarations, null);
     }
 
-    private StyleRule ConsumeQualifiedRule(bool allowNested)
+    /// <summary>Returns null when a rule inside a block has no <c>{}</c> body, which
+    /// CSS Syntax 3 §5.5.3 drops. The <c>}</c> that ended it stays unconsumed.</summary>
+    private StyleRule? ConsumeQualifiedRule(bool insideBlock)
     {
-        var prelude = ConsumeComponentValuesUntil(
-            preserveWhitespace: true,
-            CssTokenType.LeftBrace,
-            CssTokenType.Eof);
+        // CSS Syntax 3 §5.5.3: inside a block, an unmatched `}` ends the prelude, so declarations
+        // in an unknown at-rule's block cannot swallow the block's `}` and the rules after it.
+        var prelude = insideBlock
+            ? ConsumeComponentValuesUntil(preserveWhitespace: true, CssTokenType.LeftBrace, CssTokenType.RightBrace, CssTokenType.Eof)
+            : ConsumeComponentValuesUntil(preserveWhitespace: true, CssTokenType.LeftBrace, CssTokenType.Eof);
         if (Current.Type != CssTokenType.LeftBrace)
         {
-            return new StyleRule(prelude, [], null);
+            return insideBlock ? null : new StyleRule(prelude, [], null);
         }
 
         _position++;
@@ -426,5 +436,12 @@ public sealed class CssParser
         {
             values.RemoveAt(0);
         }
+    }
+
+    private enum RuleContext
+    {
+        Stylesheet,
+        AtRuleBlock,
+        StyleRuleBlock,
     }
 }
