@@ -36,8 +36,9 @@ public sealed partial class PageSession
     /// False only when the next <see cref="RenderAsync"/> would return the same pixels as the last one.
     /// True after a navigation, resize, scale change, scroll, focus or hover change, DOM change outside
     /// unrendered elements such as <c>title</c> and <c>script</c>, or while an animation or transition
-    /// runs. A script that runs every frame without such a change leaves it false. False before any
-    /// page has loaded.
+    /// runs. An attribute write counts as a DOM change only when
+    /// <see cref="Document.AttributeAffectsRendering"/> holds for it. A script that runs every frame
+    /// without such a change leaves it false. False before any page has loaded.
     /// </summary>
     public Task<bool> NeedsRenderAsync(CancellationToken ct = default)
         => ReadAsync(() => CurrentFrameInputs() != _renderedInputs, ct);
