@@ -1,0 +1,5 @@
+module CStarling {
+    header "../../../../src/Starling.Native/starling.h"
+    link "Starling.Native"
+    export *
+}
