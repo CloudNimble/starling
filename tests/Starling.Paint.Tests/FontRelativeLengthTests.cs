@@ -23,6 +23,31 @@ public sealed class FontRelativeLengthTests
         ById(root, "ch").Frame.Width.Should().BeApproximately(zeros, 0.5);
     }
 
+    // Chrome: the OS/2 sxHeight (Open Sans 1096/2048 em).
+    [TestMethod]
+    [Spec("css-values-4", "https://www.w3.org/TR/css-values-4/#ex", section: "6.1.1")]
+    public void Ex_is_the_x_height_of_the_used_font()
+    {
+        var doc = HtmlParser.Parse("<body style=\"margin:0;font:32px 'Open Sans'\"><div id=\"ex\" style=\"width:10ex;height:1px\"></div></body>");
+        var (root, _) = new Painter().LayoutDocumentWithStyle(doc, new Starling.Layout.Size(800, 100));
+
+        ById(root, "ex").Frame.Width.Should().BeApproximately(171.25, 0.01);
+    }
+
+    // CSS 2.1 §10.8.1: the box's midpoint sits half the parent's x-height above
+    // the baseline. Open Sans 16px/40px: baseline 17 + floor((40 - 22) / 2) = 26,
+    // so a 20px box's top is 26 - 8.5625 / 2 - 10 (Chrome: 11.719).
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#propdef-vertical-align", section: "10.8.1")]
+    public void Vertical_align_middle_uses_the_parent_x_height()
+    {
+        var doc = HtmlParser.Parse(
+            "<body style=\"margin:0\"><div style=\"font:16px/40px 'Open Sans'\">x<span id=\"m\" style=\"display:inline-block;width:2px;height:20px;vertical-align:middle\"></span></div></body>");
+        var (root, _) = new Painter().LayoutDocumentWithStyle(doc, new Starling.Layout.Size(800, 100));
+
+        ById(root, "m").Frame.Y.Should().BeApproximately(11.71875, 0.01);
+    }
+
     private static Starling.Layout.Box.Box ById(Starling.Layout.Box.Box root, string id)
         => TryById(root, id) ?? throw new InvalidOperationException($"no box for #{id}");
 

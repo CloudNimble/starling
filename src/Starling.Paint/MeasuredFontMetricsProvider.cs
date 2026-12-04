@@ -7,8 +7,8 @@ namespace Starling.Paint;
 
 /// <summary>
 /// Font metrics from the fonts layout measures text with, so a <c>ch</c>
-/// length is the advance of "0" in the used font (CSS Values 4 §6.1.1).
-/// The other metrics keep the <see cref="HeuristicFontMetricsProvider"/> ratios.
+/// length is the advance of "0" and an <c>ex</c> the x-height of the used
+/// font (CSS Values 4 §6.1.1). The other metrics keep the <see cref="HeuristicFontMetricsProvider"/> ratios.
 /// </summary>
 internal sealed class MeasuredFontMetricsProvider(Func<ITextMeasurer> measurer) : IFontMetricsProvider
 {
@@ -34,6 +34,7 @@ internal sealed class MeasuredFontMetricsProvider(Func<ITextMeasurer> measurer) 
         return s_heuristic.Resolve(key.Family, key.SizePx, key.Style, key.Weight, key.OpticalSizePx) with
         {
             ZeroAdvancePx = measurer().MeasureWidth("0", key.SizePx, spec),
+            XHeightPx = measurer().XHeight(key.SizePx, spec),
         };
     }
 }

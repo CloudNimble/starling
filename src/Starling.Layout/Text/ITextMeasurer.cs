@@ -323,6 +323,11 @@ public interface ITextMeasurer
     /// <summary>Distance from the top of the line box to the alphabetic baseline.</summary>
     double Baseline(double fontSize, FontSpec spec);
 
+    /// <summary>The font's x-height in CSS px: the height of its lowercase
+    /// letters above the baseline, which <c>ex</c> and
+    /// <c>vertical-align: middle</c> use.</summary>
+    double XHeight(double fontSize, FontSpec spec);
+
     /// <summary>
     /// The font's average and widest character widths in CSS px, which size a
     /// text field, or null when the font has no OS/2 average width.
@@ -368,6 +373,8 @@ public sealed class DefaultTextMeasurer : ITextMeasurer
     public double NormalLineHeight(double fontSize, FontSpec spec) => fontSize * 1.2;
 
     public double Baseline(double fontSize, FontSpec spec) => fontSize * 0.8;
+
+    public double XHeight(double fontSize, FontSpec spec) => fontSize * 0.5;
 
     public CharWidths? CharWidths(double fontSize, FontSpec spec) => null;
 

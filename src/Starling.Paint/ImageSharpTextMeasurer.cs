@@ -161,6 +161,26 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
         return new CharWidths(average * scale, (xMax - xMin) * scale);
     }
 
+    public double XHeight(double fontSize, FontSpec spec)
+    {
+        if (fontSize <= 0)
+        {
+            return 0;
+        }
+
+        // Chrome uses the OS/2 sxHeight, or for a font without one the height
+        // of its 'x' glyph rounded out to whole pixels.
+        var font = GetFont((float)fontSize, spec);
+        var fm = font.FontMetrics;
+        if (fm.XHeight > 0)
+        {
+            return fm.XHeight * font.Size / fm.UnitsPerEm;
+        }
+
+        var bounds = TextMeasurer.MeasureBounds("x", ImageSharpFontLookup.BaselineTextOptions(font));
+        return bounds.Height > 0 ? Math.Ceiling(-bounds.Top) : fontSize * 0.5;
+    }
+
     // SixLabors.Fonts exposes ascender/descender/line-gap in font design units
     // on HorizontalMetrics; scale by (fontSize / UnitsPerEm) to get CSS px.
     // Descender is signed (negative below baseline in OpenType) — abs it so

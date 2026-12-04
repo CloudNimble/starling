@@ -2014,9 +2014,8 @@ internal sealed class InlineLayout
             "text-top" => new AlignedItem(box, line, height, LineAnchor.Baseline, -parentAscent, marginTop),
             "text-bottom" => new AlignedItem(box, line, height, LineAnchor.Baseline,
                 _measurer.NormalLineHeight(parentSize, parentSpec) - parentAscent - height, marginTop),
-            // The midpoint sits half the parent's x-height above the baseline;
-            // the measurer has no x-height, so it is taken as 0.5em.
-            "middle" => new AlignedItem(box, line, height, LineAnchor.Baseline, -parentSize / 4 - height / 2, marginTop),
+            // The midpoint sits half the parent's x-height above the baseline.
+            "middle" => new AlignedItem(box, line, height, LineAnchor.Baseline, -_measurer.XHeight(parentSize, parentSpec) / 2 - height / 2, marginTop),
             _ => new AlignedItem(box, line, height, LineAnchor.Baseline, -ascent - raise, marginTop),
         };
     }
