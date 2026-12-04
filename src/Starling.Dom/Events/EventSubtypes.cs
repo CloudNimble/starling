@@ -16,6 +16,9 @@ public class MouseEvent : UiEvent
     public double ScreenX { get; init; }
     public double ScreenY { get; init; }
     public short Button { get; init; }
+
+    /// <summary>Bit mask of held buttons: 1 primary, 2 secondary, 4 auxiliary.</summary>
+    public ushort Buttons { get; init; }
     public bool CtrlKey { get; init; }
     public bool ShiftKey { get; init; }
     public bool AltKey { get; init; }

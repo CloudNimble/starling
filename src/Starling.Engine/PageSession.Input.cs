@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
 using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
@@ -9,6 +10,8 @@ namespace Starling.Engine;
 public sealed partial class PageSession
 {
     private Element? _pointerTarget;
+    private Element? _pressTarget;
+    private ushort _heldButtons;
 
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
         => ReadAsync(() =>
@@ -49,18 +52,19 @@ public sealed partial class PageSession
                 if (_pointerTarget is { } previous)
                 {
                     Dispatch(previous, new MouseEvent("mouseout", new EventInit(Bubbles: true))
-                    { ClientX = x, ClientY = y, RelatedTarget = target });
+                    { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = target });
                 }
                 if (target is not null)
                 {
                     Dispatch(target, new MouseEvent("mouseover", new EventInit(Bubbles: true))
-                    { ClientX = x, ClientY = y, RelatedTarget = _pointerTarget });
+                    { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = _pointerTarget });
                 }
                 _pointerTarget = target;
             }
             if (target is not null)
             {
-                Dispatch(target, new MouseEvent("mousemove", new EventInit(Bubbles: true)) { ClientX = x, ClientY = y });
+                Dispatch(target, new MouseEvent("mousemove", new EventInit(Bubbles: true))
+                { ClientX = x, ClientY = y, Buttons = _heldButtons });
             }
             Relayout();
             return State();
@@ -71,6 +75,55 @@ public sealed partial class PageSession
 
     public Task<Result<PageState, RenderError>> ClickAsync(string selector, CancellationToken ct = default)
         => RunAsync(() => ClickElementAsync(First(selector), 0, 0, ct), ct);
+
+    /// <summary>
+    /// Presses <paramref name="button"/> at a viewport point and dispatches <c>mousedown</c>. The button stays held,
+    /// so <see cref="MoveAsync"/> reports it in <c>buttons</c>, until <see cref="MouseUpAsync"/> releases it.
+    /// </summary>
+    public Task<PageState> MouseDownAsync(double x, double y, MouseButton button, bool shift = false, bool ctrl = false,
+        bool alt = false, bool meta = false, CancellationToken ct = default)
+        => ReadAsync(() =>
+        {
+            var pointer = new PointerInput(x, y, button, shift, ctrl, alt, meta);
+            var target = Target(Hit(x, y).Box);
+            var mask = ButtonMask(button);
+            var pressed = target is null || target.HasAttribute("disabled") ? null : target;
+            if (pressed is not null)
+            {
+                Press(pressed, pointer);
+            }
+            _heldButtons |= mask;
+            if (button == MouseButton.Primary)
+            {
+                _pressTarget = pressed;
+            }
+            Relayout();
+            return State();
+        }, ct);
+
+    /// <summary>
+    /// Releases <paramref name="button"/> at a viewport point and dispatches <c>mouseup</c>. A primary release over
+    /// the element that received the matching <c>mousedown</c> also dispatches <c>click</c>, which can follow a link.
+    /// </summary>
+    public Task<Result<PageState, RenderError>> MouseUpAsync(double x, double y, MouseButton button, bool shift = false,
+        bool ctrl = false, bool alt = false, bool meta = false, CancellationToken ct = default)
+        => RunAsync(() =>
+        {
+            var pointer = new PointerInput(x, y, button, shift, ctrl, alt, meta);
+            var target = Target(Hit(x, y).Box);
+            var pressed = _pressTarget;
+            _heldButtons &= (ushort)~ButtonMask(button);
+            if (button == MouseButton.Primary)
+            {
+                _pressTarget = null;
+            }
+            if (target is null || target.HasAttribute("disabled"))
+            {
+                Relayout();
+                return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
+            }
+            return ReleaseAsync(target, pointer, button == MouseButton.Primary && target == pressed, ct);
+        }, ct);
 
     public Task<PageState> TypeTextAsync(string text, CancellationToken ct = default)
         => ReadAsync(() =>
@@ -118,6 +171,10 @@ public sealed partial class PageSession
                     EditText(el, "\n", "insertLineBreak");
                 }
             }
+            if (!down.DefaultPrevented && key == "Tab" && !ctrl && !alt && !meta)
+            {
+                MoveFocus(page.Document, backward: shift);
+            }
             Dispatch(target, Key("keyup"));
             Relayout();
             return State();
@@ -129,32 +186,117 @@ public sealed partial class PageSession
         {
             return Result<PageState, RenderError>.Ok(State());
         }
-        var down = new MouseEvent("mousedown", new EventInit(Bubbles: true, Cancelable: true)) { ClientX = x, ClientY = y };
+        var pointer = new PointerInput(x, y, MouseButton.Primary, false, false, false, false);
+        Press(target, pointer);
+        return await ReleaseAsync(target, pointer, click: true, ct).ConfigureAwait(false);
+    }
+
+    private void Press(Element target, PointerInput pointer)
+    {
+        var down = pointer.Create("mousedown", _heldButtons | ButtonMask(pointer.Button));
         Dispatch(target, down);
-        if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        if (!down.DefaultPrevented && pointer.Button == MouseButton.Primary
+            && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
         {
             Focus(target);
         }
-        Dispatch(target, new MouseEvent("mouseup", new EventInit(Bubbles: true, Cancelable: true)) { ClientX = x, ClientY = y });
-        var click = new MouseEvent("click", new EventInit(Bubbles: true, Cancelable: true)) { ClientX = x, ClientY = y };
-        Dispatch(target, click);
-        if (!click.DefaultPrevented)
+    }
+
+    private async Task<Result<PageState, RenderError>> ReleaseAsync(Element target, PointerInput pointer, bool click,
+        CancellationToken ct)
+    {
+        Dispatch(target, pointer.Create("mouseup", _heldButtons));
+        if (click)
         {
-            for (var anchor = target; anchor is not null; anchor = anchor.ParentElement)
+            var clicked = pointer.Create("click", _heldButtons);
+            Dispatch(target, clicked);
+            if (!clicked.DefaultPrevented)
             {
-                if (anchor.LocalName == "a" && anchor.GetAttribute("href") is { } href)
+                for (var anchor = target; anchor is not null; anchor = anchor.ParentElement)
                 {
-                    var url = LinkResolver.Resolve(href, _history.Reload());
-                    if (url is not null)
+                    if (anchor.LocalName == "a" && anchor.GetAttribute("href") is { } href)
                     {
-                        return await NavigateToAsync(url, ct).ConfigureAwait(false);
+                        var url = LinkResolver.Resolve(href, _history.Reload());
+                        if (url is not null)
+                        {
+                            return await NavigateToAsync(url, ct).ConfigureAwait(false);
+                        }
+                        break;
                     }
-                    break;
                 }
             }
         }
         Relayout();
         return Result<PageState, RenderError>.Ok(State());
+    }
+
+    // [UI Events] buttons numbers the secondary and auxiliary bits the other way round from button.
+    private static ushort ButtonMask(MouseButton button) => button switch
+    {
+        MouseButton.Primary => 1,
+        MouseButton.Auxiliary => 4,
+        MouseButton.Secondary => 2,
+        _ => throw new ArgumentOutOfRangeException(nameof(button), button, "Unknown mouse button."),
+    };
+
+    private readonly record struct PointerInput(double X, double Y, MouseButton Button, bool Shift, bool Ctrl, bool Alt,
+        bool Meta)
+    {
+        public MouseEvent Create(string type, int buttons) => new(type, new EventInit(Bubbles: true, Cancelable: true))
+        {
+            ClientX = X,
+            ClientY = Y,
+            Button = (short)Button,
+            Buttons = (ushort)buttons,
+            ShiftKey = Shift,
+            CtrlKey = Ctrl,
+            AltKey = Alt,
+            MetaKey = Meta,
+        };
+    }
+
+    // [HTML] Sequential focus navigation: positive tabindex values first in ascending order, then tabindex 0 and
+    // focusable-by-default elements in tree order. The ends wrap because the session has no browser chrome.
+    private void MoveFocus(Document document, bool backward)
+    {
+        var order = document.DescendantElements()
+            .Select(el => (Element: el, Index: TabIndex(el)))
+            .Where(entry => entry.Index >= 0)
+            .OrderBy(entry => entry.Index == 0 ? int.MaxValue : entry.Index)
+            .Select(entry => entry.Element)
+            .ToList();
+        if (order.Count == 0)
+        {
+            return;
+        }
+        var current = document.FocusedElement is { } focused ? order.IndexOf(focused) : -1;
+        var next = current < 0
+            ? (backward ? order.Count - 1 : 0)
+            : (current + (backward ? order.Count - 1 : 1)) % order.Count;
+        Focus(order[next]);
+    }
+
+    // Returns -1 for an element that is not in the sequential focus order.
+    private static int TabIndex(Element element)
+    {
+        if (element.HasAttribute("disabled")
+            || (element.LocalName == "input" && HtmlFormControls.InputType(element).Equals("hidden", StringComparison.OrdinalIgnoreCase)))
+        {
+            return -1;
+        }
+        if (element.GetAttribute("tabindex") is { } attribute
+            && int.TryParse(attribute, NumberStyles.AllowLeadingSign | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
+                CultureInfo.InvariantCulture, out var index))
+        {
+            return index < 0 ? -1 : index;
+        }
+        var focusable = element.LocalName switch
+        {
+            "a" => element.HasAttribute("href"),
+            "button" or "input" or "select" or "textarea" => true,
+            _ => false,
+        };
+        return focusable ? 0 : -1;
     }
 
     private void Focus(Element target)
@@ -257,4 +399,12 @@ public sealed partial class PageSession
             throw new ArgumentOutOfRangeException(nameof(x), "Coordinates must be finite.");
         }
     }
+}
+
+/// <summary>A mouse button, numbered as the DOM <c>MouseEvent.button</c> value.</summary>
+public enum MouseButton
+{
+    Primary = 0,
+    Auxiliary = 1,
+    Secondary = 2,
 }

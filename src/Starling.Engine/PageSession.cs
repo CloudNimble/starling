@@ -171,6 +171,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _clock.Restart();
             _frameTimeMs = 0;
             _pointerTarget = null;
+            _pressTarget = null;
             _engine.PrepareAnimationFrame(_page, 0);
             AdoptScriptLayout();
             old?.Dispose();
