@@ -37,6 +37,8 @@ static struct {
     int32_t (*url)(starling_session *, char *, size_t, size_t *);
     int32_t (*title)(starling_session *, char *, size_t, size_t *);
     const char *(*last_error)(void);
+    int32_t (*session_error_code)(starling_session *);
+    int32_t (*session_error)(starling_session *, char *, size_t, size_t *);
 } api;
 
 static starling_session *s;
@@ -132,6 +134,22 @@ static void expect_flag(const char *step, int32_t value, int32_t expected) {
     failures += value != expected;
 }
 
+static void expect_code(const char *step, int32_t status, int32_t expected) {
+    int32_t code = api.session_error_code(s);
+    int ok = status == -1 && code == expected;
+    printf("%-12s returned %d, code %d%s\n", step, status, code, ok ? "" : " WRONG");
+    failures += !ok;
+}
+
+/* Reads the session's error text, sizing the buffer first, into a malloc'd string. */
+static char *session_error_text(void) {
+    size_t length = 0;
+    api.session_error(s, NULL, 0, &length);
+    char *text = malloc(length + 1);
+    check(api.session_error(s, text, length + 1, &length), "session_error");
+    return text;
+}
+
 static struct {
     char url[64];
     int32_t status;
@@ -173,6 +191,64 @@ static void expect_stop(void) {
     printf("%-12s blocked %d, returned %d after %.0f ms (%s)%s\n", "stop", blocked, hung.status,
            now_ms() - stopped, hung.error, ok ? "" : " WRONG");
     failures += !ok;
+    expect_code("stop code", hung.status, STARLING_ERROR_STOPPED);
+
+    /* The worker thread read starling_last_error; this thread reads the session's copy of the same failure. */
+    char *text = session_error_text();
+    int same = strcmp(text, hung.error) == 0;
+    printf("%-12s \"%s\" %s the worker's error\n", "stop text", text, same ? "matches" : "DIFFERS FROM");
+    failures += !same;
+    free(text);
+}
+
+static starling_session *_Atomic doomed;
+static atomic_int stopping;
+static atomic_long stops;
+
+static void *stop_loop(void *unused) {
+    (void)unused;
+    while (atomic_load(&stopping)) {
+        api.stop(atomic_load(&doomed));
+        atomic_fetch_add(&stops, 1);
+    }
+    return NULL;
+}
+
+/*
+ * Destroys sessions while a second thread calls starling_stop on them in a loop, during destroy and after it
+ * returns. Every third session has a page loaded so destroy has a page to free. A watchdog ends a hang.
+ */
+static void expect_stop_during_destroy(const char *url) {
+    enum { ITERATIONS = 300 };
+    alarm(120);
+    double started = now_ms();
+    starling_session *previous = NULL;
+    int reused = 0;
+    for (int i = 0; i < ITERATIONS; i++) {
+        starling_session *session = api.create(320, 240);
+        if (!session) { fprintf(stderr, "create: %s\n", api.last_error()); exit(1); }
+        reused += session == previous;
+        if (i % 3 == 0 && api.navigate(session, url) != 0) {
+            fprintf(stderr, "navigate: %s\n", api.last_error());
+            exit(1);
+        }
+        atomic_store(&doomed, session);
+        atomic_store(&stopping, 1);
+        long base = atomic_load(&stops);
+        pthread_t thread;
+        pthread_create(&thread, NULL, stop_loop, NULL);
+        while (atomic_load(&stops) < base + 10) {}
+        api.destroy(session);
+        long after = atomic_load(&stops) + 10;
+        while (atomic_load(&stops) < after) {}
+        atomic_store(&stopping, 0);
+        pthread_join(thread, NULL);
+        previous = session;
+    }
+    alarm(0);
+    printf("%-12s %d sessions, %ld stops in %.0f ms, %d reused handles%s\n", "stop/destroy", ITERATIONS,
+           atomic_load(&stops), now_ms() - started, reused, reused ? " WRONG" : "");
+    failures += reused != 0;
 }
 
 #define LOAD(name) \
@@ -194,6 +270,7 @@ int main(int argc, char **argv) {
     LOAD(navigate) LOAD(click) LOAD(render) LOAD(advance) LOAD(resize)
     LOAD(scroll) LOAD(pointer_move) LOAD(type_text) LOAD(press_key) LOAD(last_error)
     LOAD(back) LOAD(forward) LOAD(reload) LOAD(stop) LOAD(can_go_back) LOAD(can_go_forward) LOAD(url) LOAD(title)
+    LOAD(session_error_code) LOAD(session_error)
 
     s = api.create(WIDTH, HEIGHT);
     if (!s) { fprintf(stderr, "create: %s\n", api.last_error()); return 1; }
@@ -207,14 +284,19 @@ int main(int argc, char **argv) {
              && api.title(s, empty, 1, &length) == 0 && length == 0;
     printf("%-12s url and title empty before load%s\n", "no page", ok ? "" : " WRONG");
     failures += !ok;
+    expect_flag("no error", api.session_error_code(s), STARLING_ERROR_NONE);
+    expect_code("no page", api.type_text(s, "x"), STARLING_ERROR_NO_PAGE);
 
     check(api.navigate(s, argv[2]), "navigate");
+    expect_code("no focus", api.type_text(s, "x"), STARLING_ERROR_NO_TEXT_FOCUS);
+    expect_code("missing", api.navigate(s, "file:///nonexistent/starling-missing.html"), STARLING_ERROR_OTHER);
     render_into(before);
     printf("first frame after %.1f ms\n", now_ms() - start);
     if (write_frame("native", before)) { return 1; }
     memcpy(first, before, CAPACITY);
 
     expect_text("url", api.url, "/page.html");
+    expect_flag("small buf", api.session_error_code(s), STARLING_ERROR_BUFFER_TOO_SMALL);
     expect_text("title", api.title, "Native host test");
     expect_flag("can_go_back", api.can_go_back(s), 0);
     check(api.click(s, 505, 386), "click link");
@@ -267,6 +349,7 @@ int main(int argc, char **argv) {
     failures += !(w == 640 && h == 480);
 
     api.destroy(s);
+    expect_stop_during_destroy(argv[2]);
     free(first);
     free(before);
     free(after);
