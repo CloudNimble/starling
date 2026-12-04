@@ -16,14 +16,16 @@
   ],
   "instanceMembers": [
     { "interface": "StyleSheetList", "implementation": "IReadOnlyList<CssomStyleSheet>", "members": ["item"] },
-    { "interface": "CSSRuleList", "implementation": "CssomStyleSheet", "members": ["item"] },
-    { "interface": "CSSStyleRule", "implementation": "CssomStyleRule", "members": ["selectorText", "style", "cssText", "type"], "getterOnly": ["cssText"] }
+    { "interface": "CSSRuleList", "implementation": "CssomRuleList", "members": ["item"] },
+    { "interface": "CSSStyleRule", "implementation": "CssomStyleRule", "members": ["selectorText", "style", "cssText", "type"], "getterOnly": ["cssText"] },
+    { "interface": "CSSMediaRule", "implementation": "CssomGroupingRule", "members": ["conditionText", "cssRules", "insertRule", "deleteRule", "cssText", "type"], "getterOnly": ["cssText"] },
+    { "interface": "CSSSupportsRule", "implementation": "CssomGroupingRule", "members": ["conditionText", "cssRules", "insertRule", "deleteRule", "cssText", "type"], "getterOnly": ["cssText"] }
   ],
   "implementedAs": {
     "CSSStyleDeclaration.length": "Count",
     "CSSStyleDeclaration.item": "ItemName"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["CSSStyleDeclaration.parentRule", "CSSStyleSheet.constructor", "CSSStyleSheet.cssRules", "CSSStyleSheet.rules", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "StyleSheetList.item", "CSSRuleList.item", "CSSStyleRule.style"],
+  "escapeHatches": ["CSSStyleDeclaration.parentRule", "CSSStyleSheet.constructor", "CSSStyleSheet.cssRules", "CSSStyleSheet.rules", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "StyleSheetList.item", "CSSRuleList.item", "CSSStyleRule.style", "CSSMediaRule.cssRules", "CSSSupportsRule.cssRules"],
   "notImplemented": ["StyleSheet.media", "StyleSheet.parentStyleSheet", "CSSStyleSheet.ownerRule"]
 }

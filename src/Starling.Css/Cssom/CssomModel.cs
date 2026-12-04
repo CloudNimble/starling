@@ -431,14 +431,9 @@ public sealed class CssomStyleRule
 
 /// <summary>A live CSSOM style sheet (CSSOM §6.1.2 CSSStyleSheet): the sheet of
 /// a <c>&lt;style&gt;</c> element or a constructed sheet. The cascade reads
-/// <see cref="CascadeSheet"/>, so a CSSOM edit changes computed style. Only
-/// style rules are exposed as CSSStyleRule objects; other rules are opaque
-/// entries so indices stay stable.</summary>
+/// <see cref="CascadeSheet"/>, so a CSSOM edit changes computed style.</summary>
 public sealed class CssomStyleSheet : IStyleSheet
 {
-    // _rules[i] is the CSSOM view of _sources[i] when that rule is a style rule.
-    private readonly List<CssRule> _sources = [];
-    private readonly List<CssomStyleRule?> _rules = [];
     private readonly HashSet<Node> _adopters = [];
     private string _text;
     private bool _disabled;
@@ -455,9 +450,10 @@ public sealed class CssomStyleSheet : IStyleSheet
         _text = parsed.Source;
         OwnerNode = ownerNode;
         Href = href;
+        CssRules = new CssomRuleList(MarkChanged);
         foreach (var rule in parsed.Rules)
         {
-            Insert(_rules.Count, rule);
+            CssRules.Insert(CssRules.Count, rule);
         }
 
         _cascade = parsed;
@@ -468,6 +464,7 @@ public sealed class CssomStyleSheet : IStyleSheet
         _text = string.Empty;
         ConstructorDocument = constructorDocument;
         _disabled = disabled;
+        CssRules = new CssomRuleList(MarkChanged);
     }
 
     /// <summary>CSSOM §6.1.2 <c>new CSSStyleSheet()</c>: an empty constructed
@@ -507,55 +504,35 @@ public sealed class CssomStyleSheet : IStyleSheet
         }
     }
 
-    /// <summary>The style rules, including null placeholders for non-style rules.</summary>
-    public IReadOnlyList<CssomStyleRule?> Rules => _rules;
+    public CssomRuleList CssRules { get; }
+
+    /// <summary>The style rules, including null placeholders for other rules.</summary>
+    public IReadOnlyList<CssomStyleRule?> Rules => CssRules.StyleRules;
 
     /// <summary>The rules as the cascade reads them. Each CSSOM edit replaces
     /// this object.</summary>
     public StyleSheet CascadeSheet => _cascade ??= new StyleSheet(
         _text,
-        _disabled ? [] : [.. _sources.Select((source, i) => _rules[i]?.CascadeRule ?? source)],
+        _disabled ? [] : [.. CssRules.CascadeRules],
         StyleOrigin.Author);
-
-    /// <summary>The lowercased at-rule keyword at <paramref name="index"/> when the
-    /// rule there is a non-style at-rule (e.g. "media", "page", "font-face",
-    /// "namespace", "import", "keyframes", "supports"); otherwise null.</summary>
-    public string? AtRuleNameAt(int index) =>
-        index >= 0 && index < _sources.Count && _sources[index] is AtRule at ? at.Name.ToLowerInvariant() : null;
-
-    public int AtRuleTypeAt(int index) => AtRuleNameAt(index) switch
-    {
-        "charset" => 2,
-        "import" => 3,
-        "media" => 4,
-        "page" => 6,
-        "keyframes" or "-webkit-keyframes" => 7,
-        "namespace" => 10,
-        "counter-style" => 11,
-        "supports" => 12,
-        "font-feature-values" => 14,
-        _ => 5, // Opaque unknown rules use the font-face placeholder.
-    };
 
     /// <summary>CSSOM §6.1.2 <c>insertRule</c>. Throws IndexSizeError when
     /// <paramref name="index"/> is past the end and SyntaxError when
     /// <paramref name="rule"/> is not exactly one valid rule. Returns the index.</summary>
     public int InsertRule(string rule, int index)
     {
-        if ((uint)index > (uint)_rules.Count)
+        if ((uint)index > (uint)CssRules.Count)
         {
             throw DomException.Create("IndexSizeError", $"The index {(uint)index} is past the end of the rule list.");
         }
 
-        var parsed = CssParser.ParseStyleSheet(rule ?? string.Empty).Rules;
-        if (parsed is not [var single]
-            || (single is StyleRule style && (!HasBlock(rule!) || CssomStyleRule.TryParseSelectors(style.Prelude) is null))
-            || (single is AtRule at && IsImport(at) && ConstructorDocument is not null))
+        var single = CssomRuleList.ParseRule(rule);
+        if (single is AtRule at && IsImport(at) && ConstructorDocument is not null)
         {
             throw DomException.Create("SyntaxError", $"'{rule}' is not a valid rule for this sheet.");
         }
 
-        Insert(index, single);
+        CssRules.Insert(index, single);
         MarkChanged();
         return index;
     }
@@ -564,13 +541,12 @@ public sealed class CssomStyleSheet : IStyleSheet
     /// rule has <paramref name="index"/>.</summary>
     public void DeleteRule(int index)
     {
-        if ((uint)index >= (uint)_rules.Count)
+        if ((uint)index >= (uint)CssRules.Count)
         {
             throw DomException.Create("IndexSizeError", $"No rule has the index {(uint)index}.");
         }
 
-        _sources.RemoveAt(index);
-        _rules.RemoveAt(index);
+        CssRules.RemoveAt(index);
         MarkChanged();
     }
 
@@ -588,13 +564,12 @@ public sealed class CssomStyleSheet : IStyleSheet
         }
 
         var parsed = CssParser.ParseStyleSheet(text ?? string.Empty);
-        _sources.Clear();
-        _rules.Clear();
+        CssRules.Clear();
         foreach (var rule in parsed.Rules)
         {
             if (rule is not AtRule at || !IsImport(at))
             {
-                Insert(_rules.Count, rule);
+                CssRules.Insert(CssRules.Count, rule);
             }
         }
 
@@ -606,12 +581,6 @@ public sealed class CssomStyleSheet : IStyleSheet
 
     internal void RemoveAdopter(Node root) => _adopters.Remove(root);
 
-    private void Insert(int index, CssRule rule)
-    {
-        _sources.Insert(index, rule);
-        _rules.Insert(index, rule is StyleRule style ? new CssomStyleRule(style) { Changed = MarkChanged } : null);
-    }
-
     private void MarkChanged()
     {
         _cascade = null;
@@ -621,11 +590,6 @@ public sealed class CssomStyleSheet : IStyleSheet
             root.OwnerDocument?.NotifyStyleSheetsChanged();
         }
     }
-
-    // CSS Syntax §5.4.3: a qualified rule that ends before its block is a parse
-    // error, but the parser keeps it.
-    private static bool HasBlock(string rule) =>
-        Tokenizer.CssTokenizer.Tokenize(rule).Any(t => t.Type == Tokenizer.CssTokenType.LeftBrace);
 
     private static bool IsImport(AtRule rule) => rule.Name.Equals("import", StringComparison.OrdinalIgnoreCase);
 }

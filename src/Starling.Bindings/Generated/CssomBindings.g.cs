@@ -189,7 +189,7 @@ internal static partial class CssomBindings
         });
     }
 
-    internal static void InstallCSSRuleList(JsRealm realm, JsObject prototype, CssomStyleSheet implementation)
+    internal static void InstallCSSRuleList(JsRealm realm, JsObject prototype, CssomRuleList implementation)
     {
         IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
         {
@@ -206,6 +206,64 @@ internal static partial class CssomBindings
             IdlMarshal.WrapString(implementation.SelectorText), (thisValue, value) => implementation.SelectorText = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
             CSSStyleRuleStyle(realm, implementation, prototype));
+        IdlInterfaces.Getter(realm, prototype, "cssText", thisValue =>
+            IdlMarshal.WrapString(implementation.CssText));
+        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
+            JsValue.Number(implementation.Type));
+    }
+
+    internal static void InstallCSSMediaRule(JsRealm realm, JsObject prototype, CssomGroupingRule implementation)
+    {
+        IdlInterfaces.Getter(realm, prototype, "conditionText", thisValue =>
+            IdlMarshal.WrapString(implementation.ConditionText));
+        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
+            CSSMediaRuleCssRules(realm, implementation, prototype));
+        IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSMediaRule", "insertRule");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
+            return JsValue.Number(unchecked((uint)self.InsertRule(arg0, arg1)));
+        });
+        IdlInterfaces.Operation(realm, prototype, "deleteRule", 1, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSMediaRule", "deleteRule");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            self.DeleteRule(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Getter(realm, prototype, "cssText", thisValue =>
+            IdlMarshal.WrapString(implementation.CssText));
+        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
+            JsValue.Number(implementation.Type));
+    }
+
+    internal static void InstallCSSSupportsRule(JsRealm realm, JsObject prototype, CssomGroupingRule implementation)
+    {
+        IdlInterfaces.Getter(realm, prototype, "conditionText", thisValue =>
+            IdlMarshal.WrapString(implementation.ConditionText));
+        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
+            CSSSupportsRuleCssRules(realm, implementation, prototype));
+        IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSSupportsRule", "insertRule");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
+            return JsValue.Number(unchecked((uint)self.InsertRule(arg0, arg1)));
+        });
+        IdlInterfaces.Operation(realm, prototype, "deleteRule", 1, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSSupportsRule", "deleteRule");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            self.DeleteRule(arg0);
+            return JsValue.Undefined;
+        });
         IdlInterfaces.Getter(realm, prototype, "cssText", thisValue =>
             IdlMarshal.WrapString(implementation.CssText));
         IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
@@ -239,7 +297,11 @@ internal static partial class CssomBindings
 
     private static partial JsValue StyleSheetListItem(JsRealm realm, IReadOnlyList<CssomStyleSheet> self, JsObject wrapper, int @index);
 
-    private static partial JsValue CSSRuleListItem(JsRealm realm, CssomStyleSheet self, JsObject wrapper, int @index);
+    private static partial JsValue CSSRuleListItem(JsRealm realm, CssomRuleList self, JsObject wrapper, int @index);
 
     private static partial JsValue CSSStyleRuleStyle(JsRealm realm, CssomStyleRule self, JsObject wrapper);
+
+    private static partial JsValue CSSMediaRuleCssRules(JsRealm realm, CssomGroupingRule self, JsObject wrapper);
+
+    private static partial JsValue CSSSupportsRuleCssRules(JsRealm realm, CssomGroupingRule self, JsObject wrapper);
 }

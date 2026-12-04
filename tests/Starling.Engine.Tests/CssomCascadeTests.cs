@@ -89,6 +89,44 @@ public sealed class CssomCascadeTests
         }
     }
 
+    private const string GroupingRulePage = """
+        <!doctype html><html><head><style id=s>body { margin: 0 } @media all { #a { width: 10px } } @supports (display: grid) { @media all { #b { width: 15px } } }</style></head>
+        <body><div id=a style="height:1px"></div><div id=b style="height:1px"></div><p id=out>?</p>
+        <script>
+        var log = [];
+        var rules = document.getElementById('s').sheet.cssRules;
+        var media = rules[1], supports = rules[2];
+        log.push(media.type, media.conditionText, media.cssRules.length, supports.type, supports.conditionText, supports.cssRules[0].type);
+        log.push(media.insertRule('#a { width: 80px }', 1), media.cssRules.length, media.cssRules[1].cssText);
+        log.push(getComputedStyle(document.getElementById('a')).width);
+        supports.cssRules[0].insertRule('#b { width: 25px }', 1);
+        log.push(getComputedStyle(document.getElementById('b')).width);
+        log.push(media.insertRule('#a { height: 3px }'), media.cssRules[0].cssText);
+        media.deleteRule(0);
+        log.push(media.cssRules.length, getComputedStyle(document.getElementById('a')).height);
+        media.deleteRule(1);
+        log.push(getComputedStyle(document.getElementById('a')).width);
+        function err(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+        log.push(err(function () { media.insertRule('#a {}', 5); }), err(function () { media.deleteRule(9); }),
+          err(function () { media.insertRule('@import url(x.css);', 0); }), err(function () { media.insertRule('#a {} #b {}', 0); }));
+        log.push(media.cssText.replace(/\s+/g, ' '));
+        document.getElementById('out').textContent = 'mr ' + log.join('|');
+        </script></body></html>
+        """;
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#the-cssgroupingrule-interface", section: "6.4.4")]
+    [SpecFact]
+    public async Task Grouping_rules_insert_and_delete_child_rules_that_the_cascade_reads()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, GroupingRulePage);
+
+        // Chrome's result for the same script.
+        page.Document.GetElementById("out")!.TextContent.Should().Be(
+            "mr 4|all|1|12|(display: grid)|4|1|2|#a { width: 80px; }|80px|25px|0|#a { height: 3px; }|2|1px|10px"
+            + "|IndexSizeError|IndexSizeError|HierarchyRequestError|SyntaxError|@media all { #a { width: 10px; } }");
+    }
+
     // The popover polyfill adopts its sheet into every shadow root it sees.
     private const string ShadowPage = """
         <!doctype html><html><head><style>body { margin: 0 } .box { width: 100px; height: 50px; background: rgb(0, 0, 255) }</style></head>

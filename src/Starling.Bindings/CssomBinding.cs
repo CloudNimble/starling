@@ -108,19 +108,49 @@ internal static partial class CssomBindings
     private static partial JsValue CSSStyleSheetRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper) =>
         CSSStyleSheetCssRules(realm, self, wrapper);
 
-    private static partial JsValue CSSStyleSheetCssRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper)
+    private static partial JsValue CSSStyleSheetCssRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper) =>
+        BuildRuleList(realm, self.CssRules);
+
+    private static partial JsValue CSSMediaRuleCssRules(JsRealm realm, CssomGroupingRule self, JsObject wrapper) =>
+        BuildRuleList(realm, self.CssRules);
+
+    private static partial JsValue CSSSupportsRuleCssRules(JsRealm realm, CssomGroupingRule self, JsObject wrapper) =>
+        BuildRuleList(realm, self.CssRules);
+
+    private static JsValue BuildRuleList(JsRealm realm, CssomRuleList rules)
     {
-        var obj = BuildList(realm, self.Rules.Count, i => WrapRule(realm, self, i));
-        InstallCSSRuleList(realm, obj, self);
+        var obj = BuildList(realm, rules.Count, i => WrapRule(realm, rules, i));
+        InstallCSSRuleList(realm, obj, rules);
         return JsValue.Object(obj);
     }
 
-    private static partial JsValue CSSRuleListItem(JsRealm realm, CssomStyleSheet self, JsObject wrapper, int index) =>
-        (uint)index < self.Rules.Count ? WrapRule(realm, self, index) : JsValue.Null;
+    private static partial JsValue CSSRuleListItem(JsRealm realm, CssomRuleList self, JsObject wrapper, int index) =>
+        (uint)index < self.Count ? WrapRule(realm, self, index) : JsValue.Null;
 
-    private static JsValue WrapRule(JsRealm realm, CssomStyleSheet sheet, int index) =>
-        JsValue.Object(sheet.Rules[index] is { } rule
-            ? BuildStyleRule(realm, rule) : BuildAtRulePlaceholder(realm, sheet.AtRuleTypeAt(index)));
+    private static JsValue WrapRule(JsRealm realm, CssomRuleList rules, int index)
+    {
+        if (rules.StyleRules[index] is { } style)
+        {
+            return JsValue.Object(BuildStyleRule(realm, style));
+        }
+
+        if (rules.GroupingRuleAt(index) is { } group)
+        {
+            var obj = new JsObject(realm.ObjectPrototype);
+            if (group.Type == 4)
+            {
+                InstallCSSMediaRule(realm, obj, group);
+            }
+            else
+            {
+                InstallCSSSupportsRule(realm, obj, group);
+            }
+
+            return JsValue.Object(obj);
+        }
+
+        return JsValue.Object(BuildAtRulePlaceholder(realm, rules.TypeAt(index)));
+    }
 
     private static JsObject BuildList(JsRealm realm, int count, Func<int, JsValue> item)
     {
