@@ -141,7 +141,7 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
-    [Spec("ui-events", "https://w3c.github.io/uievents/#events-inputevents", "3.6")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-inputevents")]
     public async Task Typed_text_fires_input_events_and_no_key_events()
     {
         using var files = new Pages();
@@ -170,8 +170,8 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
-    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-keyboardevent-shiftkey", "5.2.1")]
-    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation", "6.6.3")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-keyboardevent-shiftkey")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation")]
     public async Task Key_presses_carry_modifiers_and_tab_moves_focus_in_sequential_order()
     {
         using var files = new Pages();
@@ -216,8 +216,8 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
-    [Spec("ui-events", "https://w3c.github.io/uievents/#events-mouseevent-event-order", "3.4.3.2")]
-    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-mouseevent-buttons", "3.4.1.1")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-mouseevent-event-order")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#dom-mouseevent-buttons")]
     public async Task Mouse_down_move_and_up_over_one_element_report_held_buttons_and_click_once()
     {
         using var files = new Pages();
@@ -240,7 +240,7 @@ public sealed class PageSessionTests
 
         await session.MouseDownAsync(10, 10, MouseButton.Primary, shift: true);
         await session.MoveAsync(60, 20);
-        await session.MouseDownAsync(60, 20, MouseButton.Secondary);
+        await session.MouseDownAsync(10, 60, MouseButton.Secondary);
         await session.MoveAsync(70, 30);
         await session.MouseUpAsync(70, 30, MouseButton.Secondary);
         (await session.MouseUpAsync(80, 40, MouseButton.Primary, ctrl: true)).IsOk.Should().BeTrue();
@@ -252,7 +252,7 @@ public sealed class PageSessionTests
         (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
             "mousedown@one:0/1/1000",
             "mousemove@one:0/1/0000",
-            "mousedown@one:2/3/0000",
+            "mousedown@two:2/3/0000",
             "mousemove@one:0/3/0000",
             "mouseup@one:2/1/0000",
             "mouseup@one:0/0/0100",

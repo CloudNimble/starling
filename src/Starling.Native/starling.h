@@ -86,7 +86,7 @@ int32_t starling_press_key(starling_session *session, const char *key);
  * keyup carry shiftKey, ctrlKey, altKey and metaKey. Unless keydown is cancelled: Tab moves focus forward and
  * Shift+Tab backward, without Control, Alt or Meta; a one-character key inserts into a focused text control,
  * without Control, Alt or Meta. starling_type_text fires no keydown or keyup; send each character here to get
- * them. Fails on a NULL key or a modifier bit outside STARLING_MODIFIER_*.
+ * them. Fails on a NULL key or a modifier bit outside STARLING_MODIFIER_*. Same thread rule as every session call.
  */
 int32_t starling_press_key_with_modifiers(starling_session *session, const char *key, uint32_t modifiers);
 
@@ -95,8 +95,8 @@ int32_t starling_press_key_with_modifiers(starling_session *session, const char 
  * mousedown; a primary down also focuses a form control or tabindex element under the point. The button stays
  * held, and starling_pointer_move reports it in buttons, until up for the same button. Up dispatches mouseup,
  * then click when the button is primary and up lands on the element that received the primary down. A click
- * can follow a link, which loads before up returns. Fail on an unknown button or a modifier bit outside
- * STARLING_MODIFIER_*. Neither selects text.
+ * can follow a link, which loads before up returns; starling_stop does not cancel that load. Fail on an unknown
+ * button or a modifier bit outside STARLING_MODIFIER_*. Same thread rule as every session call. Neither selects text.
  */
 int32_t starling_pointer_down(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);
 int32_t starling_pointer_up(starling_session *session, double x, double y, int32_t button, uint32_t modifiers);
