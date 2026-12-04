@@ -304,14 +304,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // notifications off the layout snapshot. Callbacks can enqueue more work
         // (class toggles, microtasks), picked up on the next iteration.
         //
-        // This front sits ABOVE the rAF front on purpose: a self-rescheduling
-        // requestAnimationFrame loop keeps PendingAnimationFrameCount > 0 forever,
-        // so if the IO front were below it RunPending would never run during the
-        // navigation settle, HasPending would stay true, and the rAF-frame-budget
-        // early-exit (gated on OnlyAnimationFramePending) would never fire — the
-        // settle would burn its full wall-clock cap at full CPU. Draining IO first
-        // lets the bucket state converge, after which HasPending goes false and the
-        // rAF front settles normally.
+        // This front sits above the clock front: a self-rescheduling rAF loop
+        // keeps the clock front busy forever, so an IO front below it would never
+        // drain, OnlyClockWorkPending would stay false, and the settle clock
+        // budget would never end the load.
         if (Observers.IntersectionObserverBinding.HasPending(_runtime))
         {
             Observers.IntersectionObserverBinding.RunPending(_runtime);
@@ -341,13 +337,13 @@ internal sealed class StarlingScriptSession : IScriptSession
         return false;
     }
 
-    public bool OnlyAnimationFramePending =>
+    public bool OnlyClockWorkPending =>
         _runtime.Realm.Microtasks.PendingCount == 0
-        && _loop.PendingTimerCount == 0
         && !_dynamicRunner.HasPending
-        && !HasPendingHostAsyncWork
         && !Observers.IntersectionObserverBinding.HasPending(_runtime)
-        && _loop.PendingAnimationFrameCount > 0;
+        && (_loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0);
+
+    public long ClockMilliseconds => _loop.NowMilliseconds;
 
     public bool HasPendingHostAsyncWork => FetchBinding.HasPendingFetches(_runtime);
 

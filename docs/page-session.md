@@ -45,7 +45,7 @@ Coordinates use viewport CSS pixels. `ScrollToAsync` uses absolute document offs
 
 There is no background frame loop. Call `AdvanceAsync()` from the host loop to use elapsed time, or pass an increasing millisecond timestamp for controlled tests. Time starts at zero after each navigation. Rendering does not advance time.
 
-During loading, the engine drains script jobs and waits for pending `fetch`, XMLHttpRequest, and script-triggered iframe loads. It settles immediately when no work remains, without a fixed idle delay. The default eight-second settling limit and animation-frame budget still bound pages that never become idle. These rules also apply to headless snapshots.
+During loading, the engine drains script jobs and waits for pending `fetch`, XMLHttpRequest, and script-triggered iframe loads. It settles immediately when no work remains, without a fixed idle delay. Repeating timers, timer chains and animation-frame loops never become idle. Load advances the simulated clock for them by at most two seconds, so short entrance timers and animations finish before capture, then `AdvanceAsync` runs them live. While a request is in flight, the clock follows real time. `performance.now()`, timers and frame timestamps share this clock. The eight-second settling limit bounds pages that stay busy for other reasons. These rules also apply to headless snapshots.
 
 ## Ownership and failures
 
