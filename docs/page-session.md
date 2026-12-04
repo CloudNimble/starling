@@ -58,7 +58,7 @@ During loading, the engine drains script jobs and waits for pending `fetch`, XML
 - Scripts see the whole top-level history length. Script traversal to another document and `history.go(0)` do nothing. Frames have separate histories; their entries do not contribute to the top-level history length.
 - Both `localStorage` and `sessionStorage` survive same-origin document loads in a `PageSession`. A separate `PageSession` gets separate stores. Frames use the host's stores for their own origin. Neither store persists to disk or dispatches `storage` events.
 - Storage belongs to the engine instance; sharing a `CookieJar` between `BrowserSession` instances does not share storage. Direct `StarlingEngine` renders share local storage but start a new session store and history per render.
-- Navigation errors return `Result<PageState, RenderError>`. Cancellation throws `OperationCanceledException`. Bad arguments, missing targets and calls that require a page before one is loaded throw exceptions.
+- Navigation errors return `Result<PageState, RenderError>`. Cancellation throws `OperationCanceledException`. Bad arguments and missing targets throw exceptions. A call that requires a page before one is loaded throws `NoPageLoadedException`. `TypeTextAsync` throws `NoTextControlFocusedException` when no text control has focus. Both derive from `InvalidOperationException`.
 - Cancellation stops waiting for a session and cancels network loading. Synchronous script, layout and paint work cannot be interrupted mid-call.
 - A navigation token no longer controls the live page once navigation returns.
 - `DisposeAsync` waits for the active call, releases the page and rejects later calls. It does not cancel that active call.

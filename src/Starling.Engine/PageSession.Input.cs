@@ -130,10 +130,10 @@ public sealed partial class PageSession
         {
             ArgumentNullException.ThrowIfNull(text);
             var target = RequirePage().Document.FocusedElement
-                ?? throw new InvalidOperationException("No element is focused.");
+                ?? throw new NoTextControlFocusedException("No element is focused.");
             if (!HtmlFormControls.IsTextControl(target))
             {
-                throw new InvalidOperationException("The focused element is not a text control.");
+                throw new NoTextControlFocusedException("The focused element is not a text control.");
             }
             EditText(target, text, "insertText");
             Relayout();

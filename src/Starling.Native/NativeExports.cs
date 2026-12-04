@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -17,6 +18,11 @@ public static unsafe partial class NativeExports
     [ThreadStatic]
     private static IntPtr t_lastError;
 
+    // A handle is a key into this table, not a GCHandle, so a stop that races or follows destroy finds nothing
+    // instead of reading freed memory. Keys are never reused.
+    private static readonly ConcurrentDictionary<IntPtr, NativeSession> s_sessions = new();
+    private static long s_lastHandle;
+
     [UnmanagedCallersOnly(EntryPoint = "starling_session_create")]
     public static IntPtr SessionCreate(int width, int height)
     {
@@ -24,7 +30,9 @@ public static unsafe partial class NativeExports
         {
             WasmtimeResolver.Register();
             var page = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
-            return GCHandle.ToIntPtr(GCHandle.Alloc(new NativeSession(page)));
+            var handle = (IntPtr)Interlocked.Increment(ref s_lastHandle);
+            s_sessions[handle] = new NativeSession(page);
+            return handle;
         }
         catch (Exception ex)
         {
@@ -36,16 +44,15 @@ public static unsafe partial class NativeExports
     [UnmanagedCallersOnly(EntryPoint = "starling_session_destroy")]
     public static void SessionDestroy(IntPtr session)
     {
-        if (session == IntPtr.Zero)
+        if (!s_sessions.TryRemove(session, out var native))
         {
             return;
         }
 
         try
         {
-            var handle = GCHandle.FromIntPtr(session);
-            var native = (NativeSession)handle.Target!;
-            handle.Free();
+            // Once the session leaves the table no stop can reach its load, so end it here.
+            native.Stop();
             native.Page.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
         catch (Exception ex)
@@ -58,7 +65,7 @@ public static unsafe partial class NativeExports
     public static int Navigate(IntPtr session, byte* url)
     {
         var text = Marshal.PtrToStringUTF8((IntPtr)url);
-        return text is null ? Fail("url is NULL.") : Load(session, (page, ct) => page.NavigateAsync(text, ct));
+        return text is null ? Fail(session, "url is NULL.") : Load(session, (page, ct) => page.NavigateAsync(text, ct));
     }
 
     [UnmanagedCallersOnly(EntryPoint = "starling_back")]
@@ -76,9 +83,14 @@ public static unsafe partial class NativeExports
     [UnmanagedCallersOnly(EntryPoint = "starling_stop")]
     public static void Stop(IntPtr session)
     {
+        if (!s_sessions.TryGetValue(session, out var native))
+        {
+            return;
+        }
+
         try
         {
-            Get(session).Stop();
+            native.Stop();
         }
         catch (Exception ex)
         {
@@ -108,11 +120,11 @@ public static unsafe partial class NativeExports
         try
         {
             var result = Get(session).Page.ClickAsync(x, y).GetAwaiter().GetResult();
-            return result.IsErr ? Fail(result.Error.Message) : Ok;
+            return result.IsErr ? Fail(session, result.Error.Message) : Ok;
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -136,14 +148,14 @@ public static unsafe partial class NativeExports
     public static int TypeText(IntPtr session, byte* text)
     {
         var value = Marshal.PtrToStringUTF8((IntPtr)text);
-        return value is null ? Fail("text is NULL.") : Run(session, page => page.TypeTextAsync(value));
+        return value is null ? Fail(session, "text is NULL.") : Run(session, page => page.TypeTextAsync(value));
     }
 
     [UnmanagedCallersOnly(EntryPoint = "starling_press_key")]
     public static int PressKey(IntPtr session, byte* key)
     {
         var value = Marshal.PtrToStringUTF8((IntPtr)key);
-        return value is null ? Fail("key is NULL.") : Run(session, page => page.PressKeyAsync(value));
+        return value is null ? Fail(session, "key is NULL.") : Run(session, page => page.PressKeyAsync(value));
     }
 
     [UnmanagedCallersOnly(EntryPoint = "starling_render")]
@@ -167,7 +179,7 @@ public static unsafe partial class NativeExports
             *height = frame.Height;
             if ((nuint)frame.Rgba.Length > capacity)
             {
-                return Fail($"Buffer holds {capacity} bytes; the frame needs {frame.Rgba.Length}.");
+                throw new BufferTooSmallException($"Buffer holds {capacity} bytes; the frame needs {frame.Rgba.Length}.");
             }
 
             frame.Rgba.CopyTo(new Span<byte>(buffer, frame.Rgba.Length));
@@ -175,7 +187,7 @@ public static unsafe partial class NativeExports
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -191,7 +203,7 @@ public static unsafe partial class NativeExports
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -200,12 +212,12 @@ public static unsafe partial class NativeExports
     {
         try
         {
-            var result = Get(session).Load(load);
-            return result.IsErr ? Fail(result.Error.Message) : Ok;
+            var failure = Get(session).Load(load);
+            return failure is null ? Ok : Fail(session, failure);
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -220,7 +232,7 @@ public static unsafe partial class NativeExports
         }
         catch (Exception ex)
         {
-            return Fail(ex.GetBaseException().Message);
+            return Fail(session, NativeFailure.From(ex));
         }
     }
 
@@ -230,7 +242,7 @@ public static unsafe partial class NativeExports
         *length = (nuint)count;
         if ((nuint)count >= capacity)
         {
-            return Fail($"Buffer holds {capacity} bytes; the text needs {count + 1} with its NUL.");
+            throw new BufferTooSmallException($"Buffer holds {capacity} bytes; the text needs {count + 1} with its NUL.");
         }
 
         Encoding.UTF8.GetBytes(text, new Span<byte>(buffer, count));
@@ -245,7 +257,23 @@ public static unsafe partial class NativeExports
             throw new ArgumentNullException(nameof(session));
         }
 
-        return (NativeSession)GCHandle.FromIntPtr(session).Target!;
+        return s_sessions.TryGetValue(session, out var native)
+            ? native
+            : throw new ObjectDisposedException(nameof(session), "The session was destroyed.");
+    }
+
+    private static int Fail(IntPtr session, string message)
+        => Fail(session, new NativeFailure(NativeErrorCode.Other, message));
+
+    /// <summary>Sets this thread's error and, when the session is live, the session's.</summary>
+    private static int Fail(IntPtr session, NativeFailure failure)
+    {
+        if (s_sessions.TryGetValue(session, out var native))
+        {
+            native.Record(failure);
+        }
+
+        return Fail(failure.Message);
     }
 
     private static int Fail(string message)
