@@ -1,0 +1,75 @@
+<Page x:Class="Starling.Samples.UnoBrowser.MainPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:local="using:Starling.Samples.UnoBrowser"
+      Background="{StaticResource BgBrush}">
+
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <Grid Height="58"
+          Padding="16,0"
+          ColumnSpacing="14"
+          Background="{StaticResource BgBrush}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+
+      <StackPanel Orientation="Horizontal"
+                  Spacing="2"
+                  VerticalAlignment="Center">
+        <Button x:Name="BackButton"
+                Style="{StaticResource IconButtonStyle}"
+                IsEnabled="False"
+                AutomationProperties.AutomationId="BackButton"
+                AutomationProperties.Name="Back">
+          <Path Style="{StaticResource BackIconStyle}" />
+        </Button>
+        <Button x:Name="ForwardButton"
+                Style="{StaticResource IconButtonStyle}"
+                IsEnabled="False"
+                AutomationProperties.AutomationId="ForwardButton"
+                AutomationProperties.Name="Forward">
+          <Path Style="{StaticResource ForwardIconStyle}" />
+        </Button>
+        <Button x:Name="ReloadButton"
+                Style="{StaticResource IconButtonStyle}"
+                IsEnabled="False"
+                AutomationProperties.AutomationId="ReloadButton"
+                AutomationProperties.Name="Reload">
+          <Grid>
+            <Path x:Name="ReloadIcon" Style="{StaticResource ReloadIconStyle}" />
+            <Path x:Name="StopIcon"
+                  Style="{StaticResource StopIconStyle}"
+                  Visibility="Collapsed" />
+          </Grid>
+        </Button>
+      </StackPanel>
+
+      <local:AddressBar x:Name="Address"
+                        Grid.Column="1"
+                        VerticalAlignment="Center" />
+    </Grid>
+
+    <Border x:Name="ErrorStrip"
+            Grid.Row="1"
+            Padding="16,8"
+            Background="{StaticResource BgBrush}"
+            Visibility="Collapsed">
+      <TextBlock x:Name="ErrorText"
+                 FontFamily="{StaticResource MonoFont}"
+                 FontSize="12"
+                 Foreground="{StaticResource ErrBrush}"
+                 TextWrapping="Wrap" />
+    </Border>
+
+    <Border x:Name="PageHost"
+            Grid.Row="2"
+            Background="{StaticResource BgBrush}" />
+  </Grid>
+</Page>

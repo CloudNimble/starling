@@ -1,0 +1,22 @@
+<Project Sdk="Uno.Sdk">
+
+  <PropertyGroup>
+    <!-- Singular: the repository's Directory.Build.props sets TargetFramework, which overrides TargetFrameworks. -->
+    <TargetFramework>net11.0-desktop</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <OutputType>Exe</OutputType>
+    <UnoSingleProject>true</UnoSingleProject>
+    <RootNamespace>Starling.Samples.UnoBrowser</RootNamespace>
+    <AssemblyName>Starling.UnoBrowser</AssemblyName>
+    <ApplicationTitle>Starling</ApplicationTitle>
+    <ApplicationId>dev.starling.unobrowser</ApplicationId>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <UnoFeatures>SkiaRenderer</UnoFeatures>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Starling.Engine\Starling.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

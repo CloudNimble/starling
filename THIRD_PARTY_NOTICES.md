@@ -173,12 +173,23 @@ community key in `sixlabors.lic`. It is valid only for the `Starling.Paint` and
 
 ## Geist Fonts
 
-Path: `samples/MauiBrowser/Resources/Fonts/`
+Paths:
+
+- `samples/MauiBrowser/Resources/Fonts/`
+- `samples/UnoBrowser/Assets/Fonts/`
 
 Source: <https://github.com/vercel/geist-font>
 
-License: SIL Open Font License 1.1. See
-`samples/MauiBrowser/Resources/Fonts/OFL.txt`.
+License: SIL Open Font License 1.1. See `OFL.txt` in each folder.
+
+## Uno Platform
+
+Packages: `Uno.Sdk` and the packages it brings in, such as `Uno.WinUI`. Only
+`samples/UnoBrowser` uses them.
+
+Source: <https://github.com/unoplatform/uno>
+
+License: Apache-2.0.
 
 ## Open Sans
 
