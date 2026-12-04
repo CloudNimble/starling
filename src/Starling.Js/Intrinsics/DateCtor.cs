@@ -42,13 +42,13 @@ public static partial class DateCtor
             var calledAsConstructor = IntrinsicHelpers.IsConstructInvocation(newTarget);
             if (!calledAsConstructor)
             {
-                return JsValue.String(FormatToString(NowMs()));
+                return JsValue.String(FormatToString(NowMs(realm)));
             }
 
             double ms;
             if (args.Length == 0)
             {
-                ms = NowMs();
+                ms = NowMs(realm);
             }
             else if (args.Length == 1)
             {
@@ -90,7 +90,7 @@ public static partial class DateCtor
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
 
         // Static methods.
-        IntrinsicHelpers.DefineMethod(realm, ctor, "now", 0, (_, _) => JsValue.Number(NowMs()));
+        IntrinsicHelpers.DefineMethod(realm, ctor, "now", 0, (_, _) => JsValue.Number(NowMs(realm)));
         IntrinsicHelpers.DefineMethod(realm, ctor, "parse", 1, (_, args) =>
             JsValue.Number(args.Length == 0 ? double.NaN : ParseDate(AbstractOperations.ToStringJs(realm.ActiveVm, args[0]))));
         IntrinsicHelpers.DefineMethod(realm, ctor, "UTC", 7, (_, args) => JsValue.Number(TimeClip(MakeFromFields(realm, args))));
@@ -365,7 +365,7 @@ public static partial class DateCtor
     //                          Spec time arithmetic (§21.4.1)
     // ------------------------------------------------------------------
 
-    private static double NowMs() => System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    private static double NowMs(JsRealm realm) => realm.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
     /// <summary>§21.4.1.31 TimeClip — NaN outside ±8.64e15, integer ms inside,
     /// with −0 normalized to +0.</summary>

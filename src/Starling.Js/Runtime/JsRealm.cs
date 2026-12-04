@@ -39,6 +39,11 @@ public sealed partial class JsRealm
     /// <summary>Host hook for WHATWG Console Standard §2.3 printer output.</summary>
     public ConsoleSink ConsoleSink { get; set; } = DefaultConsoleSink;
 
+    /// <summary>Wall clock behind <c>Date</c>, <c>Temporal.Now</c> and the
+    /// default time of <c>Intl.DateTimeFormat</c>. A host with a simulated
+    /// event-loop clock supplies one that advances with it.</summary>
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
     /// <summary>Optional host hook for <c>console.clear()</c>.</summary>
     public Action? ConsoleClear { get; set; }
 

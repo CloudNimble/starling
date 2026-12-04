@@ -514,6 +514,31 @@ public sealed class PageSessionTests
         (await PageSecondsAsync(session)).Should().BeApproximately(loaded + 0.3, 0.15);
     }
 
+    [SpecFact]
+    [Spec("hr-time", "https://w3c.github.io/hr-time/#clocks", "2.1 Clocks")]
+    public async Task Animation_ticker_on_Date_now_reveals_content_during_load_settle()
+    {
+        using var files = new Pages();
+        var url = files.Write("ticker.html", """
+            <div id=intro style="opacity:0">intro</div>
+            <script>
+            var start = Date.now();
+            requestAnimationFrame(function tick() {
+              if (Date.now() - start >= 1000) {
+                document.getElementById('intro').style.removeProperty('opacity');
+                return;
+              }
+              requestAnimationFrame(tick);
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.GetComputedStyleAsync("#intro", Starling.Css.Properties.PropertyId.Opacity)).Should().Be("1");
+    }
+
     [TestMethod]
     public async Task Repeating_timer_clock_tracks_real_time_while_a_fetch_is_in_flight()
     {

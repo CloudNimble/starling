@@ -567,7 +567,7 @@ public static partial class IntlObj
     {
         if (value.IsUndefined)
         {
-            return Math.Truncate((DateTime.UtcNow - DateTime.UnixEpoch).TotalMilliseconds);
+            return realm.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         }
 
         return DtfTimeClip(realm, DtfCoerceTime(realm, value));

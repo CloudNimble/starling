@@ -74,6 +74,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         // spec-correct default stays on for Test262 / the default realm.)
         _runtime.Realm.ThrowOnUnresolvedGlobalRead = false;
 
+        // HR Time 3 §2.1: the wall clock and the monotonic clock count at the
+        // same rate. Date.now() therefore advances with the simulated loop clock
+        // behind performance.now() and rAF timestamps; animation libraries that
+        // tick on Date.now() would otherwise stall while frames run.
+        _runtime.Realm.TimeProvider = new LoopWallClock(_loop);
+
         // Stop button / supersede signal. The VM's dispatch loop polls this
         // every ~1024 opcodes and throws OperationCanceledException, which the
         // engine's navigation catch unwinds without treating as a script error.
@@ -741,6 +747,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         JsConsoleLevel.Trace => ConsoleLevel.Trace,
         _ => ConsoleLevel.Log,
     };
+
+    /// <summary>Wall time at construction plus the loop's simulated time since.</summary>
+    private sealed class LoopWallClock(WebEventLoop loop) : TimeProvider
+    {
+        private readonly DateTimeOffset _origin = System.GetUtcNow() - TimeSpan.FromMilliseconds(loop.NowMilliseconds);
+
+        public override DateTimeOffset GetUtcNow() => _origin + TimeSpan.FromMilliseconds(loop.NowMilliseconds);
+    }
 }
 
 /// <summary>

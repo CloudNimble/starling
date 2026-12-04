@@ -17,14 +17,14 @@ internal static class TemporalNow
 
         IntrinsicHelpers.DefineMethod(realm, now, "timeZoneId", 0, (_, _) => JsValue.String(SystemTimeZone().Identifier));
         IntrinsicHelpers.DefineMethod(realm, now, "instant", 0, (_, _) =>
-            JsValue.Object(TemporalInstant.Create(realm, SystemUtcEpochNanoseconds(), intrinsics.InstantPrototype)));
+            JsValue.Object(TemporalInstant.Create(realm, SystemUtcEpochNanoseconds(realm), intrinsics.InstantPrototype)));
         IntrinsicHelpers.DefineMethod(realm, now, "plainDateTimeISO", 0, (_, args) =>
             JsValue.Object(TemporalPlainDateTime.Create(realm, SystemDateTime(realm, TemporalBuiltins.Arg(args, 0)),
                 TemporalCalendar.Iso8601, intrinsics.PlainDateTimePrototype)));
         IntrinsicHelpers.DefineMethod(realm, now, "zonedDateTimeISO", 0, (_, args) =>
         {
             var timeZone = SystemOrGivenTimeZone(realm, TemporalBuiltins.Arg(args, 0));
-            return JsValue.Object(TemporalZonedDateTime.Create(realm, SystemUtcEpochNanoseconds(), timeZone,
+            return JsValue.Object(TemporalZonedDateTime.Create(realm, SystemUtcEpochNanoseconds(realm), timeZone,
                 TemporalCalendar.Iso8601, intrinsics.ZonedDateTimePrototype));
         });
         IntrinsicHelpers.DefineMethod(realm, now, "plainDateISO", 0, (_, args) =>
@@ -36,9 +36,9 @@ internal static class TemporalNow
     }
 
     /// <summary>Spec SystemUTCEpochNanoseconds, at the 100 ns resolution of the system clock.</summary>
-    private static BigInteger SystemUtcEpochNanoseconds()
+    private static BigInteger SystemUtcEpochNanoseconds(JsRealm realm)
     {
-        var ticks = TimeProvider.System.GetUtcNow().UtcTicks - DateTime.UnixEpoch.Ticks;
+        var ticks = realm.TimeProvider.GetUtcNow().UtcTicks - DateTime.UnixEpoch.Ticks;
         return new BigInteger(ticks) * 100;
     }
 
@@ -71,6 +71,6 @@ internal static class TemporalNow
     private static IsoDateTime SystemDateTime(JsRealm realm, JsValue temporalTimeZoneLike)
     {
         var timeZone = SystemOrGivenTimeZone(realm, temporalTimeZoneLike);
-        return TemporalTimeZone.GetIsoDateTimeFor(timeZone, SystemUtcEpochNanoseconds());
+        return TemporalTimeZone.GetIsoDateTimeFor(timeZone, SystemUtcEpochNanoseconds(realm));
     }
 }
