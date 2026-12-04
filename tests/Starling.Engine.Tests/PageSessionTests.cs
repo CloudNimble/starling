@@ -251,6 +251,60 @@ public sealed class PageSessionTests
         late.GetPixel(30, 40).B.Should().BeGreaterThan(late.GetPixel(30, 40).R);
     }
 
+    private const string ElapsedClockScript = """
+        <p id=clock>0.000</p><p id=entrance>waiting</p>
+        <script>
+        var start = performance.now();
+        setInterval(function(){
+          document.getElementById('clock').textContent = ((performance.now() - start) / 1000).toFixed(3);
+        }, 100);
+        setTimeout(function(){document.getElementById('entrance').textContent='shown';}, 300);
+        </script>
+        """;
+
+    private static async Task<double> PageSecondsAsync(PageSession session) =>
+        double.Parse((await session.QueryAsync("#clock")).Single().Text, System.Globalization.CultureInfo.InvariantCulture);
+
+    [TestMethod]
+    public async Task Repeating_timer_page_settles_with_a_small_page_clock_and_keeps_ticking_live()
+    {
+        using var files = new Pages();
+        var url = files.Write("interval.html", ElapsedClockScript);
+        await using var session = new PageSession();
+
+        var wall = System.Diagnostics.Stopwatch.StartNew();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        wall.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(4));
+
+        (await session.QueryAsync("#entrance")).Single().Text.Should().Be("shown");
+        var loaded = await PageSecondsAsync(session);
+        loaded.Should().BeInRange(0.1, 2.5);
+
+        await session.AdvanceAsync(300);
+        (await PageSecondsAsync(session)).Should().BeApproximately(loaded + 0.3, 0.15);
+    }
+
+    [TestMethod]
+    public async Task Repeating_timer_clock_tracks_real_time_while_a_fetch_is_in_flight()
+    {
+        var routes = new Dictionary<string, Route> { ["/data"] = new("text/plain", "loaded", 1_500) };
+        using var server = new ConcurrencyTrackingServer(routes);
+        var origin = $"http://127.0.0.1:{server.Port}";
+        routes["/page"] = new("text/html", "<!doctype html><body>" + ElapsedClockScript + $$"""
+            <p id=data>pending</p>
+            <script>fetch('{{origin}}/data').then(r => r.text()).then(t => { document.getElementById('data').textContent = t; });</script>
+            </body>
+            """, 0);
+        await using var session = new PageSession();
+
+        var wall = System.Diagnostics.Stopwatch.StartNew();
+        (await session.NavigateAsync(origin + "/page")).IsOk.Should().BeTrue();
+        var loadSeconds = wall.Elapsed.TotalSeconds;
+
+        (await session.QueryAsync("#data")).Single().Text.Should().Be("loaded");
+        (await PageSecondsAsync(session)).Should().BeLessThanOrEqualTo(loadSeconds + 2.5);
+    }
+
     [TestMethod]
     public async Task Cancelling_an_in_flight_load_releases_waiters_and_keeps_the_previous_document()
     {

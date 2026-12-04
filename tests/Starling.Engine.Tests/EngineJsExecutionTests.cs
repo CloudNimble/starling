@@ -746,7 +746,7 @@ public sealed class EngineJsExecutionTests
         // IntersectionObserver must still hit the rAF-frame-budget early-exit. The
         // IO "pump front" reports pending until its first delivery; if it is drained
         // only BELOW the rAF front, the rAF loop (which never reports idle) starves
-        // it forever, so HasPending stays true, OnlyAnimationFramePending stays
+        // it forever, so HasPending stays true, OnlyClockWorkPending stays
         // false, the budget exit never fires, and the load burns the full 8s cap at
         // full CPU. The IO front runs above the rAF front so it converges, then the
         // bounded rAF budget settles the page (frames stays small, not ~160 = cap).

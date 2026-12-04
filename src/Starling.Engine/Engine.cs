@@ -1522,14 +1522,15 @@ public sealed partial class StarlingEngine
         // Pump in-flight async work AND src-triggered dynamic script fetches,
         // re-pumping after each settles. Sequential bundle loaders chain off
         // `load`, so this loop is what lets bundle #2..N run after #1.
-        await PumpToQuiescenceAsync(s, ct).ConfigureAwait(false);
+        var clock = new SettleClock(s.Session.ClockMilliseconds);
+        await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
         var tPump1 = sw.ElapsedMilliseconds;
 
         // load event after subresources have settled, then one more drain pass
         // for listeners that schedule further work.
         s.Session.FireLoad();
         var tFireLoad = sw.ElapsedMilliseconds;
-        await PumpToQuiescenceAsync(s, ct).ConfigureAwait(false);
+        await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
 
         StarlingEngineLog.DeferredSummary(_log, tParserDeferred, tAsync - tParserDeferred,
             tPump1 - tAsync, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
@@ -1709,13 +1710,13 @@ public sealed partial class StarlingEngine
     /// With no pending work, settle without a fixed idle delay. A generous
     /// wall-clock cap accommodates sequential network bundle chains without
     /// hanging a stuck page.
-    /// A self-perpetuating <c>requestAnimationFrame</c> loop is the exception: it
-    /// never reports idle, so it gets a small frame budget and is then handed to
-    /// the live phase rather than holding navigation open for the full cap.
+    /// Repeating timers, timer chains and self-rescheduling rAF loops never
+    /// report idle. <paramref name="clock"/> bounds how far they move the
+    /// simulated clock before the page is handed to the live phase.
     /// </summary>
-    private async Task PumpToQuiescenceAsync(ScriptSession s, CancellationToken ct)
+    private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, CancellationToken ct)
     {
-        // Hard wall-clock cap for the whole settle. Overridable via
+        // Hard wall-clock cap for each settle pass. Overridable via
         // STARLING_PUMP_MAX_MS for content-heavy SPAs whose data XHRs need longer than the default.
         var MaxMs = 8000;
         if (int.TryParse(Environment.GetEnvironmentVariable("STARLING_PUMP_MAX_MS"), out var capOverride) && capOverride > 0)
@@ -1723,27 +1724,7 @@ public sealed partial class StarlingEngine
             MaxMs = capOverride;
         }
 
-        // A self-rescheduling requestAnimationFrame loop never reports idle, so
-        // without a bound the pump burns the entire wall-clock cap on every
-        // animated page. We give rAF a frame budget, then stop waiting on it.
-        //
-        // A static/headless render has no live phase (PumpFrame) to continue the
-        // animation, so the budget must be generous enough that typical entrance
-        // animations — counters easing on performance.now() deltas, width/opacity
-        // transitions of ~1–2s — reach their final state before the snapshot;
-        // otherwise the page is captured mid-animation. At SimulatedStepMs per
-        // frame this still bounds how long a truly endless rAF loop (game loop,
-        // spinner) holds the navigation settle. Override with
-        // STARLING_RAF_FRAME_BUDGET. Microtasks, timers, and dynamic-script
-        // fetches always pump to true quiescence, independent of this budget.
-        var RafFrameBudget = 40;
-        if (int.TryParse(Environment.GetEnvironmentVariable("STARLING_RAF_FRAME_BUDGET"), out var rafBudgetOverride) && rafBudgetOverride > 0)
-        {
-            RafFrameBudget = rafBudgetOverride;
-        }
-
         var wall = System.Diagnostics.Stopwatch.StartNew();
-        var rafFrames = 0;
         var iters = 0;   // DIAG (open-time investigation)
 
         while (wall.ElapsedMilliseconds < MaxMs)
@@ -1751,18 +1732,29 @@ public sealed partial class StarlingEngine
             ct.ThrowIfCancellationRequested();
             iters++;
 
-            // When the only work left is a steady rAF loop that has already had
-            // its frame budget, declare the page settled and let the live loop
-            // drive the ongoing animation instead of blocking here.
-            var rafOnly = s.Session.OnlyAnimationFramePending;
-            if (rafOnly && rafFrames >= RafFrameBudget)
+            if (s.Session.OnlyClockWorkPending)
             {
-                StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, rafFrames, "rafBudget");
-                return;
-            }
-            if (rafOnly)
-            {
-                rafFrames++;   // this PumpOnce advances one animation frame
+                if (!s.Session.HasPendingHostAsyncWork)
+                {
+                    if (clock.FreeRunMs >= clock.BudgetMs)
+                    {
+                        StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, clock.FreeRunMs, "clockBudget");
+                        return;
+                    }
+
+                    var before = s.Session.ClockMilliseconds;
+                    s.Session.PumpOnce();
+                    clock.FreeRunMs += s.Session.ClockMilliseconds - before;
+                    continue;
+                }
+
+                // A network wait is real time: the clock follows it rather than
+                // racing ahead, so page timeouts do not fire before the response.
+                if (clock.WaitAdvanceMs(s.Session.ClockMilliseconds) >= 0)
+                {
+                    await Task.Delay(20, ct).ConfigureAwait(false);
+                    continue;
+                }
             }
 
             if (s.Session.PumpOnce())
@@ -1785,11 +1777,42 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, rafFrames, "quiescent");
+            StarlingEngineLog.PumpSettled(_log, wall.ElapsedMilliseconds, iters, clock.FreeRunMs, "quiescent");
             return;
         }
 
-        StarlingEngineLog.PumpCapExceeded(_log, wall.ElapsedMilliseconds, iters, rafFrames);
+        StarlingEngineLog.PumpCapExceeded(_log, wall.ElapsedMilliseconds, iters, clock.FreeRunMs);
+    }
+
+    /// <summary>
+    /// Simulated-clock budget shared by every settle pass of one load. Work that
+    /// only moves the clock (timers, rAF) may advance it by <see cref="BudgetMs"/>.
+    /// While host work is pending the clock follows real time instead, so it
+    /// never leads real time by more than the budget.
+    /// </summary>
+    private sealed class SettleClock
+    {
+        private readonly System.Diagnostics.Stopwatch _wall = System.Diagnostics.Stopwatch.StartNew();
+        private readonly long _startClockMs;
+
+        public SettleClock(long startClockMs)
+        {
+            _startClockMs = startClockMs;
+            // The budget lets static/headless snapshots capture entrance
+            // timers and animations of ~1–2 s in their final state.
+            BudgetMs = 2000;
+            if (int.TryParse(Environment.GetEnvironmentVariable("STARLING_SETTLE_CLOCK_MS"), out var budgetOverride) && budgetOverride > 0)
+            {
+                BudgetMs = budgetOverride;
+            }
+        }
+
+        public long BudgetMs { get; }
+
+        public long FreeRunMs { get; set; }
+
+        /// <summary>How far advances made during host waits lead real time.</summary>
+        public long WaitAdvanceMs(long clockMs) => clockMs - _startClockMs - FreeRunMs - _wall.ElapsedMilliseconds;
     }
 
     /// <summary>
@@ -2402,12 +2425,12 @@ internal static partial class StarlingEngineLog
     public static partial void ModuleRunFailure(ILogger logger, string label, string message);
 
     [LoggerMessage(Level = LogLevel.Information,
-        Message = "pump.settle: {WallMs}ms wall, {Iters} iters, {RafFrames} rAF frames, exit={Exit}")]
-    public static partial void PumpSettled(ILogger logger, long wallMs, int iters, int rafFrames, string exit);
+        Message = "pump.settle: {WallMs}ms wall, {Iters} iters, {ClockMs}ms clock budget used, exit={Exit}")]
+    public static partial void PumpSettled(ILogger logger, long wallMs, int iters, long clockMs, string exit);
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "pump.settle: {WallMs}ms wall, {Iters} iters, {RafFrames} rAF frames, exit=cap (rendering current DOM)")]
-    public static partial void PumpCapExceeded(ILogger logger, long wallMs, int iters, int rafFrames);
+        Message = "pump.settle: {WallMs}ms wall, {Iters} iters, {ClockMs}ms clock budget used, exit=cap (rendering current DOM)")]
+    public static partial void PumpCapExceeded(ILogger logger, long wallMs, int iters, long clockMs);
 }
 
 internal static partial class RozRuntimeLog
