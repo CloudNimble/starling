@@ -37,6 +37,9 @@ static struct {
     int32_t (*url)(starling_session *, char *, size_t, size_t *);
     int32_t (*title)(starling_session *, char *, size_t, size_t *);
     const char *(*last_error)(void);
+    int32_t (*set_device_scale)(starling_session *, double);
+    int32_t (*frame_size)(starling_session *, int32_t *, int32_t *);
+    int32_t (*needs_render)(starling_session *);
 } api;
 
 static starling_session *s;
@@ -132,6 +135,60 @@ static void expect_flag(const char *step, int32_t value, int32_t expected) {
     failures += value != expected;
 }
 
+/* Checks the dirty flag, device scale and frame size on the current page, which must be 640x480 and freshly rendered. */
+static void expect_frame_pipeline(void) {
+    expect_flag("needs_render", api.needs_render(s), 0);
+    usleep(50 * 1000);
+    check(api.advance(s), "advance");
+    expect_flag("idle advance", api.needs_render(s), 0);
+    check(api.scroll(s, 400, 300, 0, 50), "scroll");
+    expect_flag("scrolled", api.needs_render(s), 1);
+    int32_t short_w = 0, short_h = 0;
+    int32_t status = api.render(s, after, 16, &short_w, &short_h);
+    int ok = status == -1 && short_w == 640 && short_h == 480;
+    printf("%-12s returned %d with %dx%d%s\n", "short render", status, short_w, short_h, ok ? "" : " WRONG");
+    failures += !ok;
+    expect_flag("still dirty", api.needs_render(s), 1);
+    render_into(before);
+    expect_flag("rendered", api.needs_render(s), 0);
+
+    expect_flag("scale 0", api.set_device_scale(s, 0), -1);
+    check(api.set_device_scale(s, 2), "set_device_scale");
+    expect_flag("scale dirty", api.needs_render(s), 1);
+    int32_t fw = 0, fh = 0;
+    check(api.frame_size(s, &fw, &fh), "frame_size");
+    ok = fw == 1280 && fh == 960;
+    printf("%-12s %dx%d%s\n", "frame_size", fw, fh, ok ? "" : " WRONG");
+    failures += !ok;
+
+    size_t capacity = (size_t)fw * fh * 4;
+    uint8_t *scaled = malloc(capacity);
+    int32_t sw = 0, sh = 0;
+    check(api.render(s, scaled, capacity, &sw, &sh), "render at scale 2");
+    /* Each 1x pixel at a cell centre should match the 2x pixel at twice its position, across the whole frame. */
+    int matched = 0, sampled = 0;
+    for (int y = 20; y < 480; y += 40) {
+        for (int x = 20; x < 640; x += 40) {
+            const uint8_t *a = before + ((size_t)y * 640 + x) * 4;
+            const uint8_t *b = scaled + ((size_t)(2 * y) * sw + 2 * x) * 4;
+            matched += abs(a[0] - b[0]) <= 8 && abs(a[1] - b[1]) <= 8 && abs(a[2] - b[2]) <= 8;
+            sampled++;
+        }
+    }
+    ok = sw == 1280 && sh == 960 && matched * 10 >= sampled * 9;
+    printf("%-12s frame %dx%d, %d of %d samples match the 1x frame%s\n", "scale 2", sw, sh, matched, sampled,
+           ok ? "" : " WRONG");
+    failures += !ok;
+    w = sw;
+    h = sh;
+    if (write_frame("native-scale2", scaled)) { exit(1); }
+    free(scaled);
+
+    check(api.set_device_scale(s, 1), "set_device_scale");
+    check(api.frame_size(s, &fw, &fh), "frame_size");
+    expect_flag("scale 1", fw == 640 && fh == 480, 1);
+}
+
 static struct {
     char url[64];
     int32_t status;
@@ -194,6 +251,7 @@ int main(int argc, char **argv) {
     LOAD(navigate) LOAD(click) LOAD(render) LOAD(advance) LOAD(resize)
     LOAD(scroll) LOAD(pointer_move) LOAD(type_text) LOAD(press_key) LOAD(last_error)
     LOAD(back) LOAD(forward) LOAD(reload) LOAD(stop) LOAD(can_go_back) LOAD(can_go_forward) LOAD(url) LOAD(title)
+    LOAD(set_device_scale) LOAD(frame_size) LOAD(needs_render)
 
     s = api.create(WIDTH, HEIGHT);
     if (!s) { fprintf(stderr, "create: %s\n", api.last_error()); return 1; }
@@ -265,6 +323,7 @@ int main(int argc, char **argv) {
     render_into(after);
     printf("%-12s frame %dx%d %s\n", "resize", w, h, w == 640 && h == 480 ? "" : "WRONG SIZE");
     failures += !(w == 640 && h == 480);
+    expect_frame_pipeline();
 
     api.destroy(s);
     free(first);

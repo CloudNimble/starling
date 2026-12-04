@@ -77,6 +77,29 @@ int32_t starling_press_key(starling_session *session, const char *key);
 int32_t starling_render(starling_session *session, uint8_t *buffer, size_t capacity,
                         int32_t *width, int32_t *height);
 
+/*
+ * Frame pipeline. starling_render returns device pixels: the viewport's CSS size times the device scale,
+ * each rounded up. Coordinates passed to input and resize calls stay in CSS pixels.
+ */
+
+/*
+ * Sets device pixels per CSS pixel, for example 2.0 on a Retina display. Scripts read it as
+ * window.devicePixelRatio. Works before the first load. Fails when scale is not finite and positive, or
+ * when the frame would exceed 2 GiB.
+ */
+int32_t starling_set_device_scale(starling_session *session, double scale);
+
+/* Writes the pixel width and height the next starling_render will produce, without painting. Works before the first load. */
+int32_t starling_frame_size(starling_session *session, int32_t *width, int32_t *height);
+
+/*
+ * Returns 1 when the next starling_render may differ from the last frame it returned, 0 when it would
+ * return the same pixels, or -1 on failure. Navigation, resize, device scale, scroll, focus and hover
+ * changes, DOM changes and running animations set it; a successful starling_render clears it.
+ * Returns 0 before the first load. Cheaper than starling_render: it neither lays out nor paints.
+ */
+int32_t starling_needs_render(starling_session *session);
+
 /* UTF-8 text of this thread's last failure, or NULL. Valid until the next failure on this thread. */
 const char *starling_last_error(void);
 

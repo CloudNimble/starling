@@ -8,7 +8,7 @@ using Starling.Engine;
 namespace Starling.Native;
 
 /// <summary>C entry points over <see cref="PageSession"/>. See starling.h for the contract.</summary>
-public static unsafe class NativeExports
+public static unsafe partial class NativeExports
 {
     private const int Ok = 0;
     private const int Failed = -1;
@@ -151,13 +151,18 @@ public static unsafe class NativeExports
     {
         try
         {
-            using var frame = Get(session).Page.RenderAsync().GetAwaiter().GetResult();
-            *width = frame.Width;
-            *height = frame.Height;
-            if ((nuint)frame.Rgba.Length > capacity)
+            var page = Get(session).Page;
+            var size = page.GetFrameSizeAsync().GetAwaiter().GetResult();
+            *width = size.Width;
+            *height = size.Height;
+            var needed = (nuint)size.Width * (nuint)size.Height * 4;
+            if (needed > capacity)
             {
-                return Fail($"Buffer holds {capacity} bytes; the frame needs {frame.Rgba.Length}.");
+                // Fail before painting, so a short buffer neither costs a paint nor marks the frame as delivered.
+                return Fail($"Buffer holds {capacity} bytes; the frame needs {needed}.");
             }
+
+            using var frame = page.RenderAsync().GetAwaiter().GetResult();
 
             frame.Rgba.CopyTo(new Span<byte>(buffer, frame.Rgba.Length));
             return Ok;
