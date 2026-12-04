@@ -1138,6 +1138,8 @@ public sealed class EngineJsExecutionTests
             ["/bad.js"] = "export const = ;",
             ["/early.js"] = "export const e = 'EARLY';",
         });
+        // The preload of early.js is still in flight when the import starts.
+        server.Delay("/early.js", TimeSpan.FromMilliseconds(300));
         var html = $@"<!doctype html><html><head>
 <script>
   function preload(href, as) {{
@@ -1485,10 +1487,14 @@ public sealed class EngineJsExecutionTests
         private readonly Task _loop;
         private readonly IReadOnlyDictionary<string, string> _routes;
         private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, TimeSpan> _delays = new(StringComparer.Ordinal);
         public string BaseUrl { get; }
 
         /// <summary>Requests served for <paramref name="path"/>, including 404s.</summary>
         public int Hits(string path) => _hits.GetValueOrDefault(path);
+
+        /// <summary>Holds each response for <paramref name="path"/> for <paramref name="delay"/>.</summary>
+        public void Delay(string path, TimeSpan delay) => _delays[path] = delay;
 
         private BundleServer(HttpListener listener, string baseUrl, IReadOnlyDictionary<string, string> routes)
         {
@@ -1520,6 +1526,11 @@ public sealed class EngineJsExecutionTests
                     {
                         var path = ctx.Request.Url?.AbsolutePath ?? "";
                         _hits.AddOrUpdate(path, 1, static (_, n) => n + 1);
+                        if (_delays.TryGetValue(path, out var delay))
+                        {
+                            Thread.Sleep(delay);
+                        }
+
                         if (_routes.TryGetValue(path, out var js))
                         {
                             ctx.Response.StatusCode = 200;

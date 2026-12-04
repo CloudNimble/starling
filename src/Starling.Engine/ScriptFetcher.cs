@@ -44,6 +44,9 @@ internal sealed class ScriptFetcher : IDisposable
     // Concurrent because FetchAllAsync starts multiple external fetches in
     // parallel; their cache writes (on the network continuation) can race.
     private readonly ConcurrentDictionary<string, string> _byUrl = new(StringComparer.Ordinal);
+    // A second request for a URL joins the fetch in flight, so the server
+    // sees one request. Lazy: GetOrAdd can build a value it then discards.
+    private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _inFlight = new(StringComparer.Ordinal);
     private readonly List<LoadedScript> _scripts = new();
     private readonly List<LoadedScript> _moduleScripts = new();
     private readonly HashSet<Element> _loadedElements = new(ReferenceEqualityComparer.Instance);
@@ -414,11 +417,41 @@ internal sealed class ScriptFetcher : IDisposable
     private async Task<string?> FetchAsync(StarlingUrl url, CancellationToken ct)
     {
         var key = url.ToString();
-        if (_byUrl.TryGetValue(key, out var cached))
+        while (true)
         {
-            return cached;
-        }
+            if (_byUrl.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
 
+            var started = new Lazy<Task<string?>>(() => FetchOnceAsync(url, key, ct));
+            var fetch = _inFlight.GetOrAdd(key, started);
+            try
+            {
+                return await fetch.Value.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ReferenceEquals(fetch, started) && !ct.IsCancellationRequested)
+            {
+                // The request that started the fetch was cancelled; this
+                // one was not, so it fetches again.
+            }
+        }
+    }
+
+    private async Task<string?> FetchOnceAsync(StarlingUrl url, string key, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchUncachedAsync(url, key, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _inFlight.TryRemove(key, out _);
+        }
+    }
+
+    private async Task<string?> FetchUncachedAsync(StarlingUrl url, string key, CancellationToken ct)
+    {
         using var _ = StarlingTelemetry.Span("engine", "fetch_script");
         Activity.Current?.SetTag("url", key);
 
