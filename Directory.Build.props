@@ -19,6 +19,7 @@
     <IsNet11Cone Condition=" '$(MSBuildProjectName)' == 'Starling.Bindings'
                           or '$(MSBuildProjectName)' == 'Starling.Engine'
                           or '$(MSBuildProjectName)' == 'Starling.Headless'
+                          or '$(MSBuildProjectName)' == 'Starling.Native'
                           or '$(MSBuildProjectName)' == 'Starling.Package'
                           or '$(MSBuildProjectName)' == 'Starling.E2E'
                           or '$(MSBuildProjectName)' == 'Starling.Bindings.Tests'

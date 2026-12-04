@@ -1,0 +1,25 @@
+# Native host
+
+`main.c` calls the Starling engine through the NativeAOT shared library `libStarling.Native.dylib`. The C interface is in [starling.h](../../src/Starling.Native/starling.h).
+
+The program loads `page.html` and writes the first frame as `native`. It then checks the history exports: URL and title text, a link click, back, forward, reload, and a stop that cancels a load from a second thread. After that it calls each input export once and checks the rendered pixels: click, pointer move, key press, typed text, timer advance, scroll and resize. It writes the frame after typing as `native-input`. Each frame is saved as `.rgba` (raw bytes) and `.ppm`. The program exits with 1 if any check sees no change.
+
+## Build and run on macOS arm64
+
+```bash
+dotnet publish src/Starling.Native -c Release -r osx-arm64 -p:TreatWarningsAsErrors=false -o samples/NativeHost/bin
+```
+
+```bash
+clang -O2 -o samples/NativeHost/bin/nativehost samples/NativeHost/main.c
+```
+
+```bash
+mkdir -p samples/NativeHost/bin/frames && samples/NativeHost/bin/nativehost samples/NativeHost/bin/libStarling.Native.dylib "file://$PWD/samples/NativeHost/page.html" samples/NativeHost/bin/frames
+```
+
+`TreatWarningsAsErrors=false` lets the publish finish with the two IL3000 warnings from the frozen GPU loader in `Starling.Paint`.
+
+## Deploy the library
+
+Put `libwasmtime.dylib` in the same folder as `libStarling.Native.dylib`. The engine loads it for every page that runs scripts. The other `.dylib` files in the publish folder serve the frozen GPU path and are not needed.
