@@ -22,4 +22,4 @@ mkdir -p samples/NativeHost/bin/frames && samples/NativeHost/bin/nativehost samp
 
 ## Deploy the library
 
-Put `libwasmtime.dylib` in the host executable's folder. The engine loads it for every page that runs scripts. The runtime looks for it beside the executable, not beside `libStarling.Native.dylib`. The other `.dylib` files in the publish folder serve the frozen GPU path and are not needed.
+Put `libwasmtime.dylib` in the same folder as `libStarling.Native.dylib`. The engine loads it for every page that runs scripts. The other `.dylib` files in the publish folder serve the frozen GPU path and are not needed.

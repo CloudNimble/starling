@@ -20,6 +20,7 @@ public static unsafe class NativeExports
     {
         try
         {
+            WasmtimeResolver.Register();
             var session = new PageSession(new RenderOptions(new ViewportSize(width, height), 16));
             return GCHandle.ToIntPtr(GCHandle.Alloc(session));
         }
