@@ -14,19 +14,24 @@ internal sealed class MeasuredFontMetricsProvider(Func<ITextMeasurer> measurer) 
 {
     private static readonly HeuristicFontMetricsProvider s_heuristic = new();
 
-    private readonly ConcurrentDictionary<(string Family, double SizePx, string Style, double Weight), FontMetrics> _cache = new();
+    private readonly ConcurrentDictionary<(string Family, double SizePx, string Style, double Weight, double? OpticalSizePx), FontMetrics> _cache = new();
 
-    public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight)
-        => _cache.GetOrAdd((fontFamily, fontSizePx, fontStyle, fontWeight), Measure);
+    public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
+        => _cache.GetOrAdd((fontFamily, fontSizePx, fontStyle, fontWeight, opticalSizePx), Measure);
 
-    private FontMetrics Measure((string Family, double SizePx, string Style, double Weight) key)
+    private FontMetrics Measure((string Family, double SizePx, string Style, double Weight, double? OpticalSizePx) key)
     {
+        // Sorted by tag, as FontSpec.FromStyle builds them, so the '0' is
+        // measured with the face instance the text uses.
+        FontVariation[] variations = key.OpticalSizePx is { } opsz
+            ? [new FontVariation("opsz", (float)opsz), new FontVariation("wght", (float)key.Weight)]
+            : [new FontVariation("wght", (float)key.Weight)];
         var spec = new FontSpec(
             [key.Family],
             Bold: key.Weight >= 600,
             Italic: key.Style is "italic" or "oblique",
-            Variations: [new FontVariation("wght", (float)key.Weight)]);
-        return s_heuristic.Resolve(key.Family, key.SizePx, key.Style, key.Weight) with
+            Variations: variations);
+        return s_heuristic.Resolve(key.Family, key.SizePx, key.Style, key.Weight, key.OpticalSizePx) with
         {
             ZeroAdvancePx = measurer().MeasureWidth("0", key.SizePx, spec),
         };

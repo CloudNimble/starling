@@ -179,6 +179,35 @@ public sealed class ComputedStyle
             : string.Empty;
     }
 
+    /// <summary>
+    /// The resolved value of <paramref name="name"/> (CSSOM §9), which
+    /// <c>getComputedStyle</c> returns. <paramref name="parentBox"/> is the
+    /// style of the element whose box contains this one, past any
+    /// <c>display: contents</c> ancestors, or null at the root. An <c>auto</c>
+    /// minimum size resolves to <c>0px</c> unless the box is a flex or grid
+    /// item (css-sizing-3 §5.2).
+    /// </summary>
+    public string GetResolvedPropertyValue(string name, ComputedStyle? parentBox)
+    {
+        if (!PropertyRegistry.TryGetPropertyId(name, out var property)
+            || property is not (PropertyId.MinWidth or PropertyId.MinHeight or PropertyId.MinInlineSize or PropertyId.MinBlockSize))
+        {
+            return GetPropertyValue(name);
+        }
+
+        return Get(property) switch
+        {
+            CssKeyword { Name: "auto" } => IsFlexOrGridItem(parentBox) ? "auto" : "0px",
+            CssNumber { Value: 0 } => "0px",
+            var value => ToCssText(value),
+        };
+    }
+
+    private bool IsFlexOrGridItem(ComputedStyle? parentBox)
+        => Get(PropertyId.Display) is not CssKeyword { Name: "none" or "contents" }
+           && Get(PropertyId.Position) is not CssKeyword { Name: "absolute" or "fixed" }
+           && parentBox?.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" };
+
     // -----------------------------------------------------------------
     // Custom-property var() substitution + serialization
     // CSS Custom Properties §3.3 + CSS Syntax §8.1

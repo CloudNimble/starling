@@ -643,22 +643,12 @@ internal sealed class BoxTreeBuilder
         var inlineContext = !EstablishesFlexOrGridItems(parent.Style);
         foreach (var child in parent.Children)
         {
-            var isInline = child.Kind is BoxKind.Inline or BoxKind.Text or BoxKind.Replaced
-                || (inlineContext && Block.BlockLayout.IsInlineLevelOutOfFlow(child));
-            if (isInline && !inlineContext && child.Kind == BoxKind.Replaced)
-            {
-                // A replaced child of a flex/grid container is an item of its
-                // own; only contiguous text runs share one (CSS Flexbox §4,
-                // CSS Grid 2 §6). Flex and grid size block containers, not
-                // replaced boxes, so the replaced box gets its own anonymous item.
-                FlushBucket(bucket, newChildren, parent);
-                bucket = new AnonymousBlockBox(parent.Style?.ForAnonymousChild());
-                child.Parent = bucket;
-                bucket.Children.Add(child);
-                FlushBucket(bucket, newChildren, parent);
-                bucket = null;
-            }
-            else if (isInline)
+            // A replaced child of a flex/grid container is an item itself; only
+            // contiguous text runs share an anonymous item (CSS Flexbox §4,
+            // CSS Grid 2 §6).
+            var isInline = child.Kind is BoxKind.Inline or BoxKind.Text
+                || (inlineContext && (child.Kind == BoxKind.Replaced || Block.BlockLayout.IsInlineLevelOutOfFlow(child)));
+            if (isInline)
             {
                 // An anonymous wrapper inherits only inherited (text) properties
                 // from its parent; non-inherited props reset to initial. Passing

@@ -156,7 +156,7 @@ internal sealed class FlexLayout
                 // and a `max-width` item (x.com's 600px-max primary column in
                 // a 920px slot) hands its slack to siblings instead of
                 // overflowing the row.
-                MainSize = Math.Max(minMain, Math.Min(basis, maxMain)),
+                MainSize = Math.Max(double.IsNaN(minMain) ? 0 : minMain, Math.Min(basis, maxMain)),
                 MinMain = minMain,
                 MaxMain = maxMain,
                 MaxCross = ResolveMaxCrossSize(child, props, containerWidth, explicitHeight),
@@ -378,6 +378,20 @@ internal sealed class FlexLayout
         var justifyMain = mainIsDefinite
             ? mainSize
             : Math.Max(contentMain, minMainFloor ?? 0);
+
+        // A pending automatic minimum is at most the base size (see
+        // ResolveMinMainSize), so it only takes effect when the line shrinks;
+        // measuring the item's min-content width is skipped otherwise.
+        var shrinking = contentMain > justifyMain;
+        for (var i = start; i < end; i++)
+        {
+            if (double.IsNaN(items[i].MinMain))
+            {
+                items[i].MinMain = shrinking
+                    ? Math.Min(Math.Min(items[i].Basis, MeasureContentMinSize(items[i].Box, props, containerWidth)), items[i].MaxMain)
+                    : 0;
+            }
+        }
 
         ResolveFlexibleLengths(items, start, end, justifyMain, gapTotal);
 
@@ -612,7 +626,7 @@ internal sealed class FlexLayout
                 used += items[i].MainPad + items[i].MainMargin + (items[i].Frozen ? items[i].MainSize : items[i].Basis);
                 if (!items[i].Frozen)
                 {
-                    totalFactor += growing ? items[i].Props.Grow : items[i].Props.Shrink;
+                    totalFactor += DistributionFactor(ref items[i], growing);
                 }
             }
             var remaining = mainSize - used;
@@ -627,7 +641,7 @@ internal sealed class FlexLayout
                     continue;
                 }
 
-                var factor = growing ? items[i].Props.Grow : items[i].Props.Shrink;
+                var factor = DistributionFactor(ref items[i], growing);
                 var target = items[i].Basis;
                 if (distribute)
                 {
@@ -676,6 +690,11 @@ internal sealed class FlexLayout
         }
     }
 
+    // §9.7 step 4c: free space grows items by flex-grow, but shrinks them by
+    // flex-shrink × inner base size, so a small item gives up less.
+    private static double DistributionFactor(ref readonly Item item, bool growing)
+        => growing ? item.Props.Grow : item.Props.Shrink * item.Basis;
+
     /// <summary>
     /// The item's used maximum main size (max-width for row, max-height for
     /// column), or <see cref="double.PositiveInfinity"/> when `none`.
@@ -721,7 +740,8 @@ internal sealed class FlexLayout
         public double Basis;
         public double MainSize;
         /// <summary>Used minimum main size: explicit min-width/height, else the
-        /// automatic content-based minimum. The item never shrinks below this.</summary>
+        /// automatic content-based minimum. The item never shrinks below this.
+        /// NaN until MeasureLine resolves a pending automatic minimum.</summary>
         public double MinMain;
         /// <summary>Used maximum main size (max-width for row, max-height for
         /// column); <see cref="double.PositiveInfinity"/> when `none`. The item
@@ -847,8 +867,9 @@ internal sealed class FlexLayout
     /// The item's used minimum main size (CSS Flexbox §4.5). An explicit
     /// <c>min-width</c>/<c>min-height</c> (length or percentage) wins; when it is
     /// <c>auto</c> the automatic minimum applies — the content-based minimum,
-    /// capped at the flex base size so it never forces an item larger than its
-    /// preferred size. Anonymous items (bare text runs) get no minimum.
+    /// capped by a definite main size and the maximum main size.
+    /// Anonymous items (bare text runs) get no minimum.
+    /// Returns NaN when that content-based minimum is left to MeasureLine.
     /// </summary>
     private double ResolveMinMainSize(Box.Box child, FlexContainerProps props, double containerWidth, double? containerHeight, double basis)
     {
@@ -860,11 +881,7 @@ internal sealed class FlexLayout
         var minProp = props.IsRow ? PropertyId.MinWidth : PropertyId.MinHeight;
         var ratioAutoMain = IntrinsicSizes.TryGetPreferredRatio(child.Style, out _)
             && child.Style.Get(props.IsRow ? PropertyId.Width : PropertyId.Height) is CssKeyword { Name: "auto" };
-        // min-height computes to 0 rather than auto, so a zero min-height keeps
-        // the content-based minimum of a ratio-sized column item, as
-        // BlockLayout.TransferredHeight does for a ratio-sized block.
-        var ratioContentFloor = ratioAutoMain && !props.IsRow && child.Style.Get(minProp) is CssLength { Value: 0 };
-        if (!ratioContentFloor && child.Style.Get(minProp) is not CssKeyword { Name: "auto" })
+        if (child.Style.Get(minProp) is not CssKeyword { Name: "auto" })
         {
             var basisPx = props.IsRow ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
             var explicitMin = BlockLayout.ContentBoxSize(
@@ -899,10 +916,23 @@ internal sealed class FlexLayout
             return IntrinsicSizes.ContainedHeight(child) is not null ? 0 : MeasureContentMinSize(child, props, containerWidth);
         }
 
-        // min-*: auto → automatic (content-based) minimum, capped at the base
-        // size (min-content is always <= max-content/basis, so this is mostly a
-        // guard against pathological measurements).
-        return Math.Min(basis, MeasureContentMinSize(child, props, containerWidth));
+        // With flex-basis auto the base size is the specified size or the
+        // max-content size, neither below the automatic minimum, so the minimum
+        // only matters when the line shrinks: MeasureLine resolves it then
+        // (NaN marks it pending).
+        if (child.Style.Get(PropertyId.FlexBasis) is CssKeyword { Name: "auto" or "content" })
+        {
+            return double.NaN;
+        }
+
+        // §4.5: the content size suggestion, capped by the specified size
+        // suggestion and the maximum main size, not by the flex base size.
+        var mainProperty = props.IsRow ? PropertyId.Width : PropertyId.Height;
+        var mainBasis = props.IsRow ? IntrinsicSizes.PercentageBasis(containerWidth) : containerHeight;
+        var specified = BlockLayout.ContentBoxSize(
+            child, BlockLayout.ResolveLength(child.Style, mainProperty, mainBasis, _viewport, allowAuto: true), props.IsRow);
+        var content = MeasureContentMinSize(child, props, containerWidth);
+        return Math.Min(Math.Min(content, specified ?? double.PositiveInfinity), ResolveMaxMainSize(child, props, containerWidth, containerHeight));
     }
 
     /// <summary>
@@ -925,8 +955,25 @@ internal sealed class FlexLayout
                 return cached;
             }
 
-            _block.LayoutItem(child, 0d, null, measure: true);
-            var min = IntrinsicSizes.ContentExtent(child);
+            if (child.Kind != BoxKind.AnonymousBlock && BlockLayout.IsFlexContainer(child.Style))
+            {
+                var flexMin = MinContentWidth(child);
+                child.CachedMinContentWidth = flexMin;
+                return flexMin;
+            }
+
+            // A replaced item's min-content width is its natural width.
+            double min;
+            if (child is ImageBox image)
+            {
+                min = _block.ReplacedSize(image, containerWidth).Width;
+            }
+            else
+            {
+                _block.LayoutItem(child, 0d, null, measure: true);
+                min = IntrinsicSizes.ContentExtent(child);
+            }
+
             child.CachedMinContentWidth = min;
             return min;
         }
@@ -946,7 +993,7 @@ internal sealed class FlexLayout
     {
         if (props.IsRow)
         {
-            return Math.Min(containerWidth, NaturalWidth(child, containerWidth));
+            return NaturalWidth(child, containerWidth);
         }
         // Column direction: measure the child's natural height at its own
         // content width. Return-value-only consumer → replayable.
@@ -981,6 +1028,11 @@ internal sealed class FlexLayout
             return contained;
         }
 
+        if (box is ImageBox image)
+        {
+            return _block.ReplacedSize(image, containerWidth).Width;
+        }
+
         if (box.Kind == BoxKind.AnonymousBlock || !BlockLayout.IsFlexContainer(box.Style))
         {
             // Max-content width is measured at a fixed huge width, so it too is
@@ -997,7 +1049,10 @@ internal sealed class FlexLayout
             return natural;
         }
 
-        // Nested flex container — compute structurally.
+        // Nested flex container — compute structurally. Measuring the items
+        // rewrites their frames, so the container's last final layout no
+        // longer describes its subtree and must not be replayed.
+        box.ItemLaidConstraint = null;
         var props = FlexParser.ParseContainer(
             box.Style,
             mainAxisBasisPx: IntrinsicSizes.PercentageBasis(containerWidth) ?? 0,
@@ -1051,6 +1106,66 @@ internal sealed class FlexLayout
             }
         }
         return max;
+    }
+
+    /// <summary>
+    /// Min-content width of the flex container <paramref name="box"/>
+    /// (Flexbox §9.9.1): the sum of its items' outer min-content contributions
+    /// plus gaps for a single-line row, the largest one for a multi-line row
+    /// or a column. Laying the container out at zero width instead would
+    /// shrink items with a preferred width below their contribution.
+    /// </summary>
+    internal double MinContentWidth(Box.Box box)
+    {
+        // Percentages are cyclic under an intrinsic size and behave as auto.
+        const double basis = IntrinsicSizes.ProbeWidth;
+        // Measuring the items rewrites their frames; see NaturalWidth.
+        box.ItemLaidConstraint = null;
+        var props = FlexParser.ParseContainer(box.Style, mainAxisBasisPx: 0, crossAxisBasisPx: 0, _viewport);
+        double sum = 0;
+        double max = 0;
+        var count = 0;
+        foreach (var item in box.Children)
+        {
+            if (BlockLayout.IsOutOfFlow(item.Style))
+            {
+                continue;
+            }
+
+            ResolveBoxModel(item, basis);
+            var outer = ItemMinContentWidth(item)
+                        + item.Padding.Horizontal + item.Border.Horizontal + item.Margin.Horizontal;
+            sum += outer;
+            max = Math.Max(max, outer);
+            count++;
+        }
+
+        return props.IsRow && !props.IsWrap && count > 0 ? sum + props.MainGap * (count - 1) : max;
+    }
+
+    // css-sizing-3 §5.1: a definite preferred width is the contribution;
+    // otherwise the item's min-content width. min/max-width clamp it.
+    private double ItemMinContentWidth(Box.Box item)
+    {
+        if (item.Kind == BoxKind.AnonymousBlock || item.Style is null)
+        {
+            return _block.MinContentWidth(item);
+        }
+
+        var preferred = BlockLayout.ContentBoxSize(
+            item, BlockLayout.ResolveLength(item.Style, PropertyId.Width, null, _viewport, allowAuto: true), horizontal: true);
+        var width = preferred ?? _block.MinContentWidth(item);
+        if (BlockLayout.ContentBoxSize(item, BlockLayout.ResolveMaxLength(item.Style, PropertyId.MaxWidth, null, _viewport), horizontal: true) is { } maxWidth)
+        {
+            width = Math.Min(width, maxWidth);
+        }
+
+        if (BlockLayout.ContentBoxSize(item, BlockLayout.ResolveLength(item.Style, PropertyId.MinWidth, null, _viewport), horizontal: true) is { } minWidth)
+        {
+            width = Math.Max(width, minWidth);
+        }
+
+        return Math.Max(0, width);
     }
 
     /// <summary>
@@ -1124,6 +1239,11 @@ internal sealed class FlexLayout
         }
         else
         {
+            if (child is ImageBox image)
+            {
+                return Math.Min(containerWidth, _block.ReplacedSize(image, containerWidth).Width);
+            }
+
             const double measureWidth = 1_000_000d;
             _block.LayoutItem(child, measureWidth, null, measure: true);
             return Math.Min(containerWidth, IntrinsicSizes.ContentExtent(child));

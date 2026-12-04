@@ -100,6 +100,14 @@ internal sealed class BlockLayout
             return _inline.Layout(item, containerWidth, measure, containerHeight);
         }
 
+        // A replaced flex/grid item has no content to lay out: its content
+        // height is the used height, or follows its used width.
+        if (item is ImageBox image)
+        {
+            NoteRelaid(item);
+            return !measure && containerHeight is { } usedHeight ? usedHeight : ReplacedHeight(image, containerWidth);
+        }
+
         // Item-level reuse — the flex/grid measure→final choreography lays the
         // same item several times per pass (basis measure, min measure, final
         // contents), and each nested flex level multiplies that. A clean
@@ -385,6 +393,26 @@ internal sealed class BlockLayout
 
     internal (double Width, double Height) ReplacedSize(ImageBox image, double availableWidth)
         => _inline.ResolveReplacedSize(image, availableWidth);
+
+    /// <summary>
+    /// Content height of a replaced box whose used content width is
+    /// <paramref name="width"/>, such as a stretched or flexed item. A
+    /// specified height wins; an auto height follows the width through the
+    /// preferred aspect ratio (CSS 2.1 §10.6.2, css-sizing-4 §5). Under a
+    /// max-content probe the width is the natural width.
+    /// </summary>
+    internal double ReplacedHeight(ImageBox image, double width)
+    {
+        var (naturalWidth, naturalHeight) = ReplacedSize(image, width);
+        var heightIsAuto = image.Style?.Get(PropertyId.Height) is CssKeyword { Name: "auto" } or CssPercentage;
+        var hasRatio = image.Natural != NaturalDimensions.None || IntrinsicSizes.TryGetAspectRatio(image.Style, out _, out _);
+        if (IntrinsicSizes.IsProbe(width) || !heightIsAuto || !hasRatio || naturalWidth <= 0)
+        {
+            return naturalHeight;
+        }
+
+        return width * naturalHeight / naturalWidth;
+    }
 
     /// <summary>
     /// True for an absolutely positioned box whose specified display is
@@ -891,8 +919,17 @@ internal sealed class BlockLayout
             return cached;
         }
 
-        LayoutItem(box, 0d, null, measure: true);
-        var min = IntrinsicSizes.ContentExtent(box);
+        double min;
+        if (box.Kind != BoxKind.AnonymousBlock && IsFlexContainer(box.Style))
+        {
+            min = new Starling.Layout.Flex.FlexLayout(this, _viewport).MinContentWidth(box);
+        }
+        else
+        {
+            LayoutItem(box, 0d, null, measure: true);
+            min = IntrinsicSizes.ContentExtent(box);
+        }
+
         box.CachedMinContentWidth = min;
         return min;
     }
@@ -1042,11 +1079,11 @@ internal sealed class BlockLayout
     /// <summary>
     /// css-sizing-4 §5 transferred block size: when `height` is auto and the
     /// box has a preferred aspect ratio, the used height is width / ratio,
-    /// clamped by the derived axis's own min/max (§5.2.1). With min-height at
-    /// its initial value the automatic content-based minimum (§5.2.2) still
-    /// lets overflowing in-flow content grow the box past the transferred size
-    /// (capped by max-height); an explicit positive min-height replaces that
-    /// automatic minimum. Size containment removes that content-based minimum
+    /// clamped by the derived axis's own min/max (§5.2.1). With min-height
+    /// auto the automatic content-based minimum (§5.2.2) still lets
+    /// overflowing in-flow content grow the box past the transferred size
+    /// (capped by max-height); any other min-height replaces that automatic
+    /// minimum. Size containment removes that content-based minimum
     /// (css-contain-2 §3.1). Returns null when the box has no preferred ratio.
     /// </summary>
     internal double? TransferredHeight(Box.Box child, double usedWidth, double? containerHeight, double contentHeight)
@@ -1073,7 +1110,7 @@ internal sealed class BlockLayout
             transferred = mn;
         }
 
-        if ((minH is not { } floor || floor <= 0) && IntrinsicSizes.ContainedHeight(child) is null)
+        if (child.Style?.Get(PropertyId.MinHeight) is CssKeyword { Name: "auto" } && IntrinsicSizes.ContainedHeight(child) is null)
         {
             var contentFloor = contentHeight;
             if (maxH is { } cap && contentFloor > cap)

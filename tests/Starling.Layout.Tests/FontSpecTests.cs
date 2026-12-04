@@ -4,6 +4,7 @@ using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Layout.Text;
+using Starling.Spec;
 namespace Starling.Layout.Tests;
 
 [TestClass]
@@ -37,6 +38,20 @@ public sealed class FontSpecTests
             "body { font-family: Test; font-weight: 400; font-variation-settings: 'wght' 600, 'GRAD' 88; }");
         spec.Variations.Should().Contain(v => v.Tag == "wght" && v.Value == 600f);
         spec.Variations.Should().Contain(v => v.Tag == "GRAD" && v.Value == 88f);
+    }
+
+    [TestMethod]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-optical-sizing-def", section: "7.9")]
+    public void Font_optical_sizing_auto_sets_opsz_to_the_font_size()
+    {
+        SpecFromCss("body { font-family: Test; font-size: 48px; }")
+            .Variations.Should().Contain(new FontVariation("opsz", 48f), "auto is the initial value");
+        SpecFromCss("body { font-family: Test; font-size: 12px; }")
+            .Variations.Should().Contain(new FontVariation("opsz", 12f));
+        SpecFromCss("body { font-family: Test; font-size: 48px; font-optical-sizing: none; }")
+            .Variations.Should().NotContain(v => v.Tag == "opsz");
+        SpecFromCss("body { font-family: Test; font-size: 48px; font-variation-settings: 'opsz' 20; }")
+            .Variations.Should().ContainSingle(v => v.Tag == "opsz").Which.Value.Should().Be(20f, "font-variation-settings wins");
     }
 
     [TestMethod]

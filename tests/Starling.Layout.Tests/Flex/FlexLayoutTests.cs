@@ -602,6 +602,145 @@ public sealed class FlexLayoutTests
         ById("p3").Frame.Height.Should().BeApproximately(20, 0.5, "the padding narrows the content width");
     }
 
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#intrinsic-main-sizes", section: "9.9.1")]
+    public void Min_content_width_of_a_flex_container_sums_its_items_contributions()
+    {
+        // Each item is a 32px box; laid out at zero width it would shrink to
+        // nothing, but its min-content contribution is its preferred width.
+        var root = Layout("""
+            <body style="margin:0">
+              <div id="flat" style="width:min-content; display:flex"><div style="width:32px; height:8px"></div></div>
+              <div id="nested" style="width:min-content; display:flex"><div style="display:flex; margin-right:16px"><div style="width:32px; height:8px"></div></div></div>
+              <div id="block" style="width:min-content; display:flex"><div><div style="width:32px; height:8px"></div></div></div>
+              <div style="display:flex; width:400px">
+                <div id="logo" style="display:flex"><div style="display:flex; margin-right:16px"><div style="width:32px; height:32px"></div></div></div>
+                <div style="width:100%; flex:auto"><div style="width:380px; height:5px"></div></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Box.Box ById(string id) => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
+        ById("flat").Frame.Width.Should().BeApproximately(32, 0.5);
+        ById("nested").Frame.Width.Should().BeApproximately(48, 0.5, "the item's margin is part of its contribution");
+        ById("block").Frame.Width.Should().BeApproximately(32, 0.5);
+        ById("logo").Frame.Width.Should().BeApproximately(48, 0.5, "the automatic minimum keeps the item at its min-content width");
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#min-size-auto", section: "4.5")]
+    public void Automatic_minimum_is_not_capped_by_a_zero_flex_basis()
+    {
+        const string word = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var root = Layout($"""
+            <body style="margin:0">
+              <div id="ref" style="width:min-content">{word}</div>
+              <div style="display:flex; width:300px"><div id="long" style="flex:1">{word}</div><div id="short" style="flex:1">b</div></div>
+              <div style="display:flex; width:300px"><div id="capped" style="flex:1; max-width:200px">{word}</div><div id="rest" style="flex:1">b</div></div>
+              <div style="display:flex; width:300px"><div id="clip" style="flex:1; overflow:hidden">{word}</div><div id="clipRest" style="flex:1">b</div></div>
+            </body>
+            """, new Size(800, 600));
+
+        Box.Box ById(string id) => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
+        var minContent = ById("ref").Frame.Width;
+        minContent.Should().BeGreaterThan(300, "the word is wider than the container");
+        ById("long").Frame.Width.Should().BeApproximately(minContent, 0.5, "the automatic minimum is the min-content width");
+        ById("short").Frame.X.Should().BeApproximately(minContent, 0.5);
+        ById("capped").Frame.Width.Should().BeApproximately(200, 0.5, "max-width caps the content size suggestion");
+        ById("rest").Frame.Width.Should().BeApproximately(100, 0.5);
+        ById("clip").Frame.Width.Should().BeApproximately(150, 0.5, "a clipping item has no automatic minimum");
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#resolve-flexible-lengths", section: "9.7")]
+    public void Shrinking_is_weighted_by_flex_shrink_times_base_size()
+    {
+        // 200 + 300 overflow a 300px line by 200. Each item gives up its share
+        // of flex-shrink × base size: 200/500 and 300/500.
+        var root = Layout("""
+            <body style="margin:0">
+              <div style="display:flex; width:300px"><div id="a" style="width:200px; min-width:0"></div><div id="b" style="width:100%; min-width:0"></div></div>
+              <div style="display:flex; width:300px"><div id="c" style="width:200px; min-width:0; flex-shrink:2"></div><div id="d" style="width:200px; min-width:0"></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        Box.Box ById(string id) => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
+        ById("a").Frame.Width.Should().BeApproximately(120, 0.5);
+        ById("b").Frame.Width.Should().BeApproximately(180, 0.5);
+        // Overflow 100, scaled factors 400 and 200.
+        ById("c").Frame.Width.Should().BeApproximately(200 - 100 * 400 / 600d, 0.5);
+        ById("d").Frame.Width.Should().BeApproximately(200 - 100 * 200 / 600d, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    public void Content_flex_base_size_is_not_limited_to_the_container_width()
+    {
+        const string text = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var root = Layout($"""
+            <body style="margin:0">
+              <div id="ref" style="width:max-content; white-space:nowrap">{text}</div>
+              <div style="display:flex; width:300px"><div id="none" style="flex:none"><div style="width:400px; height:5px"></div></div><div id="after" style="flex:none; width:10px; height:5px"></div></div>
+              <div style="display:flex; width:300px"><div id="nowrap" style="white-space:nowrap">{text}</div><div id="menu" style="width:100%; flex:auto">b</div></div>
+              <div style="display:flex; width:300px; overflow:hidden"><div id="group" style="display:flex; flex-shrink:0; gap:10px"><div style="width:150px; height:5px; flex:none"></div><div style="width:150px; height:5px; flex:none"></div></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        Box.Box ById(string id) => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
+        var maxContent = ById("ref").Frame.Width;
+        maxContent.Should().BeGreaterThan(300, "the text is wider than the container");
+        ById("none").Frame.Width.Should().BeApproximately(400, 0.5);
+        ById("after").Frame.X.Should().BeApproximately(400, 0.5, "the inflexible item overflows the line");
+        ById("nowrap").Frame.Width.Should().BeApproximately(maxContent, 0.5, "the automatic minimum is the unwrapped text width");
+        ById("menu").Frame.X.Should().BeApproximately(maxContent, 0.5);
+        ById("group").Frame.Width.Should().BeApproximately(310, 0.5, "a flex-shrink:0 item keeps its max-content size");
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#min-size-auto", section: "4.5")]
+    public void Column_items_keep_their_content_height_through_the_initial_min_height()
+    {
+        // Three 20px lines overflow a 40px column. The initial min-height is
+        // auto, so the items do not shrink; min-height:0 lets them. On a box
+        // with an aspect ratio, min-height:0 also removes the content floor.
+        var root = Layout("""
+            <body style="margin:0; font-size:16px; line-height:20px">
+              <div style="display:flex; flex-direction:column; height:40px"><div id="a">a</div><div id="b">b</div><div>c</div></div>
+              <div style="display:flex; flex-direction:column; height:40px"><div id="z" style="min-height:0">a</div><div style="min-height:0">b</div><div style="min-height:0">c</div></div>
+              <div style="display:flex; flex-direction:column; height:40px"><div id="ratio" style="aspect-ratio:4; width:40px; min-height:0"><div style="height:30px"></div></div></div>
+              <div id="block" style="aspect-ratio:4; width:40px; min-height:0"><div style="height:30px"></div></div>
+              <div id="blockAuto" style="aspect-ratio:4; width:40px"><div style="height:30px"></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        Box.Box ById(string id) => FindBox(root, b => b.Element?.GetAttribute("id") == id)!;
+        ById("a").Frame.Height.Should().BeApproximately(20, 0.5);
+        ById("b").Frame.Y.Should().BeApproximately(20, 0.5);
+        ById("z").Frame.Height.Should().BeApproximately(40 / 3d, 0.5);
+        ById("ratio").Frame.Height.Should().BeApproximately(10, 0.5, "min-height:0 removes the content-based minimum of a ratio-sized item");
+        ById("block").Frame.Height.Should().BeApproximately(10, 0.5);
+        ById("blockAuto").Frame.Height.Should().BeApproximately(30, 0.5, "min-height:auto keeps the content-based minimum");
+    }
+
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-cross-item", section: "9.4")]
+    public void Flex_container_item_keeps_its_final_line_breaks_after_a_min_content_measure()
+    {
+        // The wrapper's max-content probe lays the inner row out first; the
+        // wrapper then shrinks and measures the button's min-content width.
+        var root = Layout("""
+            <body style="margin:0; font-size:16px; line-height:20px">
+              <div style="display:flex; width:120px"><div><div style="display:flex"><div style="flex:none; width:100px; height:10px"></div><div style="display:flex; flex:0 0 auto"><span id="label" style="display:block">aa bb cc</span></div></div></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        var label = FindBox(root, b => b.Element?.GetAttribute("id") == "label")!;
+        static IEnumerable<Box.Box> Descendants(Box.Box box) => box.Children.SelectMany(c => Descendants(c).Prepend(c));
+        var lineTops = Descendants(label).OfType<TextBox>().SelectMany(t => t.Fragments).Select(f => f.Y).Distinct().ToList();
+        lineTops.Should().HaveCount(1, "the label lays out at its final width on one line");
+        label.Frame.Height.Should().BeApproximately(20, 0.5);
+    }
+
     // ---------- helpers ----------
 
     private static List<Box.Box> FlexChildren(Box.Box root)

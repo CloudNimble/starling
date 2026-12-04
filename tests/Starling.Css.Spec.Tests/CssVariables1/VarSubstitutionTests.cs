@@ -220,7 +220,7 @@ public sealed class VarSubstitutionTests
         var style = engine.Compute(el);
         style.Get(PropertyId.Width).Should().Be(Px(40));
         style.Get(PropertyId.Height).Should().Be(Px(10));
-        style.Get(PropertyId.MinWidth).Should().Be(CssLength.Zero);
+        style.Get(PropertyId.MinWidth).Should().Be(new CssKeyword("auto"));
     }
 
     [SpecFact]

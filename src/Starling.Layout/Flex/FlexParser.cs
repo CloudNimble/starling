@@ -76,7 +76,8 @@ internal static class FlexParser
         // CSS Flex §7.2: flex-shrink's initial value is 1.
         var shrink = NumberOr(style, PropertyId.FlexShrink, fallback: 1);
         var basis = ParseBasis(style);
-        var order = (int)Math.Round(NumberOrZero(style, PropertyId.Order));
+        // `order` may be negative (CSS Flexbox §5.4).
+        var order = style?.Get(PropertyId.Order) is CssNumber orderNumber ? (int)Math.Round(orderNumber.Value) : 0;
         // `align-self: auto` (the initial) defers to the container's
         // align-items at layout time (CSS Flexbox §8.3).
         AlignItems? alignSelf = null;

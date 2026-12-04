@@ -35,6 +35,7 @@ public static class PropertyRegistry
         PropertyId.FontStyle,
         PropertyId.FontVariationSettings,
         PropertyId.FontFeatureSettings,
+        PropertyId.FontOpticalSizing,
         PropertyId.FontWeight,
         PropertyId.LineHeight,
         PropertyId.TextAlign,
@@ -269,7 +270,7 @@ public static class PropertyRegistry
             PropertyId.ZIndex => new CssKeyword("auto"),
             PropertyId.Float or PropertyId.Clear => new CssKeyword("none"),
             PropertyId.Width or PropertyId.Height => new CssKeyword("auto"),
-            PropertyId.MinWidth or PropertyId.MinHeight => CssLength.Zero,
+            PropertyId.MinWidth or PropertyId.MinHeight => new CssKeyword("auto"),
             PropertyId.MaxWidth or PropertyId.MaxHeight => new CssKeyword("none"),
             PropertyId.MarginTop or PropertyId.MarginRight or PropertyId.MarginBottom or PropertyId.MarginLeft => CssLength.Zero,
             PropertyId.PaddingTop or PropertyId.PaddingRight or PropertyId.PaddingBottom or PropertyId.PaddingLeft => CssLength.Zero,
@@ -299,6 +300,7 @@ public static class PropertyRegistry
             PropertyId.FontStretch => new CssKeyword("normal"),
             PropertyId.FontStyle => new CssKeyword("normal"),
             PropertyId.FontVariationSettings => new CssKeyword("normal"),
+            PropertyId.FontOpticalSizing => new CssKeyword("auto"),
             // CSS Fonts 4 §6.11 (font-feature-settings) / §9.5 (size-adjust).
             PropertyId.FontFeatureSettings => new CssKeyword("normal"),
             PropertyId.SizeAdjust => new CssPercentage(100),
@@ -1188,6 +1190,8 @@ public static class PropertyRegistry
 
         return id switch
         {
+            // CSS Fonts 4 §7.9: auto | none.
+            PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
             // CSS Overscroll Behavior 1 §2: auto | contain | none.
             PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY
                 => value is CssKeyword { Name: "auto" or "contain" or "none" },

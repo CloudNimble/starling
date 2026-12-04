@@ -379,6 +379,30 @@ public sealed class ImageReplacedSizingTests
     }
 
     [SpecFact]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#grid-item-sizing", section: "6.2")]
+    public void Replaced_grid_item_with_normal_alignment_keeps_its_natural_size()
+    {
+        var root = Layout("""
+            <body style="margin:0">
+            <div style="display:grid; grid-template-columns:200px 200px 200px; grid-template-rows:100px">
+              <img id="natural" src="a.png">
+              <img id="stretched" src="a.png" style="justify-self:stretch; align-self:stretch">
+              <div id="block"></div>
+            </div></body>
+            """, intrinsicW: 40, intrinsicH: 20, new Size(800, 600));
+
+        Size SizeOf(string id)
+        {
+            var frame = FindBox(root, b => b.Element?.Id == id)!.Frame;
+            return new Size(frame.Width, frame.Height);
+        }
+
+        SizeOf("natural").Should().Be(new Size(40, 20), "normal alignment does not stretch an item with a natural size");
+        SizeOf("stretched").Should().Be(new Size(200, 100));
+        SizeOf("block").Should().Be(new Size(200, 100));
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/media.html#the-video-element", section: "4.8.9")]
     public void Video_source_track_and_fallback_children_are_not_rendered()
     {
@@ -419,6 +443,47 @@ public sealed class ImageReplacedSizingTests
         X("g2").Should().BeApproximately(210, 0.5);
         var title = FindBox(root, b => b is TextBox { Text: "Title" })!.Parent!;
         PagePosition(root, title).X.Should().BeApproximately(48, 0.5);
+    }
+
+    [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#grid-items", section: "6")]
+    public void Replaced_item_uses_its_own_flex_and_grid_item_properties()
+    {
+        // 500px rows with a 10px gap and 40x30 images. order:-1 moves the
+        // second image to the start, so the auto margin pushes the first one
+        // to the end (500 - 40); flex:1 grows the second image into
+        // the rest of the row (500 - 40 - 10), and its auto height follows the
+        // grown width through the natural 4:3 ratio.
+        var root = Layout("""
+            <body style="margin:0">
+            <div style="display:flex; gap:10px; width:500px; height:60px">
+              <img id="auto" src="a.png" style="width:40px; margin-left:auto"><img id="first" src="a.png" style="width:40px; order:-1">
+            </div>
+            <div style="display:flex; gap:10px; width:500px; height:60px; align-items:flex-start">
+              <img id="end" src="a.png" style="width:40px; align-self:flex-end"><img id="grow" src="a.png" style="flex:1">
+            </div>
+            <div style="display:grid; grid-template-columns:100px 100px">
+              <img id="col2" src="a.png" style="width:40px; grid-column:2"><img id="right" src="a.png" style="width:40px; justify-self:end">
+            </div></body>
+            """, intrinsicW: 40, intrinsicH: 30, new Size(800, 600));
+
+        Rect Page(string id)
+        {
+            var box = FindBox(root, b => b.Element?.Id == id)!;
+            var (x, y) = PagePosition(root, box);
+            return new Rect(x, y, box.Frame.Width, box.Frame.Height);
+        }
+
+        Page("first").X.Should().BeApproximately(0, 0.5);
+        Page("auto").X.Should().BeApproximately(460, 0.5);
+        Page("auto").Height.Should().BeApproximately(60, 0.5, "align-items:stretch stretches an auto height");
+        Page("end").Y.Should().BeApproximately(60 + 30, 0.5, "align-self:flex-end puts it at the bottom of the 60px line");
+        Page("grow").X.Should().BeApproximately(50, 0.5);
+        Page("grow").Width.Should().BeApproximately(450, 0.5);
+        Page("grow").Height.Should().BeApproximately(450 * 30 / 40d, 0.5);
+        Page("col2").X.Should().BeApproximately(100, 0.5);
+        Page("right").Should().Be(new Rect(60, 120 + 30, 40, 30));
     }
 
     private static Box.Box? FindBox(Box.Box root, Func<Box.Box, bool> pred)

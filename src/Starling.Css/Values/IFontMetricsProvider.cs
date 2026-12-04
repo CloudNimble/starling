@@ -18,7 +18,10 @@ public sealed record FontMetrics(
 /// </summary>
 public interface IFontMetricsProvider
 {
-    FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight);
+    /// <summary>Metrics of the font the text uses. <paramref name="opticalSizePx"/>
+    /// is the <c>opsz</c> axis value (CSS Fonts 4 §7.9), or null when no
+    /// optical size is set.</summary>
+    FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx);
 }
 
 /// <summary>
@@ -35,7 +38,7 @@ public interface IFontMetricsProvider
 /// </summary>
 public sealed class HeuristicFontMetricsProvider : IFontMetricsProvider
 {
-    public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight)
+    public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
         => new(
             XHeightPx: fontSizePx * 0.5,
             CapHeightPx: fontSizePx * 0.7,

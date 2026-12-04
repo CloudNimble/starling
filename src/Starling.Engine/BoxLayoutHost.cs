@@ -558,7 +558,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // ancestor cascades. Without the cache, getComputedStyle in a
             // hot JS loop re-walks the chain per call.
             var computed = _style.Compute(element, context: null, _cascadeCache);
-            return computed?.GetPropertyValue(propertyName) ?? string.Empty;
+            return computed?.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element)) ?? string.Empty;
         }
         catch
         {
@@ -568,6 +568,22 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // unknown-property empty-string return.
             return string.Empty;
         }
+    }
+
+    // The style of the nearest ancestor that generates a box: a
+    // display: contents ancestor's children belong to its parent's box.
+    private ComputedStyle? ParentBoxStyle(Element element)
+    {
+        for (var parent = element.ParentElement; parent is not null; parent = parent.ParentElement)
+        {
+            var style = _style!.Compute(parent, context: null, _cascadeCache);
+            if (style?.Get(PropertyId.Display) is not CssKeyword { Name: "contents" })
+            {
+                return style;
+            }
+        }
+
+        return null;
     }
 
     // Starling maps no pseudo-element box back to script, so the cascade
@@ -589,7 +605,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         {
             var elementStyle = _style.Compute(element, context: null, _cascadeCache);
             var pseudo = _style.ComputePseudoElement(element, PseudoElementHelpers.FromName(pseudoElement), elementStyle);
-            return pseudo?.GetPropertyValue(propertyName) ?? string.Empty;
+            return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle) ?? string.Empty;
         }
         catch
         {

@@ -104,12 +104,14 @@ internal sealed class GridLayout
         var explicitRows = rowDefs.Count;
 
         // --- Per-item placement specs (§8.3/§8.5) ---------------------------
+        var colLineNames = HasLineNames(style?.Get(PropertyId.GridTemplateColumns));
+        var rowLineNames = HasLineNames(style?.Get(PropertyId.GridTemplateRows));
         var colSpec = new AxisSpec[n];
         var rowSpec = new AxisSpec[n];
         for (var i = 0; i < n; i++)
         {
-            colSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridColumnStart, PropertyId.GridColumnEnd, explicitCols, areas, isRow: false);
-            rowSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridRowStart, PropertyId.GridRowEnd, explicitRows, areas, isRow: true);
+            colSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridColumnStart, PropertyId.GridColumnEnd, explicitCols, areas, colLineNames, isRow: false);
+            rowSpec[i] = ResolveAxisSpec(items[i].Style, PropertyId.GridRowStart, PropertyId.GridRowEnd, explicitRows, areas, rowLineNames, isRow: true);
         }
 
         // §8.5 is written for row flow; column flow runs it with the axes
@@ -174,8 +176,8 @@ internal sealed class GridLayout
             pad[i] = (item.Padding.Horizontal + item.Border.Horizontal,
                       item.Padding.Vertical + item.Border.Vertical);
             autoMargin[i] = AutoMargins(item);
-            jAlign[i] = ResolveInlineAlign(style, item.Style);
-            aAlign[i] = ResolveBlockAlign(style, item.Style);
+            jAlign[i] = ResolveInlineAlign(style, item);
+            aAlign[i] = ResolveBlockAlign(style, item);
 
             // Max-content contribution: an explicit fixed width wins; percent
             // and calc widths (cyclic vs. the track) measure like auto.
@@ -365,10 +367,15 @@ internal sealed class GridLayout
     /// grid-template-areas (start longhand → area start line, end longhand →
     /// area end line, per the *-start/*-end implicit line names).
     /// </summary>
-    private static AxisSpec ResolveAxisSpec(ComputedStyle? style, PropertyId startId, PropertyId endId, int explicitTracks, AreaMap? areas, bool isRow)
+    private static AxisSpec ResolveAxisSpec(ComputedStyle? style, PropertyId startId, PropertyId endId, int explicitTracks, AreaMap? areas, bool axisHasLineNames, bool isRow)
     {
-        Classify(style?.Get(startId), areas, isRow, isStart: true, out var sk, out var sn);
-        Classify(style?.Get(endId), areas, isRow, isStart: false, out var ek, out var en);
+        // §8.3: a name that no line has names every implicit line, so it
+        // resolves to the first line after the explicit grid. Named lines in
+        // the track list are not resolved, so a template that declares any
+        // keeps such a name as auto instead of misplacing the item.
+        int? unknownNameLine = axisHasLineNames ? null : explicitTracks + 2;
+        Classify(style?.Get(startId), areas, isRow, isStart: true, unknownNameLine, out var sk, out var sn);
+        Classify(style?.Get(endId), areas, isRow, isStart: false, unknownNameLine, out var ek, out var en);
 
         // Resolve a 1-based (possibly negative) line number to a 0-based index;
         // negative lines count from the end of the explicit grid. Indices
@@ -430,7 +437,15 @@ internal sealed class GridLayout
         return new AxisSpec { Start = -1, Span = 1 };
     }
 
-    private static void Classify(CssValue? value, AreaMap? areas, bool isRow, bool isStart, out LineKind kind, out int number)
+    private static bool HasLineNames(CssValue? template) => template switch
+    {
+        CssFunctionValue { Name: nameof(Starling.Css.Tokenizer.CssTokenType.LeftSquare) } => true,
+        CssFunctionValue function => function.Arguments.Any(HasLineNames),
+        CssValueList list => list.Values.Any(HasLineNames),
+        _ => false,
+    };
+
+    private static void Classify(CssValue? value, AreaMap? areas, bool isRow, bool isStart, int? unknownNameLine, out LineKind kind, out int number)
     {
         kind = LineKind.Auto;
         number = 0;
@@ -468,7 +483,7 @@ internal sealed class GridLayout
             case CssKeyword k:
                 {
                     // An area name places against the area's implicit
-                    // name-start/name-end lines. Unknown idents degrade to auto.
+                    // name-start/name-end lines.
                     if (areas is not null && areas.Areas.TryGetValue(k.Ident, out var rect))
                     {
                         kind = LineKind.Line;
@@ -476,6 +491,12 @@ internal sealed class GridLayout
                             ? (isStart ? rect.R0 + 1 : rect.R1 + 2)
                             : (isStart ? rect.C0 + 1 : rect.C1 + 2);
                     }
+                    else if (unknownNameLine is { } line)
+                    {
+                        kind = LineKind.Line;
+                        number = line;
+                    }
+
                     return;
                 }
         }
@@ -1445,14 +1466,20 @@ internal sealed class GridLayout
     /// <summary>
     /// Inline-axis (column) alignment: <c>justify-self</c> falls back to the
     /// container's <c>justify-items</c> when <c>auto</c>. The grid initial
-    /// <c>legacy</c>/<c>normal</c> behaves as <c>stretch</c>.
+    /// <c>legacy</c>/<c>normal</c> behaves as <c>stretch</c>, or as
+    /// <c>start</c> for a replaced item with a natural size (css-grid-2 §6.2).
     /// </summary>
-    private static Align ResolveInlineAlign(ComputedStyle? container, ComputedStyle? item)
+    private static Align ResolveInlineAlign(ComputedStyle? container, Box.Box item)
     {
-        var self = Keyword(item, PropertyId.JustifySelf);
+        var self = Keyword(item.Style, PropertyId.JustifySelf);
         if (self is null or "auto")
         {
             self = Keyword(container, PropertyId.JustifyItems);
+        }
+
+        if (self is null or "normal" or "legacy" && HasNaturalSize(item))
+        {
+            return Align.Start;
         }
 
         return MapAlign(self);
@@ -1462,23 +1489,28 @@ internal sealed class GridLayout
     /// Block-axis (row) alignment: <c>align-self</c> falls back to the
     /// container's <c>align-items</c> when <c>auto</c>. The grid initial
     /// <c>normal</c> behaves as <c>stretch</c>, or as <c>start</c> for an item
-    /// with a preferred aspect ratio (css-align-3 §6.1).
+    /// with a preferred aspect ratio (css-align-3 §6.1) or a replaced item
+    /// with a natural size (css-grid-2 §6.2).
     /// </summary>
-    private static Align ResolveBlockAlign(ComputedStyle? container, ComputedStyle? item)
+    private static Align ResolveBlockAlign(ComputedStyle? container, Box.Box item)
     {
-        var self = Keyword(item, PropertyId.AlignSelf);
+        var self = Keyword(item.Style, PropertyId.AlignSelf);
         if (self is null or "auto")
         {
             self = Keyword(container, PropertyId.AlignItems);
         }
 
-        if (self is null or "normal" && IntrinsicSizes.TryGetPreferredRatio(item, out _))
+        if (self is null or "normal"
+            && (IntrinsicSizes.TryGetPreferredRatio(item.Style, out _) || HasNaturalSize(item)))
         {
             return Align.Start;
         }
 
         return MapAlign(self);
     }
+
+    private static bool HasNaturalSize(Box.Box item)
+        => item is ImageBox { Natural: NaturalDimensions.Size };
 
     private static string? Keyword(ComputedStyle? style, PropertyId id)
         => (style?.Get(id) as CssKeyword)?.Name.ToLowerInvariant();
@@ -1569,6 +1601,11 @@ internal sealed class GridLayout
     private double MeasureMaxContent(Box.Box item, double? height)
     {
         const double measureWidth = 1_000_000d;
+        if (item is ImageBox image)
+        {
+            return _block.ReplacedSize(image, measureWidth).Width;
+        }
+
         _block.LayoutItem(item, measureWidth, height, measure: true);
         return UsedContentWidth(item);
     }

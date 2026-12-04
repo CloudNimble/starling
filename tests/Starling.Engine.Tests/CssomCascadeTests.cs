@@ -209,6 +209,31 @@ public sealed class CssomCascadeTests
             .Be("rgb(1, 2, 3)|rgb(4, 5, 6)|\"\"|0|rgb(0, 0, 255)|true");
     }
 
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#min-size-properties", section: "5.2")]
+    [SpecFact]
+    public async Task Resolved_auto_min_size_is_zero_except_on_flex_and_grid_items()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, """
+            <!doctype html><html><body>
+            <div id="flex" style="display:flex"><div id="item">a</div><div id="zero" style="min-width:0">b</div><div id="abs" style="position:absolute">c</div></div>
+            <div id="grid" style="display:grid"><div id="cell">d</div></div>
+            <pre id="pre">e</pre><div id="hidden" style="display:none"></div>
+            <div style="display:flex"><div id="contents" style="display:contents"><span id="via">f</span></div></div>
+            <p id="out">?</p>
+            <script>
+                var ids = ['item', 'zero', 'abs', 'cell', 'pre', 'flex', 'hidden', 'contents', 'via'];
+                document.getElementById('out').textContent = ids.map(function (id) {
+                    var cs = getComputedStyle(document.getElementById(id));
+                    return id + ':' + cs.minWidth;
+                }).join(' ');
+            </script></body></html>
+            """);
+
+        page.Document.GetElementById("out")!.TextContent.Should()
+            .Be("item:auto zero:0px abs:0px cell:auto pre:0px flex:0px hidden:0px contents:0px via:auto");
+    }
+
     private static async Task<LaidOutPage> LayOutAsync(StarlingEngine engine, string html)
     {
         var fixture = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.html");

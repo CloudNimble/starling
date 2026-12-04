@@ -5,6 +5,7 @@ using Starling.Css.Parser;
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Spec;
 namespace Starling.Css.Tests;
 
 [TestClass]
@@ -150,7 +151,7 @@ public sealed class StyleEnginePunctedResolutionTests
         public string? LastStyle;
         public double LastWeight;
 
-        public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight)
+        public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
         {
             LastFamily = fontFamily;
             LastSize = fontSizePx;
@@ -190,6 +191,26 @@ public sealed class StyleEnginePunctedResolutionTests
         engine.FontMetrics = new FakeFontMetrics();
         var style = engine.Compute(el);
         style.GetLength(PropertyId.Width).Value.Should().Be(44);
+    }
+
+    [TestMethod]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#font-optical-sizing-def", section: "7.9")]
+    public void Ch_is_measured_at_the_optical_size_the_text_uses()
+    {
+        var (el, engine) = Setup("div { font-size: 20px; width: 10ch; }");
+        engine.FontMetrics = new OpticalSizeMetrics();
+        engine.Compute(el).GetLength(PropertyId.Width).Value.Should().Be(80, "opsz 20 narrows the '0' to 8px");
+
+        var (none, noneEngine) = Setup("div { font-size: 20px; width: 10ch; font-optical-sizing: none; }");
+        noneEngine.FontMetrics = new OpticalSizeMetrics();
+        noneEngine.Compute(none).GetLength(PropertyId.Width).Value.Should().Be(100);
+    }
+
+    // A font whose '0' is 10px wide by default and 8px at optical size 20.
+    private sealed class OpticalSizeMetrics : IFontMetricsProvider
+    {
+        public FontMetrics Resolve(string fontFamily, double fontSizePx, string fontStyle, double fontWeight, double? opticalSizePx)
+            => new(XHeightPx: 9, CapHeightPx: 14, ZeroAdvancePx: opticalSizePx == 20 ? 8 : 10, IcAdvancePx: 20);
     }
 
     [TestMethod]

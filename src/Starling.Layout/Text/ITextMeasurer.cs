@@ -135,7 +135,8 @@ public sealed record FontSpec(
     ///   (so a variable font reaches the requested weight even when no
     ///   discrete bold face is loaded).</item>
     ///   <item>The <c>wdth</c> axis from <c>font-stretch</c> (percentage or
-    ///   keyword), and <c>slnt</c> from oblique <c>font-style</c>.</item>
+    ///   keyword), <c>slnt</c> from oblique <c>font-style</c>, and
+    ///   <c>opsz</c> from <c>font-optical-sizing: auto</c>.</item>
     ///   <item>Explicit <c>font-variation-settings</c> overrides — the
     ///   author's last word per CSS Fonts 4 §6.</item>
     /// </list>
@@ -176,6 +177,14 @@ public sealed record FontSpec(
             styleList.Values[1] is CssDimension { Unit: "deg" } slnt)
         {
             axes["slnt"] = (float)-slnt.Value;
+        }
+
+        // CSS Fonts 4 §7.9: font-optical-sizing: auto sets opsz to the used
+        // font size in CSS px. The lookup ignores the axis on a font without it.
+        if (style.Get(PropertyId.FontOpticalSizing) is not CssKeyword { Name: "none" }
+            && style.Get(PropertyId.FontSize) is CssLength { Unit: CssLengthUnit.Px, Value: > 0 } size)
+        {
+            axes["opsz"] = (float)size.Value;
         }
 
         // Explicit overrides last.

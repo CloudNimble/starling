@@ -173,12 +173,13 @@ public sealed class PropertyTests
         => ValueOf("min-width: 25%", PropertyId.MinWidth).Should().Be(new CssPercentage(25));
 
     /// <summary>
-    /// CSS Sizing 3 §5 — <c>min-width</c> initial value is <c>0</c> (as a zero-length).
+    /// CSS Sizing 3 §5 — <c>min-width</c> initial value is <c>auto</c>, which
+    /// gives flex and grid items their automatic minimum size.
     /// </summary>
     [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#propdef-min-width", section: "5")]
     [SpecFact]
-    public void MinWidth_initial_is_zero()
-        => PropertyRegistry.InitialValue(PropertyId.MinWidth).Should().Be(CssLength.Zero);
+    public void MinWidth_initial_is_auto()
+        => PropertyRegistry.InitialValue(PropertyId.MinWidth).Should().Be(new CssKeyword("auto"));
 
     /// <summary>
     /// CSS Sizing 3 §5 — <c>min-width</c> is NOT inherited.
@@ -213,12 +214,13 @@ public sealed class PropertyTests
         => ValueOf("min-height: 10%", PropertyId.MinHeight).Should().Be(new CssPercentage(10));
 
     /// <summary>
-    /// CSS Sizing 3 §5 — <c>min-height</c> initial value is <c>0</c> (as a zero-length).
+    /// CSS Sizing 3 §5 — <c>min-height</c> initial value is <c>auto</c>, which
+    /// gives flex and grid items their automatic minimum size.
     /// </summary>
     [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#propdef-min-height", section: "5")]
     [SpecFact]
-    public void MinHeight_initial_is_zero()
-        => PropertyRegistry.InitialValue(PropertyId.MinHeight).Should().Be(CssLength.Zero);
+    public void MinHeight_initial_is_auto()
+        => PropertyRegistry.InitialValue(PropertyId.MinHeight).Should().Be(new CssKeyword("auto"));
 
     /// <summary>
     /// CSS Sizing 3 §5 — <c>min-height</c> is NOT inherited.

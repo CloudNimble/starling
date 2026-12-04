@@ -326,4 +326,7 @@ public enum PropertyId
     Stroke,
     StrokeWidth,
     StopColor,
+
+    // CSS Fonts 4 §7.9: font-optical-sizing.
+    FontOpticalSizing,
 }

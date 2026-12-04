@@ -1488,7 +1488,7 @@ public sealed class StyleEngine
         var family = ExtractFontFamily(values);
         var style = ExtractFontStyle(values);
         var weight = ExtractFontWeight(values);
-        var metrics = FontMetrics.Resolve(family, fontPx, style, weight);
+        var metrics = FontMetrics.Resolve(family, fontPx, style, weight, ExtractOpticalSize(values, fontPx));
         var (containerW, containerH) = ResolveContainerSize(element);
         return CssResolutionContext.Default with
         {
@@ -1621,6 +1621,24 @@ public sealed class StyleEngine
             CssKeyword { Name: "bolder" } => 700,
             _ => 400,
         };
+
+    // CSS Fonts 4 §7.9: font-optical-sizing: auto sets opsz to the font size;
+    // an opsz in font-variation-settings wins. Mirrors FontSpec.FromStyle.
+    private static double? ExtractOpticalSize(CssValue[] values, double fontPx)
+    {
+        if (values[(int)PropertyId.FontVariationSettings] is CssValueList settings)
+        {
+            for (var i = 0; i + 1 < settings.Values.Count; i++)
+            {
+                if (settings.Values[i] is CssString { Value: "opsz" } && settings.Values[i + 1] is CssNumber opsz)
+                {
+                    return opsz.Value;
+                }
+            }
+        }
+
+        return values[(int)PropertyId.FontOpticalSizing] is CssKeyword { Name: "none" } ? null : fontPx;
+    }
 
     private static double ParentFontPx(ComputedStyle parentStyle)
     {

@@ -413,6 +413,21 @@ public sealed class ImageSharpFontLookupTests
     }
 
     [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-optical-sizing-def")]
+    public void Opsz_variation_leaves_a_font_without_the_axis_unchanged()
+    {
+        using var measurer = new ImageSharpTextMeasurer();
+        var withOpsz = new FontSpec(
+            ["Geist"],
+            Bold: false,
+            Italic: false,
+            [new Starling.Layout.Text.FontVariation("opsz", 48), new Starling.Layout.Text.FontVariation("wght", 400)]);
+
+        measurer.MeasureWidth(StemText, Size, withOpsz)
+            .Should().Be(measurer.MeasureWidth(StemText, Size, GeistAtWeight(400)), "the bundled Geist has only a wght axis");
+    }
+
+    [SpecFact]
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
     public void Weight_outside_the_axis_range_is_clamped_to_the_range()
     {

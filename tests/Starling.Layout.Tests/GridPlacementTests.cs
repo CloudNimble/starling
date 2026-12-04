@@ -31,6 +31,28 @@ public sealed class GridPlacementTests
 
     [TestMethod]
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#line-placement", section: "8.3")]
+    public void Grid_area_naming_no_line_starts_at_the_first_implicit_line()
+    {
+        // grid-template resets the areas, so no line is named b: every
+        // implicit line takes the name, and the item occupies the track after
+        // the first implicit line (column 4, row 3). The empty implicit
+        // tracks are 0px, so with 10px gaps it starts at 90+180+0 + 3 gaps
+        // and 30+0 + 2 gaps.
+        var root = Layout("""
+            <body style="margin:0">
+            <div style="display:grid; width:300px; gap:10px; grid-template-areas:'a b'; grid-template:30px / 1fr 2fr">
+              <div id="b" style="grid-area:b; height:30px"></div><div id="next" style="height:30px"></div>
+            </div></body>
+            """, new Size(1000, 600));
+
+        ById(root, "b")!.Frame.X.Should().BeApproximately(300, 0.5);
+        ById(root, "b")!.Frame.Y.Should().BeApproximately(50, 0.5);
+        ById(root, "next")!.Frame.X.Should().Be(0);
+        ById(root, "next")!.Frame.Width.Should().BeApproximately(90, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#line-placement", section: "8.3")]
     public void Grid_column_line_numbers_span_tracks()
     {
         var root = Layout("""
@@ -164,8 +186,10 @@ public sealed class GridPlacementTests
     [Spec("css-grid-2", "https://www.w3.org/TR/css-grid-2/#grid-template-areas-property", section: "7.3")]
     public void Non_rectangular_template_areas_are_dropped()
     {
-        // "a" forms an L shape, which makes the whole declaration invalid;
-        // both items fall back to auto placement.
+        // "a" forms an L shape, which makes the whole declaration invalid.
+        // No line is then named a, so p starts at the first implicit line in
+        // each axis (§8.3): the 0px track after the two columns, and the row
+        // after q's auto-placed row.
         var root = Layout(
             """
             <body style="margin:0"><div id="g" class="bad">
@@ -177,10 +201,10 @@ public sealed class GridPlacementTests
             """.bad { display:grid; width:200px; grid-template-columns:100px 100px; grid-template-areas:"a a" ". a"; }""");
 
         var p = ById(root, "p")!;
-        p.Frame.X.Should().Be(0);
-        p.Frame.Y.Should().Be(0);
+        p.Frame.X.Should().Be(200);
+        p.Frame.Y.Should().Be(20);
         var q = ById(root, "q")!;
-        q.Frame.X.Should().Be(100, "with the areas dropped both items auto-place in row 1");
+        q.Frame.X.Should().Be(0, "with the areas dropped q auto-places in the first cell");
         q.Frame.Y.Should().Be(0);
     }
 
