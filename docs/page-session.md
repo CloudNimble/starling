@@ -73,7 +73,7 @@ During loading, the engine drains script jobs and waits for pending `fetch`, XML
 
 This API exposes the engine's current behavior, not full browser compatibility. Input supports mouse events with held buttons and modifier keys, focus, Tab and Shift+Tab focus traversal, text edits, Backspace, Delete and link navigation. Mouse moves carry no modifier keys. Only a primary button release over the pressed element fires `click`; `auxclick`, `contextmenu`, pointer events and drag text selection are not dispatched. Caret navigation, checkbox activation, form submission, touch and input-method composition are not yet wired into the session. It does not fetch new image or stylesheet resources after load. Animated GIFs show their first frame only.
 
-Focus, pointer and key input rebuild layout. `AdvanceAsync` rebuilds it only when one of the values behind `NeedsRenderAsync` changed since the last layout, and on the first advance after a load. The load's own layout records no starting values for transitions, so a style change before that first advance takes effect without a transition.
+Focus, pointer and key input rebuild layout. `AdvanceAsync` rebuilds it only when one of the values behind `NeedsRenderAsync` changed since the last layout, and on the first advance after a load, because the load's own layout samples no animation and applies no focus styles. The load records each element's style as the value transitions start from, so a style change at any time after the load can transition, including one made before the first advance.
 
 This is not a sandbox for hostile content. The embedding host must set its own content and network trust policy. An email client must not treat page rendering as HTML sanitization.
 

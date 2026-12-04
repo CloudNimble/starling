@@ -545,7 +545,7 @@ public sealed partial class StarlingEngine
         string url, RenderOptions options, CancellationToken ct = default,
         StarlingHttpClient? sharedHttp = null,
         Action<LaidOutPage>? onFirstPaint = null)
-        => LayoutDocumentAsync(url, post: null, options, ct, sharedHttp, onFirstPaint);
+        => RecordInitialStylesAsync(LayoutDocumentAsync(url, post: null, options, ct, sharedHttp, onFirstPaint));
 
     /// <summary>
     /// Same as <see cref="LayoutPageAsync"/>, but fetches the document by
@@ -563,7 +563,35 @@ public sealed partial class StarlingEngine
     {
         ArgumentNullException.ThrowIfNull(post);
         ArgumentNullException.ThrowIfNull(sharedHttp);
-        return LayoutDocumentAsync(url, post, options, ct, sharedHttp, onFirstPaint);
+        return RecordInitialStylesAsync(LayoutDocumentAsync(url, post, options, ct, sharedHttp, onFirstPaint));
+    }
+
+    // A load lays out without a frame clock, so nothing has told the compositor what
+    // the page looked like. Record it, or the first style change after the load would
+    // have no before-change style and could not transition.
+    private static async Task<Result<LaidOutPage, RenderError>> RecordInitialStylesAsync(
+        Task<Result<LaidOutPage, RenderError>> load)
+    {
+        var result = await load.ConfigureAwait(false);
+        if (result.IsOk)
+        {
+            RecordBox(result.Value.Root, result.Value.Style.Compositor);
+        }
+
+        return result;
+
+        static void RecordBox(Starling.Layout.Box.Box box, Css.Animations.AnimationCompositor compositor)
+        {
+            if (box.Element is { } element && box.Style is { } style)
+            {
+                compositor.RecordInitialStyle(element, style);
+            }
+
+            foreach (var child in box.Children)
+            {
+                RecordBox(child, compositor);
+            }
+        }
     }
 
     private async Task<Result<LaidOutPage, RenderError>> LayoutDocumentAsync(

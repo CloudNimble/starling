@@ -9,9 +9,8 @@ public sealed partial class PageSession
 {
     private FrameInputs? _renderedInputs;
 
-    // The inputs of the last layout this session ran. A load's own layout does not count: it runs
-    // without a frame clock and records no starting values for transitions, so the first advance
-    // on a new document lays it out again.
+    // The inputs of the last layout this session ran. A load's own layout does not count: it samples
+    // no animation and applies no focus styles, so the first advance on a new document lays it out again.
     private FrameInputs? _laidOutInputs;
 
     /// <summary>
