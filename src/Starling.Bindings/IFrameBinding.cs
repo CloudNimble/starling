@@ -24,8 +24,8 @@ namespace Starling.Bindings;
 /// <para>Scope: just what WPT's iframe-driven tests touch.
 /// <c>contentDocument</c>/<c>contentWindow</c> work; <c>src</c> fetches +
 /// parses + runs scripts in a fresh realm and fires <c>load</c> on the
-/// iframe. No same-origin checks, no postMessage, no frame history, no
-/// rendering of subframe contents.</para>
+/// iframe. No same-origin checks, no postMessage, no frame history. The
+/// engine, not this binding, paints a frame's child document.</para>
 /// <para>The loader uses the parent's <see cref="StarlingHttpClient"/> so
 /// loopback test servers (WPT corpus) are reachable from inside frames
 /// without each frame standing up its own client.</para>

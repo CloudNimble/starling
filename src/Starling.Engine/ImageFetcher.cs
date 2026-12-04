@@ -46,6 +46,8 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     private readonly Func<StarlingHttpClient> _httpFactory;
     private StarlingHttpClient? _sharedHttp;
     private readonly bool _ownsHttp;
+    private readonly FrameRasterizer? _frames;
+    private readonly Dictionary<Element, (StarlingUrl Url, DecodedImage Image)> _frameRasters = [];
 
     public ImageFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory)
     {
@@ -60,14 +62,17 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     /// share one connection pool — same-origin requests reuse the keep-alive
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
+    /// <c>frames</c> rasterizes each <c>&lt;iframe src&gt;</c> child document;
+    /// null leaves iframes unresolved.
     /// </summary>
-    public ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp)
+    public ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FrameRasterizer? frames = null)
     {
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ImageFetcher>();
         _sharedHttp = sharedHttp;
         _httpFactory = () => sharedHttp;
         _ownsHttp = false;
+        _frames = frames;
     }
 
     /// <summary>
@@ -182,14 +187,11 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             pending.Add((img, correctedW, correctedH, FetchAndDecodeAsync(absolute, ct)));
         }
 
-        if (pending.Count == 0)
-        {
-            return;
-        }
+        var frames = FetchFramesAsync(document, baseUrl, ct);
 
         // Task.WhenAll observes every task so a cancellation can't leave an
         // unobserved faulted task behind, matching the old sequential loop.
-        await Task.WhenAll(pending.Select(static p => p.Task)).ConfigureAwait(false);
+        await Task.WhenAll(pending.Select(static p => (Task)p.Task).Append(frames)).ConfigureAwait(false);
 
         foreach (var (img, correctedW, correctedH, task) in pending)
         {
@@ -219,6 +221,77 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             }
             _byElement[img] = new ResolvedImage(intrinsicW, intrinsicH, decoded);
         }
+    }
+
+    /// <summary>
+    /// Rasterize each <c>&lt;iframe src&gt;</c> child document at the frame's
+    /// <c>width</c>/<c>height</c> attributes (HTML default 300x150). A frame
+    /// keeps its raster while its resolved src is unchanged, so a repeat pass
+    /// does not bump <see cref="LoadedCount"/>. Frames render one at a time
+    /// because each child render runs a full layout and paint.
+    /// </summary>
+    private async Task FetchFramesAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    {
+        if (_frames is null)
+        {
+            return;
+        }
+
+        foreach (var frame in document.GetElementsByTagName("iframe"))
+        {
+            ct.ThrowIfCancellationRequested();
+            var src = frame.GetAttribute("src");
+            if (string.IsNullOrWhiteSpace(src))
+            {
+                continue;
+            }
+
+            var absolute = ResolveAbsolute(src, baseUrl);
+            if (absolute is null)
+            {
+                continue;
+            }
+
+            if (_frameRasters.TryGetValue(frame, out var existing) && existing.Url == absolute)
+            {
+                continue;
+            }
+
+            var width = FrameDimension(frame.GetAttribute("width"), 300);
+            var height = FrameDimension(frame.GetAttribute("height"), 150);
+            var raster = await _frames(frame, absolute, width, height, ct).ConfigureAwait(false);
+            if (raster is null)
+            {
+                continue;
+            }
+
+            if (_frameRasters.Remove(frame, out var replaced))
+            {
+                replaced.Image.Dispose();
+            }
+
+            _frameRasters[frame] = (absolute, raster);
+            _byElement[frame] = new ResolvedImage(width, height, raster);
+        }
+    }
+
+    private static int FrameDimension(string? raw, int fallback)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return fallback;
+        }
+
+        var trimmed = raw.AsSpan().Trim();
+        if (trimmed.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[..^2];
+        }
+
+        return double.TryParse(trimmed, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && value >= 1 && value <= 8192
+            ? (int)Math.Round(value)
+            : fallback;
     }
 
     /// <summary>
@@ -467,6 +540,12 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         }
 
         _inlineSvg.Clear();
+        foreach (var (_, image) in _frameRasters.Values)
+        {
+            image.Dispose();
+        }
+
+        _frameRasters.Clear();
         _byElement.Clear();
         if (_ownsHttp)
         {
@@ -476,6 +555,15 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         _sharedHttp = null;
     }
 }
+
+/// <summary>
+/// Renders the child document at <paramref name="url"/> for
+/// <paramref name="frame"/> into a <paramref name="width"/>x<paramref name="height"/>
+/// raster. Returns null when the frame is not rendered (cross-origin, too
+/// deeply nested, or the load failed).
+/// </summary>
+internal delegate Task<DecodedImage?> FrameRasterizer(
+    Element frame, StarlingUrl url, int width, int height, CancellationToken ct);
 
 internal static partial class ImageFetcherLog
 {
