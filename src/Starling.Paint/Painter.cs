@@ -632,8 +632,8 @@ public sealed class Painter
         // 4 §6.3]: tree order is the tiebreaker after origin/importance/specificity.
         AddAuthorStylesheets(document, scope: null, externalStylesheet, (sheet, scope) => AddScoped(style, sheet, scope));
 
-        // Set here as well as at layout, so computed-style reads from an engine built without a
-        // layout also see later writes to the attributes its sheets read.
+        // An engine can answer style and geometry reads without a full box tree build, so the
+        // document takes its set here as well as at layout.
         document.StyleReferencedAttributes = style.ReferencedAttributeNames;
 
         return style;

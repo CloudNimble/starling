@@ -214,7 +214,7 @@ public sealed class PageSessionAttributeInvalidationTests
     }
 
     [TestMethod]
-    public async Task Geometry_read_after_an_unread_attribute_write_reuses_the_layout_and_stays_correct()
+    public async Task Geometry_read_after_unread_attribute_writes_still_sees_other_changes()
     {
         using var files = new Pages();
         var url = files.Write("unread-geometry.html", """
@@ -249,6 +249,31 @@ public sealed class PageSessionAttributeInvalidationTests
             var t = document.getElementById('t');
             var before = getComputedStyle(t).paddingLeft;
             {{write}};
+            document.title = before + ' ' + getComputedStyle(t).paddingLeft;
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(600, 200), 16));
+
+        var loaded = await session.NavigateAsync(url);
+
+        loaded.Value.Title.Should().Be("0px 50px");
+    }
+
+    [TestMethod]
+    public async Task Computed_style_read_after_a_late_rule_sees_a_later_attribute_write()
+    {
+        using var files = new Pages();
+        var url = files.Write("late-computed.html", """
+            <style>body{margin:0;height:400px}</style>
+            <span id=t data-x=1>x</span>
+            <script>
+            var t = document.getElementById('t');
+            t.getBoundingClientRect();
+            var sheet = document.createElement('style');
+            sheet.textContent = '#t[data-x="2"]{padding-left:50px}';
+            document.head.appendChild(sheet);
+            var before = getComputedStyle(t).paddingLeft;
+            t.setAttribute('data-x', '2');
             document.title = before + ' ' + getComputedStyle(t).paddingLeft;
             </script>
             """);
