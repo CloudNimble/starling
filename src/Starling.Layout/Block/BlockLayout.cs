@@ -153,6 +153,10 @@ internal sealed class BlockLayout
             var grid = new Starling.Layout.Grid.GridLayout(this, _viewport);
             content = grid.Layout(item, containerWidth, containerHeight);
         }
+        else if (Table.TableLayout.IsTable(item))
+        {
+            content = new Table.TableLayout(this, _viewport).Layout(item, containerWidth, measure);
+        }
         else
         {
             content = LayoutChildren(item, containerWidth, containerHeight, measure, reuseHeight);
@@ -443,8 +447,7 @@ internal sealed class BlockLayout
         }
 
         if (style.Get(PropertyId.Display) is not CssKeyword { Name: "block" or "list-item" }
-            || element.LocalName is "html" or "button" or "input" or "select" or "textarea" or "fieldset" or "legend"
-                or "table" or "caption" or "thead" or "tbody" or "tfoot" or "tr" or "td" or "th")
+            || element.LocalName is "html" or "button" or "input" or "select" or "textarea" or "fieldset" or "legend")
         {
             return false;
         }
@@ -1133,7 +1136,7 @@ internal sealed class BlockLayout
         return value is not CssKeyword k || k.Name != "auto";
     }
 
-    private void ResolveBoxModel(Box.Box box, double containerWidth)
+    internal void ResolveBoxModel(Box.Box box, double containerWidth)
     {
         // CSS 2.1 §8.3/§8.4: percentage margins and padding on ALL FOUR sides
         // resolve against the containing block's WIDTH — including the
@@ -1205,19 +1208,23 @@ internal sealed class BlockLayout
             // when it is block-level; a long label wraps at the available width.
             tentative = FitContentWidth(box, available, containerWidth);
         }
-        else if (box.Element is { LocalName: "table", Namespace: Starling.Dom.Element.HtmlNamespace })
+        else if (Table.TableLayout.IsTable(box))
         {
             // CSS 2.1 §17.5.2.2: an auto-width table is as wide as its columns
-            // need, within the available space. The UA sheet lays tables out
-            // as blocks until a table formatting context exists.
-            tentative = FitContentWidth(box, available, containerWidth);
+            // need, within the available space.
+            tentative = Math.Min(available, new Table.TableLayout(this, _viewport).ContentWidths(box).Max);
         }
         else
         {
             tentative = available;
         }
 
-        return ClampWidth(box, tentative, available, containerWidth);
+        var used = ClampWidth(box, tentative, available, containerWidth);
+
+        // CSS 2.1 §17.5.2: a table is never narrower than its columns need.
+        return Table.TableLayout.IsTable(box)
+            ? Math.Max(used, new Table.TableLayout(this, _viewport).ContentWidths(box).Min)
+            : used;
     }
 
     /// <summary>
@@ -1332,7 +1339,11 @@ internal sealed class BlockLayout
         }
 
         double min;
-        if (box.Kind != BoxKind.AnonymousBlock && IsFlexContainer(box.Style))
+        if (Table.TableLayout.IsTable(box))
+        {
+            min = new Table.TableLayout(this, _viewport).ContentWidths(box).Min;
+        }
+        else if (box.Kind != BoxKind.AnonymousBlock && IsFlexContainer(box.Style))
         {
             min = new Starling.Layout.Flex.FlexLayout(this, _viewport).MinContentWidth(box);
         }
@@ -1366,6 +1377,11 @@ internal sealed class BlockLayout
             var flex = new Starling.Layout.Flex.FlexLayout(this, _viewport);
             return flex.NaturalWidth(box, containerWidth);
         }
+        if (Table.TableLayout.IsTable(box))
+        {
+            return new Table.TableLayout(this, _viewport).ContentWidths(box).Max;
+        }
+
         if (!box.SubtreeDirty && box.CachedMaxContentWidth is { } cached)
         {
             return cached;
@@ -1423,6 +1439,11 @@ internal sealed class BlockLayout
         if (IsGridContainer(box.Style))
         {
             return new Starling.Layout.Grid.GridLayout(this, _viewport).Layout(box, width, height);
+        }
+
+        if (Table.TableLayout.IsTable(box))
+        {
+            return new Table.TableLayout(this, _viewport).Layout(box, width, measure);
         }
 
         return LayoutChildren(box, width, height, measure, reuseHeight, floats);
@@ -1575,33 +1596,35 @@ internal sealed class BlockLayout
             return;
         }
 
-        Shift(box, dy);
+        ShiftContent(box, dy);
+    }
 
-        static void Shift(Box.Box parent, double dy)
+    /// <summary>Moves the in-flow content laid out in <paramref name="parent"/>
+    /// down by <paramref name="dy"/>.</summary>
+    internal static void ShiftContent(Box.Box parent, double dy)
+    {
+        foreach (var child in parent.Children)
         {
-            foreach (var child in parent.Children)
+            switch (child)
             {
-                switch (child)
-                {
-                    case TextBox text:
-                        // Fragments are rooted at the inline formatting context.
-                        for (var i = 0; i < text.Fragments.Count; i++)
-                        {
-                            text.Fragments[i] = text.Fragments[i] with { Y = text.Fragments[i].Y + dy };
-                        }
-                        break;
-                    case { } oof when IsOutOfFlow(oof.Style):
-                        break;
-                    case InlineBox span when span.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
-                        // A non-atomic span's content shares this formatting
-                        // context's coordinates.
-                        span.Frame = span.Frame with { Y = span.Frame.Y + dy };
-                        Shift(span, dy);
-                        break;
-                    default:
-                        child.Frame = child.Frame with { Y = child.Frame.Y + dy };
-                        break;
-                }
+                case TextBox text:
+                    // Fragments are rooted at the inline formatting context.
+                    for (var i = 0; i < text.Fragments.Count; i++)
+                    {
+                        text.Fragments[i] = text.Fragments[i] with { Y = text.Fragments[i].Y + dy };
+                    }
+                    break;
+                case { } oof when IsOutOfFlow(oof.Style):
+                    break;
+                case InlineBox span when span.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }:
+                    // A non-atomic span's content shares this formatting
+                    // context's coordinates.
+                    span.Frame = span.Frame with { Y = span.Frame.Y + dy };
+                    ShiftContent(span, dy);
+                    break;
+                default:
+                    child.Frame = child.Frame with { Y = child.Frame.Y + dy };
+                    break;
             }
         }
     }

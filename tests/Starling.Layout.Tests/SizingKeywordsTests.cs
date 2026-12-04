@@ -497,8 +497,8 @@ public sealed class SizingKeywordsTests
             """<body style="margin:0"><table id="t"><tr><td><span style="padding:0 12px">cell text</span></td></tr></table></body>""",
             new Size(800, 600));
 
-        // UA cell padding is 1px on each side.
-        FindBoxById(root, "t")!.Frame.Width.Should().BeApproximately(TextWidth("cell text") + 24 + 2, 0.01);
+        // UA cell padding is 1px and border spacing 2px on each side.
+        FindBoxById(root, "t")!.Frame.Width.Should().BeApproximately(TextWidth("cell text") + 24 + 2 + 4, 0.01);
     }
 
     [Spec("css2", "https://www.w3.org/TR/CSS2/visudet.html#inlineblock-width", section: "10.3.9")]

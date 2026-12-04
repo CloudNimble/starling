@@ -663,32 +663,29 @@ public sealed class DisplayTests
 
     [Spec("css-display-3", "https://www.w3.org/TR/css-display-3/#valdef-display-table", section: "2")]
     [SpecFact]
-    public void Ua_table_element_is_block_approximation()
+    public void Ua_table_element_is_table()
     {
-        // The UA sheet approximates `table` as `block` pending a full table
-        // formatting context implementation. The computed value is `block`.
+        // WHATWG HTML §15.3.8 — <table> is display:table.
         var el = InDocumentChain("html", "body", "table");
         var engine = new StyleEngine();
-        engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("block"));
+        engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("table"));
     }
 
     [Spec("css-display-3", "https://www.w3.org/TR/css-display-3/#valdef-display-table-row", section: "2")]
-    [PendingFact("UA sheet maps <tr> to display:block (table layout approximation); spec requires display:table-row", trackingWp: "wp:spec-css-display-3")]
+    [SpecFact]
     public void Ua_tr_is_table_row()
     {
         // CSS Display 3 §appendix-B / WHATWG HTML §15.3.10 — <tr> should be table-row.
-        // Current UA sheet sets `tr { display: block; }` as a layout approximation.
         var el = InDocumentChain("html", "body", "table", "tr");
         var engine = new StyleEngine();
         engine.Compute(el).Get(PropertyId.Display).Should().Be(new CssKeyword("table-row"));
     }
 
     [Spec("css-display-3", "https://www.w3.org/TR/css-display-3/#valdef-display-table-cell", section: "2")]
-    [PendingFact("UA sheet maps <td>/<th> to display:inline-block (table layout approximation); spec requires display:table-cell", trackingWp: "wp:spec-css-display-3")]
+    [SpecFact]
     public void Ua_td_th_are_table_cell()
     {
         // CSS Display 3 §appendix-B / WHATWG HTML §15.3.10 — <td>/<th> should be table-cell.
-        // Current UA sheet sets `td, th { display: inline-block; }` as an approximation.
         var engine = new StyleEngine();
         foreach (var tag in new[] { "td", "th" })
         {
@@ -699,11 +696,11 @@ public sealed class DisplayTests
     }
 
     [Spec("css-display-3", "https://www.w3.org/TR/css-display-3/#valdef-display-table-row-group", section: "2")]
-    [PendingFact("UA sheet maps <tbody>/<thead>/<tfoot> to display:block (table layout approximation); spec requires display:table-row-group/table-header-group/table-footer-group", trackingWp: "wp:spec-css-display-3")]
+    [SpecFact]
     public void Ua_tbody_thead_tfoot_are_table_row_groups()
     {
         // CSS Display 3 §appendix-B — tbody→table-row-group, thead→table-header-group,
-        // tfoot→table-footer-group. UA sheet uses `display: block` as approximation.
+        // tfoot→table-footer-group.
         var engine = new StyleEngine();
         var expected = new Dictionary<string, string>
         {

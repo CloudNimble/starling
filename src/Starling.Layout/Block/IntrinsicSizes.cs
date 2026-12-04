@@ -155,13 +155,6 @@ internal static class IntrinsicSizes
             return false;
         }
 
-        // The UA sheet gives table elements block and inline-block display
-        // until a table formatting context exists, so they are matched by name.
-        if (box.Element.LocalName is "table" or "thead" or "tbody" or "tfoot" or "tr" or "td" or "th")
-        {
-            return false;
-        }
-
         return display is null
             || !(display is "table" or "inline-table" || display.StartsWith("table-", StringComparison.Ordinal) || display.StartsWith("ruby", StringComparison.Ordinal));
     }
@@ -338,6 +331,11 @@ internal static class IntrinsicSizes
                 case BlockBox bb when BlockLayout.IsFloat(bb.Style):
                     // A float is sized to fit its content, so its frame is
                     // content extent under any probe.
+                    max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
+                    break;
+                case BlockBox bb when !inInline && Table.TableLayout.IsTable(bb):
+                    // A table is never wider than its max-content width, so
+                    // its frame under a probe is real content extent.
                     max = Math.Max(max, bb.Frame.X + bb.Frame.Width + bb.Margin.Right);
                     break;
                 case BlockBox bb when !inInline && bb.Style?.Get(PropertyId.Width) is CssLength:

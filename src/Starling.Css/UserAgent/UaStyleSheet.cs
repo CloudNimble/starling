@@ -8,25 +8,22 @@ public static class UaStyleSheet
         html, body, div, section, article, main, header, footer, nav, aside,
         p, h1, h2, h3, h4, h5, h6, hgroup, blockquote, pre, address, figure, figcaption,
         listing, plaintext, xmp, search, dialog,
-        ul, ol, menu, dir, li, dl, dt, dd, form, fieldset, legend, caption {
+        ul, ol, menu, dir, li, dl, dt, dd, form, fieldset, legend {
           display: block;
         }
 
-        /* Table elements. Starling does not have a table formatting context yet
-           (display:
-           table / table-row / table-cell with column-width resolution, row
-           grouping, border-collapse, etc.) is not yet implemented. To keep the
-           common legacy-footer pattern (Google's footer:
-           <table><tr><td>...</td><td>...</td></tr></table>) from collapsing
-           into a vertical stack, we approximate the visual outcome by having
-           cells flow as `inline-block`s inside a block-level row. Cells get a
-           minimal 1px padding to mirror the historical UA spacing browsers
-           apply (`border-spacing: 2px` plus cell padding). Replace this block
-           when a proper table formatting context lands. */
-        table { display: block; border-spacing: 0; }
-        thead, tbody, tfoot { display: block; }
-        tr { display: block; }
-        td, th { display: inline-block; padding: 1px; vertical-align: top; }
+        /* WHATWG HTML §15.3.8 "Tables". */
+        table { display: table; box-sizing: border-box; border-spacing: 2px; text-indent: initial; }
+        caption { display: table-caption; text-align: center; }
+        colgroup { display: table-column-group; }
+        col { display: table-column; }
+        thead { display: table-header-group; vertical-align: middle; }
+        tbody { display: table-row-group; vertical-align: middle; }
+        tfoot { display: table-footer-group; vertical-align: middle; }
+        table > tr { vertical-align: middle; }
+        tr { display: table-row; vertical-align: inherit; }
+        td, th { display: table-cell; vertical-align: inherit; padding: 1px; }
+        th { font-weight: bold; text-align: center; }
 
         /* HTML §15.3.1 hidden elements. */
         area, base, basefont, datalist, head, link, meta, noembed, noframes,

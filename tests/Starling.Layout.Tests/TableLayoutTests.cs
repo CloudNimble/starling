@@ -2,139 +2,273 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Spec;
+
 namespace Starling.Layout.Tests;
 
 /// <summary>
-/// Tests for the placeholder table layout (UA stylesheet maps cells to
-/// inline-block so a single row's cells flow horizontally). This is a
-/// stop-gap until a real CSS table formatting context lands; once that
-/// exists, these tests should be replaced with proper table-layout tests.
+/// CSS 2.1 §17 table formatting: column widths, row heights, cell placement,
+/// border spacing and anonymous table objects. Expected geometry comes from
+/// Chrome on the same markup.
 /// </summary>
 [TestClass]
+[Spec("css2", "https://www.w3.org/TR/CSS2/tables.html")]
 public sealed class TableLayoutTests
 {
-    private static LayoutEngine NewEngine() => new(new StyleEngine());
+    private static BlockBox Layout(string html)
+        => new LayoutEngine(new StyleEngine()).LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
-    private static BlockBox Layout(string html, Size viewport)
-        => NewEngine().LayoutDocument(HtmlParser.Parse(html), viewport);
-
-    [TestMethod]
-    public void Cells_in_a_single_row_flow_horizontally()
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
+    [SpecFact]
+    public void Auto_layout_places_cells_in_columns_separated_by_border_spacing()
     {
+        // Chrome: the table is 90px wide (2 + 52 + 2 + 32 + 2). The row group
+        // and rows span the columns; the spanning cell covers both columns.
         var root = Layout(
-            "<body><table><tr><td>A</td><td>B</td><td>C</td></tr></table></body>",
-            new Size(800, 600));
+            """
+            <body style="margin:0"><table id="t">
+              <tr id="r1"><td id="a"><div style="width:50px;height:20px"></div></td><td id="b"><div style="width:30px;height:10px"></div></td></tr>
+              <tr id="r2"><td id="c" colspan="2"><div style="width:10px;height:5px"></div></td></tr>
+            </table></body>
+            """);
 
-        var cells = FindAll(root, "td").ToList();
-        cells.Should().HaveCount(3);
-
-        // All cells should share the same Y (single row, top-aligned).
-        var firstY = cells[0].Frame.Y;
-        cells.All(c => Math.Abs(c.Frame.Y - firstY) < 0.5).Should().BeTrue(
-            "all cells on the same row should share a Y position");
-
-        // X should monotonically increase: A is left of B is left of C.
-        cells[0].Frame.X.Should().BeLessThan(cells[1].Frame.X);
-        cells[1].Frame.X.Should().BeLessThan(cells[2].Frame.X);
+        BorderBox(root, "t").Should().Be(new Rect(0, 0, 90, 35));
+        BorderBox(root, "r1").Should().Be(new Rect(2, 2, 86, 22));
+        BorderBox(root, "a").Should().Be(new Rect(2, 2, 52, 22));
+        BorderBox(root, "b").Should().Be(new Rect(56, 2, 32, 22));
+        BorderBox(root, "r2").Should().Be(new Rect(2, 26, 86, 7));
+        BorderBox(root, "c").Should().Be(new Rect(2, 26, 86, 7));
     }
 
-    [TestMethod]
-    public void Rows_stack_vertically()
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
+    [SpecFact]
+    public void Auto_layout_gives_extra_width_to_auto_columns_by_max_content()
     {
         var root = Layout(
-            "<body><table><tr><td>X</td></tr><tr><td>Y</td></tr></table></body>",
-            new Size(800, 600));
+            """
+            <body style="margin:0">
+            <table style="width:300px;border-spacing:0"><tr>
+              <td id="a" style="padding:0"><div style="width:50px;height:20px"></div></td>
+              <td id="b" style="padding:0"><div style="width:30px;height:10px"></div></td></tr></table>
+            <table style="width:600px;border-spacing:0"><tr>
+              <td id="fixed" style="width:100px;padding:0"><div style="width:20px;height:5px"></div></td>
+              <td id="auto" style="padding:0"><div style="width:20px;height:5px"></div></td></tr></table>
+            <table style="width:600px;border-spacing:0"><tr>
+              <td id="pct" style="width:25%;padding:0"><div style="width:20px;height:5px"></div></td>
+              <td id="rest" style="padding:0"><div style="width:20px;height:5px"></div></td></tr></table>
+            </body>
+            """);
 
-        var rows = FindAll(root, "tr").ToList();
-        rows.Should().HaveCount(2);
-
-        // Second row should sit below the first (Y monotonically increases).
-        rows[1].Frame.Y.Should().BeGreaterThan(rows[0].Frame.Y);
-
-        // The single cell in each row should land on a distinct Y (in the
-        // document-space sense — cell.Frame.Y is in its row's content-box,
-        // but combined with the row's distinct Y origins, the two cells are
-        // on different visual lines).
-        var cells = FindAll(root, "td").ToList();
-        cells.Should().HaveCount(2);
-
-        var firstAbs = AbsoluteY(cells[0]);
-        var secondAbs = AbsoluteY(cells[1]);
-        secondAbs.Should().BeGreaterThan(firstAbs);
+        BorderBox(root, "a").Width.Should().Be(187.5);
+        BorderBox(root, "b").Width.Should().Be(112.5);
+        BorderBox(root, "fixed").Width.Should().Be(100);
+        BorderBox(root, "auto").Width.Should().Be(500);
+        BorderBox(root, "pct").Width.Should().Be(150);
+        BorderBox(root, "rest").Width.Should().Be(450);
     }
 
-    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#fixed-table-layout", section: "17.5.2.1")]
+    [SpecFact]
+    public void Fixed_layout_takes_column_widths_from_the_first_row()
+    {
+        // The GitHub file table: a zero-height header row sets the widths, and
+        // later rows follow them whatever their content.
+        var root = Layout(
+            """
+            <body style="margin:0"><table style="width:600px;table-layout:fixed;border-spacing:0;border:1px solid">
+              <thead><tr style="height:0">
+                <th style="width:40%;padding:0 0 0 16px"></th><th style="padding:0 0 0 16px"></th><th style="width:136px;padding:0 16px"></th></tr></thead>
+              <tbody><tr>
+                <td id="name" style="padding:0"><div style="width:500px;height:40px"></div></td>
+                <td id="message" style="padding:0"></td>
+                <td id="age" style="padding:0"></td></tr></tbody>
+            </table>
+            <table style="width:600px;table-layout:fixed;border-spacing:0"><tr>
+              <td id="span" colspan="2" style="width:200px;padding:0"></td><td id="third" style="padding:0"></td></tr>
+              <tr><td id="first" style="padding:0"></td><td id="second" style="padding:0"></td><td style="padding:0"></td></tr></table>
+            </body>
+            """);
+
+        BorderBox(root, "name").Should().Be(new Rect(1, 1, 255.2, 40));
+        BorderBox(root, "message").X.Should().BeApproximately(256.2, 1e-9);
+        BorderBox(root, "message").Width.Should().BeApproximately(174.8, 1e-9);
+        BorderBox(root, "age").Should().Be(new Rect(431, 1, 168, 40));
+        BorderBox(root, "span").Width.Should().Be(200);
+        BorderBox(root, "third").Width.Should().Be(400);
+        BorderBox(root, "first").Width.Should().Be(100);
+        BorderBox(root, "second").Width.Should().Be(100);
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#height-layout", section: "17.5.3")]
+    [SpecFact]
+    public void Row_height_is_a_minimum_and_cells_fill_the_row()
+    {
+        // A 40px row whose cell needs 41px (1px border + 40px content) grows
+        // to 41px, so the next row starts 41px lower.
+        var root = Layout(
+            """
+            <body style="margin:0"><table style="width:300px;border-spacing:0"><tbody>
+              <tr id="r1" style="height:40px"><td style="padding:0"><div style="height:40px"></div></td></tr>
+              <tr id="r2" style="height:40px"><td id="c2" style="padding:0;border-top:1px solid"><div style="height:40px"></div></td></tr>
+              <tr id="r3" style="height:40px"><td style="padding:0"><div style="height:10px"></div></td></tr>
+            </tbody></table></body>
+            """);
+
+        BorderBox(root, "r1").Should().Be(new Rect(0, 0, 300, 40));
+        BorderBox(root, "r2").Should().Be(new Rect(0, 40, 300, 41));
+        BorderBox(root, "c2").Height.Should().Be(41);
+        BorderBox(root, "r3").Should().Be(new Rect(0, 81, 300, 40));
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#height-layout", section: "17.5.3")]
+    [SpecFact]
+    public void Cell_content_is_aligned_by_vertical_align()
+    {
+        // HTML's UA sheet makes body cells vertical-align: middle.
+        var root = Layout(
+            """
+            <body style="margin:0"><table style="border-spacing:0"><tr>
+              <td style="padding:0"><div style="width:10px;height:40px"></div></td>
+              <td style="padding:0"><div id="middle" style="width:10px;height:10px"></div></td>
+              <td style="padding:0;vertical-align:top"><div id="top" style="width:10px;height:10px"></div></td>
+              <td style="padding:0;vertical-align:bottom"><div id="bottom" style="width:10px;height:10px"></div></td>
+            </tr></table></body>
+            """);
+
+        BorderBox(root, "middle").Y.Should().Be(15);
+        BorderBox(root, "top").Y.Should().Be(0);
+        BorderBox(root, "bottom").Y.Should().Be(30);
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#height-layout", section: "17.5.3")]
+    [SpecFact]
+    public void Baseline_cells_share_the_first_line_baseline()
+    {
+        // The second cell's 12px top padding moves the row baseline down, so
+        // the first cell's text moves down by 12px and the row grows by 12px.
+        var root = Layout(
+            """
+            <body style="margin:0;font:16px/20px sans-serif"><table id="t" style="border-spacing:0"><tr>
+              <td style="padding:0;vertical-align:baseline"><span id="a">aaa</span><br>bbb</td>
+              <td style="padding:12px 0 0 0;vertical-align:baseline"><span id="b">ccc</span></td>
+            </tr></table></body>
+            """);
+
+        BorderBox(root, "t").Height.Should().Be(52);
+        TextTop(root, "a").Should().Be(TextTop(root, "b"));
+        TextTop(root, "a").Should().Be(12);
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#separated-borders", section: "17.6.1")]
+    [SpecFact]
+    public void Border_spacing_and_table_padding_surround_the_cells()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0"><table id="t" style="border-spacing:4px 6px;padding:3px;border:2px solid">
+              <tr><td id="c" style="padding:5px"><div style="width:50px;height:20px"></div></td></tr></table></body>
+            """);
+
+        BorderBox(root, "t").Should().Be(new Rect(0, 0, 78, 52));
+        BorderBox(root, "c").Should().Be(new Rect(9, 11, 60, 30));
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
+    [SpecFact]
+    public void Specified_table_width_does_not_shrink_below_the_columns()
+    {
+        var root = Layout(
+            """<body style="margin:0"><table id="t" style="width:30px"><tr><td><div style="width:50px;height:20px"></div></td></tr></table></body>""");
+
+        BorderBox(root, "t").Width.Should().Be(56);
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#anonymous-boxes", section: "17.2.1")]
+    [SpecFact]
+    public void Anonymous_table_objects_wrap_cells_without_a_row_or_table()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0">
+              <div style="display:table"><div id="a" style="display:table-cell"><div style="width:50px;height:20px"></div></div><div id="b" style="display:table-cell"><div style="width:30px;height:10px"></div></div></div>
+              <div><span id="c" style="display:table-cell"><div style="width:50px;height:20px"></div></span><span id="d" style="display:table-cell"><div style="width:30px;height:10px"></div></span></div>
+            </body>
+            """);
+
+        BorderBox(root, "a").Should().Be(new Rect(0, 0, 50, 20));
+        BorderBox(root, "b").Should().Be(new Rect(50, 0, 30, 20));
+        BorderBox(root, "c").Should().Be(new Rect(0, 20, 50, 20));
+        BorderBox(root, "d").Should().Be(new Rect(50, 20, 30, 20));
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#table-display", section: "17.2")]
+    [SpecFact]
     public void Table_is_block_level_and_stacks_after_siblings()
     {
-        // A <div> followed by a <table> followed by a <div>: the table should
-        // sit between them as a block-level element. This guards the
-        // table/thead/tbody/tfoot/tr `display: block` part of the UA rules.
         var root = Layout(
-            "<body><div>before</div><table><tr><td>x</td></tr></table><div>after</div></body>",
-            new Size(800, 600));
+            """<body style="margin:0"><div id="before">before</div><table id="t"><tr><td>x</td></tr></table><div id="after">after</div></body>""");
 
-        var body = FindBox(root, "body")!;
-        var topLevel = body.Children
-            .Where(c => c.Element is not null &&
-                        (c.Element.LocalName == "div" || c.Element.LocalName == "table"))
-            .ToList();
-
-        topLevel.Should().HaveCount(3);
-        topLevel[0].Element!.LocalName.Should().Be("div");
-        topLevel[1].Element!.LocalName.Should().Be("table");
-        topLevel[2].Element!.LocalName.Should().Be("div");
-
-        // Y positions monotonically increase: stacked vertically.
-        topLevel[0].Frame.Y.Should().BeLessThan(topLevel[1].Frame.Y);
-        topLevel[1].Frame.Y.Should().BeLessThan(topLevel[2].Frame.Y);
+        var before = BorderBox(root, "before");
+        var table = BorderBox(root, "t");
+        table.Y.Should().Be(before.Y + before.Height);
+        BorderBox(root, "after").Y.Should().Be(table.Y + table.Height);
     }
 
     // ---------------------------------------------------------------- helpers
 
-    private static Box.Box? FindBox(Box.Box root, string localName)
+    /// <summary>The border box of the element with <paramref name="id"/> in
+    /// document coordinates.</summary>
+    private static Rect BorderBox(Box.Box root, string id)
     {
-        if (root.Element?.LocalName == localName)
+        var box = Find(root, id) ?? throw new InvalidOperationException($"no box for #{id}");
+        var x = box.Frame.X;
+        var y = box.Frame.Y;
+        for (var parent = box.Parent; parent is not null; parent = parent.Parent)
         {
-            return root;
+            x += parent.Frame.X + parent.Border.Left + parent.Padding.Left;
+            y += parent.Frame.Y + parent.Border.Top + parent.Padding.Top;
         }
 
-        foreach (var child in root.Children)
+        return new Rect(x, y, box.Frame.Width, box.Frame.Height);
+    }
+
+    /// <summary>The document Y of the first text line in the inline element
+    /// with <paramref name="id"/>. Fragments are rooted at the content box of
+    /// the block that holds the inline formatting context.</summary>
+    private static double TextTop(Box.Box root, string id)
+    {
+        var span = Find(root, id) ?? throw new InvalidOperationException($"no box for #{id}");
+        var text = span.Children.OfType<TextBox>().First();
+        var context = span.Parent!;
+        while (context is InlineBox)
         {
-            var hit = FindBox(child, localName);
-            if (hit is not null)
+            context = context.Parent!;
+        }
+
+        var y = text.Fragments[0].Y + context.Border.Top + context.Padding.Top;
+        for (var b = context; b is not null; b = b.Parent)
+        {
+            y += b.Frame.Y + (b.Parent is { } p ? p.Border.Top + p.Padding.Top : 0);
+        }
+
+        return y;
+    }
+
+    private static Box.Box? Find(Box.Box box, string id)
+    {
+        if (box.Element?.Id == id)
+        {
+            return box;
+        }
+
+        foreach (var child in box.Children)
+        {
+            if (Find(child, id) is { } hit)
             {
                 return hit;
             }
         }
+
         return null;
-    }
-
-    private static IEnumerable<Box.Box> FindAll(Box.Box root, string localName)
-    {
-        if (root.Element?.LocalName == localName)
-        {
-            yield return root;
-        }
-
-        foreach (var child in root.Children)
-        {
-            foreach (var hit in FindAll(child, localName))
-            {
-                yield return hit;
-            }
-        }
-    }
-
-    /// <summary>Sum each ancestor's <see cref="Box.Box.Frame"/> Y to get a
-    /// document-space Y coordinate.</summary>
-    private static double AbsoluteY(Box.Box box)
-    {
-        var y = 0d;
-        for (var b = box; b is not null; b = b.Parent)
-        {
-            y += b.Frame.Y;
-        }
-
-        return y;
     }
 }

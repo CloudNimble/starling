@@ -2,12 +2,12 @@ namespace Starling.Layout;
 
 /// <summary>
 /// Module status note. <see cref="LayoutEngine"/> performs block and inline
-/// layout, floats, positioning, flexbox, grid, margin collapse, and word wrap.
-/// Table formatting remains approximate through the user-agent stylesheet.
+/// layout, floats, positioning, flexbox, grid, tables in the separated borders
+/// model, margin collapse, and word wrap.
 /// </summary>
 public static class PlaceholderNote
 {
     public const string Message =
-        "Starling.Layout: block, inline, floats, positioning, flex, and grid ready. " +
-        "Table formatting is approximate. See docs/roadmap.md.";
+        "Starling.Layout: block, inline, floats, positioning, flex, grid, and tables ready. " +
+        "See docs/roadmap.md.";
 }

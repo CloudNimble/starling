@@ -51,7 +51,7 @@ public sealed class InlineBlockBlockChildrenTests
     [TestMethod]
     public void Google_table_cell_lays_out_input_above_submit_button()
     {
-        // Mirrors Google's homepage cell shape: a <td> (UA: inline-block)
+        // Mirrors Google's homepage cell shape: a <td> (a block container)
         // containing a <div> wrapping a text input, followed by a submit
         // button. The text input must sit visually above the button.
         const string html = """

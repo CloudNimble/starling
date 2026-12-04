@@ -329,4 +329,8 @@ public enum PropertyId
 
     // CSS Fonts 4 §7.9: font-optical-sizing.
     FontOpticalSizing,
+
+    // CSS 2.1 §17.5.2 and §17.6.1: table-layout and border-spacing.
+    TableLayout,
+    BorderSpacing,
 }

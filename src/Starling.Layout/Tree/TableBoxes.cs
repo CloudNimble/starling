@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Buffers;
+using Starling.Css.Properties;
+using Starling.Css.Values;
+using Starling.Layout.Box;
+
+namespace Starling.Layout.Tree;
+
+/// <summary>
+/// CSS 2.1 §17.2.1 anonymous table objects: the box-tree fix-up that gives
+/// every table-internal box its required parent and child types.
+/// </summary>
+internal static class TableBoxes
+{
+    /// <summary>The display keyword of <paramref name="box"/>, or null.</summary>
+    internal static string? Display(Box.Box box)
+        => box.Kind != BoxKind.Text && box.Style?.Get(PropertyId.Display) is CssKeyword k ? k.Name : null;
+
+    internal static bool IsTable(string? display) => display is "table" or "inline-table";
+
+    internal static bool IsRowGroup(string? display)
+        => display is "table-row-group" or "table-header-group" or "table-footer-group";
+
+    /// <summary>True for a box that only a table may contain: a row group,
+    /// row, cell, caption, column or column group.</summary>
+    internal static bool IsTableInternal(string? display)
+        => display is not null && display.StartsWith("table-", StringComparison.Ordinal);
+
+    /// <summary>True for a box this fix-up created, which no element owns.</summary>
+    internal static bool IsAnonymousTablePart(Box.Box box)
+        => box is BlockBox { Element: null } && (IsTable(Display(box)) || IsTableInternal(Display(box)));
+
+    /// <summary>
+    /// True when <paramref name="parent"/>'s children depend on table fix-up,
+    /// so an incremental splice of them must fall back to a full build.
+    /// </summary>
+    internal static bool HasTableStructure(Box.Box parent)
+    {
+        var display = Display(parent);
+        if (IsTable(display) || IsRowGroup(display) || display == "table-row")
+        {
+            return true;
+        }
+
+        foreach (var child in parent.Children)
+        {
+            if (IsAnonymousTablePart(child) || IsTableInternal(Display(child)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Wraps the children of <paramref name="parent"/> so they have the types
+    /// its display requires (CSS 2.1 §17.2.1): whitespace between table parts
+    /// is dropped, other content of a table or row group goes in an anonymous
+    /// row, other content of a row goes in an anonymous cell, and table parts
+    /// outside a table go in an anonymous table. Does not recurse; the caller
+    /// visits the new boxes, which wraps their children in turn.
+    /// </summary>
+    internal static void Fix(Box.Box parent)
+    {
+        if (parent.Kind is BoxKind.Text or BoxKind.Replaced)
+        {
+            return;
+        }
+
+        var display = Display(parent);
+        if (IsTable(display))
+        {
+            WrapRuns(parent, static d => d is "table-caption" or "table-row" or "table-column" or "table-column-group" || IsRowGroup(d), "table-row", dropWhitespace: true);
+        }
+        else if (IsRowGroup(display))
+        {
+            WrapRuns(parent, static d => d == "table-row", "table-row", dropWhitespace: true);
+        }
+        else if (display == "table-row")
+        {
+            WrapRuns(parent, static d => d == "table-cell", "table-cell", dropWhitespace: true);
+        }
+        else
+        {
+            WrapMisparented(parent);
+        }
+    }
+
+    /// <summary>Wraps each run of children that <paramref name="proper"/>
+    /// rejects in one anonymous box of <paramref name="wrapperDisplay"/>.</summary>
+    private static void WrapRuns(Box.Box parent, Func<string?, bool> proper, string wrapperDisplay, bool dropWhitespace)
+    {
+        var children = parent.Children.ToList();
+        parent.Children.Clear();
+        Box.Box? wrapper = null;
+        foreach (var child in children)
+        {
+            if (proper(Display(child)))
+            {
+                wrapper = null;
+                Append(parent, child);
+                continue;
+            }
+
+            if (dropWhitespace && wrapper is null && IsCollapsibleWhitespace(child))
+            {
+                continue;
+            }
+
+            if (wrapper is null)
+            {
+                wrapper = NewAnonymous(parent, wrapperDisplay);
+                Append(parent, wrapper);
+            }
+
+            Append(wrapper, child);
+        }
+
+        // Whitespace that trails the last content of a wrapper is not content.
+        if (wrapper is not null)
+        {
+            while (wrapper.Children.Count > 0 && IsCollapsibleWhitespace(wrapper.Children[^1]))
+            {
+                wrapper.Children.RemoveAt(wrapper.Children.Count - 1);
+            }
+        }
+    }
+
+    /// <summary>Wraps each run of table-internal children of a box that is not
+    /// a table part in an anonymous table. Whitespace inside a run joins it.</summary>
+    private static void WrapMisparented(Box.Box parent)
+    {
+        var any = false;
+        foreach (var child in parent.Children)
+        {
+            if (IsTableInternal(Display(child)) && !IsOutOfFlow(child))
+            {
+                any = true;
+                break;
+            }
+        }
+
+        if (!any)
+        {
+            return;
+        }
+
+        var children = parent.Children.ToList();
+        parent.Children.Clear();
+        Box.Box? table = null;
+        var pendingWhitespace = new List<Box.Box>();
+        foreach (var child in children)
+        {
+            if (IsTableInternal(Display(child)) && !IsOutOfFlow(child))
+            {
+                if (table is null)
+                {
+                    FlushTo(parent, pendingWhitespace);
+                    table = NewAnonymous(parent, "table");
+                    Append(parent, table);
+                }
+
+                FlushTo(table, pendingWhitespace);
+                Append(table, child);
+            }
+            else if (table is not null && IsCollapsibleWhitespace(child))
+            {
+                pendingWhitespace.Add(child);
+            }
+            else
+            {
+                table = null;
+                FlushTo(parent, pendingWhitespace);
+                Append(parent, child);
+            }
+        }
+
+        FlushTo(parent, pendingWhitespace);
+    }
+
+    private static void FlushTo(Box.Box target, List<Box.Box> boxes)
+    {
+        foreach (var box in boxes)
+        {
+            Append(target, box);
+        }
+
+        boxes.Clear();
+    }
+
+    private static void Append(Box.Box parent, Box.Box child)
+    {
+        child.Parent = parent;
+        parent.Children.Add(child);
+    }
+
+    private static BlockBox NewAnonymous(Box.Box parent, string display)
+    {
+        var style = parent.Style?.ForAnonymousChild().WithOverrides(
+            new Dictionary<PropertyId, CssValue> { [PropertyId.Display] = new CssKeyword(display) });
+        return new BlockBox(style, element: null);
+    }
+
+    private static readonly SearchValues<char> CollapsibleWhiteSpace = SearchValues.Create(" \t\n\r\f");
+
+    private static bool IsOutOfFlow(Box.Box box) => Block.BlockLayout.IsOutOfFlow(box.Style);
+
+    private static bool IsCollapsibleWhitespace(Box.Box box)
+        => box is TextBox text
+            && !text.Text.AsSpan().ContainsAnyExcept(CollapsibleWhiteSpace)
+            && text.Style?.Get(PropertyId.WhiteSpace) is not CssKeyword { Name: "pre" or "pre-wrap" or "pre-line" };
+}

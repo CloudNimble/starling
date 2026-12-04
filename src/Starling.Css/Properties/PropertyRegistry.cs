@@ -75,6 +75,7 @@ public static class PropertyRegistry
         PropertyId.Fill,
         PropertyId.Stroke,
         PropertyId.StrokeWidth,
+        PropertyId.BorderSpacing,
     ]);
 
     // Properties that, when they change, never alter any box's geometry — they
@@ -493,6 +494,9 @@ public static class PropertyRegistry
             PropertyId.Fill or PropertyId.StopColor => CssColor.Black,
             PropertyId.Stroke => new CssKeyword("none"),
             PropertyId.StrokeWidth => new CssLength(1, CssLengthUnit.Px),
+
+            PropertyId.TableLayout => new CssKeyword("auto"),
+            PropertyId.BorderSpacing => CssLength.Zero,
 
             _ => new CssKeyword("initial"),
         };

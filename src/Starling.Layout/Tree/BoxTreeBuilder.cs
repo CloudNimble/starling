@@ -318,7 +318,8 @@ internal sealed class BoxTreeBuilder
     /// </summary>
     public Box.Box? RebuildElementSubtree(Element element, ComputedStyle? parentStyle, bool blockifyParent, CascadeCache cache)
     {
-        if (_elementMap is not null && _elementMap.TryGetValue(element, out var old) && old.IsInlineSplitPiece)
+        Box.Box? old = null;
+        if (_elementMap?.TryGetValue(element, out old) == true && old!.IsInlineSplitPiece)
         {
             return null;
         }
@@ -334,6 +335,14 @@ internal sealed class BoxTreeBuilder
         }
 
         var box = scratch.Children[0];
+        // A table part's siblings and anonymous wrappers come from its
+        // parent's fix-up, which only a build of the parent repeats.
+        if (TableBoxes.IsTable(TableBoxes.Display(box)) || TableBoxes.IsTableInternal(TableBoxes.Display(box))
+            || (old?.Parent is { } oldParent && TableBoxes.IsAnonymousTablePart(oldParent)))
+        {
+            return null;
+        }
+
         if (box is InlineBox inline && NeedsInlineSplit(inline))
         {
             return null; // the split changes the parent's child list
@@ -359,6 +368,7 @@ internal sealed class BoxTreeBuilder
         if (parentBox.Element is not { } parentElement
             || parentBox.IsInlineSplitPiece
             || (IsNonAtomicInline(parentBox) && IsInFlowBlock(newBox))
+            || TableBoxes.HasTableStructure(parentBox)
             || _elementMap is null
             || _textMap is null)
         {
@@ -490,7 +500,8 @@ internal sealed class BoxTreeBuilder
         // blocks sit in the enclosing block, so only a full build is sound.
         if (parentElement.ShadowRoot is not null
             || FlatTree.IsSlotElement(parentElement)
-            || parentBox.IsInlineSplitPiece)
+            || parentBox.IsInlineSplitPiece
+            || TableBoxes.HasTableStructure(parentBox))
         {
             return false;
         }
@@ -707,6 +718,10 @@ internal sealed class BoxTreeBuilder
         {
             return;
         }
+
+        // CSS 2.1 §17.2.1: table parts get their required parents and
+        // children before inline runs are bucketed.
+        TableBoxes.Fix(parent);
 
         // Bucket this level's inline runs (unless the node flattens into the
         // enclosing IFC), then descend. An anonymous block never re-buckets its
