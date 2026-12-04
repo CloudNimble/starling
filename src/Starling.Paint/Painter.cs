@@ -361,7 +361,9 @@ public sealed class Painter
         }
 
         style.FontMetrics = GetOrCreateFontMetrics(webFonts);
-        if (session?.Style.CaptureRuleInputs() is not { } inputs || !style.HasRuleInputs(inputs))
+        if (session is null
+            || ((session.Style.CaptureRuleInputs() is not { } inputs || !style.HasRuleInputs(inputs))
+                && !session.TryAdoptStyle(style, document)))
         {
             session = new Starling.Layout.Incremental.LayoutSession(style, images, _loggerFactory) { ScrollState = scrollState };
         }

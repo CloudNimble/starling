@@ -157,22 +157,12 @@ internal sealed class SelectorDependencies
             return StyleChangeReach.Document;
         }
 
-        // The caller restyles the parent's subtree. A :has() match outside it
-        // that the change can flip belongs to an inclusive ancestor of the
-        // parent or to an earlier sibling of one.
-        var anchors = new List<Element>();
-        for (Node? n = parent; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
-        {
-            for (var e = n as Element; e is not null; e = PreviousElement(e))
-            {
-                anchors.Add(e);
-            }
-        }
-
+        var anchorMatches = AnchorMatches(parent, interactive);
         var reach = StyleChangeReach.Subtree;
-        foreach (var has in _has)
+        for (var i = 0; i < _has.Count; i++)
         {
-            if (!AnyMayMatch(anchors, has.Anchor, interactive))
+            var has = _has[i];
+            if (!anchorMatches[i])
             {
                 continue;
             }
@@ -220,17 +210,52 @@ internal sealed class SelectorDependencies
         return null;
     }
 
-    private static bool AnyMayMatch(List<Element> elements, CompoundSelector compound, bool interactive)
+    // Which :has() anchors an element may match, while its document keeps
+    // the version below. A batch of changes asks about the same elements.
+    private readonly Dictionary<Element, bool[]> _anchorMatches = new(ReferenceEqualityComparer.Instance);
+    private (Document? Document, int Version, bool Interactive) _anchorMatchesKey;
+
+    // The caller restyles the parent's subtree. A :has() match outside it
+    // that the change can flip belongs to an inclusive ancestor of the
+    // parent or to an earlier sibling of one. Element i tells whether one of
+    // them may match the anchor of _has[i].
+    private bool[] AnchorMatches(Node parent, bool interactive)
     {
-        foreach (var element in elements)
+        var document = parent as Document ?? parent.OwnerDocument;
+        var key = (document, document?.MutationVersion ?? 0, interactive);
+        if (document is null || key != _anchorMatchesKey)
         {
-            if (MayMatch(element, compound, interactive, exactEmpty: false))
+            _anchorMatches.Clear();
+            _anchorMatchesKey = key;
+        }
+
+        var any = new bool[_has.Count];
+        for (Node? n = parent; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
+        {
+            for (var e = n as Element; e is not null; e = PreviousElement(e))
             {
-                return true;
+                if (!_anchorMatches.TryGetValue(e, out var matches))
+                {
+                    matches = new bool[_has.Count];
+                    for (var i = 0; i < matches.Length; i++)
+                    {
+                        matches[i] = MayMatch(e, _has[i].Anchor, interactive, exactEmpty: false);
+                    }
+
+                    if (document is not null)
+                    {
+                        _anchorMatches.Add(e, matches);
+                    }
+                }
+
+                for (var i = 0; i < any.Length; i++)
+                {
+                    any[i] |= matches[i];
+                }
             }
         }
 
-        return false;
+        return any;
     }
 
     /// <summary>The elements whose style can change when an element starts or
@@ -269,6 +294,12 @@ internal sealed class SelectorDependencies
 
         return false;
     }
+
+    /// <summary>False only when each of <paramref name="compounds"/> has a
+    /// type, id, class or attribute presence test, or a state pseudo-class,
+    /// that <paramref name="element"/> fails without interaction state.</summary>
+    public static bool MayMatchWithoutInteraction(Element element, List<CompoundSelector> compounds)
+        => MayMatchAny(element, compounds, interactive: false, exactEmpty: false);
 
     private static bool MayMatchAny(Element element, List<CompoundSelector> compounds, bool interactive, bool exactEmpty)
     {

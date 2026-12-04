@@ -82,6 +82,33 @@ public sealed class EnginePrelayoutLazinessTests
         outcome.DisplayText.Should().Contain($"w={60 - expected},{expected}");
     }
 
+    [TestMethod]
+    [DataRow("", "var s = document.createElement('style'); s.textContent = '.k { width: 50px; }'; document.head.appendChild(s);", 50, DisplayName = "style element inserted")]
+    [DataRow("", "document.styleSheets[0].insertRule('.k { width: 50px; }', 1);", 50, DisplayName = "rule inserted")]
+    [DataRow("<style id=extra>.k { width: 50px; }</style>", "document.getElementById('extra').remove();", 10, DisplayName = "style element removed")]
+    [DataRow("<style id=extra>.k { width: 50px; }</style>", "document.getElementById('extra').textContent = '.k { width: 30px; }';", 30, DisplayName = "style text replaced")]
+    [DataRow("<style id=extra>.k { width: 50px; }</style>", "document.styleSheets[1].disabled = true;", 10, DisplayName = "sheet disabled")]
+    [DataRow("", "document.getElementById('host').attachShadow({ mode: 'open' });", 0, DisplayName = "shadow root attached to the parent")]
+    public async Task Geometry_read_after_a_sheet_change_matches_the_new_rules(string head, string change, int expected)
+    {
+        var html = $$"""
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; }</style>{{head}}</head>
+            <body><div id=host><div id=k class=k></div></div><p id='out'>?</p>
+            <script>
+                var k = document.getElementById('k');
+                var before = k.getBoundingClientRect().width;
+                {{change}}
+                document.getElementById('out').textContent = 'w=' + before + ',' + k.getBoundingClientRect().width;
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain($",{expected}");
+    }
+
     private static async Task<(RenderOutcome Outcome, PrelayoutProbe Probe)> RenderAsync(string html)
     {
         var tempHtml = Path.Combine(Path.GetTempPath(), $"starling-prelayout-{Guid.NewGuid():N}.html");

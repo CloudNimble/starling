@@ -37,3 +37,8 @@ public sealed record TextChange(Text Text, bool WasEmpty) : StyleChange;
 /// <summary>The element's custom element state changed, which decides whether
 /// it matches <c>:defined</c>.</summary>
 public sealed record CustomElementStateChange(Element Element) : StyleChange;
+
+/// <summary>The flat tree under <paramref name="Host"/> changed without a
+/// change to the host's children: it gained a shadow root, or its slots take
+/// other nodes.</summary>
+public sealed record FlatTreeChange(Element Host) : StyleChange;

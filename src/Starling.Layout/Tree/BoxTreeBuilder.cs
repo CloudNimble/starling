@@ -350,6 +350,132 @@ internal sealed class BoxTreeBuilder
     }
 
     /// <summary>
+    /// Put <paramref name="newBox"/>, an element's rebuilt box at another box
+    /// level, in place of <paramref name="oldBox"/> among
+    /// <paramref name="parentBox"/>'s children and bucket them into anonymous
+    /// blocks again, as a build of the parent would. The other children keep
+    /// their boxes. Returns false, changing nothing, when the parent's
+    /// children cannot be put back in document order.
+    /// </summary>
+    /// <remarks><paramref name="cache"/> must hold the current style of each
+    /// of the parent's flat tree children that has no box.</remarks>
+    public bool SpliceLevelChange(Box.Box parentBox, Box.Box oldBox, Box.Box newBox, CascadeCache cache)
+    {
+        if (parentBox.Element is not { } parentElement
+            || parentBox.IsInlineSplitPiece
+            || (IsNonAtomicInline(parentBox) && IsInFlowBlock(newBox))
+            || _elementMap is null
+            || _textMap is null)
+        {
+            return false;
+        }
+
+        // The children before wrapping, which a build appends in order.
+        var children = new List<Box.Box>(parentBox.Children.Count);
+        foreach (var child in parentBox.Children)
+        {
+            children.AddRange(child.Kind == BoxKind.AnonymousBlock ? child.Children : [child]);
+        }
+
+        var index = children.IndexOf(oldBox);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        children[index] = newBox;
+        var present = new HashSet<Box.Box>(ReferenceEqualityComparer.Instance);
+        foreach (var child in children)
+        {
+            if (child.IsInlineSplitPiece)
+            {
+                return false;
+            }
+
+            present.Add(child);
+        }
+
+        // Wrapping dropped whitespace-only text runs between blocks, and a
+        // level change can join such a run to inline content. Each text box
+        // goes back after the box of its previous sibling, or else before the
+        // box of its next one.
+        var nodes = new List<Node>();
+        foreach (var node in FlatTree.Children(parentElement))
+        {
+            nodes.Add(node);
+        }
+
+        var boxes = new Box.Box?[nodes.Count];
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            switch (nodes[i])
+            {
+                case Element element when _elementMap.TryGetValue(element, out var box) && present.Contains(box):
+                    boxes[i] = box;
+                    break;
+                case Element element:
+                    if (!cache.TryGet(element, out var style) || DisplayKeyword(style) != "none")
+                    {
+                        return false;
+                    }
+
+                    break;
+                case Starling.Dom.Text { Data.Length: > 0 } text:
+                    if (!_textMap.TryGetValue(text, out var textBox))
+                    {
+                        return false;
+                    }
+
+                    boxes[i] = textBox;
+                    break;
+            }
+        }
+
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            if (boxes[i] is not { } missing || present.Contains(missing))
+            {
+                continue;
+            }
+
+            var at = -1;
+            for (var j = i - 1; j >= 0 && at < 0; j--)
+            {
+                at = boxes[j] is { } previous && present.Contains(previous) ? children.IndexOf(previous) + 1 : -1;
+            }
+
+            for (var j = i + 1; j < nodes.Count && at < 0; j++)
+            {
+                at = boxes[j] is { } next && present.Contains(next) ? children.IndexOf(next) : -1;
+            }
+
+            if (at < 0)
+            {
+                return false;
+            }
+
+            children.Insert(at, missing);
+            present.Add(missing);
+        }
+
+        foreach (var child in parentBox.Children)
+        {
+            child.Parent = null;
+        }
+
+        oldBox.Parent = null;
+        parentBox.Children.Clear();
+        foreach (var child in children)
+        {
+            child.Parent = parentBox;
+            parentBox.Children.Add(child);
+        }
+
+        WrapDirectChildrenForReconcile(parentBox);
+        return true;
+    }
+
+    /// <summary>
     /// Incremental reconciliation of a structural change (plan §3a + §3b): rebuild
     /// <paramref name="parentBox"/>'s child list from <paramref name="parentElement"/>'s
     /// current DOM children, reusing each unchanged child's already-laid-out box

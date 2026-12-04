@@ -62,10 +62,10 @@ public sealed class Document : Node
     /// <summary>Records a change to the rules this document's cascade reads.
     /// It also advances <see cref="MutationVersion"/> and
     /// <see cref="LayoutInvalidationVersion"/>, so cached layouts are
-    /// rebuilt.</summary>
+    /// rebuilt. The style change log omits it: a changed sheet is a new
+    /// sheet object, which the consumers of the log compare.</summary>
     internal void NotifyStyleSheetsChanged()
     {
-        NoteStyleInputChange();
         StyleSheetVersion++;
         BumpMutationVersion();
         BumpLayoutInvalidationVersion();
@@ -300,7 +300,7 @@ public sealed class Document : Node
     /// different nodes. The caller has advanced <see cref="MutationVersion"/>.</summary>
     internal void RecordSlotAssignmentChange(Element host)
     {
-        NoteStyleInputChange();
+        NoteStyleChange(host, new FlatTreeChange(host));
         BumpLayoutInvalidationVersion();
         RecordLayoutMutation(host, LayoutChangeKind.LayoutRelevantAttr);
     }

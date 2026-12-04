@@ -129,7 +129,7 @@ public sealed class StyleEngine
     /// styles plus any author-defined ones. Use
     /// <see cref="CounterStyleResolver.Render(string, int)"/> to turn a counter
     /// integer into its marker text.</summary>
-    public CounterStyleResolver CounterStyles { get; private set; } = CounterStyleResolver.Default;
+    public CounterStyleResolver CounterStyles => _counterStyles ??= BuildCounterStyles();
 
     /// <summary>Custom properties registered via <c>@property</c> across the
     /// attached stylesheets (CSS Properties and Values API 1 §2), keyed by name
@@ -137,8 +137,14 @@ public sealed class StyleEngine
     /// win, matching the cascade's last-wins order. Holds the parsed
     /// <c>syntax</c>/<c>inherits</c>/<c>initial-value</c> descriptors so the
     /// cascade can honor a registered property's initial value and inheritance.</summary>
-    public IReadOnlyDictionary<string, PropertiesValues.RegisteredProperty> RegisteredProperties { get; private set; }
-        = new Dictionary<string, PropertiesValues.RegisteredProperty>();
+    public IReadOnlyDictionary<string, PropertiesValues.RegisteredProperty> RegisteredProperties
+        => _registeredProperties ??= BuildRegisteredProperties();
+
+    // Built on first use after a sheet change: adding each sheet of a page
+    // would otherwise parse every earlier sheet again. Concurrent cascades
+    // may each build them; the results are equal.
+    private CounterStyleResolver? _counterStyles;
+    private IReadOnlyDictionary<string, PropertiesValues.RegisteredProperty>? _registeredProperties;
 
     private readonly AnimationTimeline _timeline;
 
@@ -264,9 +270,132 @@ public sealed class StyleEngine
         }
 
         return true;
+    }
 
-        static bool SameFontMetrics(IFontMetricsProvider a, IFontMetricsProvider b)
-            => ReferenceEquals(a, b) || (a is HeuristicFontMetricsProvider && b is HeuristicFontMetricsProvider);
+    private static bool SameFontMetrics(IFontMetricsProvider a, IFontMetricsProvider b)
+        => ReferenceEquals(a, b) || (a is HeuristicFontMetricsProvider && b is HeuristicFontMetricsProvider);
+
+    /// <summary>
+    /// Elements whose subtrees hold each element of <paramref name="document"/>
+    /// that this engine can style differently from an engine with
+    /// <paramref name="inputs"/>, for the same document. Null when the
+    /// difference can reach other elements: interaction state, other media or
+    /// font metrics, a reordered sheet, or a changed sheet with a rule other
+    /// than a style rule, <c>@media</c> or <c>@supports</c>, or with a
+    /// <c>::part()</c> selector.
+    /// </summary>
+    public List<Element>? RuleInputChangeRoots(RuleInputs inputs, Document document)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        ArgumentNullException.ThrowIfNull(document);
+        if (InteractionContext is not null
+            || _mediaContext != inputs.Media
+            || !SameFontMetrics(FontMetrics, inputs.FontMetrics))
+        {
+            return null;
+        }
+
+        var previous = inputs.DocumentSheets;
+        var kept = _documentSheets.Where(sheet => previous.Contains(sheet, ReferenceEqualityComparer.Instance)).ToList();
+        if (!kept.SequenceEqual(previous.Where(sheet => kept.Contains(sheet, ReferenceEqualityComparer.Instance)), ReferenceEqualityComparer.Instance))
+        {
+            return null;
+        }
+
+        // A changed sheet restyles only the elements its selectors match,
+        // and they match as the last compound of a selector does.
+        var subjects = new List<CompoundSelector>();
+        foreach (var sheet in _documentSheets.Concat(previous))
+        {
+            if (!kept.Contains(sheet, ReferenceEqualityComparer.Instance) && !AddSubjects(sheet, subjects))
+            {
+                return null;
+            }
+        }
+
+        var roots = new List<Element>();
+        if (subjects.Count > 0)
+        {
+            foreach (var node in document.Descendants())
+            {
+                if (node is Element element && SelectorDependencies.MayMatchWithoutInteraction(element, subjects))
+                {
+                    roots.Add(element);
+                }
+            }
+        }
+
+        // A shadow tree's sheets style only its host and the host's flat tree.
+        foreach (var root in _shadowScopes.Keys.Concat(inputs.ShadowSheets.Keys).Distinct(ReferenceEqualityComparer.Instance).Cast<ShadowRoot>())
+        {
+            StyleSheet[] now = _shadowScopes.TryGetValue(root, out var scope) ? [.. scope.Sheets] : [];
+            var before = inputs.ShadowSheets.GetValueOrDefault(root) ?? [];
+            if (now.SequenceEqual(before, ReferenceEqualityComparer.Instance))
+            {
+                continue;
+            }
+
+            foreach (var sheet in now.Concat(before))
+            {
+                if (!AddSubjects(sheet, []))
+                {
+                    return null;
+                }
+            }
+
+            if (root.Host.IsConnected)
+            {
+                roots.Add(root.Host);
+            }
+        }
+
+        return roots;
+    }
+
+    private static bool AddSubjects(StyleSheet sheet, List<CompoundSelector> subjects)
+    {
+        if (!HasOnlyStyleRules(sheet.Rules) || !s_sheetIndexes.TryGetValue(sheet, out var index))
+        {
+            return false;
+        }
+
+        foreach (var list in index.SelectorLists)
+        {
+            foreach (var complex in list.Selectors)
+            {
+                foreach (var part in complex.Parts)
+                {
+                    if (part.Compound.SimpleSelectors.Any(simple => simple is PseudoElementSelector { Kind: PseudoElement.Part }))
+                    {
+                        return false;
+                    }
+                }
+
+                subjects.Add(complex.Parts[^1].Compound);
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasOnlyStyleRules(IReadOnlyList<CssRule> rules)
+    {
+        foreach (var rule in rules)
+        {
+            var allowed = rule switch
+            {
+                StyleRule style => HasOnlyStyleRules(style.NestedRulesOrEmpty),
+                AtRule { Name: var name } at when name.Equals("media", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("supports", StringComparison.OrdinalIgnoreCase) => HasOnlyStyleRules(at.Rules),
+                _ => false,
+            };
+            if (!allowed)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public MediaContext MediaContext
@@ -354,8 +483,8 @@ public sealed class StyleEngine
         _structuralRebuildSensitive |= index.UsesHasOrEmpty;
         _referencedAttributes.UnionWith(index.ReferencedAttributes);
         RegisterKeyframesFromSheet(sheet);
-        RebuildCounterStyles();
-        RebuildRegisteredProperties();
+        _counterStyles = null;
+        _registeredProperties = null;
     }
 
     public void RemoveStyleSheet(StyleSheet sheet)
@@ -378,8 +507,8 @@ public sealed class StyleEngine
         }
 
         UnregisterKeyframesFromSheet(sheet);
-        RebuildCounterStyles();
-        RebuildRegisteredProperties();
+        _counterStyles = null;
+        _registeredProperties = null;
     }
 
     /// <summary>Removes the author sheets of the document tree and of every
@@ -406,24 +535,17 @@ public sealed class StyleEngine
             AddStyleSheet(sheet);
         }
 
-        if (kept.Count == 0)
-        {
-            // No sheet was added again, so nothing rebuilt these from the empty list.
-            RebuildCounterStyles();
-            RebuildRegisteredProperties();
-        }
+        _counterStyles = null;
+        _registeredProperties = null;
     }
 
-    private void RebuildCounterStyles()
-    {
+    private CounterStyleResolver BuildCounterStyles()
         // CSS Counter Styles 3 §3: later @counter-style definitions of a name
         // win. Collect across all sheets in add order so the resolver's
         // last-wins map matches the cascade.
-        var rules = _sheets.SelectMany(CounterStyleParser.ParseAll);
-        CounterStyles = new CounterStyleResolver(rules);
-    }
+        => new(_sheets.SelectMany(CounterStyleParser.ParseAll));
 
-    private void RebuildRegisteredProperties()
+    private Dictionary<string, PropertiesValues.RegisteredProperty> BuildRegisteredProperties()
     {
         // CSS Properties and Values API 1 §2: a later @property of the same name
         // wins. Collect across all sheets in add order into a last-wins map.
@@ -436,7 +558,7 @@ public sealed class StyleEngine
             }
         }
 
-        RegisteredProperties = map;
+        return map;
     }
 
     private void RegisterKeyframesFromSheet(StyleSheet sheet)

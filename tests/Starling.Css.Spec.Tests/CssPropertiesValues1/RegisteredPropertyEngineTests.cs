@@ -45,6 +45,26 @@ public sealed class RegisteredPropertyEngineTests
 
     [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#registering-custom-properties", section: "2")]
     [SpecFact]
+    public void Registrations_follow_sheets_added_and_removed_after_a_read()
+    {
+        var engine = EngineWith("@property --c { syntax: \"<color>\"; inherits: false; initial-value: red; }");
+        engine.RegisteredProperties["--c"].InitialValue.Should().Be("red");
+        engine.CounterStyles.Render("later", 2).Should().NotContain("b2");
+
+        var later = CssParser.ParseStyleSheet(
+            "@property --c { syntax: \"<color>\"; inherits: false; initial-value: blue; }" +
+            "@counter-style later { system: cyclic; symbols: a b2; }");
+        engine.AddStyleSheet(later);
+        engine.RegisteredProperties["--c"].InitialValue.Should().Be("blue");
+        engine.CounterStyles.Render("later", 2).Should().Contain("b2");
+
+        engine.RemoveStyleSheet(later);
+        engine.RegisteredProperties["--c"].InitialValue.Should().Be("red");
+        engine.CounterStyles.Render("later", 2).Should().NotContain("b2");
+    }
+
+    [Spec("css-properties-values-api-1", "https://www.w3.org/TR/css-properties-values-api-1/#registering-custom-properties", section: "2")]
+    [SpecFact]
     public void Invalid_registration_is_not_collected()
     {
         // Missing initial-value for a non-universal syntax → invalid → dropped.

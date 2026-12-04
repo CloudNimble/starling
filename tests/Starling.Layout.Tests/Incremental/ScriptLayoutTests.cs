@@ -485,6 +485,16 @@ public sealed class ScriptLayoutTests
             "<ol><li id=a>a</li><li>b</li></ol>",
             d => Get(d, "a").SetAttribute("value", "7"));
         yield return Row(
+            "attribute write on a visible custom element read by attr()",
+            "x-a::before { content: attr(datetime); }",
+            "<p><x-a id=a datetime=1>t</x-a> b</p><div>after</div>",
+            d => Get(d, "a").SetAttribute("datetime", "a much longer value"));
+        yield return Row(
+            "attribute write on a visible custom element selected by a sibling",
+            Box + "x-a[datetime=b] + .k { width: 50px; }",
+            "<x-a id=a datetime=a>t</x-a><div id=k class=k></div>",
+            d => Get(d, "a").SetAttribute("datetime", "b"));
+        yield return Row(
             "start write on a visible ordered list",
             "li { height: 10px; }",
             "<ol id=a><li>a</li><li>b</li></ol><div>after</div>",
@@ -519,6 +529,64 @@ public sealed class ScriptLayoutTests
             Box + ".h { display: none; } .h:has(> .on) { display: block; height: 6px; }",
             "<div><div id=h class=h><span>x</span></div></div><div id=k class=k></div>",
             d => Get(d, "h").AppendChild(Div(d, "on")));
+
+        static Action<Document> Restyle(string style) => d => Get(d, "a").SetAttribute("style", style);
+
+        yield return Row(
+            "inline becomes a block inside a line of text",
+            "",
+            "<p>aa <span id=a>bb</span> cc</p><div>after</div>",
+            Restyle("display:block"));
+        yield return Row(
+            "inline leaves the flow inside a line of text",
+            "p { position: relative; }",
+            "<p>aa <span id=a>bb</span> cc</p><div>after</div>",
+            Restyle("position:absolute;top:3px"));
+        yield return Row(
+            "block becomes inline between blocks and whitespace",
+            "",
+            "<div>\n <div>x</div>\n <div id=a>y</div>\n <div>z</div>\n</div>",
+            Restyle("display:inline"));
+        yield return Row(
+            "block becomes inline beside generated content",
+            ".p::before { content: 'B'; } .p::after { content: 'A'; display: block; }",
+            "<div class=p> <div id=a>y</div> </div>",
+            Restyle("display:inline"));
+        yield return Row(
+            "block becomes inline in a list item",
+            "",
+            "<ul><li> <div id=a>y</div> t</li></ul>",
+            Restyle("display:inline"));
+        yield return Row(
+            "block becomes inline beside preserved whitespace",
+            "",
+            "<div style=\"white-space:pre\"><div>x</div>  <div id=a>y</div>  </div>",
+            Restyle("display:inline"));
+        yield return Row(
+            "block becomes inline after a display contents sibling",
+            "",
+            "<div><div style=\"display:contents\"> <div>c</div> </div> <div id=a>y</div></div>",
+            Restyle("display:inline"));
+        yield return Row(
+            "block becomes inline beside an inline split around a block",
+            "",
+            "<div><span>a<div>b</div>c</span> <div id=a>y</div></div>",
+            Restyle("display:inline"));
+        yield return Row(
+            "inline becomes a block inside an inline",
+            "",
+            "<p><span>aa <span id=a>bb</span> cc</span></p>",
+            Restyle("display:block"));
+        yield return Row(
+            "inline becomes a block inside an inline block",
+            "",
+            "<p>t <span style=\"display:inline-block\">aa <span id=a>bb</span> cc</span></p>",
+            Restyle("display:block"));
+        yield return Row(
+            "inline becomes a block beside a template",
+            "",
+            "<p><template shadowrootmode=open>s <slot></slot> t</template>aa <span id=a>bb</span> cc</p>",
+            Restyle("display:block"));
         yield return Row(
             "node moved out of a removed subtree into a detached tree",
             Box + ".p:has(.on) .k { width: 50px; }",
@@ -619,6 +687,159 @@ public sealed class ScriptLayoutTests
         }
 
         return null;
+    }
+
+    private static StyleEngine Engine(IEnumerable<StyleSheet> sheets)
+    {
+        var style = Engine(CssParser.ParseStyleSheet(""));
+        foreach (var sheet in sheets)
+        {
+            style.AddStyleSheet(sheet);
+        }
+
+        return style;
+    }
+
+    // The engine a script layout after a sheet change uses, as the painter
+    // picks it.
+    private static LayoutSession Restyled(LayoutSession session, StyleEngine style, Document document)
+        => session.TryAdoptStyle(style, document) ? session : new LayoutSession(style);
+
+    private const string Base = ".k { width: 10px; height: 1px; }";
+
+    [TestMethod]
+    [DataRow(Base + "|.zz { width: 50px; }", "0", "0 1", "<div class=k></div>", DisplayName = "added sheet matches nothing")]
+    [DataRow(Base + "|.k { height: 20px; }", "0", "0 1", "<div><p><span class=k style=\"display:block\">x</span></p></div><div>after</div>", DisplayName = "added sheet restyles a deep element")]
+    [DataRow(Base + "|.k { width: 30px; }|.k { width: 20px; height: 9px; }", "0 1", "0 2 1", "<div class=k></div><div>after</div>", DisplayName = "sheet added before a later sheet loses to it")]
+    [DataRow(Base + "|.k { height: 20px; }", "0 1", "0", "<div class=k></div><div>after</div>", DisplayName = "removed sheet")]
+    [DataRow(Base + "|.p { font-size: 30px; }", "0", "0 1", "<div class=p><p>text in a block that inherits the size</p></div><div>after</div>", DisplayName = "added rule sets an inherited font size")]
+    [DataRow(Base + "|.k::before { content: 'XX'; display: block; height: 7px; }", "0", "0 1", "<div class=k></div><div>after</div>", DisplayName = "added rule generates a pseudo-element")]
+    [DataRow(Base + "|.a + .k { height: 12px; }", "0", "0 1", "<div class=a></div><div class=k></div><div>after</div>", DisplayName = "added rule selects a sibling")]
+    [DataRow(Base + "|@media (min-width: 100px) { .k { height: 12px; } }", "0", "0 1", "<div class=k></div><div>after</div>", DisplayName = "added rule in a media query")]
+    [DataRow(Base + "|@keyframes f { from { opacity: 0; } } .k { height: 3px; }", "0", "0 1", "<div class=k></div><div>after</div>", DisplayName = "added sheet with keyframes")]
+    [DataRow("@layer b { .k { width: 10px; height: 5px; } } @layer a { .k { height: 9px; } }|@layer a, b;", "0", "1 0", "<div class=k></div><div>after</div>", DisplayName = "added sheet reorders layers")]
+    [DataRow(".k { width: 10px; height: var(--h, 2px); }|@property --h { syntax: '<length>'; inherits: false; initial-value: 17px; }", "0", "0 1", "<div class=k></div><div>after</div>", DisplayName = "added sheet registers a property")]
+    [DataRow(".k { width: 10px; height: 5px; }|.k { height: 9px; }|.zz { width: 1px; }", "0 1 2", "1 2 0", "<div class=k></div><div>after</div>", DisplayName = "sheets reordered")]
+    [DataRow(".k { width: 10px; height: var(--h, 2px); }|:root { --h: 17px; }", "0", "0 1", "<div><div class=k></div></div><div>after</div>", DisplayName = "added rule sets a custom property on the root")]
+    [DataRow(Base + "|.p:has(.k) { height: 40px; }", "0", "0 1", "<div class=p><div class=k></div></div><div>after</div>", DisplayName = "added rule with :has()")]
+    [DataRow(Base + "|.on .k { height: 11px; }", "0", "0 1", "<div id=a><div class=k></div></div><div>after</div>", DisplayName = "added rule matches after a class write in the same batch")]
+    [DataRow(Base + "|.on + .k { height: 11px; }|.k { width: 20px; }", "0 1 2", "0 2", "<div id=a class=on></div><div class=k></div><div>after</div>", DisplayName = "removed sibling rule after a class write in the same batch")]
+    public void Sheet_change_matches_a_layout_from_scratch(string sheets, string before, string after, string body)
+    {
+        var pool = sheets.Split('|').Select(text => CssParser.ParseStyleSheet(text)).ToArray();
+        StyleSheet[] Pick(string indexes) => [.. indexes.Split(' ').Select(i => pool[int.Parse(i, System.Globalization.CultureInfo.InvariantCulture)])];
+        var document = Parse(body);
+        var session = new LayoutSession(Engine(Pick(before)));
+        ForScript(session, document);
+        ForScript(session, document);
+
+        if (document.GetElementById("a") is { } written)
+        {
+            written.SetAttribute("class", written.GetAttribute("class") is null ? "on" : "off");
+        }
+
+        var relaid = ForScript(Restyled(session, Engine(Pick(after)), document), document);
+
+        var scratch = new LayoutEngine(Engine(Pick(after))).LayoutDocument(document, Viewport);
+        LayoutVerifier.FindFirstDivergence(relaid, scratch).Should().BeNull();
+        FirstStyleDivergence(relaid, scratch).Should().BeNull();
+    }
+
+    [TestMethod]
+    public void Media_change_matches_a_layout_from_scratch()
+    {
+        var sheet = CssParser.ParseStyleSheet(".k { width: 10px; height: 1px; } @media (min-width: 900px) { .k { height: 30px; } }");
+        var document = Parse("<div class=k></div><div>after</div>");
+        var session = new LayoutSession(Engine(sheet));
+        ForScript(session, document);
+        StyleEngine Wide()
+        {
+            var style = Engine(sheet);
+            style.MediaContext = style.MediaContext with { ViewportWidthPx = 1000 };
+            return style;
+        }
+
+        var relaid = ForScript(Restyled(session, Wide(), document), document);
+
+        LayoutVerifier.FindFirstDivergence(relaid, new LayoutEngine(Wide()).LayoutDocument(document, Viewport)).Should().BeNull();
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "shadow sheet added")]
+    [DataRow(false, DisplayName = "shadow sheet removed")]
+    public void Shadow_sheet_change_matches_a_layout_from_scratch(bool add)
+    {
+        var shadowSheet = CssParser.ParseStyleSheet(":host { display: block; height: 31px; } .s { display: block; height: 13px; }");
+        var document = Parse("<div><div id=host><span>x</span></div></div><div>after</div>");
+        var shadow = document.GetElementById("host")!.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        shadow.InnerHTML = "<span class=s>s</span><slot></slot>";
+        StyleEngine Styled(bool withSheet)
+        {
+            var style = Engine([]);
+            if (withSheet)
+            {
+                style.AddStyleSheet(shadowSheet, shadow);
+            }
+
+            return style;
+        }
+
+        var session = new LayoutSession(Styled(!add));
+        ForScript(session, document);
+
+        var relaid = ForScript(Restyled(session, Styled(add), document), document);
+
+        var scratch = new LayoutEngine(Styled(add)).LayoutDocument(document, Viewport);
+        LayoutVerifier.FindFirstDivergence(relaid, scratch).Should().BeNull();
+        FirstStyleDivergence(relaid, scratch).Should().BeNull();
+    }
+
+    private static ShadowRoot AttachOpenShadow(Element host) => host.AttachShadow(new ShadowRootInit
+    {
+        Mode = ShadowRootMode.Open,
+        DelegatesFocus = false,
+        SlotAssignment = SlotAssignmentMode.Named,
+        Clonable = false,
+        Serializable = false,
+    });
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "empty shadow root attached to a visible element")]
+    [DataRow(false, DisplayName = "slot attribute write moves a child to another slot")]
+    public void Flat_tree_change_matches_a_layout_from_scratch(bool attach)
+    {
+        var sheet = CssParser.ParseStyleSheet("p { height: 10px; margin: 0; }");
+        var document = Parse("<div><div id=host><p id=c>x</p><p>y</p></div></div><div>after</div>");
+        var host = document.GetElementById("host")!;
+        if (!attach)
+        {
+            AttachOpenShadow(host).InnerHTML = "<div style=\"height:20px\"><slot name=a></slot></div><div style=\"width:40px\"><slot></slot></div>";
+        }
+
+        var session = new LayoutSession(Engine(sheet));
+        ForScript(session, document);
+
+        if (attach)
+        {
+            AttachOpenShadow(host);
+        }
+        else
+        {
+            document.GetElementById("c")!.SetAttribute("slot", "a");
+        }
+
+        var relaid = ForScript(session, document);
+
+        var scratch = FromScratch(document, sheet);
+        LayoutVerifier.FindFirstDivergence(relaid, scratch).Should().BeNull();
+        FirstStyleDivergence(relaid, scratch).Should().BeNull();
     }
 
     [TestMethod]
