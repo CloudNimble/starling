@@ -56,6 +56,14 @@ internal static class ImageSharpFontLookup
         new Dictionary<string, IReadOnlyList<FontFamily>>();
 
     /// <summary>
+    /// Options for a run drawn with its alphabetic baseline at the origin.
+    /// The default origin is the top of a line box one em tall, which puts
+    /// the baseline above the one layout computes from the font's ascent.
+    /// </summary>
+    public static TextOptions BaselineTextOptions(Font font)
+        => new(font) { TextBaseline = TextBaseline.Alphabetic };
+
+    /// <summary>
     /// Resolves <paramref name="spec"/> against <paramref name="collection"/>,
     /// returning a <see cref="Font"/> at the requested <paramref name="size"/>.
     /// Walks the family list, expanding CSS generics (<c>sans-serif</c>,

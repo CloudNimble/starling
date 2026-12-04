@@ -235,7 +235,7 @@ internal static class DisplayListContentHash
                 Tag(ref h, 3);
                 HashString(ref h, t.Text);
                 HashDouble(ref h, t.X);
-                HashDouble(ref h, t.Y);
+                HashDouble(ref h, t.BaselineY);
                 HashDouble(ref h, t.FontSize);
                 HashColor(ref h, t.Color);
                 HashFonts(ref h, t.FontFamilies);
@@ -336,7 +336,7 @@ internal static class DisplayListContentHash
                 Tag(ref h, 14);
                 HashString(ref h, s.Text);
                 HashDouble(ref h, s.X);
-                HashDouble(ref h, s.Y);
+                HashDouble(ref h, s.BaselineY);
                 HashDouble(ref h, s.FontSize);
                 HashColor(ref h, s.Color);
                 HashDouble(ref h, s.OffsetX);

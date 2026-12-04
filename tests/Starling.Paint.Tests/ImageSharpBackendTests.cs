@@ -238,7 +238,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawText(
             Text: "hello",
             X: 10,
-            Y: 30,
+            BaselineY: 50,
             FontSize: 24,
             Color: new CssColor(0, 0, 0, 255),
             FontFamilies: new[] { "sans-serif" },
@@ -268,7 +268,7 @@ public sealed class ImageSharpBackendTests
             list.Add(new DrawText(
                 Text: "lllll",
                 X: 10,
-                Y: 10,
+                BaselineY: 60,
                 FontSize: 48,
                 Color: new CssColor(0, 0, 0, 255),
                 FontFamilies: new[] { "Geist" },
@@ -362,7 +362,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawTextShadow(
             Text: "shadow",
             X: 10,
-            Y: 20,
+            BaselineY: 40,
             FontSize: 24,
             Color: new CssColor(255, 0, 0, 255),
             OffsetX: 3,
@@ -391,7 +391,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawTextShadow(
             Text: "blur",
             X: 10,
-            Y: 20,
+            BaselineY: 40,
             FontSize: 24,
             Color: new CssColor(0, 0, 0, 255),
             OffsetX: 2,
@@ -423,7 +423,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawTextShadow(
             Text: "blur",
             X: 10,
-            Y: 20,
+            BaselineY: 40,
             FontSize: 24,
             Color: new CssColor(0, 0, 0, 255),
             OffsetX: 0,

@@ -45,7 +45,7 @@ internal static class DisplayItemBounds
             case DrawText t:
                 // Glyph run sits on the baseline; cover ascent above and a small
                 // descent below so the AABB encloses the rasterized glyphs.
-                bounds = new Rect(t.X, t.Y - t.FontSize, EstimateTextWidth(t), t.FontSize * 1.3);
+                bounds = new Rect(t.X, t.BaselineY - t.FontSize, EstimateTextWidth(t), t.FontSize * 1.3);
                 return true;
             case DrawTextDecoration d:
                 // Decoration lines span the full glyph box.
@@ -63,7 +63,7 @@ internal static class DisplayItemBounds
                 // Offset + blurred copy of the glyph run.
                 bounds = new Rect(
                     s.X + s.OffsetX - s.Blur,
-                    s.Y - s.FontSize + s.OffsetY - s.Blur,
+                    s.BaselineY - s.FontSize + s.OffsetY - s.Blur,
                     EstimateShadowWidth(s) + 2 * s.Blur,
                     s.FontSize * 1.3 + 2 * s.Blur);
                 return true;

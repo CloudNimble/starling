@@ -66,7 +66,7 @@ public sealed class DisplayListBuilderTests
             "<body><p>one two three four five six seven eight nine ten</p></body>",
             new Size(120, 600));
 
-        var lines = dl.Items.OfType<DrawText>().Select(d => d.Y).Distinct().ToList();
+        var lines = dl.Items.OfType<DrawText>().Select(d => d.BaselineY).Distinct().ToList();
         lines.Should().HaveCountGreaterThan(1);
     }
 
@@ -166,7 +166,7 @@ public sealed class DisplayListBuilderTests
         List<DrawTextDecoration> Under(string word)
         {
             var text = texts.Single(t => t.Text == word);
-            return [.. decorations.Where(d => Math.Abs(d.X - text.X) < 0.01 && d.BaselineY > text.Y && d.BaselineY < text.Y + 24)];
+            return [.. decorations.Where(d => Math.Abs(d.X - text.X) < 0.01 && Math.Abs(d.BaselineY - text.BaselineY) < 0.01)];
         }
 
         Under("linkspan").Should().ContainSingle(d => d.Lines == TextDecorationLines.Underline && d.Color.B == 255 && d.Color.R == 0);
@@ -203,7 +203,7 @@ public sealed class DisplayListBuilderTests
         List<DrawTextDecoration> LineOf(string word)
         {
             var text = texts.Single(t => t.Text == word);
-            return lines.Single(l => l[0].BaselineY > text.Y && l[0].BaselineY < text.Y + 24);
+            return lines.Single(l => Math.Abs(l[0].BaselineY - text.BaselineY) < 0.01);
         }
 
         // One continuous underline from "aa" to "cc".

@@ -1682,10 +1682,10 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
                 var probe = FirstCodepoint(run.Text);
                 var font = ResolveFont(spec, probe, size);
                 var glyphX = (float)(run.X - bounds.X);
-                var glyphY = (float)(run.Y - bounds.Y);
+                var glyphY = (float)(run.BaselineY - bounds.Y);
                 var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
                     ? shaped.TextBlock
-                    : new TextBlock(run.Text, new TextOptions(font));
+                    : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
                 c.DrawText(textBlock, new PointF(glyphX, glyphY), -1, glyphBrush, null);
             }
             c.Restore();
@@ -2260,7 +2260,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         var color = ToColor(text.Color);
 
         var originX = (float)text.X;
-        var originY = (float)text.Y;
+        var originY = (float)text.BaselineY;
         var brush = Brushes.Solid(color);
 
         // Reusing the layout-time shaped run skips a paint-time reshape; a miss
@@ -2274,7 +2274,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         }
         else
         {
-            textBlock = new TextBlock(text.Text, new TextOptions(font));
+            textBlock = new TextBlock(text.Text, ImageSharpFontLookup.BaselineTextOptions(font));
         }
 
         canvas.DrawText(textBlock, new PointF(originX, originY), -1, brush, null);
@@ -2416,7 +2416,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         var brush = Brushes.Solid(color);
 
         var originX = (float)(s.X + s.OffsetX);
-        var originY = (float)(s.Y + s.OffsetY);
+        var originY = (float)(s.BaselineY + s.OffsetY);
 
         TextBlock textBlock;
         if (s.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size))
@@ -2425,7 +2425,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         }
         else
         {
-            textBlock = new TextBlock(s.Text, new TextOptions(font));
+            textBlock = new TextBlock(s.Text, ImageSharpFontLookup.BaselineTextOptions(font));
         }
 
         if (s.Blur <= 0)
@@ -2448,7 +2448,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         var layerWidth = Math.Ceiling(advance.Width) + 2d * pad;
         var layerHeight = Math.Ceiling(ascent + descent) + 2d * pad;
         if (layerWidth <= 0 || layerHeight <= 0 || layerWidth * layerHeight > MaxLayerPixels
-            || !Intersects(TransformedAabb(new LayoutRect(originX - pad, originY - pad, layerWidth, layerHeight), current), target))
+            || !Intersects(TransformedAabb(new LayoutRect(originX - pad, originY - ascent - pad, layerWidth, layerHeight), current), target))
         {
             return;
         }
@@ -2465,14 +2465,13 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         // This offscreen glyph render + Gaussian blur is a full nested
         // rasterization that the lazy outer command_record span never sees;
         // its own span makes shadow-heavy pages attributable.
-        // The display-list DrawText origin (s.X, s.Y) is the top of the line box;
-        // render the glyph run at (pad, pad) inside the layer so it matches.
+        // The layer's top is the ascent above the baseline, plus the padding.
         glyphLayer.Mutate(ctx => ctx.Paint(c =>
-            c.DrawText(new TextBlock(s.Text, new TextOptions(font)), new PointF(pad, pad), -1, brush, null)));
+            c.DrawText(textBlock, new PointF(pad, pad + ascent), -1, brush, null)));
         glyphLayer.Mutate(ctx => ctx.GaussianBlur((float)s.Blur));
 
         // Composite at the offset origin minus the padding we added.
-        var destRect = new RectangleF(originX - pad, originY - pad, width, height);
+        var destRect = new RectangleF(originX - pad, originY - ascent - pad, width, height);
         canvas.DrawImage(glyphLayer, new Rectangle(0, 0, width, height), destRect, _resampler);
     }
 

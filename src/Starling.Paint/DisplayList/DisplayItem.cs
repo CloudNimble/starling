@@ -22,10 +22,14 @@ public sealed record FillRect(Rect Bounds, CssColor Color, FillRectPixelAlignmen
 
 public sealed record StrokeRect(Rect Bounds, CssColor Color, double Width) : DisplayItem;
 
+/// <summary>
+/// Draws a shaped text run with its alphabetic baseline at
+/// <paramref name="BaselineY"/> and its start at <paramref name="X"/>.
+/// </summary>
 public sealed record DrawText(
     string Text,
     double X,
-    double Y,
+    double BaselineY,
     double FontSize,
     CssColor Color,
     IReadOnlyList<string> FontFamilies,
@@ -243,7 +247,7 @@ public sealed record DrawTextDecoration(
 /// <summary>
 /// Paints a single <c>text-shadow</c> layer beneath a glyph run (CSS Text
 /// Decoration 3 §5): the same <paramref name="Text"/> drawn at
-/// (<paramref name="X"/>+OffsetX, <paramref name="Y"/>+OffsetY) in
+/// (<paramref name="X"/>+OffsetX, <paramref name="BaselineY"/>+OffsetY) in
 /// <paramref name="Color"/>, blurred by <paramref name="Blur"/> px. The builder
 /// emits one of these per layer, back-to-front, before the foreground
 /// <see cref="DrawText"/>.
@@ -251,7 +255,7 @@ public sealed record DrawTextDecoration(
 public sealed record DrawTextShadow(
     string Text,
     double X,
-    double Y,
+    double BaselineY,
     double FontSize,
     CssColor Color,
     double OffsetX,
@@ -272,13 +276,13 @@ public sealed record DrawTextShadow(
 /// coordinates. Carries the same shaping data as <see cref="DrawText"/> so the
 /// backend can render the run identically — here it is used as an alpha mask
 /// for a <c>background-clip: text</c> fill rather than as visible foreground
-/// text. <paramref name="X"/>/<paramref name="Y"/> are the top-left of the line
-/// box (matching <see cref="DrawText"/> origin semantics).
+/// text. <paramref name="X"/> and <paramref name="BaselineY"/> place the run as
+/// in <see cref="DrawText"/>.
 /// </summary>
 public readonly record struct ClipGlyphRun(
     string Text,
     double X,
-    double Y,
+    double BaselineY,
     double FontSize,
     IReadOnlyList<string> FontFamilies,
     bool Bold,

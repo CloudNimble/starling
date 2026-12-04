@@ -92,8 +92,7 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
         }
 
         var font = GetFont(size, spec);
-        var options = new TextOptions(font);
-        var textBlock = new TextBlock(text, options);
+        var textBlock = new TextBlock(text, ImageSharpFontLookup.BaselineTextOptions(font));
         var measured = textBlock.Measure(-1);
         var metrics = measured.GetGlyphMetrics().Span;
 
@@ -219,7 +218,7 @@ internal sealed class ImageSharpShapedRun : ShapedRun
 
     private TextBlock CreateTextBlock()
     {
-        var block = new TextBlock(Text, new TextOptions(Font));
+        var block = new TextBlock(Text, ImageSharpFontLookup.BaselineTextOptions(Font));
         return Interlocked.CompareExchange(ref _textBlock, block, null) ?? block;
     }
 

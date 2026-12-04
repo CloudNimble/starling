@@ -1026,7 +1026,7 @@ public sealed class DisplayListBuilder
                 glyphs.Add(new ClipGlyphRun(
                     frag.Text,
                     frameX + frag.X,
-                    frameY + frag.Y,
+                    frameY + frag.Y + frag.Baseline,
                     fontSize,
                     spec.Families,
                     spec.Bold,
@@ -2622,7 +2622,7 @@ public sealed class DisplayListBuilder
                 Emit(list, new DrawTextShadow(
                     frag.Text,
                     x + frag.X,
-                    y + frag.Y,
+                    baselineY,
                     fontSize,
                     layerColor,
                     layer.OffsetX,
@@ -2638,7 +2638,7 @@ public sealed class DisplayListBuilder
             Emit(list, new DrawText(
                 frag.Text,
                 x + frag.X,
-                y + frag.Y,
+                baselineY,
                 fontSize,
                 color,
                 spec.Families,
