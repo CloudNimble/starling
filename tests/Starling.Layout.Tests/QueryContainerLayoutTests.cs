@@ -79,6 +79,24 @@ public sealed class QueryContainerLayoutTests
     }
 
     [TestMethod]
+    [Spec("css-contain-3", "https://www.w3.org/TR/css-contain-3/#container-rule", section: "3.2")]
+    public void Container_query_without_an_eligible_container_does_not_match()
+    {
+        const string css = """
+            .q { height: 5px; width: 10cqw; }
+            @container (min-width: 500px) { .q { height: 44px; } }
+            """;
+        var none = Layout(css, "<div style=\"width:300px\"><div id=q class=q></div></div>");
+
+        // cq* units still fall back to the small viewport.
+        FindBox(none, "q")!.Frame.Should().Be(new Rect(0, 0, 80, 5));
+
+        // A container exactly as wide as the viewport still matches.
+        var full = Layout(css, "<div style=\"container-type:inline-size\"><div id=q class=q></div></div>");
+        FindBox(full, "q")!.Frame.Height.Should().Be(44);
+    }
+
+    [TestMethod]
     [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
     public void Cqh_resolves_against_a_ratio_sized_container()
     {

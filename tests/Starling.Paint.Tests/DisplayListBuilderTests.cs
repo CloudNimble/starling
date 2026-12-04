@@ -148,6 +148,39 @@ public sealed class DisplayListBuilderTests
     }
 
     [TestMethod]
+    [Spec("css-text-decor-3", "https://www.w3.org/TR/css-text-decor-3/#line-decoration", section: "2")]
+    public void Decoration_propagates_to_in_flow_inline_descendants_but_not_atomic_or_out_of_flow_ones()
+    {
+        var dl = BuildList(
+            """
+            <body>
+            <div><a href="#" style="display:inline-block"><span>linkspan</span></a></div>
+            <p><u><b>boldu</b></u> <a href="#"><span style="color:red">redspan</span></a></p>
+            <p><u>aa <span style="display:inline-block">blockish</span><span style="position:absolute">absolute</span></u></p>
+            </body>
+            """,
+            new Size(600, 300));
+
+        var texts = dl.Items.OfType<DrawText>().ToList();
+        var decorations = dl.Items.OfType<DrawTextDecoration>().ToList();
+        List<DrawTextDecoration> Under(string word)
+        {
+            var text = texts.Single(t => t.Text == word);
+            return [.. decorations.Where(d => Math.Abs(d.X - text.X) < 0.01 && d.BaselineY > text.Y && d.BaselineY < text.Y + 24)];
+        }
+
+        Under("linkspan").Should().ContainSingle(d => d.Lines == TextDecorationLines.Underline && d.Color.B == 255 && d.Color.R == 0);
+        Under("boldu").Should().ContainSingle(d => d.Lines == TextDecorationLines.Underline);
+
+        // The decorating box (the link) gives the color, not the red span.
+        Under("redspan").Should().ContainSingle(d => d.Color.B == 255 && d.Color.R == 0);
+
+        Under("aa").Should().ContainSingle();
+        Under("blockish").Should().BeEmpty("decorations do not propagate into atomic inlines");
+        Under("absolute").Should().BeEmpty("decorations do not propagate to out-of-flow descendants");
+    }
+
+    [TestMethod]
     public void Line_through_emits_line_through_decoration()
     {
         var dl = BuildList(

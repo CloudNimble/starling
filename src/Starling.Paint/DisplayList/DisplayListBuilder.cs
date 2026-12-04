@@ -2566,11 +2566,7 @@ public sealed class DisplayListBuilder
 
         // CSS Text Decoration 3 — resolve the decoration + shadow style once per
         // text box; both apply uniformly to every fragment in the run.
-        var lines = ResolveDecorationLines(style);
-        var decorationStyle = ResolveDecorationStyle(style);
-        var decorationColor = ResolveDecorationColor(style, color);
-        var thickness = ResolveDecorationThickness(style, fontSize);
-        var underlineOffset = ResolveUnderlineOffset(style, fontSize);
+        var decorations = ResolveDecorations(text, style, color, fontSize, styleOverride);
         var shadow = ResolveTextShadow(style);
 
         foreach (var frag in text.Fragments)
@@ -2635,7 +2631,12 @@ public sealed class DisplayListBuilder
                 spec.Variations,
                 frag.Shaped), glyphBounds, current, cull);
 
-            if (lines != TextDecorationLines.None && frag.Width > 0)
+            if (frag.Width <= 0)
+            {
+                continue;
+            }
+
+            foreach (var decoration in decorations)
             {
                 // Decoration position/thickness depend on real font metrics, so
                 // emit a typed primitive carrying the run geometry + style and
@@ -2647,11 +2648,11 @@ public sealed class DisplayListBuilder
                     frag.Width,
                     baselineY,
                     fontSize,
-                    decorationColor,
-                    lines,
-                    decorationStyle,
-                    thickness,
-                    underlineOffset,
+                    decoration.Color,
+                    decoration.Lines,
+                    decoration.Style,
+                    decoration.Thickness,
+                    decoration.UnderlineOffset,
                     spec.Families,
                     spec.Bold,
                     spec.Italic,
@@ -2661,6 +2662,65 @@ public sealed class DisplayListBuilder
     }
 
     // ---- CSS Text Decoration 3 helpers (wp:M5-css-15) ----
+
+    private readonly record struct TextDecoration(
+        TextDecorationLines Lines,
+        TextDecorationStyleKind Style,
+        CssColor Color,
+        double Thickness,
+        double UnderlineOffset);
+
+    /// <summary>
+    /// The decorations that apply to <paramref name="text"/>: its own and
+    /// those of its decorating ancestors, each in that box's style. CSS Text
+    /// Decoration 3 §2: a decoration propagates to in-flow descendants, but not
+    /// into the content of an atomic inline or an out-of-flow descendant.
+    /// </summary>
+    private static List<TextDecoration> ResolveDecorations(TextBox text, ComputedStyle? textStyle, CssColor textColor, double fontSize, Func<Box, ComputedStyle?>? styleOverride)
+    {
+        var decorations = new List<TextDecoration>();
+        Add(textStyle, textColor);
+
+        var previous = textStyle;
+        for (var box = text.Parent; box is not null; box = box.Parent)
+        {
+            // An anonymous block carries its parent's style.
+            var style = box.Kind == BoxKind.AnonymousBlock ? null : EffectiveStyle(box, styleOverride);
+            if (style is not null && !ReferenceEquals(style, previous))
+            {
+                Add(style, style.GetColor(PropertyId.Color));
+                previous = style;
+            }
+
+            if (style is not null && StopsDecorationPropagation(box, style))
+            {
+                break;
+            }
+        }
+
+        return decorations;
+
+        void Add(ComputedStyle? style, CssColor color)
+        {
+            var lines = ResolveDecorationLines(style);
+            if (lines != TextDecorationLines.None)
+            {
+                decorations.Add(new TextDecoration(
+                    lines,
+                    ResolveDecorationStyle(style),
+                    ResolveDecorationColor(style, color),
+                    ResolveDecorationThickness(style, fontSize),
+                    ResolveUnderlineOffset(style, fontSize)));
+            }
+        }
+    }
+
+    private static bool StopsDecorationPropagation(Box box, ComputedStyle style)
+        => Starling.Layout.Block.BlockLayout.IsOutOfFlow(style)
+            || style.Get(PropertyId.Float) is CssKeyword { Name: "left" or "right" or "inline-start" or "inline-end" }
+            || box.Kind == BoxKind.Replaced
+            || (box.Kind == BoxKind.Inline
+                && style.Get(PropertyId.Display) is CssKeyword { Name: not "inline" });
 
     private static TextDecorationLines ResolveDecorationLines(ComputedStyle? style)
     {

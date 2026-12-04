@@ -153,19 +153,21 @@ public sealed class StyleEngine
 
     /// <summary>When set, receives each computed style that read a query container
     /// size through a <c>cq*</c> unit or an <c>@container</c> query, with the element
-    /// it was computed for and the size it read. Pseudo-element styles record their
-    /// originating element.</summary>
-    public System.Collections.Concurrent.ConcurrentDictionary<ComputedStyle, (Element Element, double Width, double Height)>? ContainerSizeReads { get; set; }
+    /// it was computed for and the container size it read: null on an axis that no
+    /// query container answers. Pseudo-element styles record their originating
+    /// element.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<ComputedStyle, (Element Element, double? Width, double? Height)>? ContainerSizeReads { get; set; }
 
     /// <summary>The query container size <paramref name="element"/> resolves
     /// <c>cq*</c> units and <c>@container</c> queries against under the current
-    /// <see cref="ContainerSizeLookup"/>.</summary>
-    public (double Width, double Height) ContainerSizeFor(Element element) => ResolveContainerSize(element);
+    /// <see cref="ContainerSizeLookup"/>. An axis is null when no ancestor
+    /// answers it.</summary>
+    public (double? Width, double? Height) ContainerSizeFor(Element element) => FindContainerSize(element);
 
     // The container size the cascade on this thread read since the last style
     // it finished, for ContainerSizeReads.
     [ThreadStatic]
-    private static (Element Element, double Width, double Height)? t_containerRead;
+    private static (Element Element, double? Width, double? Height)? t_containerRead;
 
     /// <summary>Adds a sheet with no scope root. A user agent or user sheet
     /// applies in every tree. An author sheet applies to the elements that are
@@ -878,7 +880,7 @@ public sealed class StyleEngine
     private bool ReadsSameContainerSize(Element element, ComputedStyle shared)
         => ContainerSizeReads is not { } reads
             || !reads.TryGetValue(shared, out var read)
-            || ResolveContainerSize(element) == (read.Width, read.Height);
+            || FindContainerSize(element) == (read.Width, read.Height);
 
     private bool CanReuseSharedStyle(
         Element element,
@@ -1394,7 +1396,8 @@ public sealed class StyleEngine
 
             if (recordRead && CssCalcResolver.UsesContainerUnits(values[property]))
             {
-                t_containerRead = (element, ctx.ContainerWidthPx, ctx.ContainerHeightPx);
+                var (readWidth, readHeight) = FindContainerSize(element);
+                t_containerRead = (element, readWidth, readHeight);
                 recordRead = false;
             }
 
@@ -1434,6 +1437,14 @@ public sealed class StyleEngine
 
     private (double Width, double Height) ResolveContainerSize(Element element)
     {
+        // CSS Containment 3 §5.1: an axis with no eligible query container uses
+        // the small viewport.
+        var (width, height) = FindContainerSize(element);
+        return (width ?? _mediaContext.ViewportWidthPx, height ?? _mediaContext.ViewportHeightPx);
+    }
+
+    private (double? Width, double? Height) FindContainerSize(Element element)
+    {
         double? width = null;
         double? height = null;
         if (ContainerSizeLookup is { } lookup)
@@ -1451,9 +1462,7 @@ public sealed class StyleEngine
             }
         }
 
-        // CSS Containment 3 §5.1: an axis with no eligible query container uses
-        // the small viewport.
-        return (width ?? _mediaContext.ViewportWidthPx, height ?? _mediaContext.ViewportHeightPx);
+        return (width, height);
     }
 
     // CSS Containment 3 §5: evaluate an `@container` size query against the
@@ -1463,12 +1472,20 @@ public sealed class StyleEngine
     // box (reusing the media-feature evaluator with a container-sized context).
     private bool ContainerQueryMatches(MediaQueryList queryList, Element element)
     {
-        var (cw, ch) = ResolveContainerSize(element);
+        var (width, height) = FindContainerSize(element);
         if (ContainerSizeReads is not null)
         {
-            t_containerRead = (element, cw, ch);
+            t_containerRead = (element, width, height);
         }
 
+        // CSS Containment 3 §3.2: with no eligible query container the query
+        // is unknown, which does not match.
+        if (width is null && height is null)
+        {
+            return false;
+        }
+
+        var (cw, ch) = (width ?? _mediaContext.ViewportWidthPx, height ?? _mediaContext.ViewportHeightPx);
         var ctx = _mediaContext with { ViewportWidthPx = cw, ViewportHeightPx = ch };
         return MediaQueryEvaluator.Evaluate(queryList, ctx);
     }

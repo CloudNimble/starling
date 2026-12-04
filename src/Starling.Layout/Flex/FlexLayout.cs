@@ -794,6 +794,14 @@ internal sealed class FlexLayout
             return Math.Max(0, main);
         }
 
+        // Flexbox §9.2 step 3: a min-content, max-content or fit-content width
+        // is a definite main size for the flex base size (CSS Sizing 3 §4-5).
+        if (props.IsRow
+            && _block.TryResolveIntrinsicWidth(child.Style?.Get(PropertyId.Width), child, containerWidth, containerWidth, out var intrinsic))
+        {
+            return Math.Max(0, intrinsic);
+        }
+
         // Flexbox §9.2 step 3B: a definite cross size transfers through the
         // preferred aspect ratio.
         if (IntrinsicSizes.TryGetPreferredRatio(child.Style, out var ratio)

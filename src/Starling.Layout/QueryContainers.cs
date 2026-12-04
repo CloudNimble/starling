@@ -95,7 +95,7 @@ internal static class QueryContainers
         Dictionary<Element, (double Width, double? Height)> sizes)
         => el => sizes.TryGetValue(el, out var size) ? size : null;
 
-    private static ConcurrentDictionary<ComputedStyle, (Element Element, double Width, double Height)> NewReads()
+    private static ConcurrentDictionary<ComputedStyle, (Element Element, double? Width, double? Height)> NewReads()
         => new(ReferenceEqualityComparer.Instance);
 
     // Removes from cache every style that reads a container size the current
@@ -106,7 +106,7 @@ internal static class QueryContainers
     private static bool Invalidate(
         StyleEngine style,
         CascadeCache cache,
-        ref ConcurrentDictionary<ComputedStyle, (Element Element, double Width, double Height)> reads)
+        ref ConcurrentDictionary<ComputedStyle, (Element Element, double? Width, double? Height)> reads)
     {
         var changed = false;
         foreach (var (_, read) in reads)

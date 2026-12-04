@@ -392,6 +392,35 @@ public sealed class ImageReplacedSizingTests
             .Should().BeNull("a video's children are fallback content and never render");
     }
 
+    [SpecFact]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#flex-items", section: "4")]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#grid-items", section: "6")]
+    public void Each_replaced_child_of_a_flex_or_grid_container_is_its_own_item()
+    {
+        // The gap separates each image from the previous one (40 + 50,
+        // 90 + 40 + 50) and from the following text run (40 + 8), and each
+        // grid image starts its own track (200 + 10).
+        var root = Layout("""
+            <body style="margin:0">
+            <div style="display:flex; gap:50px; width:600px">
+              <img id="f1" src="a.png"> <img id="f2" src="a.png"> <img id="f3" src="a.png">
+            </div>
+            <div style="display:grid; grid-template-columns:200px 200px; column-gap:10px">
+              <img id="g1" src="a.png"> <img id="g2" src="a.png">
+            </div>
+            <h3 style="display:flex; gap:8px; margin:0"><img src="a.png">Title</h3></body>
+            """, intrinsicW: 40, intrinsicH: 20, new Size(800, 600));
+
+        double X(string id) => PagePosition(root, FindBox(root, b => b.Element?.Id == id)!).X;
+        X("f1").Should().BeApproximately(0, 0.5);
+        X("f2").Should().BeApproximately(90, 0.5);
+        X("f3").Should().BeApproximately(180, 0.5);
+        X("g1").Should().BeApproximately(0, 0.5);
+        X("g2").Should().BeApproximately(210, 0.5);
+        var title = FindBox(root, b => b is TextBox { Text: "Title" })!.Parent!;
+        PagePosition(root, title).X.Should().BeApproximately(48, 0.5);
+    }
+
     private static Box.Box? FindBox(Box.Box root, Func<Box.Box, bool> pred)
     {
         if (pred(root))

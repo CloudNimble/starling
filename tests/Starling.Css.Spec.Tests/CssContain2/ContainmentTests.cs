@@ -141,6 +141,25 @@ public sealed class ContainmentTests
             .Single(d => d.Id == PropertyId.ContainerType).Value
             .Should().Be(new CssKeyword("inline-size"));
 
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#container-shorthand", section: "5.3")]
+    [SpecFact]
+    public void Container_shorthand_sets_name_and_type()
+    {
+        var decls = Expand("container: card/inline-size;");
+        var longhands = Expand("container-name: card; container-type: inline-size;");
+
+        decls.Single(d => d.Id == PropertyId.ContainerName).Value
+            .Should().Be(longhands.Single(d => d.Id == PropertyId.ContainerName).Value);
+        decls.Single(d => d.Id == PropertyId.ContainerType).Value.Should().Be(new CssKeyword("inline-size"));
+    }
+
+    [Spec("css-conditional-5", "https://drafts.csswg.org/css-conditional-5/#container-shorthand", section: "5.3")]
+    [SpecFact]
+    public void Container_shorthand_without_a_type_resets_it_to_normal()
+        => Expand("container: card;")
+            .Single(d => d.Id == PropertyId.ContainerType).Value
+            .Should().Be(new CssKeyword("normal"));
+
     // ---- cascade ----
 
     [Spec("css-contain-2", "https://www.w3.org/TR/css-contain-2/#contain-property", section: "3")]

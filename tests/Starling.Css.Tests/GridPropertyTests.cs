@@ -18,6 +18,9 @@ public sealed class GridPropertyTests
         return rule.Declarations.SelectMany(PropertyRegistry.Parse).ToList();
     }
 
+    private static IReadOnlyList<CssValue> Items(CssValue value)
+        => value is CssValueList list ? list.Values : [value];
+
     [TestMethod]
     public void Grid_template_columns_parses_track_list_as_value_list()
     {
@@ -49,6 +52,30 @@ public sealed class GridPropertyTests
         var value = decls.Single(d => d.Id == PropertyId.GridTemplateColumns).Value;
         value.Should().BeOfType<CssFunctionValue>();
         ((CssFunctionValue)value).Name.Should().Be("minmax");
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#explicit-grid-shorthand", section: "7.4")]
+    public void Grid_template_with_area_strings_sets_areas_rows_and_columns()
+    {
+        // A string without a following track size gets an `auto` row.
+        var decls = Expand("""grid-template: "a a" "b b" 1fr "c c" / 1fr 2fr;""");
+        var expected = Expand("""grid-template-areas: "a a" "b b" "c c"; grid-template-rows: auto 1fr auto; grid-template-columns: 1fr 2fr;""");
+
+        foreach (var id in new[] { PropertyId.GridTemplateAreas, PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns })
+        {
+            Items(decls.Single(d => d.Id == id).Value).Should().Equal(
+                Items(expected.Single(d => d.Id == id).Value), id.ToString());
+        }
+    }
+
+    [TestMethod]
+    [Spec("css-grid-2", "https://drafts.csswg.org/css-grid-2/#explicit-grid-shorthand", section: "7.4")]
+    public void Grid_template_with_rows_and_columns_resets_areas_to_none()
+    {
+        var decls = Expand("grid-template: 10px / 20px;");
+
+        decls.Single(d => d.Id == PropertyId.GridTemplateAreas).Value.Should().Be(new CssKeyword("none"));
     }
 
     [TestMethod]

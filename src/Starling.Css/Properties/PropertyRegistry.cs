@@ -770,6 +770,17 @@ public static class PropertyRegistry
                 yield return new PropertyDeclaration(PropertyId.ColumnGap, values[0], important);
                 break;
 
+            // container: <'container-name'> [ / <'container-type'> ]? (CSS Conditional 5 §5.3)
+            case "container":
+                {
+                    var (names, type) = SplitOnSlash(values);
+                    yield return new PropertyDeclaration(PropertyId.ContainerName,
+                        names.Count == 1 ? names[0] : new CssValueList(names), important);
+                    yield return new PropertyDeclaration(PropertyId.ContainerType,
+                        type is [var t] ? t : new CssKeyword("normal"), important);
+                    break;
+                }
+
             // ---- Grid shorthands ----
             // TODO(lane-B): Refine grid-template / grid shorthand once track-list value parser exists.
             case "grid-template":
@@ -1721,7 +1732,8 @@ public static class PropertyRegistry
 
     private static IEnumerable<PropertyDeclaration> ExpandGridTemplate(List<CssValue> values, bool important)
     {
-        // Minimal: grid-template: none | <rows> / <columns>
+        // grid-template: none | <rows> / <columns>
+        //   | [ <string> <track-size>? ]+ [ / <columns> ]?   (CSS Grid 2 §7.4)
         if (values.Count == 1 && values[0] is CssKeyword { Name: "none" })
         {
             yield return new PropertyDeclaration(PropertyId.GridTemplateRows, new CssKeyword("none"), important);
@@ -1731,6 +1743,43 @@ public static class PropertyRegistry
         }
 
         var (before, after) = SplitOnSlash(values);
+        if (before.Exists(v => v is CssString))
+        {
+            // Each string is one row; a row without its own track size is auto.
+            var areas = new List<CssValue>();
+            var rows = new List<CssValue>();
+            foreach (var value in before)
+            {
+                if (value is CssString)
+                {
+                    if (areas.Count > rows.Count)
+                    {
+                        rows.Add(new CssKeyword("auto"));
+                    }
+
+                    areas.Add(value);
+                }
+                else
+                {
+                    rows.Add(value);
+                }
+            }
+
+            if (areas.Count > rows.Count)
+            {
+                rows.Add(new CssKeyword("auto"));
+            }
+
+            yield return new PropertyDeclaration(PropertyId.GridTemplateAreas,
+                areas.Count == 1 ? areas[0] : new CssValueList(areas), important);
+            yield return new PropertyDeclaration(PropertyId.GridTemplateRows,
+                rows.Count == 1 ? rows[0] : new CssValueList(rows), important);
+            yield return new PropertyDeclaration(PropertyId.GridTemplateColumns,
+                after is null ? new CssKeyword("none") : after.Count == 1 ? after[0] : new CssValueList(after), important);
+            yield break;
+        }
+
+        yield return new PropertyDeclaration(PropertyId.GridTemplateAreas, new CssKeyword("none"), important);
         if (after is not null)
         {
             yield return new PropertyDeclaration(PropertyId.GridTemplateRows,
@@ -2179,6 +2228,7 @@ public static class PropertyRegistry
         ["grid-gap"] = [PropertyId.RowGap, PropertyId.ColumnGap],
         ["grid-row-gap"] = [PropertyId.RowGap],
         ["grid-column-gap"] = [PropertyId.ColumnGap],
+        ["container"] = [PropertyId.ContainerName, PropertyId.ContainerType],
         ["grid-template"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas],
         ["grid"] = [PropertyId.GridTemplateRows, PropertyId.GridTemplateColumns, PropertyId.GridTemplateAreas],
         ["grid-column"] = [PropertyId.GridColumnStart, PropertyId.GridColumnEnd],

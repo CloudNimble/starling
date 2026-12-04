@@ -382,6 +382,38 @@ public sealed class SizingKeywordsTests
         Texts(button).Should().Equal("Button", " ", "span");
     }
 
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-main-item", section: "9.2")]
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#min-content", section: "4.2")]
+    [TestMethod]
+    public void Flex_item_width_keywords_set_its_flex_base_size()
+    {
+        var root = Layout(
+            """
+            <body style="margin:0">
+              <div style="display:flex"><div id="min" style="width:min-content">aa bbbbbb cc</div></div>
+              <div style="display:flex"><div id="max" style="width:max-content">aa bbbbbb cc</div></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        var min = FindBoxById(root, "min")!;
+        min.Frame.Width.Should().BeApproximately(TextWidth("bbbbbb"), 0.01);
+        min.Frame.Height.Should().BeApproximately(3 * 16 * 1.2, 0.01, "each word takes its own line");
+        FindBoxById(root, "max")!.Frame.Width.Should().BeApproximately(TextWidth("aa bbbbbb cc"), 0.01);
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS2/tables.html#auto-table-layout", section: "17.5.2.2")]
+    [TestMethod]
+    public void Auto_width_table_is_as_wide_as_its_content()
+    {
+        var root = Layout(
+            """<body style="margin:0"><table id="t"><tr><td><span style="padding:0 12px">cell text</span></td></tr></table></body>""",
+            new Size(800, 600));
+
+        // UA cell padding is 1px on each side.
+        FindBoxById(root, "t")!.Frame.Width.Should().BeApproximately(TextWidth("cell text") + 24 + 2, 0.01);
+    }
+
     private static List<string> Texts(Box.Box box)
         => box is TextBox tb
             ? [.. tb.Fragments.Select(f => f.Text)]

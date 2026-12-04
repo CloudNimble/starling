@@ -765,6 +765,13 @@ internal sealed class BlockLayout
         {
             tentative = tw;
         }
+        else if (box.Element is { LocalName: "table", Namespace: Starling.Dom.Element.HtmlNamespace })
+        {
+            // CSS 2.1 §17.5.2.2: an auto-width table is as wide as its columns
+            // need, within the available space. The UA sheet lays tables out
+            // as blocks until a table formatting context exists.
+            tentative = FitContentWidth(box, available, containerWidth);
+        }
         else
         {
             tentative = available;
@@ -831,7 +838,7 @@ internal sealed class BlockLayout
     /// horizontal writing mode the keywords behave as <c>auto</c> there, see
     /// <see cref="ResolveHeight"/>.)
     /// </summary>
-    private bool TryResolveIntrinsicWidth(CssValue? value, Box.Box box, double available, double containerWidth, out double resolved)
+    internal bool TryResolveIntrinsicWidth(CssValue? value, Box.Box box, double available, double containerWidth, out double resolved)
     {
         switch (value)
         {
