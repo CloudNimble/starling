@@ -1082,8 +1082,7 @@ public static class PropertyRegistry
 
                 break;
 
-            // ---- Transition / Animation shorthands (simplified: single layer only) ----
-            // TODO(lane-B): Multi-layer comma-separated transition/animation requires CssValueList splitting on top-level commas.
+            // ---- Transition / Animation shorthands ----
             case "transition":
                 foreach (var item in ExpandTransition(values, important))
                 {
@@ -2031,35 +2030,71 @@ public static class PropertyRegistry
 
     private static IEnumerable<PropertyDeclaration> ExpandTransition(List<CssValue> values, bool important)
     {
-        // Simplified single-layer transition shorthand.
-        var sawDuration = false;
-        foreach (var v in values)
+        // One layer per top-level comma. A component a layer omits takes its
+        // initial value, so `transition: 1s` resets transition-property to `all`
+        // (CSS Transitions 1 §2.5).
+        if (values is [CssKeyword { Name: "inherit" or "initial" or "unset" or "revert" or "revert-layer" } wide])
         {
-            if (v is CssTime || v is CssDimension { Unit: "s" or "ms" })
-            {
-                if (!sawDuration)
-                {
-                    yield return new PropertyDeclaration(PropertyId.TransitionDuration, v, important);
-                    sawDuration = true;
-                }
-                else
-                {
-                    yield return new PropertyDeclaration(PropertyId.TransitionDelay, v, important);
-                }
-            }
-            else if (v is CssKeyword k && IsTimingFunctionKeyword(k.Name))
-            {
-                yield return new PropertyDeclaration(PropertyId.TransitionTimingFunction, v, important);
-            }
-            else if (v is CssFunctionValue f && IsTimingFunctionName(f.Name))
-            {
-                yield return new PropertyDeclaration(PropertyId.TransitionTimingFunction, v, important);
-            }
-            else if (v is CssKeyword propKw)
-            {
-                yield return new PropertyDeclaration(PropertyId.TransitionProperty, propKw, important);
-            }
+            yield return new PropertyDeclaration(PropertyId.TransitionProperty, wide, important);
+            yield return new PropertyDeclaration(PropertyId.TransitionDuration, wide, important);
+            yield return new PropertyDeclaration(PropertyId.TransitionDelay, wide, important);
+            yield return new PropertyDeclaration(PropertyId.TransitionTimingFunction, wide, important);
+            yield break;
         }
+
+        var properties = new List<CssValue>();
+        var durations = new List<CssValue>();
+        var delays = new List<CssValue>();
+        var timings = new List<CssValue>();
+
+        foreach (var layer in SplitTopLevelCommas(values))
+        {
+            CssValue? property = null, duration = null, delay = null, timing = null;
+            foreach (var v in layer)
+            {
+                if (v is CssTime || v is CssDimension { Unit: "s" or "ms" })
+                {
+                    if (duration is null)
+                    {
+                        duration = v;
+                    }
+                    else
+                    {
+                        delay ??= v;
+                    }
+                }
+                else if (v is CssKeyword k && IsTimingFunctionKeyword(k.Name))
+                {
+                    timing ??= v;
+                }
+                else if (v is CssFunctionValue f && IsTimingFunctionName(f.Name))
+                {
+                    timing ??= v;
+                }
+                else if (v is CssKeyword)
+                {
+                    property ??= v;
+                }
+            }
+
+            properties.Add(property ?? new CssKeyword("all"));
+            durations.Add(duration ?? new CssTime(0, CssTimeUnit.Seconds));
+            delays.Add(delay ?? new CssTime(0, CssTimeUnit.Seconds));
+            timings.Add(timing ?? new CssKeyword("ease"));
+        }
+
+        if (properties.Count == 0)
+        {
+            yield break;
+        }
+
+        yield return Emit(PropertyId.TransitionProperty, properties, important);
+        yield return Emit(PropertyId.TransitionDuration, durations, important);
+        yield return Emit(PropertyId.TransitionDelay, delays, important);
+        yield return Emit(PropertyId.TransitionTimingFunction, timings, important);
+
+        static PropertyDeclaration Emit(PropertyId id, List<CssValue> layers, bool important)
+            => new(id, layers.Count == 1 ? layers[0] : new CssValueList(layers), important);
     }
 
     private static IEnumerable<PropertyDeclaration> ExpandAnimation(List<CssValue> values, bool important)

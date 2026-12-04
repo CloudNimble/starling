@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
@@ -25,12 +26,10 @@ public sealed class AnimationCompositor
     // Per-element cache so re-cascades that produce the same animation list
     // don't restart playback.
     private readonly Dictionary<Element, IReadOnlyList<AnimationDeclaration>> _lastDecls = new();
-    // Per-element snapshot of the most recently observed static cascade for
-    // every property listed in transition-property. The TransitionEngine
-    // also keeps a snapshot but its is keyed by "every property it's ever
-    // seen change"; this one is scoped to actually-transitioned properties
-    // so we don't drive zero-duration transitions for unrelated changes.
-    private readonly Dictionary<Element, Dictionary<PropertyId, CssValue>> _snapshots = new();
+    // Before-change style per element (CSS Transitions 1 §3): the static
+    // cascade last observed, which the next style change transitions from.
+    // Weak keys, so a removed element takes its entry with it.
+    private readonly ConditionalWeakTable<Element, ComputedStyle> _beforeChange = new();
 
     public AnimationCompositor(AnimationEngine animations, TransitionEngine transitions)
     {
@@ -63,37 +62,27 @@ public sealed class AnimationCompositor
             _lastDecls[element] = decls;
         }
 
-        // 2. Detect transitioned-property changes and feed the
-        //    TransitionEngine.
-        var transitioned = ParseTransitionProperty(staticStyle);
-        if (transitioned.Count > 0)
+        // 2. Start, retarget or cancel transitions for the properties whose
+        //    static value changed since the before-change style.
+        if (!_beforeChange.TryGetValue(element, out var before))
         {
-            if (!_snapshots.TryGetValue(element, out var snap))
+            _beforeChange.Add(element, staticStyle);
+        }
+        else if (!ReferenceEquals(before, staticStyle))
+        {
+            if (DeclaresTimedTransition(staticStyle) || _transitions.HasActiveTransition(element))
             {
-                _snapshots[element] = snap = new Dictionary<PropertyId, CssValue>();
+                Func<PropertyId, CssValue?> read = p => staticStyle.TryGet(p, out var v) ? v : null;
+                foreach (var prop in Interpolator.AnimatableProperties)
+                {
+                    if (before.TryGet(prop, out var oldVal) && staticStyle.TryGet(prop, out var newVal))
+                    {
+                        _transitions.OnValueChanged(element, prop, oldVal, newVal, read);
+                    }
+                }
             }
 
-            foreach (var prop in transitioned)
-            {
-                if (!staticStyle.TryGet(prop, out var newVal))
-                {
-                    continue;
-                }
-                // Only feed the TransitionEngine when the *static* cascade
-                // value actually changed since we last saw it. The engine's
-                // own _lastEffective gets mutated by Tick (it stores the
-                // sampled mid-tween value), so re-feeding the same static
-                // value would look like a change and restart the
-                // transition every frame.
-                if (snap.TryGetValue(prop, out var lastStatic) && CssValueEquality.DeepEquals(lastStatic, newVal))
-                {
-                    continue;
-                }
-
-                _transitions.OnComputedValueChanged(element, prop, newVal, p =>
-                    staticStyle.TryGet(p, out var v) ? v : null);
-                snap[prop] = newVal;
-            }
+            _beforeChange.AddOrUpdate(element, staticStyle);
         }
 
         // 3. Collect overrides — union of properties touched by an active
@@ -181,20 +170,33 @@ public sealed class AnimationCompositor
     private static Func<CssValue, CssValue?> KeyframeValueResolver(Element element, ComputedStyle style)
         => value => StyleEngine.ResolveKeyframeValue(value, style.CustomProperties, element);
 
+    /// <summary>
+    /// Records <paramref name="staticStyle"/> as the style the next change to
+    /// <paramref name="element"/> transitions from. For a layout that ran without
+    /// a frame clock and so never reached <see cref="Compose"/>. No effect once a
+    /// style is recorded for the element.
+    /// </summary>
+    public void RecordInitialStyle(Element element, ComputedStyle staticStyle)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(staticStyle);
+        _beforeChange.TryAdd(element, staticStyle);
+    }
+
     /// <summary>Forget all per-element compositor state for
     /// <paramref name="element"/>. Call on element detachment alongside
     /// <see cref="AnimationEngine.Forget"/> + <see cref="TransitionEngine.Forget"/>.</summary>
     public void Forget(Element element)
     {
         _lastDecls.Remove(element);
-        _snapshots.Remove(element);
+        _beforeChange.Remove(element);
     }
 
     /// <summary>Reset all per-element state — primarily for tests.</summary>
     public void Reset()
     {
         _lastDecls.Clear();
-        _snapshots.Clear();
+        _beforeChange.Clear();
     }
 
     /// <summary>
@@ -242,46 +244,31 @@ public sealed class AnimationCompositor
         return result;
     }
 
-    private static IReadOnlyList<PropertyId> ParseTransitionProperty(ComputedStyle style)
+    // False for the initial `transition`, so most elements skip the per-property diff.
+    private static bool DeclaresTimedTransition(ComputedStyle style)
+        => HasNonZeroTime(style, PropertyId.TransitionDuration) || HasNonZeroTime(style, PropertyId.TransitionDelay);
+
+    private static bool HasNonZeroTime(ComputedStyle style, PropertyId property)
     {
-        if (!style.TryGet(PropertyId.TransitionProperty, out var raw))
+        if (!style.TryGet(property, out var value))
         {
-            return Array.Empty<PropertyId>();
+            return false;
         }
 
-        var values = AsList(raw);
-        if (values.Count == 0)
+        if (value is not CssValueList list)
         {
-            return Array.Empty<PropertyId>();
+            return TimeMs(value) != 0;
         }
 
-        var result = new List<PropertyId>(values.Count);
-        foreach (var v in values)
+        foreach (var item in list.Values)
         {
-            if (v is not CssKeyword k)
+            if (TimeMs(item) != 0)
             {
-                continue;
-            }
-
-            if (k.Name is "none" or "")
-            {
-                continue;
-            }
-
-            if (k.Name is "all" or "initial")
-            {
-                // "all" expands to every animatable property; we can't
-                // enumerate that cheaply, so let the engine catch changes
-                // lazily by snapshotting only the properties the static
-                // style actually defines (most pages use specific names).
-                continue;
-            }
-            if (PropertyRegistry.TryGetPropertyId(k.Name, out var id))
-            {
-                result.Add(id);
+                return true;
             }
         }
-        return result;
+
+        return false;
     }
 
     private static bool DeclsEqual(IReadOnlyList<AnimationDeclaration> a, IReadOnlyList<AnimationDeclaration> b)

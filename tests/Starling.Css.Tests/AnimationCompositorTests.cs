@@ -112,6 +112,162 @@ public sealed class AnimationCompositorTests
         engine.TransitionEngine.ActiveCount.Should().Be(0);
     }
 
+    private const string TransitionsSpec = "https://www.w3.org/TR/css-transitions-1/";
+
+    private static double Opacity(ComputedStyle style) => ((CssNumber)style.Get(PropertyId.Opacity)).Value;
+
+    private static double TranslateX(ComputedStyle style)
+    {
+        var value = style.Get(PropertyId.Transform);
+        var transform = value as CssTransform ?? CssTransformParser.Parse(value);
+        return transform.Functions.Should().ContainSingle().Which.Should().BeOfType<CssTranslate>().Subject.X.Value;
+    }
+
+    private static ComputedStyle At(StyleEngine engine, Element el, double nowMs)
+    {
+        engine.TransitionEngine.Tick(nowMs);
+        return engine.ComputeWithAnimations(el, nowMs);
+    }
+
+    private static (StyleEngine Engine, Element Element) FadeAndSlide(string transition)
+    {
+        var engine = MakeEngine($$"""
+            div { {{transition}}; opacity: 1; transform: translateX(0px); }
+            div.on { opacity: 0; transform: translateX(100px); }
+        """);
+        var el = MakeDiv();
+        engine.ComputeWithAnimations(el, nowMs: 0);
+        el.SetAttribute("class", "on");
+        engine.ComputeWithAnimations(el, nowMs: 0);
+        return (engine, el);
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", TransitionsSpec, "2.1")]
+    public void Transition_all_animates_every_changed_property()
+    {
+        var (engine, el) = FadeAndSlide("transition: all 400ms linear");
+
+        var halfway = At(engine, el, 200);
+        Opacity(halfway).Should().BeApproximately(0.5, 1e-6);
+        TranslateX(halfway).Should().BeApproximately(50, 1e-6);
+
+        var done = At(engine, el, 400);
+        Opacity(done).Should().Be(0);
+        TranslateX(done).Should().Be(100);
+        engine.TransitionEngine.ActiveCount.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", TransitionsSpec, "2.1")]
+    [DataRow("transition: all 400ms linear, opacity 100ms linear", 0.5, 12.5)]
+    [DataRow("transition: opacity 100ms linear, all 400ms linear", 0.875, 12.5)]
+    [DataRow("transition-property: all, opacity; transition-duration: 400ms, 100ms; transition-timing-function: linear", 0.5, 12.5)]
+    [DataRow("transition-property: opacity, transform, opacity; transition-duration: 100ms, 400ms; transition-timing-function: linear", 0.5, 12.5)]
+    public void Last_matching_transition_property_entry_sets_the_timing(string transition, double opacityAt50, double translateAt50)
+    {
+        var (engine, el) = FadeAndSlide(transition);
+
+        var early = At(engine, el, 50);
+
+        Opacity(early).Should().BeApproximately(opacityAt50, 1e-6);
+        TranslateX(early).Should().BeApproximately(translateAt50, 1e-6);
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", TransitionsSpec, "2.5")]
+    public void Bare_duration_shorthand_transitions_all_properties()
+    {
+        var (engine, el) = FadeAndSlide("transition-property: opacity; transition: 400ms");
+
+        var halfway = At(engine, el, 200);
+        Opacity(halfway).Should().BeInRange(0.01, 0.99);
+        TranslateX(halfway).Should().BeInRange(1, 99);
+
+        var done = At(engine, el, 400);
+        Opacity(done).Should().Be(0);
+        TranslateX(done).Should().Be(100);
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", TransitionsSpec, "2.1")]
+    [DataRow("transition: none")]
+    [DataRow("transition: all 400ms linear; transition-property: none")]
+    [DataRow("transition: all 400ms linear, opacity 0s, transform 0s")]
+    public void Changes_without_a_running_transition_apply_at_once(string transition)
+    {
+        var (engine, el) = FadeAndSlide(transition);
+
+        var changed = engine.ComputeWithAnimations(el, nowMs: 0);
+
+        Opacity(changed).Should().Be(0);
+        TranslateX(changed).Should().Be(100);
+        engine.TransitionEngine.ActiveCount.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", TransitionsSpec, "3")]
+    public void Values_that_cannot_be_interpolated_change_at_once_under_all()
+    {
+        var engine = MakeEngine("""
+            div { transition: all 400ms linear; visibility: visible; width: auto; background-image: none; opacity: 1; }
+            div.on { visibility: hidden; width: 100px; background-image: linear-gradient(red, blue); opacity: 0; }
+        """);
+        var el = MakeDiv();
+        engine.ComputeWithAnimations(el, nowMs: 0);
+        el.SetAttribute("class", "on");
+        var expected = engine.Compute(el);
+
+        var changed = engine.ComputeWithAnimations(el, nowMs: 0);
+
+        foreach (var property in new[] { PropertyId.Visibility, PropertyId.Width, PropertyId.BackgroundImage })
+        {
+            ComputedStyle.ToCssText(changed.Get(property)).Should().Be(ComputedStyle.ToCssText(expected.Get(property)),
+                $"{property} has no interpolation here");
+        }
+        Opacity(changed).Should().Be(1);
+        Opacity(At(engine, el, 400)).Should().Be(0);
+        engine.TransitionEngine.ActiveCount.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", TransitionsSpec, "3")]
+    public void Transition_declared_by_the_changed_style_starts_from_the_old_value()
+    {
+        var engine = MakeEngine("""
+            div { opacity: 1; }
+            div.on { transition: opacity 400ms linear; opacity: 0; }
+        """);
+        var el = MakeDiv();
+        engine.ComputeWithAnimations(el, nowMs: 0);
+        el.SetAttribute("class", "on");
+        engine.ComputeWithAnimations(el, nowMs: 0);
+
+        Opacity(At(engine, el, 200)).Should().BeApproximately(0.5, 1e-6);
+    }
+
+    [SpecFact]
+    [Spec("css-transitions-1", TransitionsSpec, "3")]
+    public void Unchanged_style_under_all_starts_no_transition()
+    {
+        var engine = MakeEngine("""
+            div { transition: all 400ms; color: rgb(10, 20, 30); background-color: #abc; opacity: 0.5;
+                  width: 50%; height: 3em; margin: 1px 2% auto 4px; padding: 1em; border: 2px solid red;
+                  font-size: 1.5em; line-height: 1.2; letter-spacing: 1px; word-spacing: 2px;
+                  transform: translateX(10px) rotate(5deg) scale(1.1);
+                  box-shadow: 0 0 4px rgb(0, 0, 0), inset 1px 1px red; text-shadow: 1px 1px 2px blue;
+                  background-image: linear-gradient(red, blue); top: 1px; left: 2px; }
+        """);
+        var el = MakeDiv();
+
+        foreach (var nowMs in new double[] { 0, 100, 200 })
+        {
+            At(engine, el, nowMs);
+        }
+
+        engine.TransitionEngine.ActiveCount.Should().Be(0);
+    }
+
     [TestMethod]
     public void Animation_overrides_static_cascade_opacity()
     {

@@ -147,6 +147,18 @@ public static class Interpolator
         _ => false,
     };
 
+    /// <summary>Every property <see cref="IsAnimatable"/> accepts: the set <c>transition-property: all</c> covers.</summary>
+    public static IReadOnlyList<PropertyId> AnimatableProperties { get; } =
+        Array.FindAll(Enum.GetValues<PropertyId>(), IsAnimatable);
+
+    /// <summary>
+    /// True when <see cref="Interpolate"/> blends <paramref name="from"/> into <paramref name="to"/>.
+    /// False when the pair only switches discretely, such as <c>auto</c> to a length, and for equal references.
+    /// </summary>
+    public static bool CanInterpolate(PropertyId property, CssValue from, CssValue to)
+        // The discrete fallback returns `from` itself before the midpoint; a blend allocates a new value.
+        => IsAnimatable(property) && !ReferenceEquals(Interpolate(property, from, to, 0.25), from);
+
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;
 
     private static CssValue Discrete(CssValue from, CssValue to, double progress)

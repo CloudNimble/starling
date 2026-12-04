@@ -10,11 +10,11 @@ namespace Starling.Css.Animations;
 /// the cascade layers above the computed value while a transition is in
 /// flight.
 /// <para>
-/// Lifecycle: the cascade calls <see cref="OnComputedValueChanged"/> after
-/// recomputing styles for an element. If the property is listed in
-/// <c>transition-property</c> (or covered by <c>all</c>) and the new value
-/// differs from the previous effective value, a new <see cref="ActiveTransition"/>
-/// replaces any prior one for that (element, property) tuple. The
+/// Lifecycle: the cascade calls <see cref="OnValueChanged"/> for each
+/// property whose computed value changed on an element. If the property is
+/// listed in <c>transition-property</c> (or covered by <c>all</c>), a new
+/// <see cref="ActiveTransition"/> replaces any prior one for that
+/// (element, property) tuple. The
 /// engine-driver ticks <see cref="Tick"/> from its frame loop
 /// (intended to plug into the event-loop's <c>requestAnimationFrame</c>
 /// queue once that's wired up — see WP notes); each tick advances the
@@ -29,11 +29,9 @@ public sealed class TransitionEngine
 {
     private readonly Dictionary<(Element, PropertyId), ActiveTransition> _active
         = new(ActiveKeyComparer.Instance);
-    // Previous effective values per (element, property) — needed to detect
-    // changes and to derive the from-value when a new transition starts.
-    // Kept separate from _active because the previous value is still
-    // interesting even after a transition completes (the next change is
-    // measured from the completed end value, not from the original start).
+    // Last value seen per (element, property): the baseline for
+    // OnComputedValueChanged, whose callers do not track the before-change
+    // style, and the value GetEffective reports once a transition has ended.
     private readonly Dictionary<(Element, PropertyId), CssValue> _lastEffective
         = new(ActiveKeyComparer.Instance);
 
@@ -110,11 +108,11 @@ public sealed class TransitionEngine
     }
 
     /// <summary>
-    /// Called by the cascade after computing a property value for
-    /// <paramref name="element"/>. If the property is transitionable and
-    /// <paramref name="newValue"/> differs from the previously effective
-    /// value, registers a new transition driven by the transition shorthand
-    /// values on the same element (read from <paramref name="readProperty"/>).
+    /// Reports a property value for <paramref name="element"/> when the caller
+    /// does not track the before-change style. The engine compares
+    /// <paramref name="newValue"/> with the last value it saw for the pair. The
+    /// first report only records the value, because the initial style starts no
+    /// transition (CSS Transitions 1 §3).
     /// </summary>
     public void OnComputedValueChanged(
         Element element,
@@ -122,84 +120,65 @@ public sealed class TransitionEngine
         CssValue newValue,
         Func<PropertyId, CssValue?> readProperty)
     {
+        if (!_lastEffective.TryGetValue((element, property), out var previous))
+        {
+            _lastEffective[(element, property)] = newValue;
+            return;
+        }
+
+        OnValueChanged(element, property, previous, newValue, readProperty);
+    }
+
+    /// <summary>
+    /// Reports that <paramref name="property"/> changed from
+    /// <paramref name="previousValue"/>, its value in the before-change style,
+    /// to <paramref name="newValue"/>. Starts a transition when the matching
+    /// <c>transition-*</c> layer read from <paramref name="readProperty"/> has a
+    /// positive combined duration and the values interpolate. Otherwise the new
+    /// value applies at once and any transition in flight for the property is
+    /// canceled. A transition in flight supplies the start value in place of
+    /// <paramref name="previousValue"/>.
+    /// </summary>
+    public void OnValueChanged(
+        Element element,
+        PropertyId property,
+        CssValue previousValue,
+        CssValue newValue,
+        Func<PropertyId, CssValue?> readProperty)
+    {
+        if (CssValueEquality.DeepEquals(previousValue, newValue))
+        {
+            return;
+        }
+
         var key = (element, property);
-        if (!_lastEffective.TryGetValue(key, out var previous))
-        {
-            // First time we see this property for this element: prime the
-            // table without firing a transition (transitions only fire on
-            // *changes* per Transitions 1 §3 — the initial style is exempt).
-            _lastEffective[key] = newValue;
-            return;
-        }
+        _active.TryGetValue(key, out var prior);
+        var fromValue = prior is null ? previousValue : Sample(prior, _nowMs);
 
-        if (CssValueEquality.DeepEquals(previous, newValue))
-        {
-            return;
-        }
-
-        if (!Interpolator.IsAnimatable(property))
+        if (!TryReadLayer(property, readProperty, out var layer)
+            || !Interpolator.CanInterpolate(property, fromValue, newValue))
         {
             _lastEffective[key] = newValue;
-            return;
-        }
-
-        if (!IsPropertyTransitioned(property, readProperty))
-        {
-            // No transition declared for this property — record the new
-            // effective value and skip animating. An in-flight transition for
-            // the property is canceled (CSS Transitions 2: it leaves the set
-            // of running transitions early, so transitioncancel fires).
-            _lastEffective[key] = newValue;
-            if (_active.TryGetValue(key, out var dropped))
+            if (prior is not null)
             {
-                QueueEvent(AnimationEventKind.TransitionCancel, dropped);
+                // It leaves the set of running transitions early, so
+                // transitioncancel fires (CSS Transitions 2).
+                QueueEvent(AnimationEventKind.TransitionCancel, prior);
                 _active.Remove(key);
             }
             return;
         }
 
-        var duration = ReadTimeMs(readProperty(PropertyId.TransitionDuration), 0);
-        var delay = ReadTimeMs(readProperty(PropertyId.TransitionDelay), 0);
-        var timing = TimingFunction.FromCss(readProperty(PropertyId.TransitionTimingFunction));
-
-        if (duration <= 0 && delay <= 0)
+        if (prior is not null)
         {
-            // Zero-duration transitions are no-ops by spec (the new value
-            // takes effect immediately) — short-circuit instead of pushing
-            // a transition that would complete on the next tick anyway. An
-            // in-flight transition snapping to the new value this way is
-            // canceled, not completed.
-            _lastEffective[key] = newValue;
-            if (_active.TryGetValue(key, out var snapped))
-            {
-                QueueEvent(AnimationEventKind.TransitionCancel, snapped);
-                _active.Remove(key);
-            }
-            return;
-        }
-
-        // The from-value is the current effective value at the time of the
-        // change — if there's an in-flight transition we sample it first so
-        // a transition-in-progress doesn't snap back to its original start.
-        var fromValue = previous;
-        if (_active.TryGetValue(key, out var prior))
-        {
-            // A transition is already heading to this exact target. The live host
-            // re-runs the cascade every animation frame (e.g. re-sampling a hover
-            // override), so OnComputedValueChanged fires with the same target
-            // repeatedly. Restarting it each frame resets StartMs, so it never
-            // settles — the hovered element flickers between its base and target
-            // state. Leave the in-flight transition running; only a genuinely new
-            // target (below) starts a fresh one (Transitions 1 §3 "reversing").
+            // The live host re-runs the cascade every animation frame, so the
+            // same target arrives repeatedly. Restarting would reset StartMs and
+            // the transition would never settle.
             if (CssValueEquality.DeepEquals(prior.To, newValue))
             {
                 return;
             }
 
-            fromValue = Sample(prior, _nowMs);
-            // The in-flight transition is replaced before it completed —
-            // it fires transitioncancel, then the replacement fires its own
-            // transitionrun below.
             QueueEvent(AnimationEventKind.TransitionCancel, prior);
         }
 
@@ -209,18 +188,14 @@ public sealed class TransitionEngine
             From: fromValue,
             To: newValue,
             StartMs: _nowMs,
-            DurationMs: duration,
-            DelayMs: delay,
-            TimingFunction: timing);
+            DurationMs: layer.DurationMs,
+            DelayMs: layer.DelayMs,
+            TimingFunction: layer.TimingFunction);
         _active[key] = created;
         // transitionrun fires when the transition is created — the start of
         // its delay phase (CSS Transitions 2 §events). transitionstart waits
         // for the active phase and is queued by Tick.
         QueueEvent(AnimationEventKind.TransitionRun, created);
-        // _lastEffective stays at `previous` until the next Tick computes a
-        // sample — that way the next OnComputedValueChanged still sees the
-        // pre-transition value as the comparison baseline if the cascade
-        // re-runs before a Tick.
     }
 
     /// <summary>
@@ -306,6 +281,20 @@ public sealed class TransitionEngine
                 yield return key.Item2;
             }
         }
+    }
+
+    /// <summary>True when <paramref name="element"/> has a transition in flight.</summary>
+    public bool HasActiveTransition(Element element)
+    {
+        foreach (var key in _active.Keys)
+        {
+            if (ReferenceEquals(key.Item1, element))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -418,54 +407,118 @@ public sealed class TransitionEngine
         return Interpolator.Interpolate(t.Property, t.From, t.To, eased);
     }
 
-    private static bool IsPropertyTransitioned(PropertyId property, Func<PropertyId, CssValue?> readProperty)
+    private readonly record struct TransitionLayer(double DurationMs, double DelayMs, TimingFunction TimingFunction);
+
+    /// <summary>
+    /// Finds the timing that applies to <paramref name="property"/>: the last
+    /// <c>transition-property</c> entry that names it or is <c>all</c>, paired
+    /// with the duration, delay and timing function at the same position. A
+    /// shorter list repeats (CSS Transitions 1 §2.1). False when no entry
+    /// matches or the combined duration is not positive.
+    /// </summary>
+    private static bool TryReadLayer(
+        PropertyId property, Func<PropertyId, CssValue?> readProperty, out TransitionLayer layer)
     {
-        var declared = readProperty(PropertyId.TransitionProperty);
-        // `all` (the spec default) matches every animatable property; any
-        // explicit keyword that case-insensitively names the property also
-        // matches. `none` is the spec opt-out.
+        layer = default;
+        if (!Interpolator.IsAnimatable(property))
+        {
+            return false;
+        }
+
+        var index = MatchingLayerIndex(property, readProperty(PropertyId.TransitionProperty));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var duration = Math.Max(ReadTimeMs(LayerValue(readProperty(PropertyId.TransitionDuration), index), 0), 0);
+        var delay = ReadTimeMs(LayerValue(readProperty(PropertyId.TransitionDelay), index), 0);
+        if (duration + delay <= 0)
+        {
+            return false;
+        }
+
+        layer = new TransitionLayer(
+            duration,
+            delay,
+            TimingFunction.FromCss(LayerValue(readProperty(PropertyId.TransitionTimingFunction), index)));
+        return true;
+    }
+
+    private static int MatchingLayerIndex(PropertyId property, CssValue? declared)
+    {
         switch (declared)
         {
-            case CssKeyword k:
-                var name = k.Name.ToLowerInvariant();
-                if (name == "none")
-                {
-                    return false;
-                }
-
-                if (name == "all")
-                {
-                    return true;
-                }
-
-                return string.Equals(name, PropertyName(property), StringComparison.OrdinalIgnoreCase);
+            case CssKeyword keyword:
+                return Names(keyword, property) ? 0 : -1;
             case CssValueList list:
-                // Comma-separated transition-property list (e.g.,
-                // `transition-property: opacity, transform`). We currently
-                // accept any list whose items include `all` or the property
-                // name. Per-layer pairing with duration/timing-function is
-                // not implemented yet.
-                foreach (var v in list.Values)
+                var match = -1;
+                var index = 0;
+                foreach (var value in list.Values)
                 {
-                    if (v is CssKeyword item)
+                    if (IsListSeparator(value))
                     {
-                        var nm = item.Name.ToLowerInvariant();
-                        if (nm == "all")
-                        {
-                            return true;
-                        }
-
-                        if (string.Equals(nm, PropertyName(property), StringComparison.OrdinalIgnoreCase))
-                        {
-                            return true;
-                        }
+                        continue;
                     }
+
+                    if (value is CssKeyword item && Names(item, property))
+                    {
+                        match = index;
+                    }
+
+                    index++;
                 }
-                return false;
+                return match;
             default:
-                return true;
+                // An absent transition-property has its initial value, `all`.
+                return 0;
         }
     }
+
+    private static bool Names(CssKeyword keyword, PropertyId property)
+        => keyword.Name.Equals("all", StringComparison.OrdinalIgnoreCase)
+            || keyword.Name.Equals(PropertyName(property), StringComparison.OrdinalIgnoreCase);
+
+    private static CssValue? LayerValue(CssValue? value, int index)
+    {
+        if (value is not CssValueList list)
+        {
+            return value;
+        }
+
+        var count = 0;
+        foreach (var item in list.Values)
+        {
+            if (!IsListSeparator(item))
+            {
+                count++;
+            }
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var wanted = index % count;
+        foreach (var item in list.Values)
+        {
+            if (IsListSeparator(item))
+            {
+                continue;
+            }
+
+            if (wanted-- == 0)
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    // The value parser keeps a top-level comma as an empty-name keyword.
+    private static bool IsListSeparator(CssValue value) => value is CssKeyword { Name: "" };
 
     private static double ReadTimeMs(CssValue? value, double fallback)
     {
