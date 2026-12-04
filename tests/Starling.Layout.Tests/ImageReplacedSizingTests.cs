@@ -465,6 +465,61 @@ public sealed class ImageReplacedSizingTests
     }
 
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#min-max-widths", section: "10.4")]
+    [DataRow("display:block; min-width:150px; max-height:40px", 150d, 40d)]
+    [DataRow("display:block; max-width:80px; min-height:60px", 80d, 60d)]
+    [DataRow("display:block; max-width:80px; max-height:30px", 60d, 30d)]
+    [DataRow("display:block; min-width:150px; min-height:100px", 200d, 100d)]
+    [DataRow("min-width:150px; max-height:40px", 150d, 40d)]
+    public void Auto_sized_img_resolves_conflicting_min_and_max_by_the_constraint_table(string style, double width, double height)
+    {
+        // Chrome with a 100x50 image: a minimum on one axis and a maximum on
+        // the other give up the ratio and take both limits.
+        var image = FindImage(Layout(
+            $"""<body style="margin:0"><div><img src="x.png" style="{style}"></div></body>""",
+            intrinsicW: 100, intrinsicH: 50, new Size(800, 600)));
+
+        (image.Frame.Width, image.Frame.Height).Should().Be((width, height));
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#attributes-for-embedded-content-and-images", section: "15.4.3")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#replaced-elements", section: "15.4.1")]
+    [DataRow("", 300d, 150d)]
+    [DataRow("width=110", 110d, 150d)]
+    [DataRow("width=110 height=40", 110d, 40d)]
+    public void Iframe_without_a_document_raster_is_a_replaced_box(string attributes, double width, double height)
+    {
+        // Chrome: 300x150 by default, and each attribute sets its own axis.
+        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(
+            HtmlParser.Parse($"""<body style="margin:0"><iframe {attributes} style="display:block; border:0"></iframe></body>"""),
+            new Size(800, 600));
+
+        var frame = FindBox(root, b => b.Element?.LocalName == "iframe")!;
+        (frame.Frame.Width, frame.Frame.Height).Should().Be((width, height));
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#images-3", section: "15.4.4")]
+    [DataRow("alt=\"broken image alt\" width=80 height=30", 80d, 30d)]
+    [DataRow("width=80 height=30", 80d, 30d)]
+    [DataRow("alt=\"\" width=80 height=30", 80d, 30d)]
+    [DataRow("alt=\"alt\" width=80 height=30 style=\"display:block; width:50px\"", 50d, 30d)]
+    public void Block_level_broken_img_keeps_a_box_sized_by_its_attributes(string attributes, double width, double height)
+    {
+        // Chrome: a block-level image that fails to load is a block box of
+        // its CSS size, else its width and height attributes.
+        var markup = attributes.Contains("style", StringComparison.Ordinal) ? attributes : attributes + " style=\"display:block\"";
+        var root = new LayoutEngine(new StyleEngine()).LayoutDocument(
+            HtmlParser.Parse($"""<body style="margin:0"><div id="p"><img src="nope.png" {markup}></div></body>"""),
+            new Size(800, 600));
+
+        var image = FindBox(root, b => b.Element?.LocalName == "img")!;
+        (image.Frame.Width, image.Frame.Height).Should().Be((width, height));
+        FindBox(root, b => b.Element?.Id == "p")!.Frame.Height.Should().Be(height);
+    }
+
+    [TestMethod]
     [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#box-sizing", section: "5.1")]
     [Spec("css2", "https://www.w3.org/TR/CSS22/visudet.html#inline-replaced-height", section: "10.6.2")]
     public void Block_level_img_with_border_box_sizing_keeps_its_ratio_in_the_content_box()

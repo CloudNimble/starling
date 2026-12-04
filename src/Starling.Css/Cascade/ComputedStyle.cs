@@ -87,11 +87,11 @@ public sealed class ComputedStyle
 
     /// <summary>
     /// Returns a new <see cref="ComputedStyle"/> with the given property values
-    /// overlaid on top of this one. Used by the animation compositor
-    /// (CSS Animations 1 §3.2) to layer in-flight animation + transition
-    /// samples over the static cascade. Custom properties are unchanged.
+    /// overlaid on top of this one, such as in-flight animation samples
+    /// (CSS Animations 1 §3.2) or HTML dimension attributes. Custom
+    /// properties are unchanged.
     /// </summary>
-    internal ComputedStyle WithOverrides(IReadOnlyDictionary<PropertyId, CssValue> overrides)
+    public ComputedStyle WithOverrides(IReadOnlyDictionary<PropertyId, CssValue> overrides)
     {
         if (overrides.Count == 0)
         {

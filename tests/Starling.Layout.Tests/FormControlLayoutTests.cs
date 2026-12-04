@@ -240,6 +240,27 @@ public sealed class FormControlLayoutTests
     }
 
     [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-range-control", section: "15.5.13")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-file-upload-control", section: "15.5.12")]
+    public void Range_and_file_inputs_take_their_widget_heights()
+    {
+        // Chrome: a range track is 16px tall; a file control is as tall as its
+        // button, one line plus 1px padding and a 2px border on each side
+        // (15 + 6 = 21 at 13.333px).
+        var root = Layout(
+            """
+            <body style="margin:0">
+            <div><input id=line style="padding:0; border:0"></div>
+            <div><input id=range type=range></div>
+            <div><input id=file type=file></div>
+            </body>
+            """, new Size(800, 600));
+
+        ById(root, "range").Frame.Height.Should().Be(16);
+        ById(root, "file").Frame.Height.Should().Be(ById(root, "line").Frame.Height + 6);
+    }
+
+    [TestMethod]
     public void Larger_size_attribute_widens_the_input()
     {
         var rootDefault = Layout("<body><input type=\"text\"></body>", new Size(2000, 600));

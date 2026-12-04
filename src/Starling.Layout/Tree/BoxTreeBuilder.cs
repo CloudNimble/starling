@@ -244,12 +244,9 @@ internal sealed class BoxTreeBuilder
             BuildSvg(element, elementStyle, parentBox, cache);
             return;
         }
-        // An iframe whose child document the resolver rasterized is a replaced
-        // box; one without a raster keeps the generic element path.
-        if (string.Equals(element.LocalName, "iframe", StringComparison.OrdinalIgnoreCase)
-            && _images.TryResolve(element, out var frame))
+        if (string.Equals(element.LocalName, "iframe", StringComparison.OrdinalIgnoreCase))
         {
-            AppendReplaced(element, elementStyle, parentBox, frame);
+            BuildIframe(element, elementStyle, parentBox);
             return;
         }
         if (string.Equals(element.LocalName, "video", StringComparison.OrdinalIgnoreCase))
@@ -1052,12 +1049,70 @@ internal sealed class BoxTreeBuilder
         }
 
         var label = AccessibleName(img);
+        if (IsBlockLevelDisplay(DisplayKeyword(style)))
+        {
+            // HTML §15.4.4: a block-level image that did not load keeps a box
+            // holding its alt text, sized by its width and height attributes
+            // where CSS leaves an axis auto (HTML §15.4.3).
+            var overrides = new Dictionary<PropertyId, CssValue>();
+            AddDimensionAttribute(img, "width", PropertyId.Width, style, overrides);
+            AddDimensionAttribute(img, "height", PropertyId.Height, style, overrides);
+            var box = new BlockBox(style.WithOverrides(overrides), img);
+            box.Hints = StackingContextResolver.Resolve(box, style);
+            if (_elementMap is not null)
+            {
+                _elementMap[img] = box;
+            }
+
+            parentBox.AppendChild(box);
+            if (!string.IsNullOrEmpty(label))
+            {
+                box.AppendChild(new TextBox(label, style));
+            }
+
+            return;
+        }
+
         if (string.IsNullOrEmpty(label))
         {
             return;
         }
 
         parentBox.AppendChild(new TextBox(label, style));
+
+        static void AddDimensionAttribute(Element img, string attribute, PropertyId property, ComputedStyle style, Dictionary<PropertyId, CssValue> overrides)
+        {
+            if (style.Get(property) is CssKeyword { Name: "auto" } && ParseDimensionAttribute(img.GetAttribute(attribute)) is { } px)
+            {
+                overrides[property] = new CssLength(px, CssLengthUnit.Px);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Build an <c>&lt;iframe&gt;</c> as a replaced box: the child document's
+    /// raster when the resolver made one, else an empty box with no natural
+    /// ratio whose size is its <c>width</c> and <c>height</c> attributes,
+    /// 300x150 by default (HTML §15.4.1, §15.4.3).
+    /// </summary>
+    private void BuildIframe(Element iframe, ComputedStyle style, Box.Box parentBox)
+    {
+        if (_images.TryResolve(iframe, out var frame))
+        {
+            AppendReplaced(iframe, style, parentBox, frame);
+            return;
+        }
+
+        var width = ParseDimensionAttribute(iframe.GetAttribute("width")) ?? 300;
+        var height = ParseDimensionAttribute(iframe.GetAttribute("height")) ?? 150;
+        var box = new ImageBox(style, iframe, width, height, source: null, NaturalDimensions.None);
+        box.Hints = StackingContextResolver.Resolve(box, style);
+        if (_elementMap is not null)
+        {
+            _elementMap[iframe] = box;
+        }
+
+        parentBox.AppendChild(box);
     }
 
     private void AppendReplaced(Element element, ComputedStyle style, Box.Box parentBox, ResolvedImage resolved)

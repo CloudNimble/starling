@@ -1047,7 +1047,7 @@ internal sealed class InlineLayout
         else
         {
             contentWidth = LayoutAtomicContent(box, fontSize, spec);
-            contentHeight = lineHeight;
+            contentHeight = WidgetContentHeight(box.Element, lineHeight);
         }
 
         // CSS width: prefer an explicit value if the cascade gave us one.
@@ -1134,6 +1134,16 @@ internal sealed class InlineLayout
         var top = (contentHeight - lineHeight) / 2;
         return (top, top + _measurer.Baseline(fontSize, spec) + HalfLeading(lineHeight, fontSize, spec));
     }
+
+    /// <summary>The content height of a one-line form control: Chrome's 16px
+    /// range track, a file control's button (the line plus 1px padding and a
+    /// 2px border on each side), else one line.</summary>
+    private static double WidgetContentHeight(Element? element, double lineHeight)
+        => element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input && input.GetAttribute("type")?.Trim() is { } type
+            ? type.Equals("range", StringComparison.OrdinalIgnoreCase) ? 16
+                : type.Equals("file", StringComparison.OrdinalIgnoreCase) ? lineHeight + 6
+                : lineHeight
+            : lineHeight;
 
     /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c>,
     /// <c>&lt;select&gt;</c> and <c>&lt;textarea&gt;</c>.</summary>
@@ -1568,6 +1578,11 @@ internal sealed class InlineLayout
             : Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MaxHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false);
         var minH = Block.BlockLayout.ContentBoxSize(image, Block.BlockLayout.ResolveHeight(style, PropertyId.MinHeight, _percentageHeightBasis, _viewport, allowAuto: true), horizontal: false) ?? 0;
 
+        if (!specW.HasValue && !specH.HasValue && hasRatio && w > 0 && h > 0)
+        {
+            return ConstrainAutoSize(w, h, minW, maxW ?? double.PositiveInfinity, minH, maxH ?? double.PositiveInfinity);
+        }
+
         if (maxW.HasValue && w > maxW.Value)
         {
             var scale = maxW.Value / w;
@@ -1606,6 +1621,58 @@ internal sealed class InlineLayout
         }
 
         return (w, h);
+    }
+
+    /// <summary>
+    /// CSS 2.2 §10.4 table for a replaced box with a ratio whose width and
+    /// height are both auto: resolve the min/max violations of the natural
+    /// size <paramref name="w"/> x <paramref name="h"/>, keeping the ratio
+    /// unless one axis is too small and the other too large.
+    /// </summary>
+    private static (double Width, double Height) ConstrainAutoSize(double w, double h, double minW, double maxW, double minH, double maxH)
+    {
+        maxW = Math.Max(minW, maxW);
+        maxH = Math.Max(minH, maxH);
+        var wide = w > maxW;
+        var narrow = w < minW;
+        var tall = h > maxH;
+        var flat = h < minH;
+        if (wide && tall)
+        {
+            return maxW / w <= maxH / h ? (maxW, Math.Max(minH, maxW * h / w)) : (Math.Max(minW, maxH * w / h), maxH);
+        }
+
+        if (narrow && flat)
+        {
+            return minW / w <= minH / h ? (Math.Min(maxW, minH * w / h), minH) : (minW, Math.Min(maxH, minW * h / w));
+        }
+
+        if (narrow && tall)
+        {
+            return (minW, maxH);
+        }
+
+        if (wide && flat)
+        {
+            return (maxW, minH);
+        }
+
+        if (wide)
+        {
+            return (maxW, Math.Max(maxW * h / w, minH));
+        }
+
+        if (narrow)
+        {
+            return (minW, Math.Min(minW * h / w, maxH));
+        }
+
+        if (tall)
+        {
+            return (Math.Max(maxH * w / h, minW), maxH);
+        }
+
+        return flat ? (Math.Min(minH * w / h, maxW), minH) : (w, h);
     }
 
     private static void AddFragment(TextBox owner, List<(TextBox Owner, int Index)> fragments, TextFragment fragment)
