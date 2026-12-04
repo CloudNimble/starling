@@ -291,7 +291,7 @@ internal static class Program
         var input = args[0];
         var output = "out.png";
         var viewport = new ViewportSize(800, 600);
-        var fontSize = 32f;
+        var fontSize = RenderOptions.DefaultFontSize;
         var frames = 1;
         var frameStepMs = 16L;
         var dumpLayout = false;

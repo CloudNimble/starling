@@ -9,7 +9,7 @@ starling render https://example.com -o example.png --viewport 1280x800
 
 | Command | Result |
 |---|---|
-| `starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout]` | Writes a PNG of the page. |
+| `starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout]` | Writes a PNG of the page. `--font-size` sets the default font size in CSS px; it is 16 when omitted. |
 | `starling tokenize <file>` | Prints the HTML tokens of a file. |
 
 On Linux, image decoding needs libpng, libjpeg and libwebp at runtime.

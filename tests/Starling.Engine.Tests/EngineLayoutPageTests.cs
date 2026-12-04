@@ -11,6 +11,46 @@ namespace Starling.Engine.Tests;
 public class EngineLayoutPageTests
 {
     [TestMethod]
+    public async Task Default_font_size_is_16px()
+    {
+        // Chrome: font-size medium is 16px, so a 1em square is 16px wide.
+        var fixture = Path.Combine(Path.GetTempPath(), $"starling-layout-{Guid.NewGuid():N}.html");
+        try
+        {
+            File.WriteAllText(fixture, "<!doctype html><body style=\"margin:0\"><div id=\"em\" style=\"width:1em; height:1em\"></div></body>");
+            var engine = new StarlingEngine();
+            var result = await engine.LayoutPageAsync(
+                "file://" + fixture.Replace('\\', '/'),
+                new RenderOptions(new ViewportSize(200, 200)),
+                CancellationToken.None);
+
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            using var page = result.Value;
+            var square = Descendants(page.Root).Single(box => box.Element?.Id == "em");
+            (square.Frame.Width, square.Frame.Height).Should().Be((16d, 16d));
+        }
+        finally
+        {
+            if (File.Exists(fixture))
+            {
+                File.Delete(fixture);
+            }
+        }
+    }
+
+    private static IEnumerable<Box> Descendants(Box box)
+    {
+        foreach (var child in box.Children)
+        {
+            yield return child;
+            foreach (var descendant in Descendants(child))
+            {
+                yield return descendant;
+            }
+        }
+    }
+
+    [TestMethod]
     public async Task LayoutPageAsync_returns_box_tree_for_file_url()
     {
         var fixture = Path.Combine(Path.GetTempPath(), $"starling-layout-{Guid.NewGuid():N}.html");

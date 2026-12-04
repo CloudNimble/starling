@@ -2421,8 +2421,11 @@ public readonly record struct ViewportSize(int Width, int Height);
 /// <summary>Options for a single engine render: viewport and default font size.</summary>
 /// <param name="Viewport">The render viewport size in CSS px.</param>
 /// <param name="FontSize">The document's default font size in CSS px.</param>
-public sealed record RenderOptions(ViewportSize Viewport, float FontSize = 32f)
+public sealed record RenderOptions(ViewportSize Viewport, float FontSize = RenderOptions.DefaultFontSize)
 {
+    /// <summary>The size of <c>font-size: medium</c> in CSS px, as in desktop browsers.</summary>
+    public const float DefaultFontSize = 16f;
+
     internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
