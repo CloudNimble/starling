@@ -18,7 +18,9 @@ public sealed class ComputedStyle
     {
     }
 
-    private ComputedStyle(
+    /// <summary><paramref name="values"/> is indexed by <see cref="PropertyId"/>
+    /// and becomes the style's own storage.</summary>
+    internal ComputedStyle(
         CssValue[] values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {

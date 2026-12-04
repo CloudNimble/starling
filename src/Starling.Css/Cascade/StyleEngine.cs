@@ -115,7 +115,7 @@ public sealed class StyleEngine
 
         if (includeUserAgentStyleSheet)
         {
-            AddStyleSheet(UaStyleSheet.Parse());
+            AddStyleSheet(s_userAgentSheet);
         }
     }
 
@@ -130,6 +130,85 @@ public sealed class StyleEngine
     /// here so callers can route both through one
     /// <see cref="StyleEngine"/> instance.</summary>
     public TransitionEngine TransitionEngine => _timeline.Transitions;
+
+    // One parsed sheet for every engine, so its rule index is built once and
+    // engines built for the same document hold the same sheets.
+    private static readonly StyleSheet s_userAgentSheet = UaStyleSheet.Parse();
+
+    /// <summary>The state of an engine that, with the document and the
+    /// container sizes, decides every computed style: the sheet objects of each
+    /// tree in order, the media context and the font metrics.</summary>
+    public sealed class RuleInputs
+    {
+        internal RuleInputs(
+            MediaContext media,
+            IFontMetricsProvider fontMetrics,
+            StyleSheet[] documentSheets,
+            Dictionary<ShadowRoot, StyleSheet[]> shadowSheets)
+        {
+            Media = media;
+            FontMetrics = fontMetrics;
+            DocumentSheets = documentSheets;
+            ShadowSheets = shadowSheets;
+        }
+
+        internal MediaContext Media { get; }
+
+        internal IFontMetricsProvider FontMetrics { get; }
+
+        internal StyleSheet[] DocumentSheets { get; }
+
+        internal Dictionary<ShadowRoot, StyleSheet[]> ShadowSheets { get; }
+    }
+
+    /// <summary>A copy of this engine's rule inputs, which later changes to the
+    /// engine do not reach. Null while interaction state is set, because that
+    /// state also decides which rules match.</summary>
+    public RuleInputs? CaptureRuleInputs()
+    {
+        if (InteractionContext is not null)
+        {
+            return null;
+        }
+
+        var shadowSheets = new Dictionary<ShadowRoot, StyleSheet[]>(_shadowScopes.Count, ReferenceEqualityComparer.Instance);
+        foreach (var (root, scope) in _shadowScopes)
+        {
+            shadowSheets.Add(root, [.. scope.Sheets]);
+        }
+
+        return new RuleInputs(_mediaContext, FontMetrics, [.. _documentSheets], shadowSheets);
+    }
+
+    /// <summary>Whether this engine computes, for every element of an unchanged
+    /// document, the style an engine with <paramref name="inputs"/> computed.
+    /// Container sizes are not compared.</summary>
+    public bool HasRuleInputs(RuleInputs inputs)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        if (InteractionContext is not null
+            || _mediaContext != inputs.Media
+            || !SameFontMetrics(FontMetrics, inputs.FontMetrics)
+            || !_documentSheets.SequenceEqual(inputs.DocumentSheets, ReferenceEqualityComparer.Instance)
+            || _shadowScopes.Count != inputs.ShadowSheets.Count)
+        {
+            return false;
+        }
+
+        foreach (var (root, scope) in _shadowScopes)
+        {
+            if (!inputs.ShadowSheets.TryGetValue(root, out var sheets)
+                || !scope.Sheets.SequenceEqual(sheets, ReferenceEqualityComparer.Instance))
+            {
+                return false;
+            }
+        }
+
+        return true;
+
+        static bool SameFontMetrics(IFontMetricsProvider a, IFontMetricsProvider b)
+            => ReferenceEquals(a, b) || (a is HeuristicFontMetricsProvider && b is HeuristicFontMetricsProvider);
+    }
 
     public MediaContext MediaContext
     {
@@ -1318,7 +1397,7 @@ public sealed class StyleEngine
                 customWinners.Keys);
         }
 
-        var values = new Dictionary<PropertyId, CssValue>(PropertyRegistry.All.Count);
+        var values = new CssValue[PropertyRegistry.All.Count];
         foreach (var property in PropertyRegistry.All)
         {
             CssValue value;
@@ -1348,7 +1427,7 @@ public sealed class StyleEngine
                     : PropertyRegistry.InitialValue(property);
             }
 
-            values[property] = resolved;
+            values[(int)property] = resolved;
         }
 
         ResolveLengths(values, parentStyle, element);
@@ -1373,7 +1452,7 @@ public sealed class StyleEngine
     /// left symbolic — they resolve at layout time against the containing block.
     /// </summary>
     private void ResolveLengths(
-        Dictionary<PropertyId, CssValue> values,
+        CssValue[] values,
         ComputedStyle? parentStyle,
         Element element)
     {
@@ -1381,8 +1460,8 @@ public sealed class StyleEngine
             ? ParentFontPx(parentStyle)
             : 16d;
 
-        var fontPx = ResolveFontSizeValue(values[PropertyId.FontSize], parentFontPx);
-        values[PropertyId.FontSize] = new CssLength(fontPx, CssLengthUnit.Px);
+        var fontPx = ResolveFontSizeValue(values[(int)PropertyId.FontSize], parentFontPx);
+        values[(int)PropertyId.FontSize] = new CssLength(fontPx, CssLengthUnit.Px);
 
         var ctx = BuildResolutionContext(fontPx, values, element);
         var recordRead = ContainerSizeReads is not null;
@@ -1394,17 +1473,17 @@ public sealed class StyleEngine
                 continue;
             }
 
-            if (recordRead && CssCalcResolver.UsesContainerUnits(values[property]))
+            if (recordRead && CssCalcResolver.UsesContainerUnits(values[(int)property]))
             {
                 RecordContainerRead(element, name: null);
                 recordRead = false;
             }
 
-            values[property] = CssCalcResolver.Resolve(values[property], ctx);
+            values[(int)property] = CssCalcResolver.Resolve(values[(int)property], ctx);
         }
     }
 
-    private CssResolutionContext BuildResolutionContext(double fontPx, Dictionary<PropertyId, CssValue> values, Element element)
+    private CssResolutionContext BuildResolutionContext(double fontPx, CssValue[] values, Element element)
     {
         var family = ExtractFontFamily(values);
         var style = ExtractFontStyle(values);
@@ -1515,8 +1594,8 @@ public sealed class StyleEngine
         return MediaQueryEvaluator.Evaluate(queryList, ctx);
     }
 
-    private static string ExtractFontFamily(Dictionary<PropertyId, CssValue> values)
-        => values[PropertyId.FontFamily] switch
+    private static string ExtractFontFamily(CssValue[] values)
+        => values[(int)PropertyId.FontFamily] switch
         {
             CssKeyword k => k.Name,
             CssString s => s.Value,
@@ -1529,11 +1608,11 @@ public sealed class StyleEngine
             _ => "serif",
         };
 
-    private static string ExtractFontStyle(Dictionary<PropertyId, CssValue> values)
-        => values[PropertyId.FontStyle] is CssKeyword k ? k.Name : "normal";
+    private static string ExtractFontStyle(CssValue[] values)
+        => values[(int)PropertyId.FontStyle] is CssKeyword k ? k.Name : "normal";
 
-    private static double ExtractFontWeight(Dictionary<PropertyId, CssValue> values)
-        => values[PropertyId.FontWeight] switch
+    private static double ExtractFontWeight(CssValue[] values)
+        => values[(int)PropertyId.FontWeight] switch
         {
             CssNumber n => n.Value,
             CssKeyword { Name: "bold" } => 700,

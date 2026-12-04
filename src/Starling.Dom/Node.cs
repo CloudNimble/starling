@@ -744,6 +744,7 @@ public abstract class Node : EventTarget
             DomRange.OnChildInserted(this, child);
         }
 
+        (OwnerDocument ?? this as Document)?.NoteStyleInputChange();
         var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: childAffectsLayout);
         if (childAffectsLayout)
@@ -890,6 +891,7 @@ public abstract class Node : EventTarget
         NextSibling = null;
         // Cache before nulling refs above? We already read `this` after the
         // unhook, so call the lookup now while the type is known.
+        (parent.OwnerDocument ?? parent as Document)?.NoteStyleInputChange();
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)

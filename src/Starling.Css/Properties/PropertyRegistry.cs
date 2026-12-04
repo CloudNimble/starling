@@ -246,6 +246,21 @@ public static class PropertyRegistry
     }
 
     public static CssValue InitialValue(PropertyId id)
+    {
+        // The cascade asks for the initial value of most properties of every
+        // element, and each value is a constant.
+        var cache = s_initialValues;
+        if ((uint)id >= (uint)cache.Length)
+        {
+            return CreateInitialValue(id);
+        }
+
+        return cache[(int)id] ??= CreateInitialValue(id);
+    }
+
+    private static readonly CssValue?[] s_initialValues = new CssValue?[All.Count];
+
+    private static CssValue CreateInitialValue(PropertyId id)
         => id switch
         {
             PropertyId.Display => new CssKeyword("inline"),

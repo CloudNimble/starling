@@ -22,9 +22,22 @@ internal static class QueryContainers
     // on an outer container's units. Deeper chains keep the last measured sizes.
     private const int MaxPasses = 4;
 
-    // The sizes the last layout of each document converged on. Script-forced
-    // layouts rebuild the document many times with the same container sizes.
-    private static readonly ConditionalWeakTable<Document, Dictionary<Element, QueryContainer>> s_converged = new();
+    // What the last layout of each document converged on. Script-forced
+    // layouts rebuild the document many times with the same container sizes,
+    // and most of its styles unchanged.
+    private static readonly ConditionalWeakTable<Document, Converged> s_converged = new();
+
+    /// <summary>The container sizes a layout converged on and, when it may be
+    /// reused, the styles it computed under them with the rule inputs it had.</summary>
+    private sealed record Converged(Dictionary<Element, QueryContainer> Sizes)
+    {
+        public RetainedStyles? Styles { get; init; }
+    }
+
+    private sealed record RetainedStyles(
+        StyleEngine.RuleInputs Inputs,
+        CascadeCache Cache,
+        ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> Reads);
 
     /// <summary>Run <paramref name="layoutPass"/> (style, box tree, layout) until the
     /// measured container sizes match the sizes it was styled with. The first pass
@@ -34,15 +47,50 @@ internal static class QueryContainers
     /// new measurements change and their descendants. A pass in which no style
     /// would change is skipped. Leaves <see cref="StyleEngine.ContainerSizeLookup"/>
     /// set to the final sizes.</summary>
-    /// <remarks>Size containment keeps a container's size independent of its
+    /// <remarks>
+    /// <para>Size containment keeps a container's size independent of its
     /// content, so the sizes form layers that settle in one order and a verified
-    /// start returns the sizes a layout without one converges on.</remarks>
-    public static BlockBox Layout(Document document, StyleEngine style, Func<CascadeCache, BlockBox> layoutPass)
+    /// start returns the sizes a layout without one converges on.</para>
+    /// <para>With <paramref name="retainStyles"/>, the first pass also starts from
+    /// the styles the last such layout computed when the only writes since then
+    /// set inline <c>style</c> attributes, <paramref name="style"/> has the same
+    /// rule inputs, and no selector reads the <c>style</c> attribute. An inline
+    /// style reaches no other element's selector matching then, so only the
+    /// written elements and the elements that inherit from them restyle.</para>
+    /// </remarks>
+    public static BlockBox Layout(
+        Document document, StyleEngine style, bool retainStyles, Func<CascadeCache, BlockBox> layoutPass)
     {
-        var reads = NewReads();
-        style.ContainerSizeReads = reads;
+        s_converged.TryGetValue(document, out var previous);
+        var used = previous?.Sizes;
         var cache = new CascadeCache();
-        s_converged.TryGetValue(document, out var used);
+        var reads = NewReads();
+        if (retainStyles)
+        {
+            var onlyInlineStyleWrites = document.TryDrainInlineStyleWrites(out var writes);
+            if (previous?.Styles is { } kept)
+            {
+                // The write log restarts here and the passes below change the
+                // kept cache in place, so the stored styles stay valid only if
+                // this layout converges and stores them again.
+                s_converged.AddOrUpdate(document, previous with { Styles = null });
+                if (onlyInlineStyleWrites
+                    && style.HasRuleInputs(kept.Inputs)
+                    && !style.ReferencedAttributeNames.Contains("style"))
+                {
+                    cache = kept.Cache;
+                    reads = kept.Reads;
+                    foreach (var element in writes)
+                    {
+                        RemoveSubtree(cache, element);
+                    }
+
+                    cache.ClearShared();
+                }
+            }
+        }
+
+        style.ContainerSizeReads = reads;
         style.ContainerSizeLookup = used is null ? null : Lookup(used);
         var converged = false;
         try
@@ -53,6 +101,7 @@ internal static class QueryContainers
                 var measured = Measure(root);
                 if (measured.Count == 0 && used is null)
                 {
+                    converged = true;
                     break;
                 }
 
@@ -74,9 +123,14 @@ internal static class QueryContainers
                 root = layoutPass(cache);
             }
 
-            if (converged && used is not null)
+            if (converged)
             {
-                s_converged.AddOrUpdate(document, used);
+                s_converged.AddOrUpdate(document, new Converged(used ?? [])
+                {
+                    Styles = retainStyles && style.CaptureRuleInputs() is { } inputs
+                        ? new RetainedStyles(inputs, cache, KeptReads(cache, reads))
+                        : null,
+                });
             }
             else
             {
@@ -91,8 +145,10 @@ internal static class QueryContainers
         }
     }
 
-    private static Func<Element, QueryContainer?> Lookup(Dictionary<Element, QueryContainer> sizes)
-        => el => sizes.TryGetValue(el, out var size) ? size : null;
+    // Null when there are no containers, which incremental layout requires
+    // to reconcile instead of rebuilding.
+    private static Func<Element, QueryContainer?>? Lookup(Dictionary<Element, QueryContainer> sizes)
+        => sizes.Count == 0 ? null : el => sizes.TryGetValue(el, out var size) ? size : null;
 
     private static bool ReadsChanged(StyleEngine style, Element element, IReadOnlyList<ContainerRead> reads)
     {
@@ -154,6 +210,15 @@ internal static class QueryContainers
 
         // Sharing entries may hold removed styles; the next pass rebuilds them.
         cache.ClearShared();
+        reads = KeptReads(cache, reads);
+        return true;
+    }
+
+    // The entries of reads whose style the cache still holds.
+    private static ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> KeptReads(
+        CascadeCache cache,
+        ConcurrentDictionary<ComputedStyle, (Element Element, IReadOnlyList<ContainerRead> Reads)> reads)
+    {
         var kept = NewReads();
         foreach (var (_, computed) in cache.ElementEntries)
         {
@@ -163,8 +228,7 @@ internal static class QueryContainers
             }
         }
 
-        reads = kept;
-        return true;
+        return kept;
     }
 
     // Evicts root and every element whose style inherits through it.

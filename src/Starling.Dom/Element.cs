@@ -79,6 +79,7 @@ public class Element : Node
             field = value;
             if (OwnerDocument is { } d)
             {
+                d.NoteStyleInputChange();
                 d.BumpMutationVersion();
                 d.BumpLayoutInvalidationVersion();
                 d.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
@@ -401,6 +402,15 @@ public class Element : Node
             if (IsEventHandlerAttributeName(attribute))
             {
                 d.NoteEventHandlerAttribute(this, attribute.LocalName);
+            }
+
+            if (attrName == "style")
+            {
+                d.NoteInlineStyleWrite(this);
+            }
+            else
+            {
+                d.NoteStyleInputChange();
             }
 
             d.NoteAttributeMutation(attrName);

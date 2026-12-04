@@ -65,6 +65,7 @@ public sealed class Document : Node
     /// rebuilt.</summary>
     internal void NotifyStyleSheetsChanged()
     {
+        NoteStyleInputChange();
         StyleSheetVersion++;
         BumpMutationVersion();
         BumpLayoutInvalidationVersion();
@@ -103,11 +104,63 @@ public sealed class Document : Node
         NoteRecentlyMutated(target);
     }
 
+    // ---- Inline-style write log (retained cascade) ---------------------------
+    //
+    // Lists the elements whose style attribute changed since the last drain.
+    // Any other change a computed style can read clears the log and marks it
+    // incomplete, so a reader restyles everything.
+
+    private const int MaxInlineStyleWrites = 4096;
+    private readonly List<Element> _inlineStyleWrites = [];
+    private bool _styleLogRecording;
+    private bool _styleLogComplete;
+
+    /// <summary>Removes the elements whose <c>style</c> attribute changed since
+    /// the last call and returns true when that was the only change to any
+    /// input of a computed style: attributes, child lists, text, custom element
+    /// state, slot assignment and style sheet rules. Returns false, with no
+    /// elements, on the first call and after any other change; the caller must
+    /// then restyle every element. Recording starts at the first call.</summary>
+    public bool TryDrainInlineStyleWrites(out IReadOnlyList<Element> elements)
+    {
+        var complete = _styleLogRecording && _styleLogComplete;
+        elements = complete && _inlineStyleWrites.Count > 0 ? _inlineStyleWrites.ToArray() : [];
+        _inlineStyleWrites.Clear();
+        _styleLogRecording = true;
+        _styleLogComplete = true;
+        return complete;
+    }
+
+    internal void NoteInlineStyleWrite(Element element)
+    {
+        if (!_styleLogRecording || !_styleLogComplete)
+        {
+            return;
+        }
+
+        if (_inlineStyleWrites.Count == MaxInlineStyleWrites)
+        {
+            NoteStyleInputChange();
+            return;
+        }
+
+        _inlineStyleWrites.Add(element);
+    }
+
+    /// <summary>Records a change that can alter selector matching or a computed
+    /// style other than an inline style write.</summary>
+    internal void NoteStyleInputChange()
+    {
+        _styleLogComplete = false;
+        _inlineStyleWrites.Clear();
+    }
+
     /// <summary>The flat tree under <paramref name="host"/> changed without a
     /// change to its own children: it gained a shadow root, or its slots take
     /// different nodes. The caller has advanced <see cref="MutationVersion"/>.</summary>
     internal void RecordSlotAssignmentChange(Element host)
     {
+        NoteStyleInputChange();
         BumpLayoutInvalidationVersion();
         RecordLayoutMutation(host, LayoutChangeKind.LayoutRelevantAttr);
     }

@@ -307,7 +307,7 @@ public sealed class Painter
         // The layout measurer is disposed when this pass ends, but the style
         // engine keeps computing styles for script reads, so the metrics come
         // from the cached measurer for the same fonts.
-        style.FontMetrics = new MeasuredFontMetricsProvider(() => GetOrCreateIncrementalMeasurer(webFonts));
+        style.FontMetrics = GetOrCreateFontMetrics(webFonts);
         var measurer = PaintBackendSelector.CreateMeasurer(_fonts, webFonts);
         try
         {
@@ -436,6 +436,30 @@ public sealed class Painter
     private FontFaceRegistry? _incrementalMeasurerFonts;
     private int _incrementalMeasurerVersion;
     private readonly object _measurerGate = new();
+
+    // One provider per font set and version, so its measured metrics carry over
+    // between layouts and style engines built for the same fonts compare equal.
+    private MeasuredFontMetricsProvider? _fontMetrics;
+    private FontFaceRegistry? _fontMetricsFonts;
+    private int _fontMetricsVersion;
+
+    private MeasuredFontMetricsProvider GetOrCreateFontMetrics(FontFaceRegistry? webFonts)
+    {
+        var version = webFonts?.Version ?? 0;
+        lock (_measurerGate)
+        {
+            if (_fontMetrics is null
+                || !ReferenceEquals(_fontMetricsFonts, webFonts)
+                || _fontMetricsVersion != version)
+            {
+                _fontMetrics = new MeasuredFontMetricsProvider(() => GetOrCreateIncrementalMeasurer(webFonts));
+                _fontMetricsFonts = webFonts;
+                _fontMetricsVersion = version;
+            }
+
+            return _fontMetrics;
+        }
+    }
 
     private Starling.Layout.Text.ITextMeasurer GetOrCreateIncrementalMeasurer(FontFaceRegistry? webFonts)
     {
