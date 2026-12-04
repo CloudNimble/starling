@@ -65,12 +65,20 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
 
+    /// <summary>
+    /// Sets the viewport in CSS pixels and lays out the loaded page again. Before the first navigation it sets
+    /// the viewport the first page loads with.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">A side is not positive, or the frame would be too large.</exception>
     public Task<PageState> ResizeAsync(ViewportSize viewport, CancellationToken ct = default)
         => ReadAsync(() =>
         {
             ValidateFrame(viewport, _options.DeviceScaleFactor);
-            RequirePage();
             _options = _options with { Viewport = viewport };
+            if (_page is null)
+            {
+                return State();
+            }
             Relayout();
             RequirePage().Scripting?.Resize(viewport.Width, viewport.Height);
             Relayout();

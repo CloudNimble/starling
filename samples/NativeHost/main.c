@@ -347,6 +347,22 @@ static void expect_stop_during_destroy(const char *url) {
     failures += !ok;
 }
 
+/* Sizes a session before its first load, then checks that the first frame has that size. */
+static void expect_resize_before_load(const char *url) {
+    starling_session *session = api.create(WIDTH, HEIGHT);
+    if (!session) { fprintf(stderr, "create: %s\n", api.last_error()); exit(1); }
+    int32_t status = api.resize(session, 500, 300);
+    int32_t fw = 0, fh = 0, rw = 0, rh = 0;
+    check(api.frame_size(session, &fw, &fh), "frame_size before load");
+    check(api.navigate(session, url), "navigate after resize");
+    check(api.render(session, after, CAPACITY, &rw, &rh), "render after resize");
+    int ok = status == 0 && fw == 500 && fh == 300 && rw == 500 && rh == 300;
+    printf("%-12s returned %d, frame_size %dx%d, first frame %dx%d%s\n", "early resize", status, fw, fh, rw, rh,
+           ok ? "" : " WRONG");
+    failures += !ok;
+    api.destroy(session);
+}
+
 #define LOAD(name) \
     if (!(*(void **)&api.name = dlsym(lib, "starling_" #name))) { \
         fprintf(stderr, "missing export starling_%s\n", #name); return 1; }
@@ -460,6 +476,7 @@ int main(int argc, char **argv) {
     expect_frame_pipeline();
 
     api.destroy(s);
+    expect_resize_before_load(argv[2]);
     expect_stop_during_destroy(argv[2]);
     free(first);
     free(before);

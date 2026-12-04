@@ -507,6 +507,31 @@ public sealed class PageSessionTests
         (await session.GetStateAsync()).Url.Should().Be(url);
     }
 
+    [TestMethod]
+    public async Task A_resize_before_the_first_navigation_sets_the_viewport_the_first_page_loads_with()
+    {
+        using var files = new Pages();
+        var url = files.Write("sized.html", """
+            <style>html,body{margin:0}#half{width:50vw;height:10px}</style>
+            <div id=half></div>
+            <script>
+            var half = document.getElementById('half');
+            half.setAttribute('data-inner', innerWidth + ':' + innerHeight);
+            half.setAttribute('data-width', half.offsetWidth);
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(240, 120), 16));
+
+        (await session.ResizeAsync(new ViewportSize(320, 160))).Viewport.Should().Be(new ViewportSize(320, 160));
+
+        (await session.GetStateAsync()).Viewport.Should().Be(new ViewportSize(320, 160));
+        (await session.GetFrameSizeAsync()).Should().Be(new FramePixelSize(320, 160));
+        (await session.NavigateAsync(url)).Value.Viewport.Should().Be(new ViewportSize(320, 160));
+        (await session.QueryAsync("#half[data-inner='320:160'][data-width='160']")).Should().HaveCount(1);
+        using var frame = await session.RenderAsync();
+        (frame.Width, frame.Height).Should().Be((320, 160));
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-session-" + Guid.NewGuid());

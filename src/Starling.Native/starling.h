@@ -60,7 +60,10 @@ int32_t starling_click(starling_session *session, double x, double y);
 /* Runs due timers, scroll events and animation frames. Page time is wall-clock time since the last navigation. */
 int32_t starling_advance(starling_session *session);
 
-/* Changes the viewport to width x height CSS pixels. */
+/*
+ * Changes the viewport to width x height CSS pixels. Before the first load it sets the viewport the first
+ * page loads with. Fails when a side is not positive, or when the frame would exceed 2 GiB.
+ */
 int32_t starling_resize(starling_session *session, int32_t width, int32_t height);
 
 /* Scrolls the scroll container under viewport point (x, y), or the page when none can scroll, by a CSS-pixel delta. */
