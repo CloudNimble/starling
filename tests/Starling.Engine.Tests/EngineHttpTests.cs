@@ -578,7 +578,20 @@ internal sealed class StubHttpServer : IDisposable
                         return;
                     }
 
-                    var req = Encoding.ASCII.GetString(buffer, 0, pos);
+                    // A request body can arrive after the headers; read it all so handlers see it.
+                    var expected = HeaderEnd(buffer.AsSpan(0, pos)) + ContentLength(Encoding.ASCII.GetString(buffer, 0, pos));
+                    while (pos < expected && pos < buffer.Length)
+                    {
+                        var n = await stream.ReadAsync(buffer.AsMemory(pos), _cts.Token);
+                        if (n == 0)
+                        {
+                            break;
+                        }
+
+                        pos += n;
+                    }
+
+                    var req = Encoding.UTF8.GetString(buffer, 0, pos);
                     var response = handler(req);
                     await stream.WriteAsync(response, _cts.Token);
                     await stream.FlushAsync(_cts.Token);
@@ -601,6 +614,22 @@ internal sealed class StubHttpServer : IDisposable
         catch (OperationCanceledException) { /* shutting down */ }
         catch (ObjectDisposedException) { /* listener closed */ }
         catch (IOException) { /* peer disconnected */ }
+    }
+
+    private static int HeaderEnd(ReadOnlySpan<byte> data) => data.IndexOf("\r\n\r\n"u8) + 4;
+
+    private static int ContentLength(string headers)
+    {
+        foreach (var line in headers.Split("\r\n"))
+        {
+            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(line.AsSpan("Content-Length:".Length).Trim(), out var length))
+            {
+                return length;
+            }
+        }
+
+        return 0;
     }
 
     private static bool ContainsCrLfCrLf(ReadOnlySpan<byte> data)

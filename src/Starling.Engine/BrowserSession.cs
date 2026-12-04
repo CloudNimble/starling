@@ -98,13 +98,44 @@ public sealed class BrowserSession : IDisposable
     /// later click cancels its deferred phase, matching browser behaviour
     /// and keeping Back/Forward from "skipping" a page the user visited.
     /// </remarks>
-    public async Task<Result<LaidOutPage, RenderError>> NavigateInteractiveAsync(
+    public Task<Result<LaidOutPage, RenderError>> NavigateInteractiveAsync(
         string url,
         RenderOptions options,
         CancellationToken ct = default,
         Action<LaidOutPage>? onFirstPaint = null)
+        => NavigateWithHistoryAsync(
+            "navigate",
+            url,
+            options,
+            onFirstPaint,
+            (navigationOptions, onCommit) => _engine.LayoutPageAsync(url, navigationOptions, ct, sharedHttp: _http, onFirstPaint: onCommit));
+
+    /// <summary>
+    /// Navigates by posting a form to <paramref name="url"/>, with the same
+    /// history commit as <see cref="NavigateInteractiveAsync"/>. History keeps
+    /// only the URL, so Back, Forward and Reload to that entry load it with GET.
+    /// </summary>
+    public Task<Result<LaidOutPage, RenderError>> PostInteractiveAsync(
+        string url,
+        FormPost post,
+        RenderOptions options,
+        Action<LaidOutPage>? onFirstPaint,
+        CancellationToken ct)
+        => NavigateWithHistoryAsync(
+            "post",
+            url,
+            options,
+            onFirstPaint,
+            (navigationOptions, onCommit) => _engine.LayoutPostedPageAsync(url, post, navigationOptions, _http, onCommit, ct));
+
+    private async Task<Result<LaidOutPage, RenderError>> NavigateWithHistoryAsync(
+        string operation,
+        string url,
+        RenderOptions options,
+        Action<LaidOutPage>? onFirstPaint,
+        Func<RenderOptions, Action<LaidOutPage>, Task<Result<LaidOutPage, RenderError>>> layout)
     {
-        return await TrackAsync("navigate", url, async () =>
+        return await TrackAsync(operation, url, async () =>
         {
             var committed = false;
             var navigation = BeginNavigation(options);
@@ -123,7 +154,7 @@ public sealed class BrowserSession : IDisposable
                 Commit();
                 onFirstPaint?.Invoke(page);
             }
-            var result = await _engine.LayoutPageAsync(url, navigation.Options, ct, sharedHttp: _http, onFirstPaint: OnCommit).ConfigureAwait(false);
+            var result = await layout(navigation.Options, OnCommit).ConfigureAwait(false);
             // Script-free pages skip the progressive path: OnCommit never
             // fires, so commit on a successful settle instead. Cancelled or
             // failed loads that never first-painted stay out of history.

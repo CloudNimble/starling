@@ -168,7 +168,7 @@ public sealed class StarlingEngine
                 Result<(string Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
                 using (StarlingTelemetry.Span("engine", "fetch_html"))
                 {
-                    fetched = await FetchHtmlAsync(u, http, ct).ConfigureAwait(false);
+                    fetched = await FetchHtmlAsync(u, post: null, http, ct).ConfigureAwait(false);
                 }
                 if (fetched.IsErr)
                 {
@@ -536,10 +536,35 @@ public sealed class StarlingEngine
     // (deferred) scripts settle and — only if they mutated the DOM — a reflowed
     // successor page is returned. When null, all scripts run before the single
     // returned page (snapshot semantics, e.g. the headless/PNG callers).
-    public async Task<Result<LaidOutPage, RenderError>> LayoutPageAsync(
+    public Task<Result<LaidOutPage, RenderError>> LayoutPageAsync(
         string url, RenderOptions options, CancellationToken ct = default,
         StarlingHttpClient? sharedHttp = null,
         Action<LaidOutPage>? onFirstPaint = null)
+        => LayoutDocumentAsync(url, post: null, options, ct, sharedHttp, onFirstPaint);
+
+    /// <summary>
+    /// Same as <see cref="LayoutPageAsync"/>, but fetches the document by
+    /// posting <paramref name="post"/> to an http or https <paramref name="url"/>,
+    /// as a form submission does. A 301, 302 or 303 redirect continues with GET;
+    /// a 307 or 308 redirect posts the body again.
+    /// </summary>
+    public Task<Result<LaidOutPage, RenderError>> LayoutPostedPageAsync(
+        string url,
+        FormPost post,
+        RenderOptions options,
+        StarlingHttpClient sharedHttp,
+        Action<LaidOutPage>? onFirstPaint,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(post);
+        ArgumentNullException.ThrowIfNull(sharedHttp);
+        return LayoutDocumentAsync(url, post, options, ct, sharedHttp, onFirstPaint);
+    }
+
+    private async Task<Result<LaidOutPage, RenderError>> LayoutDocumentAsync(
+        string url, FormPost? post, RenderOptions options, CancellationToken ct,
+        StarlingHttpClient? sharedHttp,
+        Action<LaidOutPage>? onFirstPaint)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(options);
@@ -581,6 +606,11 @@ public sealed class StarlingEngine
             Starling.Net.Http.ConnectionSecurity? security = null;
             try
             {
+                if (post is not null && !u.IsHttp && !u.IsHttps)
+                {
+                    return Result<LaidOutPage, RenderError>.Err(new RenderError($"Cannot post to '{u.Scheme}' URLs."));
+                }
+
                 if (u.IsFile)
                 {
                     var path = u.ToFileSystemPath();
@@ -594,7 +624,7 @@ public sealed class StarlingEngine
                 else if (u.IsHttp || u.IsHttps)
                 {
                     Result<(string Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
-                    fetched = await FetchHtmlAsync(u, http, ct).ConfigureAwait(false);
+                    fetched = await FetchHtmlAsync(u, post, http, ct).ConfigureAwait(false);
                     if (fetched.IsErr)
                     {
                         return Result<LaidOutPage, RenderError>.Err(fetched.Error);
@@ -1909,13 +1939,13 @@ public sealed class StarlingEngine
     /// the www host; the original (pre-redirect) URL would 404.
     /// </summary>
     private async Task<Result<(string Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError>> FetchHtmlAsync(
-        StarlingUrl url, StarlingHttpClient http, CancellationToken ct)
+        StarlingUrl url, FormPost? post, StarlingHttpClient http, CancellationToken ct)
     {
         var current = url;
 
         for (var redirects = 0; redirects <= MaxRedirects; redirects++)
         {
-            var response = await http.GetAsync(current, ct).ConfigureAwait(false);
+            var response = await http.SendAsync(DocumentRequest(current, post), ct).ConfigureAwait(false);
             if (response.IsErr)
             {
                 return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
@@ -1938,6 +1968,13 @@ public sealed class StarlingEngine
                 }
 
                 current = redirected.Value;
+
+                // Fetch §4.4 HTTP-redirect fetch: only 307 and 308 keep a POST and its body.
+                if (resp.StatusCode is not (307 or 308))
+                {
+                    post = null;
+                }
+
                 continue;
             }
 
@@ -1955,6 +1992,18 @@ public sealed class StarlingEngine
 
         return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
             $"Too many redirects fetching {url}"));
+    }
+
+    private static Starling.Net.Http.HttpRequest DocumentRequest(StarlingUrl url, FormPost? post)
+    {
+        if (post is null)
+        {
+            return Starling.Net.Http.HttpRequest.Get(url);
+        }
+
+        var headers = new Starling.Net.Http.HttpHeaders();
+        headers.Set("Content-Type", post.ContentType);
+        return new Starling.Net.Http.HttpRequest("POST", url, headers, post.Body);
     }
 
     private static bool IsRedirect(int statusCode)
