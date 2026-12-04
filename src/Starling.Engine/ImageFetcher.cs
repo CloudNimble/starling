@@ -40,6 +40,11 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     // decodes in parallel; their cache writes (on the network/decode
     // continuation) can race.
     private readonly ConcurrentDictionary<string, DecodedImage> _byUrl = new(StringComparer.Ordinal);
+
+    // Advances on each fetched image or frame raster. An inline SVG is cached on
+    // first use, which a later layout from scratch would see the same way.
+    private int _version;
+
     // Inline-<svg> rasters are decoded on demand (during layout) and aren't
     // keyed by URL, so track them separately for disposal.
     private readonly List<DecodedImage> _inlineSvg = [];
@@ -86,6 +91,8 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     /// the count is unchanged it can safely reuse the pre-script layout.
     /// </summary>
     public int LoadedCount => _byElement.Count + _byUrl.Count;
+
+    public int Version => Volatile.Read(ref _version);
 
     public bool TryResolve(Element element, out ResolvedImage image)
         => _byElement.TryGetValue(element, out image);
@@ -244,6 +251,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 intrinsicH = decoded.IntrinsicHeight;
             }
             _byElement[img] = new ResolvedImage(intrinsicW, intrinsicH, decoded);
+            Interlocked.Increment(ref _version);
         }
     }
 
@@ -296,6 +304,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
 
             _frameRasters[frame] = (absolute, raster);
             _byElement[frame] = new ResolvedImage(width, height, raster);
+            Interlocked.Increment(ref _version);
         }
     }
 
@@ -412,6 +421,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             }
 
             _byUrl[raw] = decoded;
+            Interlocked.Increment(ref _version);
         }
     }
 
@@ -562,6 +572,8 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 decoded.Dispose();
                 return winner;
             }
+
+            Interlocked.Increment(ref _version);
             StarlingTelemetry.Counter("engine.fetch.image", 1);
             return decoded;
         }

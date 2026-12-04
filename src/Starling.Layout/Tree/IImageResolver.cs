@@ -42,6 +42,11 @@ public interface IImageResolver
         image = default;
         return false;
     }
+
+    /// <summary>Changes whenever <see cref="TryResolve"/> or
+    /// <see cref="TryResolveUrl"/> may answer a query differently than before.
+    /// A resolver whose answers never change keeps the default 0.</summary>
+    int Version => 0;
 }
 
 /// <summary>

@@ -59,6 +59,9 @@ public sealed class LayoutSession
     // false, the next measured pass runs the full, cache-distrusting measure.
     private bool _scrollCachesCoherent;
 
+    // Set while the retained tree is what a script layout from scratch builds.
+    private ScriptBuild? _scriptBuild;
+
     public LayoutSession(StyleEngine style, IImageResolver? images = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(style);
@@ -70,6 +73,9 @@ public sealed class LayoutSession
 
     /// <summary>The retained box tree's root, or null before the first layout.</summary>
     public BlockBox? Root => _root;
+
+    /// <summary>The style engine every layout of this session cascades with.</summary>
+    public StyleEngine Style => _style;
 
     /// <summary>
     /// When set, every incremental relayout is checked against a full rebuild of
@@ -161,6 +167,124 @@ public sealed class LayoutSession
         {
             scroll?.EndLayoutPass();
         }
+    }
+
+    /// <summary>
+    /// Lay <paramref name="document"/> out for script reads of geometry and
+    /// computed style. The result equals a layout from scratch with
+    /// <see cref="Style"/>, <paramref name="measurer"/> and the session's images.
+    /// </summary>
+    /// <remarks>The retained tree is reused when the only document writes
+    /// since the last such layout set inline <c>style</c> attributes and no
+    /// selector reads that attribute: an inline style then changes only its
+    /// own element's style and what its descendants inherit, so the written
+    /// subtrees are restyled and rebuilt and the changed paths laid out again.
+    /// The rule inputs, container sizes, measurer and images the tree was built
+    /// with must also hold; otherwise the document is rebuilt.</remarks>
+    public BlockBox LayoutForScript(Document document, Size viewport, ITextMeasurer measurer, CancellationToken abort)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(measurer);
+
+        var missedWrites = document.InlineStyleWriteDrains != _scriptBuild?.Drains;
+        var onlyInlineStyleWrites = QueryContainers.DrainInlineStyleWrites(document, out var writes) && !missedWrites;
+        var built = _scriptBuild;
+        // Cleared until this layout completes: an aborted pass leaves the tree
+        // part rebuilt.
+        _scriptBuild = null;
+
+        var scroll = ScrollState;
+        scroll?.BeginLayoutPass();
+        try
+        {
+            ResetScrollQueue();
+            var cachesWereCoherent = _scrollCachesCoherent;
+            _scrollCachesCoherent = false;
+
+            if (onlyInlineStyleWrites
+                && built is not null
+                && viewport == _viewport
+                && built.Holds(_style, measurer, _images)
+                && !_style.ReferencedAttributeNames.Contains("style")
+                && RestyleWritten(writes))
+            {
+                var scoped = scroll is not null && cachesWereCoherent;
+                RunLayout(measurer, viewport, abort, incremental: true, scrollSink: scoped ? _relaidScrollers : null);
+                if (QueryContainers.SizesHold(built.ContainerSizes, _root!))
+                {
+                    if (VerifyAgainstFullRebuild)
+                    {
+                        Verify(document, viewport, measurer, nowMs: null, abort);
+                    }
+
+                    if (scoped)
+                    {
+                        MeasureScrollScoped(scroll!, viewport);
+                    }
+                    else
+                    {
+                        MeasureScroll(scroll, viewport);
+                    }
+
+                    _scrollCachesCoherent = scroll is not null;
+                    _scriptBuild = built with { Drains = document.InlineStyleWriteDrains };
+                    return _root!;
+                }
+
+                ResetScrollQueue();
+            }
+
+            FullBuild(document, viewport, measurer, nowMs: null, abort);
+            MeasureScroll(scroll, viewport);
+            _scrollCachesCoherent = scroll is not null;
+            if (QueryContainers.ConvergedSizes(document) is { } sizes && _style.CaptureRuleInputs() is { } inputs)
+            {
+                _scriptBuild = new ScriptBuild(inputs, sizes, _style.ContainerSizeLookup, measurer, _images.Version)
+                {
+                    Drains = document.InlineStyleWriteDrains,
+                };
+            }
+
+            return _root!;
+        }
+        finally
+        {
+            scroll?.EndLayoutPass();
+        }
+    }
+
+    // Restyles and rebuilds the subtree of each written element in the tree.
+    // A disconnected element affects no box until it is inserted, and an
+    // insertion is not an inline style write.
+    private bool RestyleWritten(IReadOnlyList<Element> writes)
+    {
+        foreach (var element in writes)
+        {
+            if (element.IsConnected && !RebuildAndSplice(element, nowMs: null))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>What the last <see cref="LayoutForScript"/> built its tree with.</summary>
+    private sealed record ScriptBuild(
+        StyleEngine.RuleInputs Inputs,
+        Dictionary<Element, QueryContainer> ContainerSizes,
+        Func<Element, QueryContainer?>? ContainerLookup,
+        ITextMeasurer Measurer,
+        int ImageVersion)
+    {
+        /// <summary>The inline style write log drain count after that layout.</summary>
+        public required int Drains { get; init; }
+
+        public bool Holds(StyleEngine style, ITextMeasurer measurer, IImageResolver images)
+            => ReferenceEquals(measurer, Measurer)
+                && images.Version == ImageVersion
+                && ReferenceEquals(style.ContainerSizeLookup, ContainerLookup)
+                && style.HasRuleInputs(Inputs);
     }
 
     /// <summary>Full post-layout scroll measurement + offset re-clamp — see
@@ -457,11 +581,10 @@ public sealed class LayoutSession
             return false;
         }
 
-        // Reproduce the old box's block/inline level so the parent's anonymous
-        // wrapping is unchanged; a level flip would re-bucket siblings.
-        var blockifyParent = oldBox.Kind != BoxKind.Inline;
+        // A level flip would re-bucket the parent's anonymous wrapping, so it
+        // falls back to a full rebuild.
         var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
-        var newBox = builder.RebuildElementSubtree(element, slot.Style, blockifyParent);
+        var newBox = builder.RebuildElementSubtree(element, slot.Style, BoxTreeBuilder.EstablishesFlexOrGridItems(slot.Style));
         if (newBox is null || newBox.Kind != oldBox.Kind)
         {
             return false;

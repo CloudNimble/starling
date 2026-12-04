@@ -115,6 +115,11 @@ public sealed class Document : Node
     private bool _styleLogRecording;
     private bool _styleLogComplete;
 
+    /// <summary>How many times <see cref="TryDrainInlineStyleWrites"/> ran. A
+    /// reader that finds it advanced by more than its own drain missed the
+    /// writes another reader drained.</summary>
+    public int InlineStyleWriteDrains { get; private set; }
+
     /// <summary>Removes the elements whose <c>style</c> attribute changed since
     /// the last call and returns true when that was the only change to any
     /// input of a computed style: attributes, child lists, text, custom element
@@ -123,6 +128,7 @@ public sealed class Document : Node
     /// then restyle every element. Recording starts at the first call.</summary>
     public bool TryDrainInlineStyleWrites(out IReadOnlyList<Element> elements)
     {
+        InlineStyleWriteDrains++;
         var complete = _styleLogRecording && _styleLogComplete;
         elements = complete && _inlineStyleWrites.Count > 0 ? _inlineStyleWrites.ToArray() : [];
         _inlineStyleWrites.Clear();

@@ -300,6 +300,9 @@ public sealed partial class StarlingEngine
                 // issued after a DOM mutation in the same script run lazily
                 // re-runs layout and reflects the post-mutation geometry.
                 var viewport = new LayoutSize(options.Viewport.Width, options.Viewport.Height);
+                // One session serves every script layout of this load, so a read
+                // after inline style writes relays only what they changed.
+                Starling.Layout.Incremental.LayoutSession? scriptLayout = null;
                 // Lazy pre-script layout: only run the (expensive) full layout
                 // if a script actually reads geometry / computed style. Pages
                 // whose scripts never touch layout (analytics beacons, etc.)
@@ -325,15 +328,15 @@ public sealed partial class StarlingEngine
                             StarlingEngineLog.PrelayoutTrigger(_log, trigger);
                         }
                         var sw = System.Diagnostics.Stopwatch.StartNew();
-                        var result = _painter.LayoutDocumentWithStyle(
-                            doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
-                            colorScheme: options.PreferredColorScheme, ct: ct, scrollState: scrollState);
+                        (var root, var style, scriptLayout) = _painter.LayoutDocumentForScript(
+                            scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
+                            options.PreferredColorScheme, scrollState, ct);
                         sw.Stop();
                         // Surface wall time alongside the trigger so the
                         // structured-logs view shows where forced-reflow time
                         // is going without needing to click the trace.
                         StarlingEngineLog.PrelayoutDone(_log, trigger ?? "<no-trigger>", sw.ElapsedMilliseconds);
-                        return result;
+                        return (root, style);
                     }
                 }
                 // Lightweight cascade-only builder for getComputedStyle reads
@@ -736,6 +739,8 @@ public sealed partial class StarlingEngine
 
                     var viewport = new LayoutSize(options.Viewport.Width, options.Viewport.Height);
 
+                    // One session serves every script layout of this load.
+                    Starling.Layout.Incremental.LayoutSession? scriptLayout = null;
                     // Lazy pre-script layout — see RenderAsync for rationale. The
                     // trigger string identifies which JS read forced the layout
                     // (offsetWidth / getBoundingClientRect / getComputedStyle:foo)
@@ -756,15 +761,15 @@ public sealed partial class StarlingEngine
                                 StarlingEngineLog.PrelayoutTrigger(_log, trigger);
                             }
                             var sw = System.Diagnostics.Stopwatch.StartNew();
-                            var result = _painter.LayoutDocumentWithStyle(
-                                doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
-                                colorScheme: options.PreferredColorScheme, ct: ct, scrollState: scrollState);
+                            (var root, var style, scriptLayout) = _painter.LayoutDocumentForScript(
+                                scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
+                                options.PreferredColorScheme, scrollState, ct);
                             sw.Stop();
                             // Surface wall time alongside the trigger so the
                             // structured-logs view shows where forced-reflow time
                             // is going without needing to click the trace.
                             StarlingEngineLog.PrelayoutDone(_log, trigger ?? "<no-trigger>", sw.ElapsedMilliseconds);
-                            return result;
+                            return (root, style);
                         }
                     }
 
@@ -804,6 +809,9 @@ public sealed partial class StarlingEngine
                             && h.LaidOutVersion == doc.LayoutInvalidationVersion)
                         {
                             (root, style) = h.Materialized;
+                            // The page owns this tree now; later script layouts
+                            // must not change it in place.
+                            scriptLayout = null;
                             // The host's tree may predate mutations that do not
                             // advance LayoutInvalidationVersion, so its exact
                             // inputs are unknown.

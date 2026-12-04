@@ -65,29 +65,22 @@ internal static class QueryContainers
         var used = previous?.Sizes;
         var cache = new CascadeCache();
         var reads = NewReads();
-        if (retainStyles)
+        // The passes below change the kept cache in place, so the stored styles
+        // stay valid only if this layout converges and stores them again.
+        if (retainStyles
+            && DrainInlineStyleWrites(document, out var writes)
+            && previous?.Styles is { } kept
+            && style.HasRuleInputs(kept.Inputs)
+            && !style.ReferencedAttributeNames.Contains("style"))
         {
-            var onlyInlineStyleWrites = document.TryDrainInlineStyleWrites(out var writes);
-            if (previous?.Styles is { } kept)
+            cache = kept.Cache;
+            reads = kept.Reads;
+            foreach (var element in writes)
             {
-                // The write log restarts here and the passes below change the
-                // kept cache in place, so the stored styles stay valid only if
-                // this layout converges and stores them again.
-                s_converged.AddOrUpdate(document, previous with { Styles = null });
-                if (onlyInlineStyleWrites
-                    && style.HasRuleInputs(kept.Inputs)
-                    && !style.ReferencedAttributeNames.Contains("style"))
-                {
-                    cache = kept.Cache;
-                    reads = kept.Reads;
-                    foreach (var element in writes)
-                    {
-                        RemoveSubtree(cache, element);
-                    }
-
-                    cache.ClearShared();
-                }
+                RemoveSubtree(cache, element);
             }
+
+            cache.ClearShared();
         }
 
         style.ContainerSizeReads = reads;
@@ -144,6 +137,30 @@ internal static class QueryContainers
             style.ContainerSizeReads = null;
         }
     }
+
+    /// <summary>Drains <paramref name="document"/>'s inline style write log, as
+    /// <see cref="Document.TryDrainInlineStyleWrites"/> does. The log restarts,
+    /// so the styles retained for the document no longer know every write
+    /// since they were computed and are dropped.</summary>
+    internal static bool DrainInlineStyleWrites(Document document, out IReadOnlyList<Element> writes)
+    {
+        if (s_converged.TryGetValue(document, out var previous) && previous.Styles is not null)
+        {
+            s_converged.AddOrUpdate(document, previous with { Styles = null });
+        }
+
+        return document.TryDrainInlineStyleWrites(out writes);
+    }
+
+    /// <summary>The container sizes the last layout of
+    /// <paramref name="document"/> converged on, or null when it did not.</summary>
+    internal static Dictionary<Element, QueryContainer>? ConvergedSizes(Document document)
+        => s_converged.TryGetValue(document, out var converged) ? converged.Sizes : null;
+
+    /// <summary>Whether the query containers of <paramref name="root"/> have
+    /// exactly <paramref name="sizes"/>.</summary>
+    internal static bool SizesHold(Dictionary<Element, QueryContainer> sizes, BlockBox root)
+        => SameSizes(sizes, Measure(root));
 
     // Null when there are no containers, which incremental layout requires
     // to reconcile instead of rebuilding.

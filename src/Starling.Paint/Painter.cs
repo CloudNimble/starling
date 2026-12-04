@@ -331,6 +331,52 @@ public sealed class Painter
     }
 
     /// <summary>
+    /// Lay <paramref name="document"/> out for script reads of geometry and
+    /// computed style through <paramref name="session"/>, as
+    /// <see cref="Starling.Layout.Incremental.LayoutSession.LayoutForScript"/>
+    /// describes. A null session, or one whose style engine no longer has the
+    /// rules a new engine for the document has, is replaced. Pass the returned
+    /// session to the next call; it owns the returned tree, which its next
+    /// layout changes in place.
+    /// </summary>
+    public (Starling.Layout.Box.BlockBox Root, StyleEngine Style, Starling.Layout.Incremental.LayoutSession Session) LayoutDocumentForScript(
+        Starling.Layout.Incremental.LayoutSession? session,
+        Document document,
+        LayoutSize viewport,
+        float? defaultFontSize,
+        IImageResolver images,
+        Func<Element, StyleSheet?>? externalStylesheet,
+        FontFaceRegistry? webFonts,
+        ColorScheme colorScheme,
+        Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(images);
+
+        StyleEngine style;
+        using (StarlingTelemetry.Span("paint", "style_cascade"))
+        {
+            style = CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme);
+        }
+
+        style.FontMetrics = GetOrCreateFontMetrics(webFonts);
+        if (session?.Style.CaptureRuleInputs() is not { } inputs || !style.HasRuleInputs(inputs))
+        {
+            session = new Starling.Layout.Incremental.LayoutSession(style, images, _loggerFactory) { ScrollState = scrollState };
+        }
+
+        var measurer = GetOrCreateIncrementalMeasurer(webFonts);
+        Starling.Layout.Box.BlockBox root;
+        using (StarlingTelemetry.Span("paint", "layout"))
+        {
+            root = session.LayoutForScript(document, viewport, measurer, ct);
+        }
+
+        return (root, session.Style, session);
+    }
+
+    /// <summary>
     /// Re-layout and paint <paramref name="document"/> using the caller's
     /// pre-built <see cref="StyleEngine"/> at frame timestamp
     /// <paramref name="nowMs"/>. Used by the frame loop so the

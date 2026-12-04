@@ -894,7 +894,7 @@ internal sealed class BoxTreeBuilder
     /// True when <paramref name="style"/> establishes a flex or grid formatting
     /// context, whose in-flow children become blockified flex/grid items.
     /// </summary>
-    private static bool EstablishesFlexOrGridItems(ComputedStyle? style)
+    internal static bool EstablishesFlexOrGridItems(ComputedStyle? style)
         => style?.Get(PropertyId.Display) is CssKeyword k
             && (k.Name.Equals("flex", StringComparison.OrdinalIgnoreCase)
                 || k.Name.Equals("inline-flex", StringComparison.OrdinalIgnoreCase)

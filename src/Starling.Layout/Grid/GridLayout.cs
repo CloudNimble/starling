@@ -1657,6 +1657,13 @@ internal sealed class GridLayout
             double start = double.PositiveInfinity, end = 0;
             foreach (var child in box.Children)
             {
+                // Out of flow, so not content; its frame is from the last
+                // positioning pass, not this measurement.
+                if (child is not TextBox && BlockLayout.IsOutOfFlow(child.Style))
+                {
+                    continue;
+                }
+
                 start = Math.Min(start, child.Frame.X - child.Margin.Left);
                 end = Math.Max(end, child.Frame.X + child.Frame.Width + child.Margin.Right);
             }

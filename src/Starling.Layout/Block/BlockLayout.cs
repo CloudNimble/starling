@@ -97,6 +97,7 @@ internal sealed class BlockLayout
             // from a full layout. NoteRelaid never queues an anonymous box
             // (it has no element); it only clears the chain to the root.
             NoteRelaid(item);
+            ForgetFinalLayouts(item);
             return _inline.Layout(item, containerWidth, measure, containerHeight);
         }
 
@@ -168,6 +169,7 @@ internal sealed class BlockLayout
         {
             item.ItemMeasureConstraint = cs;
             item.ItemMeasuredContent = content;
+            item.LaidConstraint = null;
             // This measurement REWROTE the subtree's frames (e.g. the
             // 1,000,000px max-content probe). Any earlier final-pass frames
             // are gone, so the final-pass reuse key must not match until a
@@ -178,6 +180,7 @@ internal sealed class BlockLayout
         {
             item.ItemLaidConstraint = cs;
             item.ItemLaidContent = content;
+            item.LaidConstraint = null;
             // A final pass rewrites frames too — a prior measurement's stamp
             // no longer describes them, only its returned extent (which is
             // all measure replay hands out, so that stamp stays valid).
@@ -455,6 +458,7 @@ internal sealed class BlockLayout
             first = false;
             child.Frame = new Rect(child.Margin.Left, cursorY, child.Frame.Width, child.MeasuredHeight);
             child.RelShiftValid = false; // fresh natural frame — see NoteRelaid
+            ForgetFinalLayouts(child);
             cursorY += child.MeasuredHeight + child.Margin.Bottom;
             prevBottomMargin = child.Margin.Bottom;
             return;
@@ -598,6 +602,7 @@ internal sealed class BlockLayout
     /// incremental path.</summary>
     private void Stamp(Box.Box box, ConstraintSpace cs, bool measure)
     {
+        ForgetFinalLayouts(box);
         if (!_incremental)
         {
             return;
@@ -612,6 +617,15 @@ internal sealed class BlockLayout
         }
         box.LaidConstraint = cs;
         box.SubtreeDirty = false;
+    }
+
+    /// <summary>A pass rewrote <paramref name="box"/>'s frames, so no earlier
+    /// final layout of it may be replayed: a replay keeps the frames as they
+    /// are and returns the extent of the layout it remembers.</summary>
+    private static void ForgetFinalLayouts(Box.Box box)
+    {
+        box.LaidConstraint = null;
+        box.ItemLaidConstraint = null;
     }
 
     /// <summary>
