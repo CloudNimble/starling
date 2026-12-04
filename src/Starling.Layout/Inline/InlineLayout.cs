@@ -20,6 +20,9 @@ internal sealed class InlineLayout
     private double? _percentageHeightBasis;
     private readonly Dictionary<TextBox, RunTokens> _tokens = new(ReferenceEqualityComparer.Instance);
     private readonly Stack<List<(TextBox Owner, int Index)>> _fragmentLists = new();
+    // The closed lines of each LayoutLines call in progress; atomic inlines
+    // re-enter it for their own content.
+    private readonly Stack<List<LineSpan>> _lineLists = new();
 
     public InlineLayout(ITextMeasurer measurer, Size? viewport = null)
     {
@@ -83,7 +86,7 @@ internal sealed class InlineLayout
         var lineHeight = ResolveLineHeight(container.Style, fontSize, containerSpec);
         var baseline = _measurer.Baseline(fontSize, containerSpec);
         // CSS 2.2 §10.8.1: the strut's baseline, half-leading below the line top.
-        var strutBaseline = baseline + (lineHeight - _measurer.NormalLineHeight(fontSize, containerSpec)) / 2;
+        var strutBaseline = baseline + HalfLeading(lineHeight, fontSize, containerSpec);
 
         // Collect a flat sequence of inline-formatting items by walking the
         // container's inline subtree. Regular `<span>` wrappers flatten so
@@ -109,6 +112,10 @@ internal sealed class InlineLayout
         var fragments = _fragmentLists.TryPop(out var pooled) ? pooled : [];
         var placedImages = new List<ImageBox>();
         var placedAtomics = new List<InlineBox>();
+        var lines = new List<LineSpan>();
+        _lineLists.Push(lines);
+        var aligned = new List<AlignedItem>();
+        var staticBoxes = new List<Box.Box>();
 
         // CSS Text 3 §9.1 — `text-indent` offsets the start edge of the first
         // line of a block container. Percentages resolve against the available
@@ -129,6 +136,7 @@ internal sealed class InlineLayout
         var outOfFlowDepth = 0;
         var hasInFlow = false;
         (double X, double Y, double LineHeight, bool FirstLine, double PendingStartEdge) savedLine = default;
+        var savedLineCount = 0;
 
         foreach (var run in runs)
         {
@@ -137,6 +145,7 @@ internal sealed class InlineLayout
                 if (oof.Begin && outOfFlowDepth++ == 0)
                 {
                     savedLine = (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge);
+                    savedLineCount = lines.Count;
                 }
 
                 if (oof.Begin && outOfFlowDepth == 1)
@@ -146,10 +155,12 @@ internal sealed class InlineLayout
                     // share this formatting context's coordinates.
                     oof.Box.StaticX = cursorX;
                     oof.Box.StaticY = cursorY;
+                    staticBoxes.Add(oof.Box);
                 }
                 else if (!oof.Begin && --outOfFlowDepth == 0)
                 {
                     (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge) = savedLine;
+                    lines.RemoveRange(savedLineCount, lines.Count - savedLineCount);
                 }
 
                 continue;
@@ -187,30 +198,43 @@ internal sealed class InlineLayout
                         fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, indent);
                     break;
                 case ImageRun image:
-                    LayoutImage(image.Box, availableWidth,
+                    LayoutImage(image.Box, availableWidth, lineHeight,
                         placedImages, ref cursorX, ref cursorY, ref currentLineHeight);
+                    if (outOfFlowDepth == 0)
+                    {
+                        aligned.Add(AlignReplaced(image.Box, container.Style, lines.Count));
+                    }
+
                     pendingStartEdge = 0;
                     break;
                 case AtomicRun atomic:
-                    LayoutAtomic(atomic.Box, availableWidth, lineHeight, strutBaseline,
+                    LayoutAtomic(atomic.Box, availableWidth, lineHeight,
                         placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight);
+                    if (outOfFlowDepth == 0)
+                    {
+                        aligned.Add(AlignAtomic(atomic.Box, container.Style, lines.Count));
+                    }
+
                     pendingStartEdge = 0;
                     break;
                 case LineBreakRun:
                     // <br>: a forced line break. Close the current line and
                     // start a fresh one at the container's line height.
-                    cursorY += currentLineHeight;
+                    BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
                     cursorX = 0;
-                    currentLineHeight = lineHeight;
                     firstLine = false;
                     pendingStartEdge = 0;
                     break;
             }
         }
 
+        lines.Add(new LineSpan(cursorY, currentLineHeight));
+        _lineLists.Pop();
+        var growth = AlignLinesVertically(lines, aligned, fragments, staticBoxes, strutBaseline);
+
         // A line holding only out-of-flow content is zero-height.
         var contentHeight = hasInFlow
-            ? cursorY + currentLineHeight
+            ? cursorY + currentLineHeight + growth
             : ReservesEmptyTextLine(container.Element) ? lineHeight : 0;
 
         // CSS UI 4 §7 (text-overflow: ellipsis) + the legacy -webkit-line-clamp
@@ -225,12 +249,12 @@ internal sealed class InlineLayout
         {
             contentHeight = ApplyEllipsisAndClamp(
                 blockStyle, availableWidth, contentHeight,
-                fragments, placedImages, placedAtomics, measure);
+                lines, fragments, placedImages, placedAtomics, measure);
         }
 
         if (!measure)
         {
-            AlignLines(container.Style, availableWidth, fragments, placedImages, placedAtomics);
+            AlignLines(container.Style, availableWidth, lines, fragments, placedImages, placedAtomics);
         }
 
         fragments.Clear();
@@ -263,7 +287,7 @@ internal sealed class InlineLayout
         // high). The term is zero when line-height resolves to `normal`, so the
         // common case is unchanged.
         var localBaseline = _measurer.Baseline(localFontSize, localSpec)
-            + (localLineHeight - _measurer.NormalLineHeight(localFontSize, localSpec)) / 2;
+            + HalfLeading(localLineHeight, localFontSize, localSpec);
 
         // CSS Text 3 §3 / §4 — resolve the white-space behaviour and the
         // spacing/tab/transform controls for this run from its effective style.
@@ -279,9 +303,8 @@ internal sealed class InlineLayout
             if (s > 0)
             {
                 // Preserved forced line break between segments.
-                cursorY += currentLineHeight;
+                BreakLine(ref cursorY, ref currentLineHeight, localLineHeight);
                 cursorX = 0;
-                currentLineHeight = localLineHeight;
                 firstLine = false;
                 pendingStartEdge = 0;
             }
@@ -416,9 +439,8 @@ internal sealed class InlineLayout
         if (ws.Wrap && contentX > lineOrigin && cursorX + width > availableWidth + wrapTolerance)
         {
             // Soft-wrap: move to a new line before this word.
-            cursorY += currentLineHeight;
+            BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
             cursorX = pendingStartEdge;
-            currentLineHeight = lineHeight;
             firstLine = false;
         }
 
@@ -494,9 +516,8 @@ internal sealed class InlineLayout
 
             if (start < word.Length)
             {
-                cursorY += currentLineHeight;
+                BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
                 cursorX = 0;
-                currentLineHeight = lineHeight;
                 firstLine = false;
             }
         }
@@ -884,7 +905,6 @@ internal sealed class InlineLayout
         InlineBox box,
         double availableWidth,
         double strutLineHeight,
-        double strutBaseline,
         List<InlineBox> placedAtomics,
         ref double cursorX,
         ref double cursorY,
@@ -935,9 +955,11 @@ internal sealed class InlineLayout
 
             subWidth = ClampAtomicWidth(box, subWidth, availableWidth);
 
+            // A definite height sizes the flex lines (css-flexbox-1 §9.4).
+            var definiteHeight = Block.BlockLayout.ContentBoxSize(box, ResolveLength(box.Style, PropertyId.Height, null), horizontal: false);
             var block = new Block.BlockLayout(_measurer, viewport);
             var flex = new Starling.Layout.Flex.FlexLayout(block, viewport);
-            contentHeight = flex.Layout(box, subWidth, null);
+            contentHeight = flex.Layout(box, subWidth, definiteHeight is { } height ? ClampAtomicHeight(box, height) : null);
             contentWidth = subWidth;
         }
         else if (HasBlockLevelChild(box))
@@ -1037,41 +1059,34 @@ internal sealed class InlineLayout
         var naturalHeight = contentHeight;
         contentHeight = ClampAtomicHeight(box, explicitHeight ?? Block.IntrinsicSizes.ContainedHeight(box) ?? contentHeight);
         Block.BlockLayout.CenterButtonContent(box, contentHeight, naturalHeight);
+        if (HasControlTextLine(box))
+        {
+            var (lineTop, lineBaseline) = ControlTextLine(box, contentHeight);
+            foreach (var child in box.Children)
+            {
+                if (child is TextBox text)
+                {
+                    for (var i = 0; i < text.Fragments.Count; i++)
+                    {
+                        text.Fragments[i] = text.Fragments[i] with { Y = lineTop, Height = lineHeight, Baseline = lineBaseline - lineTop };
+                    }
+                }
+            }
+        }
 
         var outerWidth = contentWidth + box.Padding.Horizontal + box.Border.Horizontal;
         var outerHeight = contentHeight + box.Padding.Vertical + box.Border.Vertical;
-        var marginHeight = outerHeight + box.Margin.Vertical;
-
-        // Other atomic inlines stay top-aligned. A layout-contained one has no
-        // baseline, so its bottom margin edge sits on the strut's baseline
-        // (css-contain-2 §3.3, CSS 2.2 §10.8.1) and the line also keeps the
-        // strut's part below the baseline.
-        var top = 0d;
-        var lineExtent = marginHeight;
-        if (Block.IntrinsicSizes.HasLayoutContainment(box))
-        {
-            top = Math.Max(0, strutBaseline - marginHeight);
-            lineExtent = Math.Max(strutBaseline, marginHeight) + strutLineHeight - strutBaseline;
-        }
 
         // Wrap to a new line if this atomic doesn't fit and the line already
-        // has content. Atomic items never split.
+        // has content. Atomic items never split. AlignLinesVertically sets
+        // the frame's Y and the line's height.
         if (cursorX > 0 && cursorX + outerWidth + box.Margin.Horizontal > availableWidth)
         {
-            cursorY += currentLineHeight;
+            BreakLine(ref cursorY, ref currentLineHeight, strutLineHeight);
             cursorX = 0;
-            currentLineHeight = lineExtent;
-        }
-        else
-        {
-            currentLineHeight = Math.Max(currentLineHeight, lineExtent);
         }
 
-        box.Frame = new Rect(
-            cursorX + box.Margin.Left,
-            cursorY + top + box.Margin.Top,
-            outerWidth,
-            outerHeight);
+        box.Frame = new Rect(cursorX + box.Margin.Left, cursorY, outerWidth, outerHeight);
         placedAtomics.Add(box);
         cursorX += outerWidth + box.Margin.Horizontal;
     }
@@ -1088,6 +1103,36 @@ internal sealed class InlineLayout
 
         layoutAtZero();
         return Math.Max(Block.IntrinsicSizes.ContentExtent(box), available);
+    }
+
+    /// <summary>
+    /// The space CSS 2.2 §10.8.1 adds above the glyphs of a line
+    /// <paramref name="lineHeight"/> tall: half the leading, floored to a whole
+    /// pixel as Chrome does, so the other part goes below the glyphs.
+    /// </summary>
+    private double HalfLeading(double lineHeight, double fontSize, FontSpec spec)
+        => Math.Floor((lineHeight - _measurer.NormalLineHeight(fontSize, spec)) / 2);
+
+    /// <summary>An inline text-entry or button-type <c>&lt;input&gt;</c> laid
+    /// out as one text line, the value, placeholder or label, even when it is
+    /// empty.</summary>
+    private static bool HasControlTextLine(InlineBox box)
+        => IsSingleLineInput(box.Element)
+            && !HasNonTextInlineChild(box)
+            && !HasBlockLevelChild(box);
+
+    /// <summary>
+    /// HTML §15.5.15: the text line of <paramref name="box"/>, centred in its
+    /// <paramref name="contentHeight"/>: its top and its baseline, from the
+    /// content box's top.
+    /// </summary>
+    private (double Top, double Baseline) ControlTextLine(InlineBox box, double contentHeight)
+    {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        var lineHeight = ResolveLineHeight(box.Style, fontSize, spec);
+        var top = (contentHeight - lineHeight) / 2;
+        return (top, top + _measurer.Baseline(fontSize, spec) + HalfLeading(lineHeight, fontSize, spec));
     }
 
     /// <summary>A form control whose text stays on one line: <c>&lt;input&gt;</c>,
@@ -1400,6 +1445,7 @@ internal sealed class InlineLayout
     private void LayoutImage(
         ImageBox image,
         double availableWidth,
+        double strutLineHeight,
         List<ImageBox> placedImages,
         ref double cursorX,
         ref double cursorY,
@@ -1410,20 +1456,14 @@ internal sealed class InlineLayout
         // Wrap to the next line if this image won't fit and the current line
         // already has content. An image wider than the container stays on its
         // own line and overflows — matching the simple v1 "no overflow break"
-        // behaviour of text.
+        // behaviour of text. AlignLinesVertically sets the frame's Y and the
+        // line's height.
         if (cursorX > 0 && cursorX + width > availableWidth)
         {
-            cursorY += currentLineHeight;
+            BreakLine(ref cursorY, ref currentLineHeight, strutLineHeight);
             cursorX = 0;
-            currentLineHeight = height;
-        }
-        else
-        {
-            currentLineHeight = Math.Max(currentLineHeight, height);
         }
 
-        // v1 places the image top-aligned within its line. Baseline alignment
-        // ("bottom of replaced element sits on text baseline") is a follow-up.
         image.Frame = new Rect(cursorX, cursorY, width, height);
         placedImages.Add(image);
         cursorX += width;
@@ -1577,6 +1617,7 @@ internal sealed class InlineLayout
     private static void AlignLines(
         ComputedStyle? style,
         double availableWidth,
+        List<LineSpan> lineSpans,
         List<(TextBox Owner, int Index)> fragments,
         List<ImageBox> placedImages,
         List<InlineBox> placedAtomics)
@@ -1590,13 +1631,13 @@ internal sealed class InlineLayout
             return;
         }
 
-        // Group fragments, images, and atomic inline-blocks by their Y so
+        // Group fragments, images, and atomic inline-blocks by line so
         // per-line alignment shifts apply uniformly to everything on the line.
-        var lines = new Dictionary<double, (List<(TextBox Owner, int Index)> Texts, List<ImageBox> Images, List<InlineBox> Atomics, double RightEdge)>();
+        var lines = new Dictionary<int, (List<(TextBox Owner, int Index)> Texts, List<ImageBox> Images, List<InlineBox> Atomics, double RightEdge)>();
         foreach (var item in fragments)
         {
             var frag = item.Owner.Fragments[item.Index];
-            var key = frag.Y;
+            var key = LineAt(lineSpans, frag.Y);
             if (!lines.TryGetValue(key, out var line))
             {
                 line = ([], [], [], 0);
@@ -1608,7 +1649,7 @@ internal sealed class InlineLayout
         }
         foreach (var image in placedImages)
         {
-            var key = image.Frame.Y;
+            var key = LineAt(lineSpans, image.Frame.Y);
             if (!lines.TryGetValue(key, out var line))
             {
                 line = ([], [], [], 0);
@@ -1620,7 +1661,7 @@ internal sealed class InlineLayout
         }
         foreach (var atomic in placedAtomics)
         {
-            var key = atomic.Frame.Y;
+            var key = LineAt(lineSpans, atomic.Frame.Y - atomic.Margin.Top);
             if (!lines.TryGetValue(key, out var line))
             {
                 line = ([], [], [], 0);
@@ -1657,6 +1698,299 @@ internal sealed class InlineLayout
         }
     }
 
+    /// <summary>A line box: its top in the container's content space and its height.</summary>
+    private readonly record struct LineSpan(double Top, double Height);
+
+    /// <summary>What an inline-level box's <c>vertical-align</c> aligns it to.</summary>
+    private enum LineAnchor
+    {
+        /// <summary>A position relative to the root inline box's baseline.</summary>
+        Baseline,
+
+        /// <summary><c>top</c>: the line box's top.</summary>
+        Top,
+
+        /// <summary><c>bottom</c>: the line box's bottom.</summary>
+        Bottom,
+    }
+
+    /// <summary>An atomic or replaced inline on line <paramref name="Line"/>.
+    /// <paramref name="Height"/> is its margin-box height. For
+    /// <see cref="LineAnchor.Baseline"/>, <paramref name="Offset"/> is its
+    /// margin-box top less the root inline box's baseline. Its frame's Y is
+    /// its margin-box top plus <paramref name="MarginTop"/>.</summary>
+    private readonly record struct AlignedItem(Box.Box Box, int Line, double Height, LineAnchor Anchor, double Offset, double MarginTop);
+
+    /// <summary>Closes the current line and starts the next one.</summary>
+    private void BreakLine(ref double cursorY, ref double currentLineHeight, double nextLineHeight)
+    {
+        _lineLists.Peek().Add(new LineSpan(cursorY, currentLineHeight));
+        cursorY += currentLineHeight;
+        currentLineHeight = nextLineHeight;
+    }
+
+    /// <summary>The index of the line that holds content at <paramref name="y"/>.</summary>
+    private static int LineAt(IReadOnlyList<LineSpan> lines, double y)
+    {
+        int low = 0, high = lines.Count - 1;
+        while (low < high)
+        {
+            var mid = (low + high + 1) / 2;
+            if (lines[mid].Top <= y + 0.0001)
+            {
+                low = mid;
+            }
+            else
+            {
+                high = mid - 1;
+            }
+        }
+
+        return low;
+    }
+
+    /// <summary>
+    /// CSS 2.1 §10.8 / css-inline-3 §4: places each atomic and replaced inline
+    /// by its <c>vertical-align</c>, grows each line box to hold them, moves the
+    /// line's text down by the space added above it and moves later lines down.
+    /// Updates <paramref name="lines"/> to the final line boxes and returns the
+    /// total growth. <paramref name="baseline"/> is the root inline box's
+    /// baseline below the line top before alignment.
+    /// </summary>
+    private static double AlignLinesVertically(
+        List<LineSpan> lines,
+        List<AlignedItem> items,
+        List<(TextBox Owner, int Index)> fragments,
+        List<Box.Box> staticBoxes,
+        double baseline)
+    {
+        if (items.Count == 0)
+        {
+            return 0;
+        }
+
+        var oldLines = lines.ToArray();
+        var shifts = new double[lines.Count];
+        double growth = 0;
+        var next = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var old = oldLines[i];
+            var top = old.Top + growth;
+            var first = next;
+            while (next < items.Count && items[next].Line == i)
+            {
+                next++;
+            }
+
+            if (first == next)
+            {
+                lines[i] = old with { Top = top };
+                continue;
+            }
+
+            // The root inline box and the text span [0, old.Height] with the
+            // baseline at `baseline`; baseline-relative items extend that span.
+            double minTop = 0, maxBottom = old.Height, topAligned = 0, bottomAligned = 0;
+            for (var j = first; j < next; j++)
+            {
+                var item = items[j];
+                switch (item.Anchor)
+                {
+                    case LineAnchor.Top:
+                        topAligned = Math.Max(topAligned, item.Height);
+                        break;
+                    case LineAnchor.Bottom:
+                        bottomAligned = Math.Max(bottomAligned, item.Height);
+                        break;
+                    default:
+                        minTop = Math.Min(minTop, baseline + item.Offset);
+                        maxBottom = Math.Max(maxBottom, baseline + item.Offset + item.Height);
+                        break;
+                }
+            }
+
+            // A bottom-aligned box taller than the rest extends the line
+            // upward and a top-aligned one downward, as in browsers.
+            var spanHeight = maxBottom - minTop;
+            var raise = Math.Max(0, bottomAligned - spanHeight);
+            var shift = raise - minTop;
+            var height = Math.Max(spanHeight + raise, topAligned);
+            for (var j = first; j < next; j++)
+            {
+                var item = items[j];
+                var itemTop = item.Anchor switch
+                {
+                    LineAnchor.Top => 0,
+                    LineAnchor.Bottom => height - item.Height,
+                    _ => shift + baseline + item.Offset,
+                };
+                item.Box.Frame = item.Box.Frame with { Y = top + itemTop + item.MarginTop };
+            }
+
+            shifts[i] = shift;
+            lines[i] = new LineSpan(top, height);
+            growth += height - old.Height;
+        }
+
+        // Paint draws a text fragment from its top, so the text moves down
+        // with its baseline rather than keeping the line top.
+        foreach (var (owner, index) in fragments)
+        {
+            var fragment = owner.Fragments[index];
+            var i = LineAt(oldLines, fragment.Y);
+            owner.Fragments[index] = fragment with { Y = fragment.Y - oldLines[i].Top + lines[i].Top + shifts[i] };
+        }
+
+        foreach (var box in staticBoxes)
+        {
+            var i = LineAt(oldLines, box.StaticY);
+            box.StaticY += lines[i].Top - oldLines[i].Top;
+        }
+
+        return growth;
+    }
+
+    /// <summary>The alignment of atomic inline <paramref name="box"/>, whose frame is sized.</summary>
+    private AlignedItem AlignAtomic(InlineBox box, ComputedStyle? containerStyle, int line)
+    {
+        var marginHeight = box.Frame.Height + box.Margin.Vertical;
+
+        // CSS 2.1 §10.8.1: an inline-block's baseline is that of its last line
+        // box, or its bottom margin edge when it has none or its overflow is
+        // not visible. A layout-contained box has no baseline (css-contain-2
+        // §3.3).
+        var ascent = marginHeight;
+        var contentTop = box.Border.Top + box.Padding.Top;
+        if (HasControlTextLine(box))
+        {
+            var contentHeight = box.Frame.Height - box.Border.Vertical - box.Padding.Vertical;
+            return Align(box, containerStyle, line, marginHeight, box.Margin.Top + contentTop + ControlTextLine(box, contentHeight).Baseline, box.Margin.Top);
+        }
+
+        // A textarea is a scroll container in browsers, so its bottom margin
+        // edge is its baseline.
+        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "textarea" })
+        {
+            return Align(box, containerStyle, line, marginHeight, marginHeight, box.Margin.Top);
+        }
+
+        var flexOrGrid = Block.BlockLayout.IsFlexContainer(box.Style) || Block.BlockLayout.IsGridContainer(box.Style);
+        if (!Block.IntrinsicSizes.HasLayoutContainment(box) && flexOrGrid)
+        {
+            // css-flexbox-1 §8.5, css-grid-2 §11.8: the first item's first
+            // baseline, or its bottom border edge when it has none.
+            foreach (var item in box.Children)
+            {
+                if (item is TextBox || Block.BlockLayout.IsOutOfFlow(item.Style))
+                {
+                    continue;
+                }
+
+                var itemTop = contentTop + item.Frame.Y;
+                ascent = box.Margin.Top + (TryFindBaseline(item, itemTop + item.Border.Top + item.Padding.Top, last: false, out var itemBaseline)
+                    ? itemBaseline
+                    : itemTop + item.Frame.Height);
+                break;
+            }
+        }
+        else if (!Block.IntrinsicSizes.HasLayoutContainment(box)
+            && !ClipsOverflow(box.Style)
+            && TryFindBaseline(box, contentTop, last: true, out var baseline))
+        {
+            ascent = box.Margin.Top + baseline;
+        }
+
+        return Align(box, containerStyle, line, marginHeight, ascent, box.Margin.Top);
+    }
+
+    /// <summary>The alignment of replaced inline <paramref name="image"/>: its
+    /// bottom edge is its baseline (CSS 2.1 §10.8.1).</summary>
+    private AlignedItem AlignReplaced(ImageBox image, ComputedStyle? containerStyle, int line)
+        => Align(image, containerStyle, line, image.Frame.Height, image.Frame.Height, 0);
+
+    /// <summary>
+    /// Resolves <c>vertical-align</c> (CSS 2.1 §10.8.1, css-inline-3 §4) for a
+    /// box whose margin box is <paramref name="height"/> tall with its baseline
+    /// <paramref name="ascent"/> below its top. Keywords that refer to the
+    /// parent's font use the parent inline box's style.
+    /// </summary>
+    private AlignedItem Align(Box.Box box, ComputedStyle? containerStyle, int line, double height, double ascent, double marginTop)
+    {
+        var parentStyle = box.Parent is InlineBox { Style: { } inlineStyle } ? inlineStyle : containerStyle;
+        var parentSize = ResolveFontSize(parentStyle);
+        var parentSpec = ResolveFontSpec(parentStyle);
+        var value = box.Style?.Get(PropertyId.VerticalAlign);
+        double raise = value switch
+        {
+            CssLength length => ToPxRelative(length, ResolveFontSize(box.Style)),
+            CssPercentage pct => pct.Value / 100d * ResolveLineHeight(box.Style, ResolveFontSize(box.Style), ResolveFontSpec(box.Style)),
+            CssKeyword { Name: "super" } => parentSize / 3 + 1,
+            CssKeyword { Name: "sub" } => -(parentSize / 5 + 1),
+            _ => 0,
+        };
+
+        var parentAscent = _measurer.Baseline(parentSize, parentSpec);
+        return (value as CssKeyword)?.Name switch
+        {
+            "top" => new AlignedItem(box, line, height, LineAnchor.Top, 0, marginTop),
+            "bottom" => new AlignedItem(box, line, height, LineAnchor.Bottom, 0, marginTop),
+            "text-top" => new AlignedItem(box, line, height, LineAnchor.Baseline, -parentAscent, marginTop),
+            "text-bottom" => new AlignedItem(box, line, height, LineAnchor.Baseline,
+                _measurer.NormalLineHeight(parentSize, parentSpec) - parentAscent - height, marginTop),
+            // The midpoint sits half the parent's x-height above the baseline;
+            // the measurer has no x-height, so it is taken as 0.5em.
+            "middle" => new AlignedItem(box, line, height, LineAnchor.Baseline, -parentSize / 4 - height / 2, marginTop),
+            _ => new AlignedItem(box, line, height, LineAnchor.Baseline, -ascent - raise, marginTop),
+        };
+    }
+
+    /// <summary>
+    /// The baseline of the first or last in-flow text fragment under
+    /// <paramref name="box"/>, measured from the top of the box whose content
+    /// starts <paramref name="contentTop"/> below it.
+    /// </summary>
+    private static bool TryFindBaseline(Box.Box box, double contentTop, bool last, out double baseline)
+    {
+        for (var n = 0; n < box.Children.Count; n++)
+        {
+            var child = box.Children[last ? box.Children.Count - 1 - n : n];
+            if (child is TextBox tb)
+            {
+                if (tb.Fragments.Count > 0)
+                {
+                    var fragment = tb.Fragments[last ? tb.Fragments.Count - 1 : 0];
+                    baseline = contentTop + child.Frame.Y + fragment.Y + fragment.Baseline;
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (Block.BlockLayout.IsOutOfFlow(child.Style))
+            {
+                continue;
+            }
+
+            // Fragments under a non-atomic inline box share its formatting
+            // context's coordinates.
+            var childTop = child is InlineBox && child.Style?.Get(PropertyId.Display) is CssKeyword { Name: "inline" }
+                ? contentTop
+                : contentTop + child.Frame.Y + child.Border.Top + child.Padding.Top;
+            if (TryFindBaseline(child, childTop, last, out baseline))
+            {
+                return true;
+            }
+        }
+
+        baseline = 0;
+        return false;
+    }
+
+    private static bool ClipsOverflow(ComputedStyle? style)
+        => style?.Get(PropertyId.OverflowX) is CssKeyword { Name: not ("visible" or "clip") }
+            || style?.Get(PropertyId.OverflowY) is CssKeyword { Name: not ("visible" or "clip") };
+
     // ---- text-overflow: ellipsis + -webkit-line-clamp ------------------------
 
     private const string EllipsisText = "\u2026";
@@ -1683,6 +2017,7 @@ internal sealed class InlineLayout
         ComputedStyle blockStyle,
         double availableWidth,
         double contentHeight,
+        List<LineSpan> lines,
         List<(TextBox Owner, int Index)> fragments,
         List<ImageBox> placedImages,
         List<InlineBox> placedAtomics,
@@ -1695,9 +2030,8 @@ internal sealed class InlineLayout
             return contentHeight;
         }
 
-        // Distinct line tops, ascending. Every fragment on a line carries the
-        // exact cursorY it was placed at, so exact-equality grouping is sound
-        // (AlignLines groups the same way).
+        // Distinct text tops, one per line, ascending. Every fragment on a
+        // line carries the same Y, so exact-equality grouping is sound.
         var lineTops = new List<double>();
         foreach (var (owner, index) in fragments)
         {
@@ -1715,9 +2049,10 @@ internal sealed class InlineLayout
 
         if (clampLines > 0 && lineTops.Count > clampLines)
         {
-            // Lines stack contiguously, so the top of line N+1 is the bottom
-            // of line N — the clamped content height.
-            clampCut = lineTops[clampLines];
+            // Lines stack contiguously, so the top of line N+1's box is the
+            // bottom of line N — the clamped content height. Its text may sit
+            // lower than the box top.
+            clampCut = lines[LineAt(lines, lineTops[clampLines])].Top;
             forcedLineTop = lineTops[clampLines - 1];
             foreach (var fragRef in fragments)
             {

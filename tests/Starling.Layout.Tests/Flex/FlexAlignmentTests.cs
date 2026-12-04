@@ -62,6 +62,22 @@ public sealed class FlexAlignmentTests
         ById(root, "b").Frame.Height.Should().BeApproximately(40, 0.5);
     }
 
+    [TestMethod]
+    [Spec("css-flexbox-1", "https://drafts.csswg.org/css-flexbox-1/#algo-cross-line", section: "9.4")]
+    public void Inline_flex_with_a_definite_height_centers_items_in_that_height()
+    {
+        // A single-line container with a definite cross size gives its line
+        // that size, so the 18px item centers in the 24px box.
+        var root = Layout("""
+            <body><span id="c" style="display:inline-flex; width:24px; height:24px; align-items:center">
+              <i id="a" style="display:block; width:18px; height:18px"></i>
+            </span></body>
+            """, new Size(800, 600));
+
+        ById(root, "a").Frame.Y.Should().BeApproximately(3, 0.01);
+        ById(root, "c").Frame.Height.Should().BeApproximately(24, 0.01);
+    }
+
     // ---------- align-content ----------
 
     [TestMethod]

@@ -1217,7 +1217,7 @@ internal sealed class BlockLayout
     {
         var dy = (contentHeight - usedHeight) / 2d;
         if (dy <= 0
-            || box.Element is not { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace }
+            || box.Element is not { LocalName: "button" or "select", Namespace: Starling.Dom.Element.HtmlNamespace }
             || IsFlexContainer(box.Style)
             || IsGridContainer(box.Style))
         {
