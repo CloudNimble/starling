@@ -71,6 +71,34 @@ public sealed class EngineCssomViewQueryTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-htmlelement-offsetleft", "7")]
+    public async Task offsetLeft_and_offsetTop_measure_from_the_offset_parent()
+    {
+        // Chrome's values. A static body is not subtracted, so its children
+        // report coordinates from the initial containing block; a positioned
+        // body is subtracted at its border edge.
+        var html = @"<!doctype html><html><body style='margin:8px;padding:5px;border:3px solid'>
+            <div id='a' style='margin-left:7px;height:10px'></div>
+            <div id='p' style='position:relative;margin:4px 0 0 11px;border:6px solid;padding:9px 0 0 2px'>
+              <div style='padding-left:13px'><div id='b' style='margin-left:3px;height:10px'></div></div>
+            </div>
+            <div id='f' style='position:fixed;top:30px;left:40px;height:10px'></div>
+            <p id='out'>?</p>
+            <script>
+                function at(id) { var e = document.getElementById(id); return id + '=' + e.offsetLeft + ',' + e.offsetTop; }
+                var seen = [at('a'), at('b'), at('f'), at('p')];
+                document.body.style.position = 'relative';
+                seen.push(at('a'), at('p'));
+                document.getElementById('out').textContent = 'offsets ' + seen.join(' ');
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("offsets a=23,16 b=18,9 f=40,30 p=27,30 a=15,8 p=19,22");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement", "5")]
     public async Task scrollingElement_in_quirks_mode_is_the_body_unless_the_body_scrolls_on_its_own()
     {

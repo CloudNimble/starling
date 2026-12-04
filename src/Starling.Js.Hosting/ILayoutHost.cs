@@ -40,9 +40,7 @@ public interface ILayoutHost
     /// <summary>Metrics modelled on the HTMLElement layout
     /// properties: <c>offsetWidth</c> / <c>offsetHeight</c> include the
     /// border box; <c>offsetTop</c> / <c>offsetLeft</c> are relative to
-    /// the offset parent. The host approximates the offset parent as the
-    /// document origin — good enough for most pages, exact for absolute
-    /// positioning chains lands with the offsetParent walk.</summary>
+    /// the offset parent.</summary>
     bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics);
 
     /// <summary>Resolved value of <paramref name="propertyName"/> on

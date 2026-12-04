@@ -303,38 +303,7 @@ internal sealed class BoxLayoutHost : ILayoutHost
         EnsureFresh("getBoundingClientRect");
         if (_boxByElement.TryGetValue(element, out var box))
         {
-            // box.Frame.X/Y is relative to the containing block's content origin;
-            // getBoundingClientRect is document-relative (viewport-relative at
-            // scroll 0). Accumulate each ancestor's frame offset plus its
-            // border+padding (the step from an ancestor's border-box origin to the
-            // content origin its children are measured from) — the same top-down
-            // origin walk DisplayListBuilder does, run bottom-up here.
-            var x = box.Frame.X;
-            var y = box.Frame.Y;
-            // Decision 2 (scroll-model.md): a stuck element reports the STUCK
-            // position, like Chromium. Layout keeps sticky frames natural, so
-            // the same store-computed paint shift is added here — for the box
-            // itself and for any stuck ancestor it rides on. Gated on the
-            // store actually holding sticky entries so the overwhelmingly
-            // common sticky-free read pays one count check, no lookups.
-            var sticky = _scrollState is { HasStickyEntries: true } ? _scrollState : null;
-            if (sticky is not null && box.Element is { } selfEl)
-            {
-                var (sx, sy) = sticky.GetStickyShift(selfEl);
-                x += sx;
-                y += sy;
-            }
-            for (var p = box.Parent; p is not null; p = p.Parent)
-            {
-                x += p.Frame.X + p.Border.Left + p.Padding.Left;
-                y += p.Frame.Y + p.Border.Top + p.Padding.Top;
-                if (sticky is not null && p.Element is { } ancestorEl)
-                {
-                    var (sx, sy) = sticky.GetStickyShift(ancestorEl);
-                    x += sx;
-                    y += sy;
-                }
-            }
+            var (x, y) = BorderEdgeInDocument(box);
             rect = new LayoutRect(x, y, box.Frame.Width, box.Frame.Height);
             return true;
         }
@@ -380,23 +349,134 @@ internal sealed class BoxLayoutHost : ILayoutHost
         if (_boxByElement.TryGetValue(element, out var box))
         {
             var frame = box.Frame;
-            var padding = box.Padding;
             // offsetWidth/Height = border box (frame). clientWidth/Height
-            // = padding box (frame minus borders). Without borders the
-            // numbers coincide, which is fine for our snapshot.
+            // = padding box (frame minus borders).
             var border = box.Border;
+            var (left, top) = OffsetFromOffsetParent(box);
             metrics = new OffsetMetrics(
                 OffsetWidth: frame.Width,
                 OffsetHeight: frame.Height,
-                OffsetTop: frame.Y,
-                OffsetLeft: frame.X,
+                OffsetTop: top,
+                OffsetLeft: left,
                 ClientWidth: Math.Max(0, frame.Width - border.Horizontal),
                 ClientHeight: Math.Max(0, frame.Height - border.Vertical));
-            _ = padding; // reserved for scrollWidth/Height once content overflow is wired.
             return true;
         }
         metrics = default;
         return false;
+    }
+
+    /// <summary>
+    /// CSSOM View §7 <c>offsetLeft</c>/<c>offsetTop</c>: the border edge
+    /// measured from the offset parent's padding edge, or from the initial
+    /// containing block when there is no offset parent. Like Chromium, a
+    /// static <c>body</c> offset parent is not subtracted and a positioned one
+    /// is subtracted at its border edge.
+    /// </summary>
+    private (double Left, double Top) OffsetFromOffsetParent(Box box)
+    {
+        if (IsElement(box, "body"))
+        {
+            return (0, 0);
+        }
+
+        var (x, y) = BorderEdgeInDocument(box);
+        if (OffsetParent(box) is not { } parent)
+        {
+            return (x, y);
+        }
+
+        var positioned = IsPositioned(parent);
+        if (IsElement(parent, "body") && !positioned)
+        {
+            return (x, y);
+        }
+
+        var (px, py) = BorderEdgeInDocument(parent);
+        if (!IsElement(parent, "body"))
+        {
+            px += parent.Border.Left;
+            py += parent.Border.Top;
+        }
+
+        return (x - px, y - py);
+    }
+
+    /// <summary>CSSOM View §7 <c>offsetParent</c>, over the box tree.</summary>
+    private static Box? OffsetParent(Box box)
+    {
+        if (box.Element is not { } element
+            || element.ParentNode is Document
+            || IsElement(box, "body")
+            || box.Style?.Get(PropertyId.Position) is CssKeyword { Name: "fixed" })
+        {
+            return null;
+        }
+
+        var positioned = IsPositioned(box);
+        for (var ancestor = box.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor.Element is null)
+            {
+                continue;
+            }
+
+            if (IsPositioned(ancestor)
+                || IsElement(ancestor, "body")
+                || (!positioned && (IsElement(ancestor, "td") || IsElement(ancestor, "th") || IsElement(ancestor, "table"))))
+            {
+                return ancestor;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsPositioned(Box box) =>
+        box.Style?.Get(PropertyId.Position) is CssKeyword { Name: not "static" };
+
+    private static bool IsElement(Box box, string localName) =>
+        box.Element is { Namespace: Element.HtmlNamespace } element && element.LocalName == localName;
+
+    /// <summary>
+    /// The border-box origin of <paramref name="box"/> in document
+    /// coordinates (viewport coordinates at scroll 0), including sticky shifts.
+    /// </summary>
+    private (double X, double Y) BorderEdgeInDocument(Box box)
+    {
+        // box.Frame.X/Y is relative to the containing block's content origin.
+        // Accumulate each ancestor's frame offset plus its border+padding (the
+        // step from an ancestor's border-box origin to the content origin its
+        // children are measured from) — the same top-down origin walk
+        // DisplayListBuilder does, run bottom-up here.
+        var x = box.Frame.X;
+        var y = box.Frame.Y;
+        // Decision 2 (scroll-model.md): a stuck element reports the STUCK
+        // position, like Chromium. Layout keeps sticky frames natural, so
+        // the same store-computed paint shift is added here — for the box
+        // itself and for any stuck ancestor it rides on. Gated on the
+        // store actually holding sticky entries so the overwhelmingly
+        // common sticky-free read pays one count check, no lookups.
+        var sticky = _scrollState is { HasStickyEntries: true } ? _scrollState : null;
+        if (sticky is not null && box.Element is { } selfEl)
+        {
+            var (sx, sy) = sticky.GetStickyShift(selfEl);
+            x += sx;
+            y += sy;
+        }
+        for (var p = box.Parent; p is not null; p = p.Parent)
+        {
+            x += p.Frame.X + p.Border.Left + p.Padding.Left;
+            y += p.Frame.Y + p.Border.Top + p.Padding.Top;
+            if (sticky is not null && p.Element is { } ancestorEl)
+            {
+                var (sx, sy) = sticky.GetStickyShift(ancestorEl);
+                x += sx;
+                y += sy;
+            }
+        }
+
+        return (x, y);
     }
 
     public bool TryGetScrollMetrics(Element element, out ScrollMetrics metrics)
