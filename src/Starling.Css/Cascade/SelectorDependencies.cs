@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Selectors;
+using Starling.Dom;
+
+namespace Starling.Css.Cascade;
+
+/// <summary>Which elements a DOM change can restyle.</summary>
+public enum StyleChangeReach
+{
+    Unknown = 0,
+
+    /// <summary>The changed element and its descendants.</summary>
+    Subtree,
+
+    /// <summary>The changed element's parent and the parent's descendants.</summary>
+    ParentSubtree,
+
+    /// <summary>Any element.</summary>
+    Document,
+}
+
+/// <summary>What the selectors of a set of style sheets read beyond each
+/// element's own subtree: names under <c>:has()</c>, names in sibling and
+/// <c>of S</c> selectors, and the compounds inside <c>:has()</c>.</summary>
+internal sealed class SelectorDependencies
+{
+    // Pseudo-classes that match only through a SelectorMatchContext.
+    private static readonly HashSet<string> s_statePseudoClasses =
+    [
+        "hover", "active", "focus", "focus-visible", "focus-within", "target", "target-within",
+    ];
+
+    private static readonly HashSet<string> s_structuralPseudoClasses =
+    [
+        "empty", "first-child", "last-child", "only-child", "first-of-type", "last-of-type", "only-of-type",
+        "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type",
+    ];
+
+    // Class names compare without case: quirks mode matches them that way.
+    private readonly HashSet<string> _hasClassNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _hasAttributeNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _siblingClassNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _siblingAttributeNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<HasDependency> _has = [];
+    private bool _nestedHas;
+
+    /// <summary>One <c>:has()</c> and the compound that holds it, which every
+    /// anchor matches.</summary>
+    private sealed class HasDependency(CompoundSelector anchor)
+    {
+        public CompoundSelector Anchor { get; } = anchor;
+
+        public List<CompoundSelector> Compounds { get; } = [];
+
+        /// <summary>The compounds of one-part <c>:has(&gt; X)</c> arguments,
+        /// which make only an element's parent the anchor.</summary>
+        public List<CompoundSelector> ChildCompounds { get; } = [];
+
+        /// <summary>The compounds whose match on an element changes when a
+        /// sibling or child of that element is inserted or removed, and whose
+        /// element is not a sibling of the anchor.</summary>
+        public List<CompoundSelector> StructuralCompounds { get; } = [];
+    }
+
+    public bool UsesEmpty { get; private set; }
+
+    public static SelectorDependencies Of(IEnumerable<SelectorList> lists)
+    {
+        var dependencies = new SelectorDependencies();
+        foreach (var list in lists)
+        {
+            dependencies.Walk(list, has: null, hasArgument: false, siblingContext: false);
+        }
+
+        return dependencies;
+    }
+
+    public void UnionWith(SelectorDependencies other)
+    {
+        _hasClassNames.UnionWith(other._hasClassNames);
+        _hasAttributeNames.UnionWith(other._hasAttributeNames);
+        _siblingClassNames.UnionWith(other._siblingClassNames);
+        _siblingAttributeNames.UnionWith(other._siblingAttributeNames);
+        _has.AddRange(other._has);
+        _nestedHas |= other._nestedHas;
+        UsesEmpty |= other.UsesEmpty;
+    }
+
+    /// <summary>The elements whose style can change when the attribute
+    /// <paramref name="name"/> of <paramref name="element"/> changes from
+    /// <paramref name="oldValue"/> to its current value.</summary>
+    public StyleChangeReach AttributeChangeReach(Element element, string name, string? oldValue)
+    {
+        if (!string.Equals(name, "class", StringComparison.Ordinal))
+        {
+            return Reach(_hasAttributeNames.Contains(name), _siblingAttributeNames.Contains(name));
+        }
+
+        var inHas = _hasAttributeNames.Contains(name);
+        var inSibling = _siblingAttributeNames.Contains(name);
+        var oldTokens = Tokens(oldValue);
+        var newTokens = Tokens(element.GetAttribute("class"));
+        foreach (var token in oldTokens)
+        {
+            if (!newTokens.Contains(token))
+            {
+                inHas |= _hasClassNames.Contains(token);
+                inSibling |= _siblingClassNames.Contains(token);
+            }
+        }
+
+        foreach (var token in newTokens)
+        {
+            if (!oldTokens.Contains(token))
+            {
+                inHas |= _hasClassNames.Contains(token);
+                inSibling |= _siblingClassNames.Contains(token);
+            }
+        }
+
+        return Reach(inHas, inSibling);
+    }
+
+    /// <summary>The elements whose style can change through <c>:has()</c>
+    /// when <paramref name="child"/> is inserted under or removed from
+    /// <paramref name="parent"/>: <see cref="StyleChangeReach.Subtree"/> when
+    /// no <c>:has()</c> match changes, <see cref="StyleChangeReach.ParentSubtree"/>
+    /// when only the parent's can. <paramref name="child"/>'s subtree must be as
+    /// it was at the change. <paramref name="interactive"/> tells whether state
+    /// pseudo-classes such as <c>:focus</c> can match.</summary>
+    public StyleChangeReach ChildListChangeReach(Node parent, Node child, bool interactive)
+    {
+        if (_has.Count == 0)
+        {
+            return StyleChangeReach.Subtree;
+        }
+
+        if (_nestedHas)
+        {
+            return StyleChangeReach.Document;
+        }
+
+        // The caller restyles the parent's subtree. A :has() match outside it
+        // that the change can flip belongs to an inclusive ancestor of the
+        // parent or to an earlier sibling of one.
+        var anchors = new List<Element>();
+        for (Node? n = parent; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
+        {
+            for (var e = n as Element; e is not null; e = PreviousElement(e))
+            {
+                anchors.Add(e);
+            }
+        }
+
+        var reach = StyleChangeReach.Subtree;
+        foreach (var has in _has)
+        {
+            if (!AnyMayMatch(anchors, has.Anchor, interactive))
+            {
+                continue;
+            }
+
+            if (child is Element element && SubtreeMayMatch(element, has.Compounds, interactive))
+            {
+                return StyleChangeReach.Document;
+            }
+
+            if (parent is Element parentElement && MayMatchAny(parentElement, has.StructuralCompounds, interactive, exactEmpty: false))
+            {
+                return StyleChangeReach.Document;
+            }
+
+            for (var sibling = parent.FirstChild; sibling is not null; sibling = sibling.NextSibling)
+            {
+                if (sibling is Element siblingElement && MayMatchAny(siblingElement, has.StructuralCompounds, interactive, exactEmpty: false))
+                {
+                    return StyleChangeReach.Document;
+                }
+            }
+
+            if (child is Element root
+                && parent is Element anchor
+                && MayMatch(anchor, has.Anchor, interactive, exactEmpty: false)
+                && MayMatchAny(root, has.ChildCompounds, interactive, exactEmpty: true))
+            {
+                reach = StyleChangeReach.ParentSubtree;
+            }
+        }
+
+        return reach;
+    }
+
+    private static Element? PreviousElement(Element element)
+    {
+        for (var n = element.PreviousSibling; n is not null; n = n.PreviousSibling)
+        {
+            if (n is Element e)
+            {
+                return e;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool AnyMayMatch(List<Element> elements, CompoundSelector compound, bool interactive)
+    {
+        foreach (var element in elements)
+        {
+            if (MayMatch(element, compound, interactive, exactEmpty: false))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static StyleChangeReach Reach(bool inHas, bool inSibling)
+        => inHas ? StyleChangeReach.Document
+            : inSibling ? StyleChangeReach.ParentSubtree
+            : StyleChangeReach.Subtree;
+
+    private static HashSet<string> Tokens(string? value)
+        => value is null
+            ? []
+            : new HashSet<string>(value.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+
+    // The subtree is inserted or removed whole, so its :empty states are
+    // the ones before the removal or after the insertion.
+    private static bool SubtreeMayMatch(Element root, List<CompoundSelector> compounds, bool interactive)
+    {
+        if (MayMatchAny(root, compounds, interactive, exactEmpty: true))
+        {
+            return true;
+        }
+
+        for (var child = root.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Element element && SubtreeMayMatch(element, compounds, interactive))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MayMatchAny(Element element, List<CompoundSelector> compounds, bool interactive, bool exactEmpty)
+    {
+        foreach (var compound in compounds)
+        {
+            if (MayMatch(element, compound, interactive, exactEmpty))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // False only when a type, id, class or attribute presence test of the
+    // compound fails, a state pseudo-class cannot match, or, with
+    // exactEmpty, :empty fails. Position and other pseudo-classes may match.
+    private static bool MayMatch(Element element, CompoundSelector compound, bool interactive, bool exactEmpty)
+    {
+        foreach (var simple in compound.SimpleSelectors)
+        {
+            var fails = simple switch
+            {
+                TypeSelector type => !element.LocalName.Equals(type.LocalName, StringComparison.OrdinalIgnoreCase),
+                IdSelector id => !string.Equals(element.Id, id.Id, StringComparison.OrdinalIgnoreCase),
+                ClassSelector c => !HasClassIgnoringCase(element, c.ClassName),
+                AttributeSelector attribute => element.GetAttribute(attribute.Name) is null,
+                PseudoClassSelector { Name: "empty" } => exactEmpty && !IsEmpty(element),
+                PseudoClassSelector pseudo => !interactive && s_statePseudoClasses.Contains(pseudo.Name),
+                _ => false,
+            };
+            if (fails)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // The definition SelectorMatcher uses.
+    private static bool IsEmpty(Element element)
+    {
+        for (var child = element.FirstChild; child is not null; child = child.NextSibling)
+        {
+            var content = child switch
+            {
+                Element => true,
+                Text text => text.Data.Length != 0,
+                CData data => data.Data.Length != 0,
+                _ => false,
+            };
+            if (content)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasClassIgnoringCase(Element element, string className)
+    {
+        foreach (var token in Tokens(element.GetAttribute("class")))
+        {
+            if (string.Equals(token, className, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // hasArgument: the list is the relative selector list of a :has().
+    private void Walk(SelectorList list, HasDependency? has, bool hasArgument, bool siblingContext)
+    {
+        foreach (var complex in list.Selectors)
+        {
+            var sibling = siblingContext;
+            foreach (var part in complex.Parts)
+            {
+                sibling |= part.CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling;
+            }
+
+            // Within a relative :has() argument, the leading parts reached only
+            // through sibling combinators are siblings of the anchor.
+            var anchorSiblings = has is not null;
+            for (var i = 0; i < complex.Parts.Count; i++)
+            {
+                var part = complex.Parts[i];
+                anchorSiblings &= part.CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling;
+                if (has is not null && hasArgument && complex.Parts.Count == 1 && part.CombinatorFromPrevious == SelectorCombinator.Child)
+                {
+                    has.ChildCompounds.Add(part.Compound);
+                    if (IsStructural(part.Compound))
+                    {
+                        has.StructuralCompounds.Add(part.Compound);
+                    }
+                }
+                else if (has is not null)
+                {
+                    has.Compounds.Add(part.Compound);
+                    var adjacent = part.CombinatorFromPrevious == SelectorCombinator.NextSibling
+                        || (i + 1 < complex.Parts.Count && complex.Parts[i + 1].CombinatorFromPrevious == SelectorCombinator.NextSibling);
+                    if (!anchorSiblings && (adjacent || IsStructural(part.Compound)))
+                    {
+                        has.StructuralCompounds.Add(part.Compound);
+                    }
+                }
+
+                WalkCompound(part.Compound, has, sibling);
+            }
+        }
+    }
+
+    private void WalkCompound(CompoundSelector compound, HasDependency? has, bool sibling)
+    {
+        foreach (var simple in compound.SimpleSelectors)
+        {
+            switch (simple)
+            {
+                case ClassSelector c:
+                    Add(c.ClassName, has is not null, sibling, _hasClassNames, _siblingClassNames);
+                    break;
+                case AttributeSelector attribute:
+                    Add(attribute.Name, has is not null, sibling, _hasAttributeNames, _siblingAttributeNames);
+                    break;
+                case PseudoClassSelector pseudo:
+                    UsesEmpty |= pseudo.Name == "empty";
+                    switch (pseudo.Argument)
+                    {
+                        case SelectorList nested when pseudo.Name == "has":
+                            _nestedHas |= has is not null;
+                            var dependency = new HasDependency(compound);
+                            _has.Add(dependency);
+                            Walk(nested, dependency, hasArgument: true, sibling);
+                            break;
+                        case SelectorList nested:
+                            Walk(nested, has, hasArgument: false, sibling);
+                            break;
+                        case NthArgument { OfSelector: { } of }:
+                            Walk(of, has, hasArgument: false, siblingContext: true);
+                            break;
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    private static void Add(string name, bool inHas, bool sibling, HashSet<string> hasNames, HashSet<string> siblingNames)
+    {
+        if (inHas)
+        {
+            hasNames.Add(name);
+        }
+
+        if (sibling)
+        {
+            siblingNames.Add(name);
+        }
+    }
+
+    private static bool IsStructural(CompoundSelector compound)
+    {
+        foreach (var simple in compound.SimpleSelectors)
+        {
+            if (simple is not PseudoClassSelector pseudo)
+            {
+                continue;
+            }
+
+            if (s_structuralPseudoClasses.Contains(pseudo.Name))
+            {
+                return true;
+            }
+
+            var nested = pseudo.Argument switch
+            {
+                SelectorList list => list,
+                NthArgument { OfSelector: { } of } => of,
+                _ => null,
+            };
+            if (nested is null)
+            {
+                continue;
+            }
+
+            foreach (var complex in nested.Selectors)
+            {
+                foreach (var part in complex.Parts)
+                {
+                    if (part.CombinatorFromPrevious == SelectorCombinator.NextSibling || IsStructural(part.Compound))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+}

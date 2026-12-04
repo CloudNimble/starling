@@ -68,16 +68,17 @@ internal static class QueryContainers
         // The passes below change the kept cache in place, so the stored styles
         // stay valid only if this layout converges and stores them again.
         if (retainStyles
-            && DrainInlineStyleWrites(document, out var writes)
+            && DrainStyleChanges(document, out var changes)
+            && changes.All(change => change is InlineStyleChange)
             && previous?.Styles is { } kept
             && style.HasRuleInputs(kept.Inputs)
             && !style.ReferencedAttributeNames.Contains("style"))
         {
             cache = kept.Cache;
             reads = kept.Reads;
-            foreach (var element in writes)
+            foreach (var change in changes)
             {
-                RemoveSubtree(cache, element);
+                RemoveSubtree(cache, ((InlineStyleChange)change).Element);
             }
 
             cache.ClearShared();
@@ -138,18 +139,18 @@ internal static class QueryContainers
         }
     }
 
-    /// <summary>Drains <paramref name="document"/>'s inline style write log, as
-    /// <see cref="Document.TryDrainInlineStyleWrites"/> does. The log restarts,
+    /// <summary>Drains <paramref name="document"/>'s style change log, as
+    /// <see cref="Document.TryDrainStyleChanges"/> does. The log restarts,
     /// so the styles retained for the document no longer know every write
     /// since they were computed and are dropped.</summary>
-    internal static bool DrainInlineStyleWrites(Document document, out IReadOnlyList<Element> writes)
+    internal static bool DrainStyleChanges(Document document, out IReadOnlyList<StyleChange> changes)
     {
         if (s_converged.TryGetValue(document, out var previous) && previous.Styles is not null)
         {
             s_converged.AddOrUpdate(document, previous with { Styles = null });
         }
 
-        return document.TryDrainInlineStyleWrites(out writes);
+        return document.TryDrainStyleChanges(out changes);
     }
 
     /// <summary>The container sizes the last layout of

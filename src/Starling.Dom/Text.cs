@@ -22,7 +22,7 @@ public abstract class CharacterData : Node
 
             var oldData = _data;
             _data = normalized;
-            OwnerDocument?.NoteStyleInputChange();
+            OwnerDocument?.NoteCharacterDataChange(this, oldData);
             OnTreeMutated(affectsLayout: ParentNode is null || !NeverRenders(ParentNode));
             OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.TextChanged);
             OwnerDocument?.CharacterDataMutated?.Invoke(this, oldData);

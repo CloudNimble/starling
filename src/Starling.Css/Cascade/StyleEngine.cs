@@ -65,6 +65,61 @@ public sealed class StyleEngine
     /// heuristic treats as cosmetic.</summary>
     public IReadOnlySet<string> ReferencedAttributeNames => _referencedAttributes;
 
+    // Merged from the sheet indexes on first use after a sheet change.
+    private SelectorDependencies? _dependencies;
+
+    private SelectorDependencies Dependencies
+    {
+        get
+        {
+            if (_dependencies is null)
+            {
+                var merged = new SelectorDependencies();
+                foreach (var index in _sheetIndexes.Values)
+                {
+                    merged.UnionWith(index.Dependencies);
+                }
+
+                _dependencies = merged;
+            }
+
+            return _dependencies;
+        }
+    }
+
+    /// <summary>The elements whose style can change when the attribute
+    /// <paramref name="name"/> of <paramref name="element"/> changes from
+    /// <paramref name="oldValue"/> (null when absent) to its current value,
+    /// through selectors alone. Valid for <c>class</c>, <c>data-*</c> and
+    /// <c>aria-*</c>, which no property or pseudo-class reads otherwise except
+    /// the element's own <c>attr()</c>.</summary>
+    public StyleChangeReach AttributeChangeReach(Element element, string name, string? oldValue)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(name);
+        return Dependencies.AttributeChangeReach(element, name, oldValue);
+    }
+
+    /// <summary>The elements whose style can change through <c>:has()</c> when
+    /// <paramref name="child"/> is inserted under or removed from
+    /// <paramref name="parent"/>. <see cref="StyleChangeReach.Subtree"/>: no
+    /// <c>:has()</c> match changes. <see cref="StyleChangeReach.ParentSubtree"/>:
+    /// only the parent's matches can change, which restyles the parent's
+    /// parent's subtree. Pass <paramref name="child"/>'s subtree as it was at
+    /// the change. Apart from <c>:has()</c>, a child list change restyles at
+    /// most <paramref name="parent"/>'s subtree, plus the parent's parent's
+    /// subtree when <see cref="UsesEmpty"/> and the parent's emptiness
+    /// changed.</summary>
+    public StyleChangeReach ChildListChangeReach(Node parent, Node child)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        ArgumentNullException.ThrowIfNull(child);
+        return Dependencies.ChildListChangeReach(parent, child, interactive: InteractionContext is not null);
+    }
+
+    /// <summary>Whether any selector uses <c>:empty</c>.</summary>
+    public bool UsesEmpty => Dependencies.UsesEmpty;
+
     /// <summary>Resolver built from every <c>@counter-style</c> rule in the
     /// attached stylesheets (CSS Counter Styles 3 §3). Holds the predefined
     /// styles plus any author-defined ones. Use
@@ -291,6 +346,7 @@ public sealed class StyleEngine
         }
 
         _sheetIndexes[sheet] = index;
+        _dependencies = null;
         _structuralRebuildSensitive |= index.UsesHasOrEmpty;
         _referencedAttributes.UnionWith(index.ReferencedAttributes);
         RegisterKeyframesFromSheet(sheet);
@@ -309,6 +365,7 @@ public sealed class StyleEngine
         }
 
         _sheetIndexes.Remove(sheet);
+        _dependencies = null;
         _structuralRebuildSensitive = _sheetIndexes.Values.Any(index => index.UsesHasOrEmpty);
         _referencedAttributes.Clear();
         foreach (var idx in _sheetIndexes.Values)
@@ -331,6 +388,7 @@ public sealed class StyleEngine
         _documentSheets.Clear();
         _shadowScopes.Clear();
         _sheetIndexes.Clear();
+        _dependencies = null;
         _referencedAttributes.Clear();
         _structuralRebuildSensitive = false;
         foreach (var origin in Enum.GetValues<StyleOrigin>())
@@ -509,6 +567,8 @@ public sealed class StyleEngine
         public bool UsesHasOrEmpty { get; set; }
 
         public IReadOnlyCollection<string> ReferencedAttributes { get; set; } = [];
+
+        public SelectorDependencies Dependencies { get; set; } = new();
     }
 
     private static readonly ConditionalWeakTable<StyleSheet, SheetIndex> s_sheetIndexes = new();
@@ -551,6 +611,7 @@ public sealed class StyleEngine
         var attributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CollectReferencedAttributes(index, attributes);
         index.ReferencedAttributes = attributes;
+        index.Dependencies = SelectorDependencies.Of(index.SelectorLists);
         return index;
     }
 

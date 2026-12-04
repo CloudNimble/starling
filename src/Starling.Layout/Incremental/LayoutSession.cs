@@ -174,20 +174,24 @@ public sealed class LayoutSession
     /// computed style. The result equals a layout from scratch with
     /// <see cref="Style"/>, <paramref name="measurer"/> and the session's images.
     /// </summary>
-    /// <remarks>The retained tree is reused when the only document writes
-    /// since the last such layout set inline <c>style</c> attributes and no
-    /// selector reads that attribute: an inline style then changes only its
-    /// own element's style and what its descendants inherit, so the written
-    /// subtrees are restyled and rebuilt and the changed paths laid out again.
-    /// The rule inputs, container sizes, measurer and images the tree was built
-    /// with must also hold; otherwise the document is rebuilt.</remarks>
+    /// <remarks>The retained tree is reused when the document's style change
+    /// log lists every change since the last such layout and the selectors
+    /// confine each change to a subtree: an inline style or attribute write
+    /// restyles its element's subtree, or its parent's subtree under a sibling
+    /// selector, and a child list or text change restyles its parent's subtree.
+    /// A change that can alter a <c>:has()</c> match outside that, and an inline
+    /// style write while a selector reads the <c>style</c> attribute, rebuild
+    /// the document. Those subtrees are restyled and rebuilt and the changed
+    /// paths laid out again. The rule inputs, container sizes, measurer and
+    /// images the tree was built with must also hold; otherwise the document
+    /// is rebuilt.</remarks>
     public BlockBox LayoutForScript(Document document, Size viewport, ITextMeasurer measurer, CancellationToken abort)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(measurer);
 
-        var missedWrites = document.InlineStyleWriteDrains != _scriptBuild?.Drains;
-        var onlyInlineStyleWrites = QueryContainers.DrainInlineStyleWrites(document, out var writes) && !missedWrites;
+        var missedChanges = document.StyleChangeDrains != _scriptBuild?.Drains;
+        var logComplete = QueryContainers.DrainStyleChanges(document, out var changes) && !missedChanges;
         var built = _scriptBuild;
         // Cleared until this layout completes: an aborted pass leaves the tree
         // part rebuilt.
@@ -201,12 +205,11 @@ public sealed class LayoutSession
             var cachesWereCoherent = _scrollCachesCoherent;
             _scrollCachesCoherent = false;
 
-            if (onlyInlineStyleWrites
+            if (logComplete
                 && built is not null
                 && viewport == _viewport
                 && built.Holds(_style, measurer, _images)
-                && !_style.ReferencedAttributeNames.Contains("style")
-                && RestyleWritten(writes))
+                && RestyleChanged(changes))
             {
                 var scoped = scroll is not null && cachesWereCoherent;
                 RunLayout(measurer, viewport, abort, incremental: true, scrollSink: scoped ? _relaidScrollers : null);
@@ -227,7 +230,7 @@ public sealed class LayoutSession
                     }
 
                     _scrollCachesCoherent = scroll is not null;
-                    _scriptBuild = built with { Drains = document.InlineStyleWriteDrains };
+                    _scriptBuild = built with { Drains = document.StyleChangeDrains };
                     return _root!;
                 }
 
@@ -241,7 +244,7 @@ public sealed class LayoutSession
             {
                 _scriptBuild = new ScriptBuild(inputs, sizes, _style.ContainerSizeLookup, measurer, _images.Version)
                 {
-                    Drains = document.InlineStyleWriteDrains,
+                    Drains = document.StyleChangeDrains,
                 };
             }
 
@@ -253,14 +256,152 @@ public sealed class LayoutSession
         }
     }
 
-    // Restyles and rebuilds the subtree of each written element in the tree.
-    // A disconnected element affects no box until it is inserted, and an
-    // insertion is not an inline style write.
-    private bool RestyleWritten(IReadOnlyList<Element> writes)
+    // Rebuilds the box subtree of each element whose subtree the changes can
+    // restyle. Returns false when a change can restyle more than subtrees or
+    // a subtree cannot be rebuilt in place. A change under a node that has
+    // since left the document is covered by that node's removal.
+    private bool RestyleChanged(IReadOnlyList<StyleChange> changes)
     {
-        foreach (var element in writes)
+        if (changes.Count == 0)
         {
-            if (element.IsConnected && !RebuildAndSplice(element, nowMs: null))
+            return true;
+        }
+
+        HashSet<Node>? changedChildren = null;
+        foreach (var change in changes)
+        {
+            switch (change)
+            {
+                case ChildInsertedChange inserted:
+                    (changedChildren ??= []).Add(inserted.Child);
+                    break;
+                case TextChange text:
+                    (changedChildren ??= []).Add(text.Text);
+                    break;
+            }
+        }
+
+        var roots = new List<Node>(changes.Count);
+        foreach (var change in changes)
+        {
+            switch (change)
+            {
+                case InlineStyleChange write:
+                    if (_style.ReferencedAttributeNames.Contains("style"))
+                    {
+                        return false;
+                    }
+
+                    roots.Add(write.Element);
+                    break;
+
+                case AttributeChange write:
+                    switch (_style.AttributeChangeReach(write.Element, write.Name, write.OldValue))
+                    {
+                        case StyleChangeReach.Subtree:
+                            roots.Add(write.Element);
+                            break;
+                        case StyleChangeReach.ParentSubtree when write.Element.ParentNode is { } siblings:
+                            roots.Add(siblings);
+                            break;
+                        case StyleChangeReach.ParentSubtree:
+                            break;
+                        default:
+                            return false;
+                    }
+
+                    break;
+
+                case ChildInsertedChange inserted:
+                    if (!AddChildListRoot(roots, inserted.Parent, inserted.Child, changedChildren))
+                    {
+                        return false;
+                    }
+
+                    break;
+
+                case ChildRemovedChange removed:
+                    if (!AddChildListRoot(roots, removed.Parent, removed.Child, changedChildren))
+                    {
+                        return false;
+                    }
+
+                    break;
+
+                case TextChange { Text: var text, WasEmpty: var wasEmpty }:
+                    if (text.ParentNode is { } holder)
+                    {
+                        var emptinessChanged = _style.UsesEmpty && wasEmpty != (text.Data.Length == 0);
+                        roots.Add(emptinessChanged ? holder.ParentNode ?? holder : holder);
+                    }
+
+                    break;
+
+                default:
+                    return false;
+            }
+        }
+
+        return RebuildRoots(roots);
+    }
+
+    private bool AddChildListRoot(List<Node> roots, Node parent, Node child, HashSet<Node>? changedChildren)
+    {
+        var reach = _style.ChildListChangeReach(parent, child);
+        if (reach == StyleChangeReach.Document)
+        {
+            return false;
+        }
+
+        // A :has(> X) match or :empty on the parent decides its own style and,
+        // through sibling combinators, its siblings'.
+        var parentMatchChanges = reach == StyleChangeReach.ParentSubtree
+            || (_style.UsesEmpty && !HasUnchangedContent(parent, changedChildren));
+        roots.Add(parentMatchChanges ? Up(parent) ?? parent : parent);
+        return true;
+    }
+
+    // True when the node keeps a child that makes it non-empty both before
+    // and after the changes.
+    private static bool HasUnchangedContent(Node node, HashSet<Node>? changedChildren)
+    {
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (changedChildren?.Contains(child) == true)
+            {
+                continue;
+            }
+
+            if (child is Element || (child is Starling.Dom.Text text && text.Data.Length != 0))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool RebuildRoots(List<Node> roots)
+    {
+        var elements = new HashSet<Element>();
+        foreach (var root in roots)
+        {
+            if (!root.IsConnected)
+            {
+                continue;
+            }
+
+            if (MappedAncestorOrSelf(root) is not { } element)
+            {
+                return false;
+            }
+
+            elements.Add(element);
+        }
+
+        foreach (var element in elements)
+        {
+            if (!HasAncestorIn(element, elements) && !RebuildWithin(element))
             {
                 return false;
             }
@@ -268,6 +409,60 @@ public sealed class LayoutSession
 
         return true;
     }
+
+    // A level change or split re-buckets the parent's children, so a refused
+    // rebuild retries at the nearest ancestors with boxes before the caller
+    // rebuilds the document.
+    private bool RebuildWithin(Element element)
+    {
+        const int MaxAncestorRetries = 3;
+        for (var attempt = 0; attempt <= MaxAncestorRetries; attempt++)
+        {
+            if (RebuildAndSplice(element, nowMs: null))
+            {
+                return true;
+            }
+
+            if (Up(element) is not { } up || MappedAncestorOrSelf(up) is not { } ancestor)
+            {
+                return false;
+            }
+
+            element = ancestor;
+        }
+
+        return false;
+    }
+
+    // The nearest element at or above the node that has a box. Its rebuild
+    // covers the node's subtree, wherever display: contents or none puts it.
+    private Element? MappedAncestorOrSelf(Node node)
+    {
+        for (Node? n = node; n is not null; n = Up(n))
+        {
+            if (n is Element element && _elementMap.ContainsKey(element))
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasAncestorIn(Element element, HashSet<Element> elements)
+    {
+        for (var n = Up(element); n is not null; n = Up(n))
+        {
+            if (n is Element ancestor && elements.Contains(ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Node? Up(Node node) => node.ParentNode ?? (node as ShadowRoot)?.Host;
 
     /// <summary>What the last <see cref="LayoutForScript"/> built its tree with.</summary>
     private sealed record ScriptBuild(
@@ -575,8 +770,9 @@ public sealed class LayoutSession
             return false; // the root element — full rebuild is simpler
         }
 
+        // Entries can name boxes of replaced or refused subtrees.
         var index = slot.Children.IndexOf(oldBox);
-        if (index < 0)
+        if (index < 0 || !IsAttached(slot))
         {
             return false;
         }

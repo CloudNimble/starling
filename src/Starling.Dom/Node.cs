@@ -744,7 +744,7 @@ public abstract class Node : EventTarget
             DomRange.OnChildInserted(this, child);
         }
 
-        (OwnerDocument ?? this as Document)?.NoteStyleInputChange();
+        (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
         var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: childAffectsLayout);
         if (childAffectsLayout)
@@ -889,9 +889,7 @@ public abstract class Node : EventTarget
         ParentNode = null;
         PreviousSibling = null;
         NextSibling = null;
-        // Cache before nulling refs above? We already read `this` after the
-        // unhook, so call the lookup now while the type is known.
-        (parent.OwnerDocument ?? parent as Document)?.NoteStyleInputChange();
+        (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)

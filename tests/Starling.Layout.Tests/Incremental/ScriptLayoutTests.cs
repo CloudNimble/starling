@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Reflection;
 using AwesomeAssertions;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
@@ -200,6 +201,383 @@ public sealed class ScriptLayoutTests
         var relaid = ForScript(session, document);
 
         Find(relaid, "s").Frame.Width.Should().Be(50);
+    }
+
+    public static IEnumerable<object[]> DomChanges()
+    {
+        static object[] Row(string name, string css, string body, Action<Document> change) => [name, css, body, change];
+
+        static Element Get(Document document, string id) => document.GetElementById(id)!;
+
+        static Element Div(Document document, string className)
+        {
+            var div = document.CreateElement("div");
+            div.SetAttribute("class", className);
+            return div;
+        }
+
+        const string Box = ".k { width: 10px; height: 1px; } ";
+
+        yield return Row(
+            "class write restyles a later sibling",
+            Box + ".on ~ .s .k { width: 50px; }",
+            "<div id=a></div><div></div><div class=s><div id=k class=k></div></div>",
+            d => Get(d, "a").SetAttribute("class", "on"));
+        yield return Row(
+            "class write moves an nth-child of match",
+            Box + ":nth-child(2 of .on) { width: 50px; }",
+            "<div id=a class=k></div><div id=b class=\"k on\"></div><div id=c class=\"k on\"></div>",
+            d => Get(d, "a").SetAttribute("class", "k on"));
+        yield return Row(
+            "class write restyles a :has() anchor's other descendants",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div><span id=a></span></div><div id=k class=k></div></div>",
+            d => Get(d, "a").SetAttribute("class", "on"));
+        yield return Row(
+            "class removal restyles a :has() anchor's later sibling",
+            Box + ".p:has(> .on) + .k { width: 50px; }",
+            "<div class=p><div id=a class=on></div></div><div id=k class=k></div>",
+            d => Get(d, "a").RemoveAttribute("class"));
+        yield return Row(
+            "class write restyles a previous sibling anchor",
+            Box + ".k:has(+ .on) { width: 50px; }",
+            "<div id=k class=k></div><div id=a></div>",
+            d => Get(d, "a").SetAttribute("class", "on"));
+        yield return Row(
+            "class write matched by an attribute selector on class",
+            Box + "[class~=on] + .k { width: 50px; }",
+            "<div id=a></div><div id=k class=k></div>",
+            d => Get(d, "a").SetAttribute("class", "x on"));
+        yield return Row(
+            "class write matched by an attribute selector on class inside :has()",
+            Box + ".p:has([class^=o]) .k { width: 50px; }",
+            "<div class=p><div id=a></div><div id=k class=k></div></div>",
+            d => Get(d, "a").SetAttribute("class", "on"));
+        yield return Row(
+            "class write restyles descendants",
+            Box + ".on .k { width: 50px; }",
+            "<div id=a><div><div id=k class=k></div></div></div>",
+            d => Get(d, "a").SetAttribute("class", "on"));
+        yield return Row(
+            "data attribute write restyles a later sibling",
+            Box + "[data-open] + .k { width: 50px; }",
+            "<div id=a></div><div id=k class=k></div>",
+            d => Get(d, "a").SetAttribute("data-open", ""));
+        yield return Row(
+            "data attribute write restyles a :has() anchor",
+            Box + ".p:has([data-open=yes]) .k { width: 50px; }",
+            "<div class=p><div id=a data-open=no></div><div id=k class=k></div></div>",
+            d => Get(d, "a").SetAttribute("data-open", "yes"));
+        yield return Row(
+            "data attribute write reaches attr() content",
+            "#a::before { content: attr(data-label); }",
+            "<span id=a data-label=x></span><span>after</span>",
+            d => Get(d, "a").SetAttribute("data-label", "a much longer label"));
+        yield return Row(
+            "insert restyles siblings by position",
+            Box + ".k:first-child { width: 50px; } .k + .k { height: 3px; }",
+            "<div id=p><div class=k></div><div class=k></div></div>",
+            d => Get(d, "p").InsertBefore(Div(d, "k"), Get(d, "p").FirstChild));
+        yield return Row(
+            "insert restyles a :has() anchor's other descendants",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "on")));
+        yield return Row(
+            "insert of a subtree with a deep match restyles a :has() anchor",
+            Box + ".p:has(.on) + .k { width: 50px; }",
+            "<div class=p><div id=q></div></div><div id=k class=k></div>",
+            d =>
+            {
+                var outer = Div(d, "x");
+                outer.AppendChild(Div(d, "on"));
+                Get(d, "q").AppendChild(outer);
+            });
+        yield return Row(
+            "removal restyles a :has() anchor",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q><div id=a class=on></div></div><div id=k class=k></div></div>",
+            d => Get(d, "a").RemoveFromParent());
+        yield return Row(
+            "removal then a write to the removed element restyles a :has() anchor",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q><div id=a class=on></div></div><div id=k class=k></div></div>",
+            d =>
+            {
+                var a = Get(d, "a");
+                a.RemoveFromParent();
+                a.SetAttribute("class", "off");
+            });
+        yield return Row(
+            "removal from a subtree removed later restyles a :has() anchor",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q><div id=a class=on></div></div><div id=k class=k></div></div>",
+            d =>
+            {
+                Get(d, "a").RemoveFromParent();
+                Get(d, "q").RemoveFromParent();
+            });
+        yield return Row(
+            "insert between siblings breaks a :has() adjacency",
+            Box + ".p:has(.a + .b) .k { width: 50px; }",
+            "<div class=p><div id=q><div class=a></div><div class=b></div></div><div id=k class=k></div></div>",
+            d => Get(d, "q").InsertBefore(d.CreateElement("div"), Get(d, "q").LastChild));
+        yield return Row(
+            "insert changes an nth-child inside :has()",
+            Box + ".p:has(.i:nth-child(2)) .k { width: 50px; }",
+            "<div class=p><div id=q><div class=i></div></div><div id=k class=k></div></div>",
+            d => Get(d, "q").InsertBefore(d.CreateElement("div"), Get(d, "q").FirstChild));
+        yield return Row(
+            "insert into an empty element restyles it and its sibling",
+            Box + ".e:empty { height: 0; } .e { height: 20px; } .e:empty + .k { width: 50px; }",
+            "<div><div id=e class=e></div><div id=k class=k></div></div>",
+            d => Get(d, "e").AppendChild(d.CreateElement("span")));
+        yield return Row(
+            "removal of the last child empties its parent",
+            Box + ".e:empty { height: 0; } .e { height: 20px; } .e:empty + .k { width: 50px; }",
+            "<div><div id=e class=e><span id=a></span></div><div id=k class=k></div></div>",
+            d => Get(d, "a").RemoveFromParent());
+        yield return Row(
+            "text insert into an empty element restyles it",
+            Box + ".e:empty { height: 0; } .e { height: 20px; }",
+            "<div><div id=e class=e></div><div id=k class=k></div></div>",
+            d => Get(d, "e").AppendChild(d.CreateTextNode("x")));
+        yield return Row(
+            "text that becomes empty restyles its parent",
+            Box + ".e:empty + .k { width: 50px; }",
+            "<div><div id=e class=e>x</div><div id=k class=k></div></div>",
+            d => ((Starling.Dom.Text)Get(d, "e").FirstChild!).Data = "");
+        yield return Row(
+            "insert of an empty element inside :has()",
+            Box + ".p:has(div:last-child:empty) .k { width: 50px; }",
+            "<div class=p><div id=q><div>x</div></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(d.CreateElement("div")));
+        yield return Row(
+            "inner HTML replaces a subtree",
+            Box + ".p:has(.on) .k { width: 50px; } .w { height: 7px; }",
+            "<div class=p><div id=q><span>old</span></div><div id=k class=k></div></div>",
+            d => Get(d, "q").InnerHTML = "<div class=w></div><div class=on>new text</div>");
+        yield return Row(
+            "insert keeps the parent's generated content",
+            ".p::before { content: \"before\"; display: block; } .p::after { content: \"after\"; }",
+            "<div id=p class=p><span>a</span></div><div>after</div>",
+            d => Get(d, "p").AppendChild(d.CreateTextNode(" more text")));
+        yield return Row(
+            "insert renumbers list items",
+            "li { height: 10px; }",
+            "<ol id=p><li>a</li><li>b</li></ol>",
+            d => Get(d, "p").InsertBefore(d.CreateElement("li"), Get(d, "p").FirstChild));
+        yield return Row(
+            "insert into a display contents parent",
+            Box,
+            "<div style=\"display:flex\"><div id=p style=\"display:contents\"><div class=k></div></div><div class=k></div></div>",
+            d => Get(d, "p").AppendChild(Div(d, "k")));
+        yield return Row(
+            "move between parents",
+            Box + ".p2 > .k { width: 50px; }",
+            "<div id=p1><div id=k class=k></div></div><div id=p2 class=p2></div>",
+            d => Get(d, "p2").AppendChild(Get(d, "k")));
+        yield return Row(
+            "text change grows an inline block",
+            "span { display: inline-block; }",
+            "<p><span id=w>aa</span> <span>bb</span></p><div>after</div>",
+            d => ((Starling.Dom.Text)Get(d, "w").FirstChild!).Data = "a much longer word than before");
+        yield return Row(
+            "class write on an inline block word",
+            ".word { display: inline-block; } .big { font-size: 40px; }",
+            "<h1><span class=line><span id=w class=word>aa</span> <span class=word>bb</span></span></h1><div>after</div>",
+            d => Get(d, "w").SetAttribute("class", "word big"));
+        yield return Row(
+            "insert of a block into an inline",
+            "",
+            "<p><span id=s>aa <b>bb</b></span> cc</p><div>after</div>",
+            d => Get(d, "s").AppendChild(d.CreateElement("div")).AppendChild(d.CreateTextNode("block")));
+        yield return Row(
+            "insert of an element no :has() argument matches",
+            Box + ".p:has(.on) .k { width: 50px; } .p span { display: block; height: 4px; }",
+            "<div class=p><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(d.CreateElement("span")));
+        yield return Row(
+            "class write no :has() argument reads",
+            Box + ".p:has(.on) .k { width: 50px; } .x { height: 4px; }",
+            "<div class=p><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").SetAttribute("class", "x"));
+        yield return Row(
+            "removed element moved into a detached tree and written",
+            Box + ".p:has(.on) .k { width: 50px; }",
+            "<div class=p><div id=q><div id=a class=on></div></div><div id=k class=k></div></div>",
+            d =>
+            {
+                var a = Get(d, "a");
+                a.RemoveFromParent();
+                d.CreateElement("div").AppendChild(a);
+                a.SetAttribute("class", "off");
+            });
+        yield return Row(
+            "insert into an element a :has() argument tests for emptiness",
+            Box + ".p:has(.e:empty) .k { width: 50px; }",
+            "<div class=p><div><div id=e class=e></div></div><div id=k class=k></div></div>",
+            d => Get(d, "e").AppendChild(d.CreateElement("span")));
+        yield return Row(
+            "child insert restyles a :has() parent's later sibling",
+            Box + ".p:has(> .on) + .k { width: 50px; }",
+            "<div><div id=p class=p></div><div id=k class=k></div></div>",
+            d => Get(d, "p").AppendChild(Div(d, "on")));
+        yield return Row(
+            "child removal restyles a :has() parent's descendants",
+            Box + ".p:has(> .on) .k { width: 50px; }",
+            "<div id=p class=p><div id=a class=on></div><div id=k class=k></div></div>",
+            d => Get(d, "a").RemoveFromParent());
+        yield return Row(
+            "child insert moves a positional :has() child match",
+            Box + ".p:has(> .i:first-child) .k { width: 50px; }",
+            "<div id=p class=p><div class=i></div><div id=k class=k></div></div>",
+            d => Get(d, "p").InsertBefore(d.CreateElement("span"), Get(d, "p").FirstChild));
+        yield return Row(
+            "inline word becomes an inline block",
+            ".big { display: inline-block; font-size: 40px; }",
+            "<h1><span class=line><span id=w>aa</span> <span>bb</span></span></h1><div>after</div>",
+            d => Get(d, "w").SetAttribute("class", "big"));
+        yield return Row(
+            "inline block word becomes inline",
+            ".word { display: inline-block; }",
+            "<h1><span class=line><span id=w class=word>aa</span> <span class=word>bb</span></span></h1><div>after</div>",
+            d => Get(d, "w").SetAttribute("style", "display:inline"));
+        yield return Row(
+            "insert restyles through a :has() anchor before an ancestor",
+            Box + ".p:has(~ .q .on) ~ .q .k { width: 50px; }",
+            "<div class=p></div><div class=q><div id=r></div><div id=k class=k></div></div>",
+            d => Get(d, "r").AppendChild(Div(d, "on")));
+        yield return Row(
+            "insert under no possible :has() anchor",
+            Box + ".a:has(div:empty) .k { width: 50px; } .w { height: 4px; }",
+            "<div class=b><div id=q></div><div id=k class=k></div></div>",
+            d => Get(d, "q").AppendChild(Div(d, "w")));
+        yield return Row(
+            "write to a detached element and insert it",
+            Box + ".on { width: 50px; }",
+            "<div id=p></div>",
+            d =>
+            {
+                var div = Div(d, "k");
+                div.SetAttribute("class", "k on");
+                Get(d, "p").AppendChild(div);
+            });
+    }
+
+    public static string DomChangeName(MethodInfo method, object[] row) => (string)row[0];
+
+    [TestMethod]
+    [DynamicData(nameof(DomChanges), DynamicDataDisplayName = nameof(DomChangeName))]
+    public void Dom_change_matches_a_layout_from_scratch(string name, string css, string body, Action<Document> change)
+    {
+        var sheet = CssParser.ParseStyleSheet(css);
+        var document = Parse(body);
+        var session = new LayoutSession(Engine(sheet));
+        ForScript(session, document);
+        ForScript(session, document);
+
+        change(document);
+        var relaid = ForScript(session, document);
+
+        var scratch = FromScratch(document, sheet);
+        LayoutVerifier.FindFirstDivergence(relaid, scratch).Should().BeNull(name);
+        FirstStyleDivergence(relaid, scratch).Should().BeNull(name);
+    }
+
+    // The painter reads each box's style, and a stale style need not move a box.
+    private static string? FirstStyleDivergence(Box.Box actual, Box.Box expected)
+    {
+        if (actual.Element != expected.Element || !actual.Style!.ValuesEqual(expected.Style))
+        {
+            return $"<{expected.Element?.LocalName ?? "anonymous"} id={expected.Element?.GetAttribute("id")}>";
+        }
+
+        if (actual.Children.Count != expected.Children.Count)
+        {
+            return $"children of <{expected.Element?.LocalName ?? "anonymous"}>";
+        }
+
+        for (var i = 0; i < actual.Children.Count; i++)
+        {
+            if (FirstStyleDivergence(actual.Children[i], expected.Children[i]) is { } divergence)
+            {
+                return divergence;
+            }
+        }
+
+        return null;
+    }
+
+    [TestMethod]
+    [DataRow(true, DisplayName = "slot inserted before the assigned slot")]
+    [DataRow(false, DisplayName = "assigned slot removed")]
+    public void Slot_change_moves_slotted_children(bool insert)
+    {
+        var sheet = CssParser.ParseStyleSheet("");
+        var document = Parse("<div id=host><p id=c style=\"height:10px\">x</p></div>");
+        var shadow = document.GetElementById("host")!.AttachShadow(new ShadowRootInit
+        {
+            Mode = ShadowRootMode.Open,
+            DelegatesFocus = false,
+            SlotAssignment = SlotAssignmentMode.Named,
+            Clonable = false,
+            Serializable = false,
+        });
+        shadow.InnerHTML = "<div id=a style=\"height:20px\"></div><div id=b><slot></slot></div>";
+        var session = new LayoutSession(Engine(sheet));
+        ForScript(session, document);
+        ForScript(session, document);
+
+        if (insert)
+        {
+            shadow.FirstChild!.AppendChild(document.CreateElement("slot"));
+        }
+        else
+        {
+            shadow.LastChild!.FirstChild!.RemoveFromParent();
+            shadow.FirstChild!.AppendChild(document.CreateElement("slot"));
+            ForScript(session, document);
+            shadow.FirstChild!.FirstChild!.RemoveFromParent();
+            shadow.LastChild!.AppendChild(document.CreateElement("slot"));
+        }
+
+        var relaid = ForScript(session, document);
+
+        LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
+    }
+
+    [TestMethod]
+    public void Element_hidden_by_a_rebuilt_parent_appears_after_a_write()
+    {
+        var sheet = CssParser.ParseStyleSheet(".hide > .c { display: none; } .c { height: 10px; }");
+        var document = Parse("<div id=p><div id=c class=c></div></div><div id=after></div>");
+        var session = new LayoutSession(Engine(sheet));
+        ForScript(session, document);
+        document.GetElementById("p")!.SetAttribute("class", "hide");
+        ForScript(session, document);
+
+        document.GetElementById("c")!.SetAttribute("style", "display:block");
+        var relaid = ForScript(session, document);
+
+        Find(relaid, "after").Frame.Y.Should().Be(10);
+        LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
+    }
+
+    [TestMethod]
+    public void Write_inside_an_element_whose_rebuild_was_refused_matches_a_layout_from_scratch()
+    {
+        var sheet = CssParser.ParseStyleSheet(".ib { display: inline-block; }");
+        var document = Parse("<p><span id=w>aa <b id=b>bb</b></span> cc</p><div id=after></div>");
+        var session = new LayoutSession(Engine(sheet));
+        ForScript(session, document);
+        document.GetElementById("w")!.SetAttribute("class", "ib");
+        ForScript(session, document);
+
+        document.GetElementById("b")!.SetAttribute("style", "display:block;height:30px");
+        var relaid = ForScript(session, document);
+
+        LayoutVerifier.FindFirstDivergence(relaid, FromScratch(document, sheet)).Should().BeNull();
     }
 
     [TestMethod]

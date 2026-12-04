@@ -410,7 +410,7 @@ public class Element : Node
             }
             else
             {
-                d.NoteStyleInputChange();
+                d.NoteAttributeWrite(this, attribute, oldValue);
             }
 
             d.NoteAttributeMutation(attrName);

@@ -104,61 +104,164 @@ public sealed class Document : Node
         NoteRecentlyMutated(target);
     }
 
-    // ---- Inline-style write log (retained cascade) ---------------------------
+    // ---- Style change log (retained cascade) ---------------------------------
     //
-    // Lists the elements whose style attribute changed since the last drain.
-    // Any other change a computed style can read clears the log and marks it
-    // incomplete, so a reader restyles everything.
+    // Lists the changes to the connected tree since the last drain that a
+    // reader can restyle locally. Any other change a computed style can read
+    // clears the log and marks it incomplete, so a reader restyles everything.
 
-    private const int MaxInlineStyleWrites = 4096;
-    private readonly List<Element> _inlineStyleWrites = [];
+    private const int MaxStyleChanges = 4096;
+    private readonly List<StyleChange> _styleChanges = [];
+    // Subtrees removed since the last drain. A reader inspects them as they
+    // were at the removal, so a later change inside one makes the log incomplete.
+    private readonly HashSet<Node> _removedSubtrees = [];
     private bool _styleLogRecording;
     private bool _styleLogComplete;
 
-    /// <summary>How many times <see cref="TryDrainInlineStyleWrites"/> ran. A
+    /// <summary>How many times <see cref="TryDrainStyleChanges"/> ran. A
     /// reader that finds it advanced by more than its own drain missed the
-    /// writes another reader drained.</summary>
-    public int InlineStyleWriteDrains { get; private set; }
+    /// changes another reader drained.</summary>
+    public int StyleChangeDrains { get; private set; }
 
-    /// <summary>Removes the elements whose <c>style</c> attribute changed since
-    /// the last call and returns true when that was the only change to any
-    /// input of a computed style: attributes, child lists, text, custom element
-    /// state, slot assignment and style sheet rules. Returns false, with no
-    /// elements, on the first call and after any other change; the caller must
-    /// then restyle every element. Recording starts at the first call.</summary>
-    public bool TryDrainInlineStyleWrites(out IReadOnlyList<Element> elements)
+    /// <summary>Removes the changes recorded since the last call and returns
+    /// true when they are every change to an input of a computed style:
+    /// attributes, child lists, text, custom element state, slot assignment
+    /// and style sheet rules. Returns false, with no changes, on the first call
+    /// and after any other change; the caller must then restyle every element.
+    /// Recording starts at the first call. Changes outside the document are
+    /// not recorded.</summary>
+    public bool TryDrainStyleChanges(out IReadOnlyList<StyleChange> changes)
     {
-        InlineStyleWriteDrains++;
+        StyleChangeDrains++;
         var complete = _styleLogRecording && _styleLogComplete;
-        elements = complete && _inlineStyleWrites.Count > 0 ? _inlineStyleWrites.ToArray() : [];
-        _inlineStyleWrites.Clear();
+        changes = complete && _styleChanges.Count > 0 ? _styleChanges.ToArray() : [];
+        _styleChanges.Clear();
+        _removedSubtrees.Clear();
         _styleLogRecording = true;
         _styleLogComplete = true;
         return complete;
     }
 
-    internal void NoteInlineStyleWrite(Element element)
+    internal void NoteInlineStyleWrite(Element element) => NoteStyleChange(element, new InlineStyleChange(element));
+
+    /// <summary>Records a write to an attribute other than <c>style</c>.</summary>
+    internal void NoteAttributeWrite(Element element, AttrNode attribute, string? oldValue)
+    {
+        var name = attribute.Name;
+        if (attribute.Namespace is null
+            && (name == "class"
+                || name.StartsWith("data-", StringComparison.Ordinal)
+                || name.StartsWith("aria-", StringComparison.Ordinal)))
+        {
+            NoteStyleChange(element, new AttributeChange(element, name, oldValue));
+        }
+        else
+        {
+            NoteStyleChange(element, change: null);
+        }
+    }
+
+    internal void NoteChildInserted(Node parent, Node child)
+        => NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
+
+    internal void NoteChildRemoved(Node parent, Node child)
+    {
+        NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildRemovedChange(parent, child));
+        if (_styleLogRecording && _styleLogComplete && parent.IsConnectedToDocument)
+        {
+            _removedSubtrees.Add(child);
+        }
+    }
+
+    internal void NoteCharacterDataChange(CharacterData node, string oldData)
+    {
+        switch (node)
+        {
+            case Comment:
+                // No selector or property reads a comment.
+                break;
+            case Text text:
+                NoteStyleChange(text, new TextChange(text, oldData.Length == 0));
+                break;
+            default:
+                NoteStyleChange(node, change: null);
+                break;
+        }
+    }
+
+    // A null change is one the log cannot describe.
+    private void NoteStyleChange(Node target, StyleChange? change)
     {
         if (!_styleLogRecording || !_styleLogComplete)
         {
             return;
         }
 
-        if (_inlineStyleWrites.Count == MaxInlineStyleWrites)
+        if (!target.IsConnectedToDocument)
+        {
+            // A tree outside the document styles nothing until it is inserted,
+            // and its insertion is recorded.
+            if (_removedSubtrees.Count > 0
+                && (_removedSubtrees.Contains(TreeRoot(target))
+                    || (change is ChildInsertedChange inserted && _removedSubtrees.Contains(inserted.Child))))
+            {
+                NoteStyleInputChange();
+            }
+
+            return;
+        }
+
+        if (change is null || _styleChanges.Count == MaxStyleChanges)
         {
             NoteStyleInputChange();
             return;
         }
 
-        _inlineStyleWrites.Add(element);
+        _styleChanges.Add(change);
+    }
+
+    // A slot entering or leaving a shadow tree can reassign the host's
+    // children to a slot outside the parent's subtree.
+    private static bool MovesSlot(Node parent, Node child)
+    {
+        if (child is not Element element || parent.GetRootNode(default) is not ShadowRoot)
+        {
+            return false;
+        }
+
+        if (FlatTree.IsSlotElement(element))
+        {
+            return true;
+        }
+
+        foreach (var node in element.Descendants())
+        {
+            if (node is Element descendant && FlatTree.IsSlotElement(descendant))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Node TreeRoot(Node node)
+    {
+        while ((node.ParentNode ?? (node as ShadowRoot)?.Host) is { } up)
+        {
+            node = up;
+        }
+
+        return node;
     }
 
     /// <summary>Records a change that can alter selector matching or a computed
-    /// style other than an inline style write.</summary>
+    /// style and that the style change log does not describe.</summary>
     internal void NoteStyleInputChange()
     {
         _styleLogComplete = false;
-        _inlineStyleWrites.Clear();
+        _styleChanges.Clear();
+        _removedSubtrees.Clear();
     }
 
     /// <summary>The flat tree under <paramref name="host"/> changed without a
