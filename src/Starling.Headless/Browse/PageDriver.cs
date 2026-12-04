@@ -1,0 +1,642 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using Starling.Common;
+using Starling.Dom;
+using Starling.Dom.Events;
+using Starling.Engine;
+
+namespace Starling.Headless.Browse;
+
+/// <summary>
+/// Drives one live page in a <see cref="BrowserSession"/> with its JavaScript
+/// realm kept running, and turns it into an accessibility outline. Row indexes
+/// refer to the outline most recently returned. Every call that changes the
+/// page returns its outline as it is afterwards.
+/// </summary>
+internal sealed class PageDriver : IDisposable
+{
+    // Page scripts get this many frames after each load or action to run timers,
+    // microtasks and fetch completions before the outline is taken.
+    private const int SettleFrames = 12;
+    private const int FrameMs = 16;
+    private const double LinePixels = 80;
+
+    // A page scroll keeps this much of the previous viewport in view.
+    private const double PageOverlap = 0.1;
+
+    private readonly BrowserSession _session;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    // Page time only advances while the driver pumps, so timers do not pile up
+    // while the user reads the outline.
+    private readonly Stopwatch _scriptClock = new();
+    private PageScripting? _clockOwner;
+
+    private RenderOptions _options = new(new ViewportSize(1280, 800), 16f);
+    private OpenPage? _open;
+
+    public PageDriver(ILoggerFactory loggerFactory)
+    {
+        ArgumentNullException.ThrowIfNull(loggerFactory);
+        _session = new BrowserSession(loggerFactory);
+    }
+
+    public Task<DriveResult> OpenAsync(string url, CancellationToken ct)
+        => GatedAsync(() => NavigateAsync(url, ct), ct);
+
+    public Task<DriveResult> BackAsync(CancellationToken ct)
+        => GatedAsync(() => _session.History.CanGoBack
+            ? LoadAsync(
+                onFirstPaint => _session.BackInteractiveAsync(_options, ct, onFirstPaint),
+                undoHistory: () => _session.History.Forward(),
+                ct)
+            : Task.FromResult<DriveResult>(new DriveResult.Failed("There is no previous page.")), ct);
+
+    public Task<DriveResult> ForwardAsync(CancellationToken ct)
+        => GatedAsync(() => _session.History.CanGoForward
+            ? LoadAsync(
+                onFirstPaint => _session.ForwardInteractiveAsync(_options, ct, onFirstPaint),
+                undoHistory: () => _session.History.Back(),
+                ct)
+            : Task.FromResult<DriveResult>(new DriveResult.Failed("There is no next page.")), ct);
+
+    public Task<DriveResult> ReloadAsync(CancellationToken ct)
+        => GatedAsync(() => _session.History.Current is null
+            ? Task.FromResult<DriveResult>(new DriveResult.Failed("No page is open."))
+            : LoadAsync(
+                onFirstPaint => _session.ReloadInteractiveAsync(_options, ct, onFirstPaint),
+                undoHistory: null,
+                ct), ct);
+
+    /// <summary>Follows a link, presses a button, or toggles a checkbox or radio button.</summary>
+    public Task<DriveResult> ActivateAsync(int row, CancellationToken ct)
+        => GatedAsync(() => ActivateCoreAsync(row, ct), ct);
+
+    /// <summary>Replaces the text of a <see cref="RowKind.Field"/> row.</summary>
+    public Task<DriveResult> SetTextAsync(int row, string text, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return GatedAsync(() => SetTextCoreAsync(row, text, ct), ct);
+    }
+
+    /// <summary>
+    /// Sets the viewport the page lays out in, now and for later loads. Returns
+    /// null when no page is open or the size is unchanged.
+    /// </summary>
+    public Task<DriveResult?> ResizeAsync(ViewportSize viewport, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(viewport.Width, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(viewport.Height, 1);
+        return GatedAsync(() => ResizeCoreAsync(viewport, ct), ct);
+    }
+
+    /// <summary>Presses and releases the primary button, then runs the default action of the row under the point.</summary>
+    public Task<ClickResult> ClickAsync(PicturePoint point, CancellationToken ct)
+        => GatedAsync(() => ClickCoreAsync(point, ct), ct);
+
+    /// <summary>Moves the pointer. Returns null when the page did not change.</summary>
+    public Task<DriveResult?> HoverAsync(PicturePoint point, CancellationToken ct)
+        => GatedAsync(() => HoverCoreAsync(point, ct), ct);
+
+    /// <summary>Returns null when no page is open.</summary>
+    public async Task<PagePicture?> PictureAsync(PictureScroll scroll, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(scroll);
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_open is not { } open)
+            {
+                return null;
+            }
+
+            var page = open.Page;
+            var root = page.ScrollState.Root;
+            var target = Math.Clamp(ScrollTarget(open.Outline, scroll, root.OffsetY, page.Viewport.Height), 0, root.MaxOffsetY);
+            page.ScrollState.WriteRoot(root.OffsetX, target);
+
+            using var bitmap = _session.RenderViewport(page);
+            using var image = Image.LoadPixelData<Rgba32>(bitmap.Rgba, bitmap.Width, bitmap.Height);
+            using var png = new MemoryStream();
+            await image.SaveAsPngAsync(png, ct).ConfigureAwait(false);
+            return new PagePicture(png.ToArray(), bitmap.Width, bitmap.Height);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        _open?.Page.Dispose();
+        _open = null;
+        _session.Dispose();
+        _gate.Dispose();
+    }
+
+    private static double ScrollTarget(BuiltOutline outline, PictureScroll scroll, double current, double viewportHeight)
+    {
+        switch (scroll)
+        {
+            case PictureScroll.Stay:
+                return current;
+            case PictureScroll.Lines lines:
+                return current + (lines.Count * LinePixels);
+            case PictureScroll.Pages pages:
+                return current + (pages.Count * viewportHeight * (1 - PageOverlap));
+            case PictureScroll.Top:
+                return 0;
+            case PictureScroll.Bottom:
+                return double.MaxValue;
+            case PictureScroll.ToRow toRow:
+                if ((uint)toRow.Row >= (uint)outline.Rows.Count)
+                {
+                    return current;
+                }
+
+                var bounds = outline.Rows[toRow.Row].Bounds;
+                var visible = bounds.Y >= current && bounds.Y + bounds.Height <= current + viewportHeight;
+                return visible ? current : bounds.Y - (viewportHeight / 3);
+            default:
+                throw new InvalidOperationException($"Unknown scroll {scroll}.");
+        }
+    }
+
+    private async Task<T> GatedAsync<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await work().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<DriveResult> LoadAsync(
+        Func<Action<LaidOutPage>, Task<Result<LaidOutPage, RenderError>>> load,
+        Action? undoHistory,
+        CancellationToken ct)
+    {
+        // A non-null first-paint sink selects the engine path that keeps the page's
+        // JavaScript realm alive. The first-paint page is ours to dispose when the
+        // engine returns a reflowed successor instead.
+        LaidOutPage? firstPaint = null;
+        Result<LaidOutPage, RenderError> result;
+        try
+        {
+            result = await load(page => firstPaint = page).ConfigureAwait(false);
+        }
+        catch
+        {
+            firstPaint?.Dispose();
+            undoHistory?.Invoke();
+            throw;
+        }
+
+        if (result.IsErr)
+        {
+            firstPaint?.Dispose();
+            undoHistory?.Invoke();
+            return new DriveResult.Failed(result.Error.Message);
+        }
+
+        var loaded = result.Value;
+        if (firstPaint is not null && !ReferenceEquals(firstPaint, loaded))
+        {
+            firstPaint.Dispose();
+        }
+
+        _open?.Page.Dispose();
+        _open = null;
+        return Loaded(await SettleAsync(loaded, loaded.Document.LayoutInvalidationVersion, null, false, SettleFrames, ct).ConfigureAwait(false));
+    }
+
+    private async Task<DriveResult> ActivateCoreAsync(int row, CancellationToken ct)
+    {
+        if (Row(row) is not { } found)
+        {
+            return NoSuchRow(row);
+        }
+
+        var (open, target) = found;
+        if (target.Row.Kind is not (RowKind.Link or RowKind.Button or RowKind.Toggle))
+        {
+            return new DriveResult.Failed($"Row {row} cannot be activated.");
+        }
+
+        if (target.Element.HasAttribute("disabled"))
+        {
+            return new DriveResult.Failed($"Row {row} is disabled.");
+        }
+
+        var click = new MouseEvent("click", new EventInit(Bubbles: true, Cancelable: true)) { Button = 0 };
+        var domChanged = Dispatch(open.Page, target.Element, click);
+        return click.DefaultPrevented
+            ? Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false))
+            : await DefaultActionAsync(open, target, domChanged, ct).ConfigureAwait(false);
+    }
+
+    private async Task<DriveResult> DefaultActionAsync(OpenPage open, BuiltRow target, bool domChanged, CancellationToken ct) =>
+        target.Row.Kind switch
+        {
+            RowKind.Link => await FollowAsync(open, target.Element, domChanged, ct).ConfigureAwait(false),
+            RowKind.Toggle => Loaded(await SettleAsync(open, Toggle(open.Page, target.Element) | domChanged, SettleFrames, ct).ConfigureAwait(false)),
+            RowKind.Button => await PressAsync(open, target.Element, domChanged, ct).ConfigureAwait(false),
+            _ => Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)),
+        };
+
+    private async Task<DriveResult?> ResizeCoreAsync(ViewportSize viewport, CancellationToken ct)
+    {
+        if (viewport == _options.Viewport)
+        {
+            return null;
+        }
+
+        _options = _options with { Viewport = viewport };
+        if (_open is not { } open)
+        {
+            return null;
+        }
+
+        var successor = _session.RelayoutCurrent(open.Page, _options);
+        open.Page.Dispose();
+        _open = null;
+        successor.Scripting?.Resize(viewport.Width, viewport.Height);
+        var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, open.Hovered, false, SettleFrames, ct)
+            .ConfigureAwait(false);
+        return Loaded(settled);
+    }
+
+    private async Task<ClickResult> ClickCoreAsync(PicturePoint point, CancellationToken ct)
+    {
+        if (_open is not { } open)
+        {
+            return new ClickResult.Done(new DriveResult.Failed("No page is open."));
+        }
+
+        var page = open.Page;
+        if (HitElement(page, point) is not { } target || target.HasAttribute("disabled"))
+        {
+            return new ClickResult.Done(Loaded(open));
+        }
+
+        var down = PointerEvent("mousedown", point, relatedTarget: null);
+        var domChanged = Dispatch(page, target, down);
+        if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
+        {
+            domChanged |= Focus(page, target);
+        }
+
+        domChanged |= Dispatch(page, target, PointerEvent("mouseup", point, relatedTarget: null));
+        var click = PointerEvent("click", point, relatedTarget: null);
+        domChanged |= Dispatch(page, target, click);
+        if (click.DefaultPrevented || ActionRow(open.Outline, target) is not { } row)
+        {
+            return new ClickResult.Done(Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)));
+        }
+
+        if (row.Row.Kind is not RowKind.Field)
+        {
+            return row.Element.HasAttribute("disabled")
+                ? new ClickResult.Done(Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)))
+                : new ClickResult.Done(await DefaultActionAsync(open, row, domChanged, ct).ConfigureAwait(false));
+        }
+
+        var settled = await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false);
+        var editRow = settled.Outline.IndexOf(row.Element);
+        return editRow >= 0
+            ? new ClickResult.EditRow(settled.Outline.Outline, editRow)
+            : new ClickResult.Done(Loaded(settled));
+    }
+
+    private async Task<DriveResult?> HoverCoreAsync(PicturePoint point, CancellationToken ct)
+    {
+        if (_open is not { } open)
+        {
+            return null;
+        }
+
+        var page = open.Page;
+        var target = HitElement(page, point);
+        var domChanged = false;
+        if (!ReferenceEquals(target, open.Hovered))
+        {
+            if (open.Hovered is { } left)
+            {
+                domChanged |= Dispatch(page, left, PointerEvent("mouseout", point, relatedTarget: target));
+            }
+
+            if (target is not null)
+            {
+                domChanged |= Dispatch(page, target, PointerEvent("mouseover", point, relatedTarget: open.Hovered));
+            }
+
+            open = _open = open with { Hovered = target };
+        }
+
+        if (target is not null)
+        {
+            domChanged |= Dispatch(page, target, PointerEvent("mousemove", point, relatedTarget: null));
+        }
+
+        // Pointer moves arrive many times a second, so they skip the settle frames.
+        return domChanged ? Loaded(await SettleAsync(open, domChanged, settleFrames: 0, ct).ConfigureAwait(false)) : null;
+    }
+
+    // Pictures are painted at one pixel per CSS pixel, so a picture point is a viewport point.
+    private static Element? HitElement(LaidOutPage page, PicturePoint point)
+    {
+        var scroll = page.ScrollState.Root;
+        var hit = BoxHitTester.HitTest(
+            page.Root,
+            point.X + scroll.OffsetX,
+            point.Y + scroll.OffsetY,
+            scroll.OffsetX,
+            scroll.OffsetY,
+            page.ScrollOffsetLookup,
+            page.StickyShiftLookup);
+        for (var box = hit.Box; box is not null; box = box.Parent)
+        {
+            if (box.Element is { } element)
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The row of the nearest element at or above <paramref name="target"/> that is actionable.</summary>
+    private static BuiltRow? ActionRow(BuiltOutline outline, Element target)
+    {
+        for (Element? element = target; element is not null; element = element.ParentElement)
+        {
+            var index = outline.IndexOf(element);
+            if (index >= 0 && outline.Rows[index].Row.IsActionable)
+            {
+                return outline.Rows[index];
+            }
+        }
+
+        return null;
+    }
+
+    private static MouseEvent PointerEvent(string type, PicturePoint point, Element? relatedTarget) =>
+        new(type, new EventInit(Bubbles: true, Cancelable: true))
+        {
+            Button = 0,
+            ClientX = point.X,
+            ClientY = point.Y,
+            RelatedTarget = relatedTarget,
+        };
+
+    private async Task<DriveResult> FollowAsync(OpenPage open, Element link, bool domChanged, CancellationToken ct)
+    {
+        var href = link.GetAttribute("href");
+        if (string.IsNullOrEmpty(href))
+        {
+            return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
+        }
+
+        if (LinkResolver.Resolve(href, open.Page.Url) is not { } resolved)
+        {
+            return new DriveResult.Failed($"Cannot resolve link \"{href}\".");
+        }
+
+        // The click handler has already run; a javascript: URL has nothing left to load.
+        if (resolved.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+        {
+            return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
+        }
+
+        return await NavigateAsync(resolved, ct).ConfigureAwait(false);
+    }
+
+    private Task<DriveResult> NavigateAsync(string url, CancellationToken ct)
+        => LoadNewEntryAsync(onFirstPaint => _session.NavigateInteractiveAsync(url, _options, ct, onFirstPaint), ct);
+
+    private Task<DriveResult> PostAsync(string url, FormPost post, CancellationToken ct)
+        => LoadNewEntryAsync(onFirstPaint => _session.PostInteractiveAsync(url, post, _options, onFirstPaint, ct), ct);
+
+    private Task<DriveResult> LoadNewEntryAsync(
+        Func<Action<LaidOutPage>, Task<Result<LaidOutPage, RenderError>>> load,
+        CancellationToken ct)
+    {
+        // The session records the URL at first paint, before the load finishes;
+        // a load that then fails must not leave history pointing past the page shown.
+        var history = _session.History;
+        var index = history.Index;
+        return LoadAsync(
+            load,
+            undoHistory: () =>
+            {
+                if (history.Index > index && history.CanGoBack)
+                {
+                    history.Back();
+                }
+            },
+            ct);
+    }
+
+    private static bool Toggle(LaidOutPage page, Element control)
+    {
+        if (control.LocalName != "input")
+        {
+            return false;
+        }
+
+        var type = HtmlFormControls.InputType(control);
+        if (type is not ("checkbox" or "radio"))
+        {
+            return false;
+        }
+
+        HtmlFormControls.SetChecked(control, type == "radio" || !HtmlFormControls.Checked(control));
+        Dispatch(page, control, new InputEvent("input", new EventInit(Bubbles: true)));
+        Dispatch(page, control, new Event("change", new EventInit(Bubbles: true)));
+        return true;
+    }
+
+    private async Task<DriveResult> PressAsync(OpenPage open, Element button, bool domChanged, CancellationToken ct)
+    {
+        var page = open.Page;
+        var submits = button.LocalName is "button" or "input"
+            && HtmlFormControls.InputType(button) is "submit" or "image";
+        if (!submits || HtmlFormControls.FormOwner(button) is not { } form)
+        {
+            return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
+        }
+
+        string? firstProblem = null;
+        if (!button.HasAttribute("formnovalidate") && !form.HasAttribute("novalidate"))
+        {
+            foreach (var control in HtmlFormControls.FormControls(form))
+            {
+                if (HtmlFormControls.Validity(control).Valid)
+                {
+                    continue;
+                }
+
+                if (firstProblem is null)
+                {
+                    var message = HtmlFormControls.ValidationMessage(control);
+                    firstProblem = message.Length > 0 ? message : "a field is invalid.";
+                }
+
+                Dispatch(page, control, new Event("invalid", new EventInit(Cancelable: true)));
+            }
+        }
+
+        if (firstProblem is not null)
+        {
+            return new DriveResult.Failed($"Form not sent: {firstProblem}");
+        }
+
+        var submit = new Event("submit", new EventInit(Bubbles: true, Cancelable: true));
+        domChanged |= Dispatch(page, form, submit);
+        if (submit.DefaultPrevented)
+        {
+            return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
+        }
+
+        return FormSubmission.Build(form, button, page.Url) switch
+        {
+            FormSubmission.Navigate navigate => await NavigateAsync(navigate.Url, ct).ConfigureAwait(false),
+            FormSubmission.Post post => await PostAsync(post.Url, post.Body, ct).ConfigureAwait(false),
+            FormSubmission.Refused refused => new DriveResult.Failed($"Form not sent: {refused.Reason}"),
+            var other => throw new InvalidOperationException($"Unknown submission {other}."),
+        };
+    }
+
+    private async Task<DriveResult> SetTextCoreAsync(int row, string text, CancellationToken ct)
+    {
+        if (Row(row) is not { } found)
+        {
+            return NoSuchRow(row);
+        }
+
+        var (open, field) = found;
+        if (field.Row.Kind is not RowKind.Field)
+        {
+            return new DriveResult.Failed($"Row {row} is not a text field.");
+        }
+
+        if (field.Element.HasAttribute("disabled") || field.Element.HasAttribute("readonly"))
+        {
+            return new DriveResult.Failed($"Row {row} is read-only.");
+        }
+
+        Focus(open.Page, field.Element);
+        HtmlFormControls.SetValue(field.Element, text);
+        Dispatch(open.Page, field.Element, new InputEvent("input", new EventInit(Bubbles: true))
+        {
+            Data = text,
+            InputType = "insertReplacementText",
+        });
+        Dispatch(open.Page, field.Element, new Event("change", new EventInit(Bubbles: true)));
+        return Loaded(await SettleAsync(open, true, SettleFrames, ct).ConfigureAwait(false));
+    }
+
+    private static bool Focus(LaidOutPage page, Element element)
+    {
+        var document = page.Document;
+        if (ReferenceEquals(document.FocusedElement, element))
+        {
+            return false;
+        }
+
+        var domChanged = false;
+        if (document.FocusedElement is { } previous)
+        {
+            domChanged |= Dispatch(page, previous, new FocusEvent("blur"));
+        }
+
+        document.FocusedElement = element;
+        return domChanged | Dispatch(page, element, new FocusEvent("focus"));
+    }
+
+    private Task<OpenPage> SettleAsync(OpenPage open, bool domChanged, int settleFrames, CancellationToken ct)
+        => SettleAsync(open.Page, open.LaidOutVersion, open.Hovered, domChanged, settleFrames, ct);
+
+    /// <summary>
+    /// Pumps the page's event loop, lays it out again if the DOM changed, and
+    /// makes it the open page with a fresh outline.
+    /// </summary>
+    private async Task<OpenPage> SettleAsync(
+        LaidOutPage page,
+        long laidOutVersion,
+        Element? hovered,
+        bool domChanged,
+        int settleFrames,
+        CancellationToken ct)
+    {
+        if (page.Scripting is { } scripting)
+        {
+            if (!ReferenceEquals(scripting, _clockOwner))
+            {
+                _clockOwner = scripting;
+                _scriptClock.Reset();
+            }
+
+            _scriptClock.Start();
+            try
+            {
+                domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds);
+                for (var i = 0; i < settleFrames; i++)
+                {
+                    await Task.Delay(FrameMs, ct).ConfigureAwait(false);
+                    domChanged |= scripting.PumpFrame(_scriptClock.ElapsedMilliseconds);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The page or DOM has already changed, so cancelling only cuts the
+                // settle short; the rows must still be rebuilt to match the page.
+            }
+            finally
+            {
+                _scriptClock.Stop();
+            }
+        }
+
+        if (domChanged || page.Document.LayoutInvalidationVersion != laidOutVersion)
+        {
+            var successor = _session.RelayoutCurrent(page, _options);
+            page.Dispose();
+            page = successor;
+            laidOutVersion = page.Document.LayoutInvalidationVersion;
+        }
+
+        var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page), hovered);
+        _open = open;
+        return open;
+    }
+
+    private (OpenPage Open, BuiltRow Row)? Row(int row)
+    {
+        if (_open is not { } open || (uint)row >= (uint)open.Outline.Rows.Count)
+        {
+            return null;
+        }
+
+        return (open, open.Outline.Rows[row]);
+    }
+
+    private DriveResult.Failed NoSuchRow(int row)
+        => new(_open is null ? "No page is open." : $"Row {row} does not exist.");
+
+    private static DriveResult.Loaded Loaded(OpenPage open) => new(open.Outline.Outline);
+
+    private static bool Dispatch(LaidOutPage page, Element target, Event evt)
+        => page.Scripting?.DispatchEvent(target, evt) ?? false;
+
+    /// <summary>The page on screen, the version of its document it was laid out at, its outline, and the element under the pointer.</summary>
+    private sealed record OpenPage(LaidOutPage Page, long LaidOutVersion, BuiltOutline Outline, Element? Hovered);
+}

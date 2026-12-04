@@ -2,6 +2,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SixLabors.ImageSharp;
 using Starling.Engine;
+using Starling.Headless.Browse;
+using Starling.Headless.Browse.Terminal;
 using Starling.Html.Tokenizer;
 using Starling.Mcp;
 using Starling.Mcp.Telemetry;
@@ -70,6 +72,7 @@ internal static class Program
             var exitCode = sub switch
             {
                 "render" => await Render(rest),
+                "browse" => await Browse(rest),
                 "tokenize" => Tokenize(rest),
                 "parse" or "style" or "layout" or "js"
                     => StubSubcommand(sub),
@@ -260,6 +263,19 @@ internal static class Program
             Count++;
             Console.Error.WriteLine($"  parse error at {line}:{column} — {code}");
         }
+    }
+
+    private static async Task<int> Browse(string[] args)
+    {
+        if (args.Length != 1)
+        {
+            Console.Error.WriteLine("usage: starling browse <url-or-file>");
+            return 2;
+        }
+
+        // The shared logger factory writes to stderr, which is the terminal the outline is drawn on.
+        using var driver = new PageDriver(NullLoggerFactory.Instance);
+        return await BrowseApp.RunAsync(driver, NormalizeUrlOrPath(args[0]), CancellationToken.None);
     }
 
     private static async Task<int> Render(string[] args, CancellationToken ct = default)
@@ -547,6 +563,7 @@ internal static class Program
             "\n" +
             "usage:\n" +
             "  starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout]\n" +
+            "  starling browse <url-or-file>\n" +
             "  starling tokenize <file>\n" +
             "  starling parse    <file>      (not implemented)\n" +
             "  starling style    <file>      (not implemented)\n" +

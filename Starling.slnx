@@ -28,6 +28,7 @@
     <Project Path="tests/Starling.Css.Tests/Starling.Css.Tests.csproj" />
     <Project Path="tests/Starling.Dom.Tests/Starling.Dom.Tests.csproj" />
     <Project Path="tests/Starling.Engine.Tests/Starling.Engine.Tests.csproj" />
+    <Project Path="tests/Starling.Headless.Tests/Starling.Headless.Tests.csproj" />
     <Project Path="tests/Starling.Html.Tests/Starling.Html.Tests.csproj" />
     <Project Path="tests/Starling.Html.AngleSharp.Tests/Starling.Html.AngleSharp.Tests.csproj" />
     <Project Path="tests/Starling.Js.Test262.Tests/Starling.Js.Test262.Tests.csproj" />

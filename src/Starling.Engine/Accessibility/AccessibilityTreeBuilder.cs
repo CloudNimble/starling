@@ -38,6 +38,7 @@ public static class AccessibilityTreeBuilder
             Role = AccessibilityRole.Document,
             Name = DocumentTitle(document),
             Bounds = new LayoutRect(root.Frame.X, root.Frame.Y, root.Frame.Width, root.Frame.Height),
+            Element = null,
             Children = children,
         };
     }
@@ -68,6 +69,7 @@ public static class AccessibilityTreeBuilder
                 HeadingLevel = r == AccessibilityRole.Heading ? HeadingLevel(element!) : 0,
                 Checked = (r == AccessibilityRole.CheckBox || r == AccessibilityRole.RadioButton)
                           && HtmlFormControls.Checked(element!),
+                Element = element,
                 Children = kids,
             });
         }
@@ -296,23 +298,31 @@ public static class AccessibilityTreeBuilder
             ? HtmlFormControls.Value(element)
             : null;
 
-    /// <summary>Finds a <c>&lt;label for="id"&gt;</c> associated with the control.</summary>
+    /// <summary>Finds the control's label: a <c>&lt;label for="id"&gt;</c>, else a
+    /// <c>&lt;label&gt;</c> that contains the control.</summary>
     private static string AssociatedLabel(Element control, Document document)
     {
         var id = control.Id;
-        if (string.IsNullOrEmpty(id))
+        if (!string.IsNullOrEmpty(id))
         {
-            return "";
-        }
-
-        foreach (var el in document.DescendantElements())
-        {
-            if (el.LocalName == "label"
-                && string.Equals(el.GetAttribute("for"), id, StringComparison.Ordinal))
+            foreach (var el in document.DescendantElements())
             {
-                return el.TextContent;
+                if (el.LocalName == "label"
+                    && string.Equals(el.GetAttribute("for"), id, StringComparison.Ordinal))
+                {
+                    return el.TextContent;
+                }
             }
         }
+
+        for (var ancestor = control.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ancestor.LocalName == "label")
+            {
+                return ancestor.TextContent;
+            }
+        }
+
         return "";
     }
 

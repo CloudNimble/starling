@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Headless.Browse.Terminal;
+using static Starling.Headless.Tests.Terminal.TestKeys;
+
+namespace Starling.Headless.Tests.Terminal;
+
+[TestClass]
+public sealed class BrowseLoopTests
+{
+    // A block link and a field at the top, so screen cells over the picture land on them.
+    private const string HomePage = """
+        <!doctype html><title>Home</title>
+        <style>body { margin: 0 } a, input { display: block; height: 64px; width: 400px }</style>
+        <a href="about.html">About us</a>
+        <input name="email" aria-label="Email" value="a@b.test">
+        <h1>Welcome</h1>
+        <p>Intro text</p>
+        <p>Fine print</p>
+        <h3>Footer</h3>
+        """;
+
+    private const string AboutPage = "<!doctype html><title>About</title><h1>About Starling</h1>";
+
+    private static readonly TerminalSize Wide = new(60, 12);
+
+    [TestMethod]
+    public async Task Opens_the_start_page_in_the_outline_and_quits_with_zero()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Keys(Char('j'), Char('q'));
+
+        var exit = await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        exit.Should().Be(BrowseApp.ExitQuit);
+        run.Output.IndexOf(BrowseLoop.LoadingStatus, StringComparison.Ordinal)
+            .Should().BeLessThan(run.Output.IndexOf("Welcome", StringComparison.Ordinal));
+        var screen = run.Screen;
+        screen.Lines[0].Should().Be(Truncate($"Home — {home}"));
+        screen.Lines.Skip(1).Take(6).Should().Equal(
+            "  [link] About us",
+            "> [field] Email: a@b.test",
+            "  # Welcome",
+            "  Intro text",
+            "  Fine print",
+            "  ### Footer");
+        screen.InAlternateScreen.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task Enter_on_a_link_opens_its_page_and_back_and_forward_walk_history()
+    {
+        var followed = await HistoryAsync(Named(NamedKey.Enter));
+        var back = await HistoryAsync(Named(NamedKey.Enter), Char('b'));
+        var forward = await HistoryAsync(Named(NamedKey.Enter), Char('b'), Char('f'));
+
+        followed.Lines[0].Should().StartWith("About — ");
+        followed.Lines[1].Should().Be("> # About Starling");
+        back.Lines[0].Should().StartWith("Home — ");
+        forward.Lines[0].Should().StartWith("About — ");
+    }
+
+    private static async Task<ScreenReplay> HistoryAsync(params BrowseKey[] keys)
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Page("about.html", AboutPage);
+        return await RunUntilQuitAsync(run, home, keys);
+    }
+
+    [TestMethod]
+    public async Task Editing_a_field_sets_its_value_on_the_page()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Keys(Char('j'), Named(NamedKey.Enter), Named(NamedKey.Backspace)).Type("x").Keys(Named(NamedKey.Enter), Char('q'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        run.Screen.Lines[2].Should().Be("> [field] Email: a@b.tesx");
+    }
+
+    [TestMethod]
+    public async Task The_url_prompt_opens_the_typed_page()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        var about = run.Page("about.html", AboutPage);
+        run.Keys(Char('o')).Type(about).Keys(Named(NamedKey.Enter), Char('q'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        run.Screen.Lines[0].Should().StartWith("About — ");
+    }
+
+    [TestMethod]
+    public async Task A_new_page_starts_with_its_first_row_selected()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        var other = run.Page("other.html", HomePage.Replace("<title>Home</title>", "<title>Other</title>", StringComparison.Ordinal));
+        run.Keys(Char('G'), Char('o')).Type(other).Keys(Named(NamedKey.Enter));
+
+        var screen = await RunUntilQuitAsync(run, home);
+
+        screen.Lines[0].Should().StartWith("Other — ");
+        screen.Lines[1].Should().Be("> [link] About us");
+    }
+
+    [TestMethod]
+    public async Task A_failed_load_shows_the_error_and_keeps_the_page()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Keys(Char('o')).Type(home + ".missing").Keys(Named(NamedKey.Enter), Char('q'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        var screen = run.Screen;
+        screen.Lines[0].Should().StartWith("Home — ");
+        screen.Lines[^1].Should().StartWith("File not found: ");
+    }
+
+    [TestMethod]
+    public async Task A_failed_first_open_leaves_an_empty_page_that_ignores_navigation()
+    {
+        using var run = new BrowseRun(Wide);
+        var missing = run.Page("home.html", HomePage) + ".missing";
+        run.Keys(Char('j'), Named(NamedKey.Enter), Char(']'), Char('q'));
+
+        var exit = await run.RunAsync(missing, BrowseView.Outline, CancellationToken.None);
+
+        exit.Should().Be(BrowseApp.ExitQuit);
+        run.Screen.Lines[0].Should().Be(Truncate(missing));
+        run.Screen.Lines[^1].Should().StartWith("File not found: ");
+    }
+
+    [TestMethod]
+    public async Task Reload_keeps_the_selected_row()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Keys(Char('G'), Char('r'), Char('q'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        run.Screen.Lines[6].Should().Be("> ### Footer");
+    }
+
+    [TestMethod]
+    public async Task A_smaller_terminal_redraws_with_the_cursor_in_view()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Keys(Char('G')).Resize(new TerminalSize(14, 4)).Keys(Char('q'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        run.Screen.Lines.Take(4).Should().Equal("Home — file://", "  Fine print", "> ### Footer", "");
+    }
+
+    [TestMethod]
+    public async Task The_picture_view_draws_the_page_below_the_title_and_v_returns_to_the_outline()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60));
+        var home = run.Page("home.html", HomePage);
+        var started = await RunUntilQuitAsync(run, home, BrowseView.Picture);
+
+        started.Picture.Should().Be(new ShownPicture(1, 160, 58));
+        started.ReportsPointer.Should().BeTrue();
+
+        using var toggled = new BrowseRun(new TerminalSize(160, 60));
+        var screen = await RunUntilQuitAsync(toggled, toggled.Page("home.html", HomePage), BrowseView.Picture, Char('v'));
+
+        screen.LastPicture.Should().Be(new ShownPicture(1, 160, 58));
+        screen.Picture.Should().BeNull();
+        screen.ReportsPointer.Should().BeFalse();
+        screen.Lines[1].Should().Be("> [link] About us");
+    }
+
+    [TestMethod]
+    public async Task The_picture_view_shows_no_picture_when_the_first_open_fails()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60));
+        var missing = run.Page("home.html", HomePage) + ".missing";
+
+        var screen = await RunUntilQuitAsync(run, missing, BrowseView.Picture);
+
+        screen.LastPicture.Should().BeNull();
+        screen.ReportsPointer.Should().BeFalse();
+        screen.Lines[^1].Should().StartWith("File not found: ");
+    }
+
+    [TestMethod]
+    public async Task Tab_and_enter_in_the_picture_view_activate_the_selected_control()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60));
+        var home = run.Page("home.html", HomePage);
+        run.Page("about.html", AboutPage);
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Tab), Named(NamedKey.ShiftTab), Named(NamedKey.Enter));
+
+        screen.Lines[0].Should().StartWith("About — ");
+        screen.Picture.Should().Be(new ShownPicture(1, 160, 58));
+    }
+
+    [TestMethod]
+    public async Task A_click_on_a_link_in_the_picture_opens_its_page()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60));
+        var home = run.Page("home.html", HomePage);
+        run.Page("about.html", AboutPage);
+        run.Pointers(new PointerInput.Click(new ScreenCell(2, 2)));
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
+
+        screen.Lines[0].Should().StartWith("About — ");
+        screen.Picture.Should().Be(new ShownPicture(1, 160, 58));
+    }
+
+    [TestMethod]
+    public async Task A_click_on_a_text_field_in_the_picture_opens_it_for_editing()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60));
+        var home = run.Page("home.html", HomePage);
+        run.Pointers(new PointerInput.Click(new ScreenCell(2, 6))).Type("x");
+
+        var editing = await RunUntilQuitAsync(run, home, BrowseView.Picture, Named(NamedKey.Enter), Char('v'));
+
+        editing.Lines[2].Should().Be("> [field] Email: a@b.testx");
+    }
+
+    [TestMethod]
+    public async Task A_hover_that_changes_the_page_shows_in_the_outline()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60));
+        var home = run.Page("hover.html", """
+            <!doctype html><title>Hover</title>
+            <style>body { margin: 0 } #h { height: 64px; margin: 0 }</style>
+            <p id="h">Point here</p>
+            <script>
+              document.getElementById('h').addEventListener('mouseover', function () {
+                document.getElementById('h').textContent = 'Hovered';
+              });
+            </script>
+            """);
+        run.Pointers(new PointerInput.Move(new ScreenCell(2, 2)));
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture, Char('v'));
+
+        screen.Text.Should().Contain("Hovered");
+    }
+
+    [TestMethod]
+    public async Task The_page_lays_out_at_the_terminal_size_and_follows_the_last_resize()
+    {
+        using var run = new BrowseRun(new TerminalSize(160, 60));
+        var page = run.Page("width.html", """
+            <!doctype html><title>Width</title>
+            <p id="w">unset</p>
+            <script>
+              function show() { document.getElementById('w').textContent = 'width ' + innerWidth; }
+              show();
+              addEventListener('resize', show);
+            </script>
+            """);
+        var started = await RunUntilQuitAsync(run, page, BrowseView.Picture, Char('v'));
+
+        started.Lines[1].Should().Be("> width 1280");
+
+        using var resized = new BrowseRun(new TerminalSize(160, 60));
+        var again = resized.Page("width.html", File.ReadAllText(new Uri(page).LocalPath));
+        resized.Resize(new TerminalSize(100, 30)).Resize(new TerminalSize(80, 24));
+        var screen = await RunUntilQuitAsync(resized, again, BrowseView.Picture, Char('v'));
+
+        screen.LastPicture.Should().Be(new ShownPicture(1, 80, 22));
+        screen.Lines[1].Should().Be("> width 640");
+    }
+
+    [TestMethod]
+    public async Task Cancellation_while_waiting_for_keys_leaves_the_alternate_screen()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        var act = () => run.RunAsync(home, BrowseView.Picture, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        run.Screen.InAlternateScreen.Should().BeFalse();
+        run.Screen.Picture.Should().BeNull();
+        run.Screen.ReportsPointer.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task A_driver_failure_still_leaves_the_alternate_screen()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Driver.Dispose();
+
+        var act = () => run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ObjectDisposedException>();
+        run.Screen.InAlternateScreen.Should().BeFalse();
+    }
+
+    private static string Truncate(string text) => text.Length <= Wide.Columns ? text : text[..Wide.Columns];
+
+    private static async Task<ScreenReplay> RunUntilQuitAsync(BrowseRun run, string url, params BrowseKey[] keys) =>
+        await RunUntilQuitAsync(run, url, BrowseView.Outline, keys);
+
+    /// <summary>Returns the screen as it was just before the browser quit.</summary>
+    private static async Task<ScreenReplay> RunUntilQuitAsync(BrowseRun run, string url, BrowseView view, params BrowseKey[] keys)
+    {
+        run.Keys(keys).Keys(Char('q'));
+        await run.RunAsync(url, view, CancellationToken.None);
+        return run.ScreenBeforeLeave;
+    }
+}

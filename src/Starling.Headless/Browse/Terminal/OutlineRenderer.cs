@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
+using System.Text;
+using Starling.Engine;
+using Starling.Engine.Accessibility;
+
+namespace Starling.Headless.Browse.Terminal;
+
+internal readonly record struct TerminalSize(int Columns, int Rows);
+
+internal enum LineStyle
+{
+    Plain = 0,
+    Reverse,
+}
+
+internal readonly record struct FrameLine(string Text, LineStyle Style);
+
+internal static class OutlineRenderer
+{
+    public const string SelectedMarker = "> ";
+    public const string UnselectedMarker = "  ";
+
+    /// <summary>Outline rows that fit between the title bar and the status line; at least 1.</summary>
+    public static int ViewportHeight(TerminalSize size) => Math.Max(1, size.Rows - 2);
+
+    /// <summary>
+    /// Returns the title bar, one line per viewport row (blank past the end of
+    /// the outline), and the status or prompt line. Every line fits
+    /// <see cref="TerminalSize.Columns"/> text elements.
+    /// </summary>
+    public static IReadOnlyList<FrameLine> Render(BrowseState state, TerminalSize size)
+    {
+        var width = Math.Max(0, size.Columns);
+        var height = ViewportHeight(size);
+        var lines = new List<FrameLine>(height + 2) { Plain(TitleBar(state.Outline), width) };
+
+        var rows = state.Outline.Rows;
+        for (var i = state.Scroll; i < state.Scroll + height; i++)
+        {
+            // The picture is drawn over these lines.
+            if (i >= rows.Count || state.View == BrowseView.Picture)
+            {
+                lines.Add(new FrameLine("", LineStyle.Plain));
+                continue;
+            }
+
+            var selected = i == state.Cursor;
+            var text = (selected ? SelectedMarker : UnselectedMarker) + FormatRow(rows[i]);
+            lines.Add(new FrameLine(TextFit.Truncate(text, width), selected ? LineStyle.Reverse : LineStyle.Plain));
+        }
+
+        lines.Add(BottomLine(state, width));
+
+        // Writing more lines than the screen has would scroll it.
+        if (lines.Count > size.Rows)
+        {
+            lines.RemoveRange(Math.Max(1, size.Rows), lines.Count - Math.Max(1, size.Rows));
+        }
+
+        return lines;
+    }
+
+    public static string FormatRow(OutlineRow row)
+    {
+        var indent = new string(' ', 2 * Math.Max(0, row.Depth));
+        var name = TextFit.Sanitize(row.Name);
+        var value = TextFit.Sanitize(row.FieldText);
+        var isChecked = row.Kind is RowKind.Toggle { Checked: true };
+        return indent + (row.Role switch
+        {
+            AccessibilityRole.Heading when row.Kind is RowKind.Heading heading => new string('#', heading.Level) + " " + name,
+            AccessibilityRole.CheckBox => (isChecked ? "[x] " : "[ ] ") + name,
+            AccessibilityRole.RadioButton => (isChecked ? "(*) " : "( ) ") + name,
+            AccessibilityRole.TextField => "[field] " + name + ": " + value,
+            AccessibilityRole.ComboBox => "[combo] " + name + ": " + value,
+            _ when Marker(row) is { } marker => marker + (name.Length == 0 ? "" : " " + name),
+            _ => name,
+        });
+    }
+
+    private static string? Marker(OutlineRow row) =>
+        row.Role switch
+        {
+            AccessibilityRole.Link => "[link]",
+            AccessibilityRole.Button => "[button]",
+            AccessibilityRole.Image => "[image]",
+            AccessibilityRole.List => "[list]",
+            AccessibilityRole.ListItem => "-",
+            AccessibilityRole.Navigation => "[nav]",
+            AccessibilityRole.Banner => "[banner]",
+            AccessibilityRole.ContentInfo => "[footer]",
+            AccessibilityRole.Main => "[main]",
+            AccessibilityRole.Article => "[article]",
+            AccessibilityRole.Region => "[region]",
+            AccessibilityRole.Complementary => "[aside]",
+            AccessibilityRole.Form => "[form]",
+            AccessibilityRole.Search => "[search]",
+            _ => row.Kind switch
+            {
+                RowKind.Link => "[link]",
+                RowKind.Button => "[button]",
+                RowKind.Field => "[field]",
+                RowKind.Toggle => "[toggle]",
+                _ => null,
+            },
+        };
+
+    private static string TitleBar(PageOutline outline)
+    {
+        var title = TextFit.Sanitize(outline.Title);
+        var url = TextFit.Sanitize(outline.Url);
+        return title.Length == 0 ? url : title + " — " + url;
+    }
+
+    private static FrameLine BottomLine(BrowseState state, int width) =>
+        state.Mode switch
+        {
+            BrowseMode.Browsing when state.Status.Length == 0
+                && state.View == BrowseView.Picture
+                && state.SelectedRow is { } selected => Plain(FormatRow(selected).TrimStart(), width),
+            BrowseMode.Browsing => Plain(TextFit.Sanitize(state.Status), width),
+            BrowseMode.EditingField edit => Prompt(FieldLabel(state.Outline, edit.Row), edit.Buffer, width),
+            BrowseMode.EnteringUrl url => Prompt("URL: ", url.Buffer, width),
+            _ => throw new InvalidOperationException($"Unknown mode {state.Mode}."),
+        };
+
+    private static string FieldLabel(PageOutline outline, int row)
+    {
+        var name = row >= 0 && row < outline.Rows.Count ? TextFit.Sanitize(outline.Rows[row].Name) : "";
+        return (name.Length == 0 ? "Text" : name) + ": ";
+    }
+
+    private static FrameLine Plain(string text, int width) => new(TextFit.Truncate(text, width), LineStyle.Plain);
+
+    private static FrameLine Prompt(string label, string buffer, int width) =>
+        new(TextFit.KeepTail(label, TextFit.Sanitize(buffer), width), LineStyle.Plain);
+}
+
+/// <summary>Where a picture is drawn: the screen line below the title bar, in whole cells.</summary>
+internal readonly record struct PictureBox(int Columns, int Rows)
+{
+    /// <summary>The screen row of the picture's top edge, counted from 0.</summary>
+    public const int TopRow = 1;
+
+    // The page gets this many CSS pixels per cell. Rex cells are twice as tall
+    // as they are wide, and 8 by 16 is about a cell at a 1x text size.
+    private const int CellWidthPx = 8;
+    private const int CellHeightPx = 16;
+
+    /// <summary>The page viewport that fills the space between the title bar and the status line.</summary>
+    public static ViewportSize Viewport(TerminalSize size) =>
+        new(Math.Max(1, size.Columns) * CellWidthPx, Math.Max(1, size.Rows - 2) * CellHeightPx);
+
+    /// <summary>
+    /// The largest box with the picture's shape that fits between the title bar
+    /// and the status line. A picture of <see cref="Viewport"/> fills it. Null
+    /// when the picture or the screen has no area.
+    /// </summary>
+    public static PictureBox? Fit(TerminalSize size, int pictureWidth, int pictureHeight)
+    {
+        var maxRows = size.Rows - 2;
+        if (size.Columns < 1 || maxRows < 1 || pictureWidth < 1 || pictureHeight < 1)
+        {
+            return null;
+        }
+
+        // Integer arithmetic, so a picture of exactly the viewport is never a cell short.
+        long width = pictureWidth;
+        long height = pictureHeight;
+        var columns = (int)Math.Min(size.Columns, maxRows * CellHeightPx * width / (height * CellWidthPx));
+        var rowsTimesTwo = 2 * columns * CellWidthPx * height / (width * CellHeightPx);
+        var rows = (int)Math.Min(maxRows, (rowsTimesTwo + 1) / 2);
+        return columns < 1 || rows < 1 ? null : new PictureBox(columns, rows);
+    }
+
+    /// <summary>
+    /// The picture pixel under the centre of <paramref name="cell"/>, or null
+    /// when the cell is outside the box. The picture is stretched to fill the box.
+    /// </summary>
+    public PicturePoint? PointAt(ScreenCell cell, int pictureWidth, int pictureHeight)
+    {
+        var row = cell.Row - TopRow;
+        if (cell.Column < 0 || cell.Column >= Columns || row < 0 || row >= Rows)
+        {
+            return null;
+        }
+
+        return new PicturePoint(
+            (cell.Column + 0.5) * pictureWidth / Columns,
+            (row + 0.5) * pictureHeight / Rows);
+    }
+}
+
+internal static class TextFit
+{
+    /// <summary>
+    /// Replaces control characters with spaces. Page text is untrusted: an ESC
+    /// would reach the terminal as an escape sequence, and a newline would
+    /// break the one-line-per-row frame.
+    /// </summary>
+    public static string Sanitize(string text)
+    {
+        var span = text.AsSpan();
+        if (!span.ContainsAnyInRange('\u0000', '\u001F') && !span.ContainsAnyInRange('\u007F', '\u009F'))
+        {
+            return text;
+        }
+
+        var builder = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            builder.Append(char.IsControl(c) ? ' ' : c);
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>Cuts <paramref name="text"/> to at most <paramref name="width"/> text elements.</summary>
+    public static string Truncate(string text, int width)
+    {
+        if (width <= 0)
+        {
+            return "";
+        }
+
+        var count = 0;
+        for (var i = 0; i < text.Length; i += StringInfo.GetNextTextElementLength(text, i))
+        {
+            if (count == width)
+            {
+                return text[..i];
+            }
+
+            count++;
+        }
+
+        return text;
+    }
+
+    /// <summary>
+    /// Fits <paramref name="label"/> + <paramref name="buffer"/> in
+    /// <paramref name="width"/> text elements, dropping the start of the buffer
+    /// first so the text being typed stays visible.
+    /// </summary>
+    public static string KeepTail(string label, string buffer, int width)
+    {
+        var labelLength = CountTextElements(label);
+        if (labelLength >= width)
+        {
+            return Truncate(label + buffer, width);
+        }
+
+        var drop = CountTextElements(buffer) - (width - labelLength);
+        if (drop <= 0)
+        {
+            return label + buffer;
+        }
+
+        var start = 0;
+        for (var n = 0; n < drop; n++)
+        {
+            start += StringInfo.GetNextTextElementLength(buffer, start);
+        }
+
+        return label + buffer[start..];
+    }
+
+    private static int CountTextElements(string text)
+    {
+        var count = 0;
+        for (var i = 0; i < text.Length; i += StringInfo.GetNextTextElementLength(text, i))
+        {
+            count++;
+        }
+
+        return count;
+    }
+}

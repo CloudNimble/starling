@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Engine;
+using Starling.Engine.Accessibility;
+using Starling.Headless.Browse;
+
+namespace Starling.Headless.Tests;
+
+[TestClass]
+public sealed class PageDriverTests
+{
+    private string _dir = "";
+
+    [TestInitialize]
+    public void CreateFixtureDirectory()
+    {
+        _dir = Path.Combine(Path.GetTempPath(), $"starling-browse-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_dir);
+    }
+
+    [TestCleanup]
+    public void DeleteFixtureDirectory() => Directory.Delete(_dir, recursive: true);
+
+    [TestMethod]
+    public async Task Picture_is_null_before_a_page_opens_and_a_viewport_png_after()
+    {
+        using var driver = NewDriver();
+        (await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None)).Should().BeNull();
+
+        await driver.OpenAsync(Page("p.html", "<!doctype html><body><h1>Hi</h1></body>"), CancellationToken.None);
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+
+        picture!.Png.Take(4).Should().Equal(0x89, (byte)'P', (byte)'N', (byte)'G');
+        (picture.Width, picture.Height).Should().Be((1280, 800));
+    }
+
+    [TestMethod]
+    public async Task Picture_scrolls_to_the_bottom_to_a_row_and_back_to_the_top()
+    {
+        var url = Page("tall.html", """
+            <!doctype html><body style="margin:0">
+              <div style="height:3000px;background:#fff"></div>
+              <a href="#" style="display:block;height:40px;background:#c00">Low link</a>
+              <div style="height:3000px;background:#00c"></div>
+            </body>
+            """);
+        using var driver = NewDriver();
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        var link = outline.Rows.ToList().FindIndex(static r => r.Name == "Low link");
+
+        var top = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+        var atLink = await driver.PictureAsync(new PictureScroll.ToRow(link), CancellationToken.None);
+        var stillAtLink = await driver.PictureAsync(new PictureScroll.ToRow(link), CancellationToken.None);
+        var bottom = await driver.PictureAsync(new PictureScroll.Bottom(), CancellationToken.None);
+        var topAgain = await driver.PictureAsync(new PictureScroll.Top(), CancellationToken.None);
+
+        atLink!.Png.Should().NotEqual(top!.Png);
+        stillAtLink!.Png.Should().Equal(atLink.Png);
+        bottom!.Png.Should().NotEqual(atLink.Png).And.NotEqual(top.Png);
+        topAgain!.Png.Should().Equal(top.Png);
+    }
+
+    [TestMethod]
+    public async Task Open_lists_semantic_rows_in_document_order()
+    {
+        var url = Page("a.html", """
+            <!doctype html><html><head><title>Home</title></head><body>
+              <h1>Welcome</h1>
+              <nav><ul><li><a href="b.html">Next</a></li></ul></nav>
+              <p>Some text</p>
+              <label for="q">Search</label><input id="q" value="cats">
+              <input type="checkbox" id="c" checked><label for="c">Remember</label>
+              <button>Go</button>
+            </body></html>
+            """);
+        using var driver = NewDriver();
+
+        var outline = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        outline.Title.Should().Be("Home");
+        outline.Url.Should().Be(url);
+        outline.Rows.Should().Equal(
+            new OutlineRow(0, AccessibilityRole.Heading, "Welcome", new RowKind.Heading(1)),
+            new OutlineRow(0, AccessibilityRole.Navigation, "Next", RowKind.Text.Instance),
+            new OutlineRow(1, AccessibilityRole.List, "Next", RowKind.Text.Instance),
+            new OutlineRow(2, AccessibilityRole.ListItem, "Next", RowKind.Text.Instance),
+            new OutlineRow(3, AccessibilityRole.Link, "Next", RowKind.Link.Instance),
+            new OutlineRow(0, AccessibilityRole.Paragraph, "Some text", RowKind.Text.Instance),
+            new OutlineRow(0, AccessibilityRole.TextField, "Search", new RowKind.Field("cats")),
+            new OutlineRow(0, AccessibilityRole.CheckBox, "Remember", new RowKind.Toggle(true)),
+            new OutlineRow(0, AccessibilityRole.Button, "Go", RowKind.Button.Instance));
+    }
+
+    [TestMethod]
+    public async Task Following_a_link_loads_the_target_page()
+    {
+        var target = Page("b.html", "<!doctype html><title>Second</title><p>Arrived</p>");
+        var url = Page("a.html", "<!doctype html><title>First</title><a href='b.html'>Go</a>");
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var second = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Link, "Go"), CancellationToken.None));
+
+        second.Title.Should().Be("Second");
+        second.Url.Should().Be(target);
+        second.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Arrived");
+    }
+
+    [TestMethod]
+    public async Task A_link_whose_click_handler_prevents_default_stays_on_the_page()
+    {
+        Page("b.html", "<!doctype html><title>Second</title>");
+        var url = Page("a.html", """
+            <!doctype html><title>First</title>
+            <a id="l" href="b.html">Go</a>
+            <script>
+              document.getElementById('l').addEventListener('click', function (e) {
+                e.preventDefault();
+                var p = document.createElement('p');
+                p.textContent = 'Stayed';
+                document.body.appendChild(p);
+              });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Link, "Go"), CancellationToken.None));
+
+        after.Url.Should().Be(url);
+        after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Stayed");
+    }
+
+    [TestMethod]
+    public async Task A_click_handler_change_shows_in_the_next_outline()
+    {
+        var url = Page("a.html", ClickCounterPage);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Add"), CancellationToken.None));
+
+        after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Added 1");
+    }
+
+    [TestMethod]
+    public async Task Timer_work_started_by_a_click_settles_before_the_outline_returns()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Timer</title>
+            <button id="b">Later</button>
+            <script>
+              document.getElementById('b').addEventListener('click', function () {
+                setTimeout(function () {
+                  var p = document.createElement('p');
+                  p.textContent = 'Timer fired';
+                  document.body.appendChild(p);
+                }, 30);
+              });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Later"), CancellationToken.None));
+
+        after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Timer fired");
+    }
+
+    [TestMethod]
+    public async Task Back_and_forward_walk_history_and_keep_scripts_live()
+    {
+        var urlA = Page("a.html", ClickCounterPage);
+        var urlB = Page("b.html", "<!doctype html><title>Second</title><p>B</p>");
+        using var driver = NewDriver();
+        Loaded(await driver.OpenAsync(urlA, CancellationToken.None));
+        Loaded(await driver.OpenAsync(urlB, CancellationToken.None));
+
+        var back = Loaded(await driver.BackAsync(CancellationToken.None));
+        back.Url.Should().Be(urlA);
+        var clicked = Loaded(await driver.ActivateAsync(RowOf(back, AccessibilityRole.Button, "Add"), CancellationToken.None));
+        clicked.Rows.Should().Contain(r => r.Name == "Added 1");
+
+        var forward = Loaded(await driver.ForwardAsync(CancellationToken.None));
+        forward.Url.Should().Be(urlB);
+        forward.Title.Should().Be("Second");
+    }
+
+    [TestMethod]
+    public async Task Back_and_forward_without_history_fail()
+    {
+        var url = Page("a.html", "<!doctype html><title>Only</title><p>x</p>");
+        using var driver = NewDriver();
+        Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        (await driver.BackAsync(CancellationToken.None)).Should().BeOfType<DriveResult.Failed>();
+        (await driver.ForwardAsync(CancellationToken.None)).Should().BeOfType<DriveResult.Failed>();
+    }
+
+    [TestMethod]
+    public async Task Reload_restores_the_page_as_served()
+    {
+        var url = Page("a.html", ClickCounterPage);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Add"), CancellationToken.None));
+
+        var reloaded = Loaded(await driver.ReloadAsync(CancellationToken.None));
+
+        reloaded.Url.Should().Be(url);
+        reloaded.Rows.Should().NotContain(r => r.Name == "Added 1");
+    }
+
+    [TestMethod]
+    public async Task Set_text_updates_the_value_and_runs_input_listeners()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Echo</title>
+            <input id="q" aria-label="Query">
+            <p id="out">empty</p>
+            <script>
+              var q = document.getElementById('q');
+              q.addEventListener('input', function () {
+                document.getElementById('out').textContent = 'echo:' + q.value;
+              });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        var row = RowOf(first, AccessibilityRole.TextField, "Query");
+
+        var after = Loaded(await driver.SetTextAsync(row, "hello", CancellationToken.None));
+
+        after.Rows[row].Kind.Should().Be(new RowKind.Field("hello"));
+        after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "echo:hello");
+    }
+
+    [TestMethod]
+    public async Task Toggle_checks_a_checkbox_on_a_page_without_scripts()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Prefs</title>
+            <input type="checkbox" id="c"><label for="c">Remember</label>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        var row = RowOf(first, AccessibilityRole.CheckBox, "Remember");
+        first.Rows[row].Kind.Should().Be(new RowKind.Toggle(false));
+
+        var after = Loaded(await driver.ActivateAsync(row, CancellationToken.None));
+
+        after.Rows[row].Kind.Should().Be(new RowKind.Toggle(true));
+    }
+
+    [TestMethod]
+    public async Task A_submit_the_page_handles_returns_the_updated_outline()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Form</title>
+            <form id="f"><input name="q" aria-label="Query"><button>Send</button></form>
+            <script>
+              document.getElementById('f').addEventListener('submit', function (e) {
+                e.preventDefault();
+                var p = document.createElement('p');
+                p.textContent = 'Handled';
+                document.body.appendChild(p);
+              });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Send"), CancellationToken.None));
+
+        after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Handled");
+    }
+
+    [TestMethod]
+    public async Task Bad_rows_and_wrong_actions_fail()
+    {
+        var url = Page("a.html", "<!doctype html><title>T</title><h1>Head</h1><a href='b.html'>Link</a>");
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        (await driver.ActivateAsync(-1, CancellationToken.None)).Should().BeOfType<DriveResult.Failed>();
+        (await driver.ActivateAsync(first.Rows.Count, CancellationToken.None)).Should().BeOfType<DriveResult.Failed>();
+        (await driver.ActivateAsync(RowOf(first, AccessibilityRole.Heading, "Head"), CancellationToken.None))
+            .Should().BeOfType<DriveResult.Failed>();
+        (await driver.SetTextAsync(RowOf(first, AccessibilityRole.Link, "Link"), "x", CancellationToken.None))
+            .Should().BeOfType<DriveResult.Failed>();
+    }
+
+    [TestMethod]
+    public async Task Actions_before_any_page_fail()
+    {
+        using var driver = NewDriver();
+
+        (await driver.ActivateAsync(0, CancellationToken.None)).Should().BeOfType<DriveResult.Failed>();
+        (await driver.ReloadAsync(CancellationToken.None)).Should().BeOfType<DriveResult.Failed>();
+    }
+
+    [TestMethod]
+    public async Task A_failed_navigation_keeps_the_current_page_usable()
+    {
+        var url = Page("a.html", ClickCounterPage);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var missing = await driver.OpenAsync("file://" + Path.Combine(_dir, "missing.html"), CancellationToken.None);
+
+        missing.Should().BeOfType<DriveResult.Failed>()
+            .Which.Message.Should().NotBeNullOrWhiteSpace();
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Add"), CancellationToken.None));
+        after.Url.Should().Be(url);
+        after.Rows.Should().Contain(r => r.Name == "Added 1");
+    }
+
+    private const string ClickCounterPage = """
+        <!doctype html><title>Counter</title>
+        <button id="b">Add</button>
+        <script>
+          var n = 0;
+          document.getElementById('b').addEventListener('click', function () {
+            n = n + 1;
+            var p = document.createElement('p');
+            p.textContent = 'Added ' + n;
+            document.body.appendChild(p);
+          });
+        </script>
+        """;
+
+    private const string PointerPage = """
+        <!doctype html><title>Pointer</title>
+        <style>
+          body { margin: 0 }
+          #go, #b, #q, #h { position: absolute; left: 0; width: 200px; height: 40px; display: block; margin: 0; padding: 0; border: 0 }
+          #go { top: 0 } #b { top: 100px } #q { top: 200px } #h { top: 300px }
+        </style>
+        <a id="go" href="b.html"><span>Go</span></a>
+        <button id="b">Count</button>
+        <input id="q" aria-label="Query" value="old">
+        <div id="h">Hover me</div>
+        <p id="log">none</p>
+        <script>
+          var log = document.getElementById('log');
+          document.getElementById('b').addEventListener('mousedown', function (e) {
+            log.textContent = 'down at ' + e.clientX + ',' + e.clientY;
+          });
+          document.getElementById('b').addEventListener('click', function () {
+            log.textContent += ' then click';
+          });
+          document.getElementById('h').addEventListener('mouseover', function () {
+            log.textContent = 'over';
+          });
+        </script>
+        """;
+
+    [TestMethod]
+    public async Task A_click_on_a_link_child_follows_the_link()
+    {
+        var url = Page("a.html", PointerPage);
+        Page("b.html", "<!doctype html><title>Second</title><p>B</p>");
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var result = await driver.ClickAsync(new PicturePoint(10, 10), CancellationToken.None);
+
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Title.Should().Be("Second");
+    }
+
+    [TestMethod]
+    public async Task A_click_sends_mousedown_and_click_at_the_point()
+    {
+        var url = Page("a.html", PointerPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var result = await driver.ClickAsync(new PicturePoint(20, 110), CancellationToken.None);
+
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows
+            .Should().Contain(static r => r.Name == "down at 20,110 then click");
+    }
+
+    [TestMethod]
+    public async Task A_click_on_a_text_field_returns_its_row_for_editing()
+    {
+        var url = Page("a.html", PointerPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var result = await driver.ClickAsync(new PicturePoint(20, 210), CancellationToken.None);
+
+        var edit = result.Should().BeOfType<ClickResult.EditRow>().Subject;
+        edit.Row.Should().Be(RowOf(edit.Outline, AccessibilityRole.TextField, "Query"));
+    }
+
+    [TestMethod]
+    public async Task A_click_after_scrolling_hits_what_the_picture_shows()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>First</title>
+            <style>body { margin: 0 } a { display: block; height: 100px }</style>
+            <div style="height: 3000px">Top</div>
+            <a href="b.html">Bottom link</a>
+            """);
+        Page("b.html", "<!doctype html><title>Second</title><p>B</p>");
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+        await driver.PictureAsync(new PictureScroll.Bottom(), CancellationToken.None);
+
+        var result = await driver.ClickAsync(new PicturePoint(50, 750), CancellationToken.None);
+
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Title.Should().Be("Second");
+    }
+
+    [TestMethod]
+    public async Task A_click_on_empty_space_leaves_the_page_as_it_was()
+    {
+        var url = Page("a.html", PointerPage);
+        using var driver = NewDriver();
+        var before = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var result = await driver.ClickAsync(new PicturePoint(900, 700), CancellationToken.None);
+
+        Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Should().BeEquivalentTo(before);
+    }
+
+    [TestMethod]
+    public async Task Hover_reports_a_change_only_when_page_handlers_change_it()
+    {
+        var url = Page("a.html", PointerPage);
+        using var driver = NewDriver();
+        await driver.OpenAsync(url, CancellationToken.None);
+
+        var entered = await driver.HoverAsync(new PicturePoint(20, 310), CancellationToken.None);
+        var stayed = await driver.HoverAsync(new PicturePoint(30, 310), CancellationToken.None);
+
+        Loaded(entered!).Rows.Should().Contain(static r => r.Name == "over");
+        stayed.Should().BeNull();
+    }
+
+    private const string WidthPage = """
+        <!doctype html><title>Width</title>
+        <p id="w">unset</p>
+        <script>
+          function show(prefix) { document.getElementById('w').textContent = prefix + ' ' + innerWidth; }
+          show('load');
+          addEventListener('resize', function () { show('resized'); });
+        </script>
+        """;
+
+    [TestMethod]
+    public async Task The_first_load_uses_the_viewport_set_before_it()
+    {
+        using var driver = NewDriver();
+        (await driver.ResizeAsync(new ViewportSize(640, 352), CancellationToken.None)).Should().BeNull();
+
+        var outline = Loaded(await driver.OpenAsync(Page("w.html", WidthPage), CancellationToken.None));
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+
+        outline.Rows.Should().Contain(static r => r.Name == "load 640");
+        (picture!.Width, picture.Height).Should().Be((640, 352));
+    }
+
+    [TestMethod]
+    public async Task Resize_relays_out_the_open_page_and_tells_its_scripts()
+    {
+        using var driver = NewDriver();
+        await driver.OpenAsync(Page("w.html", WidthPage), CancellationToken.None);
+
+        var resized = await driver.ResizeAsync(new ViewportSize(480, 320), CancellationToken.None);
+        var unchanged = await driver.ResizeAsync(new ViewportSize(480, 320), CancellationToken.None);
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+
+        Loaded(resized!).Rows.Should().Contain(static r => r.Name == "resized 480");
+        unchanged.Should().BeNull();
+        (picture!.Width, picture.Height).Should().Be((480, 320));
+    }
+
+    private static PageDriver NewDriver() => new(NullLoggerFactory.Instance);
+
+    private string Page(string name, string html)
+    {
+        var path = Path.Combine(_dir, name);
+        File.WriteAllText(path, html);
+        return "file://" + path.Replace('\\', '/');
+    }
+
+    private static PageOutline Loaded(DriveResult result)
+    {
+        result.Should().BeOfType<DriveResult.Loaded>(result is DriveResult.Failed f ? f.Message : "");
+        return ((DriveResult.Loaded)result).Outline;
+    }
+
+    private static int RowOf(PageOutline outline, AccessibilityRole role, string name)
+    {
+        for (var i = 0; i < outline.Rows.Count; i++)
+        {
+            if (outline.Rows[i].Role == role && outline.Rows[i].Name == name)
+            {
+                return i;
+            }
+        }
+
+        throw new AssertFailedException($"No {role} row named \"{name}\".");
+    }
+}

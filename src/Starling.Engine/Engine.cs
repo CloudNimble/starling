@@ -1047,6 +1047,22 @@ public sealed class StarlingEngine
             scrollState: page.ScrollState);
     }
 
+    /// <summary>
+    /// Paints the page's existing layout to CPU pixels: the viewport-sized
+    /// region at the root scroll offset. The caller owns the bitmap.
+    /// </summary>
+    public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        var scroll = page.ScrollState.Root;
+        return _painter.PaintCpuViewport(
+            page.Root,
+            new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
+            page.Images,
+            page.WebFonts,
+            page.ScrollState);
+    }
+
     public CompositedPageRenderer CreateCompositedRenderer(LaidOutPage page)
     {
         ArgumentNullException.ThrowIfNull(page);

@@ -82,6 +82,14 @@ public sealed class AccessibilityTreeTests
     }
 
     [TestMethod]
+    public void Control_inside_a_label_is_named_by_that_label()
+    {
+        var box = Nodes("<body><label><input type=\"checkbox\"> Subscribe</label></body>")
+            .Single(n => n.Role == AccessibilityRole.CheckBox);
+        box.Name.Should().Be("Subscribe");
+    }
+
+    [TestMethod]
     public void Text_input_falls_back_to_placeholder_name()
     {
         var field = Nodes("<body><input type=\"text\" placeholder=\"Email address\"></body>")

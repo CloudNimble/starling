@@ -19,6 +19,12 @@
   <ItemGroup>
     <None Include="..\..\docs\packages\Starling.md" Pack="true" PackagePath="README.md" Visible="false" />
   </ItemGroup>
+  <!-- The browse code's only public surface is the starling process. Testing
+       through it in a pseudo-terminal would be E2E coverage, so the tests reach
+       its internal types instead. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Starling.Headless.Tests" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Engine\Starling.Engine.csproj" />
     <!-- Starling.Telemetry (OpenTelemetry → OTLP) instead of the heavier

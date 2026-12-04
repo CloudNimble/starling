@@ -1,3 +1,4 @@
+using Starling.Dom;
 using LayoutRect = Starling.Layout.Rect;
 
 namespace Starling.Engine.Accessibility;
@@ -65,6 +66,9 @@ public sealed class AccessibilityNode
 
     /// <summary>Checked state for a checkbox/radio, else false.</summary>
     public bool Checked { get; init; }
+
+    /// <summary>The element this node was built from; null for the document root.</summary>
+    public required Element? Element { get; init; }
 
     public IReadOnlyList<AccessibilityNode> Children { get; init; } = [];
 }
