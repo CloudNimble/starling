@@ -197,6 +197,27 @@ public sealed class SizingKeywordsTests
             "with width:auto and a definite height the ratio transfers the other way");
     }
 
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5.1")]
+    [TestMethod]
+    [DataRow("div", "display:block; width:36px")]
+    [DataRow("div", "display:flex; width:36px")]
+    [DataRow("button", "display:flex; width:36px")]
+    [DataRow("div", "display:block; height:36px")]
+    [DataRow("div", "display:block; height:36px; float:left")]
+    [DataRow("span", "height:36px", "display:flex")]
+    [DataRow("span", "height:36px", "display:flex; flex-direction:column; align-items:start")]
+    public void Aspect_ratio_sizes_the_border_box_under_border_box_sizing(string tag, string size, string parent = "")
+    {
+        var root = Layout(
+            $"""<body style="margin:0; {parent}"><{tag} style="{size}; aspect-ratio:1; box-sizing:border-box; border:1px solid; padding:2px 7px"></{tag}></body>""",
+            new Size(800, 600));
+
+        var box = FindBox(root, tag)!;
+        box.Frame.Width.Should().Be(36);
+        box.Frame.Height.Should().Be(36,
+            "with box-sizing:border-box the ratio relates the border box, so a square ratio gives a square border box");
+    }
+
     [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum", section: "5.2")]
     [Spec("css-contain-2", "https://drafts.csswg.org/css-contain-2/#containment-size", section: "3.1")]
     [TestMethod]

@@ -827,7 +827,7 @@ internal sealed class FlexLayout
         if (IntrinsicSizes.TryGetPreferredRatio(child.Style, out var ratio)
             && DefiniteCrossSize(child, itemProps, props, containerWidth, containerHeight) is { } cross)
         {
-            return props.IsRow ? cross * ratio : cross / ratio;
+            return props.IsRow ? IntrinsicSizes.RatioContentWidth(child, cross, ratio) : IntrinsicSizes.RatioContentHeight(child, cross, ratio);
         }
 
         // auto + no explicit width/height: use content size.
@@ -1268,7 +1268,7 @@ internal sealed class FlexLayout
             && BlockLayout.ResolveLength(child.Style, PropertyId.Height, percentageBasis: null, _viewport, allowAuto: true) is not null)
         {
             // A definite height transfers into the auto width.
-            return itemMainSize * ratio;
+            return IntrinsicSizes.RatioContentWidth(child, itemMainSize, ratio);
         }
         else
         {

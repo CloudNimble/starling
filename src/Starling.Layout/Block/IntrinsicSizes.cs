@@ -46,6 +46,30 @@ internal static class IntrinsicSizes
         => TryGetAspectRatio(style, out ratio, out _);
 
     /// <summary>
+    /// The content height that <paramref name="ratio"/> transfers from
+    /// <paramref name="contentWidth"/>. The ratio relates the box-sizing box
+    /// (css-sizing-4 §5.1), so under <c>border-box</c> it relates the border
+    /// boxes. <paramref name="box"/>'s padding and border must be resolved.
+    /// </summary>
+    internal static double RatioContentHeight(Box.Box box, double contentWidth, double ratio)
+        => IsBorderBox(box)
+            ? Math.Max(0, ((contentWidth + box.Padding.Horizontal + box.Border.Horizontal) / ratio) - box.Padding.Vertical - box.Border.Vertical)
+            : contentWidth / ratio;
+
+    /// <summary>
+    /// The content width that <paramref name="ratio"/> transfers from
+    /// <paramref name="contentHeight"/>; the inverse of
+    /// <see cref="RatioContentHeight"/>.
+    /// </summary>
+    internal static double RatioContentWidth(Box.Box box, double contentHeight, double ratio)
+        => IsBorderBox(box)
+            ? Math.Max(0, ((contentHeight + box.Padding.Vertical + box.Border.Vertical) * ratio) - box.Padding.Horizontal - box.Border.Horizontal)
+            : contentHeight * ratio;
+
+    private static bool IsBorderBox(Box.Box box)
+        => box.Style?.Get(PropertyId.BoxSizing) is CssKeyword { Name: "border-box" };
+
+    /// <summary>
     /// Read the computed <c>aspect-ratio</c> (css-sizing-4 §5.1,
     /// <c>auto || &lt;ratio&gt;</c>). Returns true when a usable
     /// <c>&lt;ratio&gt;</c> component is present; <paramref name="hasAuto"/>

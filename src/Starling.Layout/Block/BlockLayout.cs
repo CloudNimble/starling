@@ -1042,7 +1042,7 @@ internal sealed class BlockLayout
             return null;
         }
 
-        return h * ratio;
+        return IntrinsicSizes.RatioContentWidth(child, h, ratio);
     }
 
     /// <summary>
@@ -1154,7 +1154,7 @@ internal sealed class BlockLayout
             return null;
         }
 
-        var transferred = usedWidth / ratio;
+        var transferred = IntrinsicSizes.RatioContentHeight(child, usedWidth, ratio);
 
         double? maxH = child.Style?.Get(PropertyId.MaxHeight) is CssKeyword { Name: "none" }
             ? null
