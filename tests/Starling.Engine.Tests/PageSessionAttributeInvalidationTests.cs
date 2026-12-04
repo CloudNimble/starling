@@ -77,6 +77,33 @@ public sealed class PageSessionAttributeInvalidationTests
     }
 
     [TestMethod]
+    public async Task Moving_a_child_to_another_slot_changes_the_next_frame()
+    {
+        using var files = new Pages();
+        var url = files.Write("slot.html", """
+            <style>body{margin:0;height:400px}#item{display:block;width:40px;height:40px;background:rgb(255,0,0)}</style>
+            <div id=host><span id=item slot=a></span></div>
+            <script>
+            document.getElementById('host').attachShadow({mode:'open'}).innerHTML =
+              '<div style="height:40px"><slot name=a></slot></div><div style="height:40px"><slot name=b></slot></div>';
+            document.addEventListener('click', function(){
+              setTimeout(function(){ document.getElementById('item').setAttribute('slot', 'b'); }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(100, 100);
+        using var before = await session.RenderAsync();
+        before.GetPixel(10, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the item starts in the first slot");
+
+        await session.AdvanceAsync(150);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.GetPixel(10, 50).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
+
+    [TestMethod]
     public async Task Inline_style_attr_reference_changes_the_next_frame()
     {
         using var files = new Pages();

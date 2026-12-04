@@ -298,6 +298,7 @@ public sealed class Document : Node
     {
         NoteStyleChange(host, new FlatTreeChange(host));
         BumpLayoutInvalidationVersion();
+        BumpRenderInvalidationVersion();
         RecordLayoutMutation(host, LayoutChangeKind.LayoutRelevantAttr);
     }
 
