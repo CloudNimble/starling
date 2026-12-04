@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Layout.Text;
 using Starling.Spec;
 namespace Starling.Layout.Tests;
 
@@ -153,6 +154,34 @@ public sealed class FormControlLayoutTests
             """, new Size(800, 600));
 
         (ById(root, "empty").Frame.Height, ById(root, "filled").Frame.Height).Should().Be((20d, 20d));
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget", section: "15.5.15")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-range-control", section: "15.5.13")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-colour-well", section: "15.5.11")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-file-upload-control", section: "15.5.12")]
+    public void Number_range_file_and_color_inputs_take_their_widget_widths()
+    {
+        // Chrome: a number field is as wide as a text field; a range track is
+        // 129px with no padding or border; a file control is 34 "0" advances
+        // with no padding or border; a color well is a 50x27 border box.
+        var root = Layout(
+            """
+            <body style="margin:0">
+            <div><input id=text></div>
+            <div><input id=number type=number></div>
+            <div><input id=range type=range></div>
+            <div><input id=file type=file></div>
+            <div><input id=color type=color></div>
+            </body>
+            """, new Size(800, 600));
+
+        var zero = DefaultTextMeasurer.Instance.MeasureWidth("0", 40d / 3, FontSpec.Default);
+        ById(root, "number").Frame.Width.Should().Be(ById(root, "text").Frame.Width);
+        ById(root, "range").Frame.Width.Should().Be(129);
+        ById(root, "file").Frame.Width.Should().BeApproximately(Math.Ceiling(34 * zero), 0.01);
+        (ById(root, "color").Frame.Width, ById(root, "color").Frame.Height).Should().Be((50d, 27d));
     }
 
     [TestMethod]

@@ -52,6 +52,8 @@ public sealed class CountingTextMeasurer : ITextMeasurer, IDisposable
 
     public double Baseline(double fontSize, FontSpec spec) => _inner.Baseline(fontSize, spec);
 
+    public CharWidths? CharWidths(double fontSize, FontSpec spec) => _inner.CharWidths(fontSize, spec);
+
     /// <summary>Read the call counts accumulated since the last snapshot and reset them.</summary>
     public FrameMeasureCounters TakeFrameSnapshot()
     {

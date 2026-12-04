@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using SixLabors.Fonts;
+using SixLabors.Fonts.Tables.AdvancedTypographic;
 using Starling.Layout.Text;
 using ShapedGlyph = Starling.Layout.Text.ShapedGlyph;
 
@@ -136,6 +138,27 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
         var font = GetFont((float)fontSize, spec);
         var (ascent, _, leading) = ScaledMetrics(font);
         return ascent + (leading / 2.0);
+    }
+
+    public CharWidths? CharWidths(double fontSize, FontSpec spec)
+    {
+        var metrics = GetFont((float)fontSize, spec).FontMetrics;
+        if (!metrics.TryGetTableData(Tag.Parse("OS/2"), out var os2) || os2.Length < 4
+            || !metrics.TryGetTableData(Tag.Parse("head"), out var head) || head.Length < 44)
+        {
+            return null;
+        }
+
+        var average = BinaryPrimitives.ReadInt16BigEndian(os2.Span[2..]);
+        if (average <= 0)
+        {
+            return null;
+        }
+
+        var xMin = BinaryPrimitives.ReadInt16BigEndian(head.Span[36..]);
+        var xMax = BinaryPrimitives.ReadInt16BigEndian(head.Span[40..]);
+        var scale = fontSize / metrics.UnitsPerEm;
+        return new CharWidths(average * scale, (xMax - xMin) * scale);
     }
 
     // SixLabors.Fonts exposes ascender/descender/line-gap in font design units

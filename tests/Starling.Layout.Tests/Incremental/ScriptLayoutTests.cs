@@ -906,5 +906,7 @@ public sealed class ScriptLayoutTests
         public double NormalLineHeight(double fontSize, FontSpec spec) => 3 * _inner.NormalLineHeight(fontSize, spec);
 
         public double Baseline(double fontSize, FontSpec spec) => _inner.Baseline(fontSize, spec);
+
+        public CharWidths? CharWidths(double fontSize, FontSpec spec) => _inner.CharWidths(fontSize, spec);
     }
 }

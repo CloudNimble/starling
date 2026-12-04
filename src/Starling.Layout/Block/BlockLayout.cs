@@ -412,7 +412,7 @@ internal sealed class BlockLayout
             || string.Equals(name, "fixed", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal double InputSizeWidth(Box.Box box) => _inline.InputSizeWidth(box);
+    internal double InputContentWidth(Box.Box box) => _inline.InputContentWidth(box);
 
     internal (double Width, double Height) ReplacedSize(ImageBox image, double availableWidth)
         => _inline.ResolveReplacedSize(image, availableWidth);

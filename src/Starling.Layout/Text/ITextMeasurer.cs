@@ -322,7 +322,19 @@ public interface ITextMeasurer
 
     /// <summary>Distance from the top of the line box to the alphabetic baseline.</summary>
     double Baseline(double fontSize, FontSpec spec);
+
+    /// <summary>
+    /// The font's average and widest character widths in CSS px, which size a
+    /// text field, or null when the font has no OS/2 average width.
+    /// </summary>
+    CharWidths? CharWidths(double fontSize, FontSpec spec);
 }
+
+/// <summary>
+/// A font's OS/2 <c>xAvgCharWidth</c> and the width of its <c>head</c>
+/// bounding box, both scaled to CSS px.
+/// </summary>
+public readonly record struct CharWidths(double Average, double Max);
 
 /// <summary>
 /// Default measurer: assumes a roughly proportional sans-serif with an average
@@ -356,6 +368,8 @@ public sealed class DefaultTextMeasurer : ITextMeasurer
     public double NormalLineHeight(double fontSize, FontSpec spec) => fontSize * 1.2;
 
     public double Baseline(double fontSize, FontSpec spec) => fontSize * 0.8;
+
+    public CharWidths? CharWidths(double fontSize, FontSpec spec) => null;
 
     private static double AverageAdvanceFactor(char c) => c switch
     {

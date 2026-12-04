@@ -204,6 +204,9 @@ public sealed class RetainedCascadeTests
         public double Baseline(double size, FontSpec spec)
             => Inner.Baseline(Checked(size), spec);
 
+        public CharWidths? CharWidths(double size, FontSpec spec)
+            => Inner.CharWidths(Checked(size), spec);
+
         private double Checked(double size)
             => size == fontSize ? throw new OperationCanceledException() : size;
     }

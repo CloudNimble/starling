@@ -589,7 +589,7 @@ internal sealed class PositionLayout
         // A text input's size attribute sets its intrinsic width (HTML §15.5.15).
         return System.Math.Max(
             _block.FitContentWidth(box, System.Math.Max(0, available), cbDocRect.Width),
-            _block.InputSizeWidth(box));
+            _block.InputContentWidth(box));
     }
 
     /// <summary>

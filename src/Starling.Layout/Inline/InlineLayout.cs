@@ -1125,13 +1125,8 @@ internal sealed class InlineLayout
             }
         }
 
-        // <input size=N>: HTML attribute that hints at an N-character width
-        // (used for text-like input types). Per HTML, the default size is 20
-        // and the rendered width is N "average character widths" of the font.
-        // We approximate "average character width" with the advance of the
-        // "0" glyph (a fair proxy for the CSS `ch` unit), which keeps the
-        // sizing in line with what browsers settle on for proportional fonts.
-        return Math.Max(width, InputSizeWidth(box));
+        // <input size=N> asks for N average character widths (HTML §15.5.15).
+        return Math.Max(width, InputContentWidth(box));
     }
 
     /// <summary>
@@ -1158,7 +1153,7 @@ internal sealed class InlineLayout
         }
 
         labelWidth = Math.Max(labelWidth, LayoutAtomicContent(control, fontSize, spec));
-        control.TextControlWidth = IsTextEntryInput(control.Element) ? InputSizeWidth(control) : labelWidth;
+        control.TextControlWidth = IsTextEntryInput(control.Element) ? InputContentWidth(control) : labelWidth;
         return lineHeight;
     }
 
@@ -1179,19 +1174,45 @@ internal sealed class InlineLayout
                     || type.Equals("reset", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
-    /// The content width that an <c>&lt;input&gt;</c>'s <c>size</c> attribute
-    /// asks for, or 0 when the element does not honor <c>size</c>.
+    /// The intrinsic content width of an <c>&lt;input&gt;</c>: the width its
+    /// <c>size</c> asks for, Chrome's range track or file label width, or 0
+    /// for other elements.
     /// </summary>
-    internal double InputSizeWidth(Box.Box box)
+    internal double InputContentWidth(Box.Box box)
     {
+        var fontSize = ResolveFontSize(box.Style);
+        var spec = ResolveFontSpec(box.Style);
+        if (box.Element is { Namespace: Element.HtmlNamespace, LocalName: "input" } input
+            && input.GetAttribute("type")?.Trim() is { } type)
+        {
+            if (type.Equals("range", StringComparison.OrdinalIgnoreCase))
+            {
+                return 129;
+            }
+
+            if (type.Equals("file", StringComparison.OrdinalIgnoreCase))
+            {
+                return Math.Ceiling(34 * _measurer.MeasureWidth("0", fontSize, spec));
+            }
+        }
+
         var cols = ResolveInputSizeCols(box.Element);
         if (cols == 0)
         {
             return 0;
         }
 
-        var fontSize = ResolveFontSize(box.Style);
-        var charWidth = _measurer.MeasureWidth("0", fontSize, ResolveFontSpec(box.Style));
+        // Blink sizes a text field from the font's average character width
+        // and adds its widest glyph less one average width. It rounds an
+        // average whose fraction is at least one half, and rounds the
+        // widest glyph and the result to whole pixels.
+        if (_measurer.CharWidths(fontSize, spec) is { } widths)
+        {
+            var average = Math.Max(widths.Average, Math.Round(widths.Average, MidpointRounding.AwayFromZero));
+            return Math.Ceiling((cols * average) + Math.Round(widths.Max, MidpointRounding.AwayFromZero) - average);
+        }
+
+        var charWidth = _measurer.MeasureWidth("0", fontSize, spec);
         return cols * (charWidth > 0 ? charWidth : fontSize * 0.5);
     }
 
@@ -1250,7 +1271,7 @@ internal sealed class InlineLayout
         var type = (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
         return type switch
         {
-            "text" or "search" or "tel" or "url" or "email" or "password" or "" => 20,
+            "text" or "search" or "tel" or "url" or "email" or "password" or "number" or "" => 20,
             _ => 0,
         };
     }

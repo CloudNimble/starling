@@ -1,6 +1,11 @@
+using System.Globalization;
 using AwesomeAssertions;
 using SixLabors.Fonts;
+using Starling.Css.Cascade;
+using Starling.Html;
+using Starling.Layout;
 using Starling.Layout.Text;
+using Starling.Spec;
 using ShapedGlyph = Starling.Layout.Text.ShapedGlyph;
 namespace Starling.Paint.Tests;
 
@@ -113,6 +118,29 @@ public sealed class ImageSharpTextMeasurerTests
         var spec = new FontSpec(["Open Sans"], false, false, []);
 
         (measurer.NormalLineHeight(fontSize, spec), measurer.Baseline(fontSize, spec)).Should().Be((lineHeight, baseline));
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget", section: "15.5.15")]
+    [DataRow(40d / 3, 1, 23d)]
+    [DataRow(40d / 3, 20, 175d)]
+    [DataRow(40d / 3, 40, 335d)]
+    [DataRow(16d, 20, 208d)]
+    [DataRow(18d, 40, 461d)]
+    public void Text_field_width_follows_the_average_character_width_of_its_font(double fontSize, int size, double width)
+    {
+        // Chrome with the bundled Open Sans (xAvgCharWidth 1206, head
+        // bounding box 3592 per 2048): size columns of the average width plus
+        // the widest glyph less one average width.
+        using var measurer = new ImageSharpTextMeasurer();
+        var root = new LayoutEngine(new StyleEngine(), measurer).LayoutDocument(
+            HtmlParser.Parse($"""<body style="margin:0"><input size="{size}" style="font-family:'Open Sans'; font-size:{fontSize.ToString(CultureInfo.InvariantCulture)}px; padding:0; border:0"></body>"""),
+            new Starling.Layout.Size(800, 600));
+
+        FindInput(root)!.Frame.Width.Should().Be(width);
+
+        static Starling.Layout.Box.Box? FindInput(Starling.Layout.Box.Box box)
+            => box.Element?.LocalName == "input" ? box : box.Children.Select(FindInput).FirstOrDefault(b => b is not null);
     }
 
     /// <summary>

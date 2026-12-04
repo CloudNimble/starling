@@ -100,5 +100,7 @@ public sealed class InlineShapeOptimizationTests
 
         public double Baseline(double fontSize, FontSpec spec)
             => fontSize;
+
+        public CharWidths? CharWidths(double fontSize, FontSpec spec) => null;
     }
 }

@@ -144,6 +144,19 @@ public static class UaStyleSheet
           text-align: center;
         }
         input[type="hidden"] { display: none; }
+        /* Chrome: range and file controls have no padding or border, a range
+           has a 2px margin, and a color well is a 50x27 border box. */
+        input[type="range"], input[type="file"] {
+          padding: 0;
+          border: none;
+        }
+        input[type="range"] { margin: 2px; }
+        input[type="color"] {
+          width: 50px;
+          height: 27px;
+          padding: 1px 2px;
+          box-sizing: border-box;
+        }
 
         /* HTML §15.3.11 and Chrome: buttons, selects and check controls size
            their border box; text fields and textareas keep content-box. */

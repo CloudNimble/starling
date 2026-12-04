@@ -132,5 +132,7 @@ public sealed class IncrementalFlexMeasureTests
 
         public double NormalLineHeight(double fontSize, FontSpec spec) => _inner.NormalLineHeight(fontSize, spec);
         public double Baseline(double fontSize, FontSpec spec) => _inner.Baseline(fontSize, spec);
+
+        public CharWidths? CharWidths(double fontSize, FontSpec spec) => _inner.CharWidths(fontSize, spec);
     }
 }
