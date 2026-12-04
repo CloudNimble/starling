@@ -6,8 +6,9 @@ public static class UaStyleSheet
 {
     public const string Source = """
         html, body, div, section, article, main, header, footer, nav, aside,
-        p, h1, h2, h3, h4, h5, h6, blockquote, pre, address, figure, figcaption,
-        ul, ol, menu, li, dl, dt, dd, form, fieldset, legend, caption {
+        p, h1, h2, h3, h4, h5, h6, hgroup, blockquote, pre, address, figure, figcaption,
+        listing, plaintext, xmp, search, dialog,
+        ul, ol, menu, dir, li, dl, dt, dd, form, fieldset, legend, caption {
           display: block;
         }
 
@@ -27,7 +28,9 @@ public static class UaStyleSheet
         tr { display: block; }
         td, th { display: inline-block; padding: 1px; vertical-align: top; }
 
-        head, title, meta, link, style, script {
+        /* HTML §15.3.1 hidden elements. */
+        area, base, basefont, datalist, head, link, meta, noembed, noframes,
+        param, rp, script, style, template, title {
           display: none;
         }
 
@@ -61,22 +64,51 @@ public static class UaStyleSheet
              and body inherits color and font from the root element. */
         }
 
-        p { margin: 1em 0; }
+        /* HTML §15.3.3 flow content. */
+        blockquote, figure, listing, p, plaintext, pre, xmp { margin-top: 1em; margin-bottom: 1em; }
+        blockquote, figure { margin-left: 40px; margin-right: 40px; }
+        address { font-style: italic; }
+        listing, plaintext, pre, xmp { font-family: monospace; white-space: pre; }
+        dialog:not([open]) { display: none; }
+        dialog {
+          position: absolute;
+          inset-inline-start: 0;
+          inset-inline-end: 0;
+          width: fit-content;
+          height: fit-content;
+          margin: auto;
+          border: solid;
+          padding: 1em;
+          background-color: white;
+          color: black;
+        }
+        [popover]:not(:popover-open):not(dialog[open]) { display: none; }
         h1 { display: block; font-size: 2em; margin: 0.67em 0; font-weight: 700; }
         h2 { display: block; font-size: 1.5em; margin: 0.83em 0; font-weight: 700; }
         h3 { display: block; font-size: 1.17em; margin: 1em 0; font-weight: 700; }
         h4 { display: block; margin: 1.33em 0; font-weight: 700; }
         h5 { display: block; font-size: 0.83em; margin: 1.67em 0; font-weight: 700; }
         h6 { display: block; font-size: 0.67em; margin: 2.33em 0; font-weight: 700; }
-        ul, ol, menu { margin: 1em 0; padding-left: 40px; }
-        /* CSS Lists 3 §2 / HTML §15.3.4 UA defaults. list-style-type inherits,
-           so setting it on the container reaches every <li> descendant. */
-        ul, menu { list-style-type: disc; }
+        /* HTML §15.3.7 lists. list-style-type inherits, so setting it on the
+           container reaches every <li> descendant. */
+        dir, dl, menu, ol, ul { margin-top: 1em; margin-bottom: 1em; }
+        :is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) { margin-top: 0px; margin-bottom: 0px; }
+        dd { margin-left: 40px; }
+        dir, menu, ol, ul { padding-left: 40px; }
         ol { list-style-type: decimal; }
+        dir, menu, ul { list-style-type: disc; }
+        :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle; }
+        :is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square; }
         li { display: list-item; }
-        /* Nested list marker types (HTML rendering §15.3.4). */
-        ul ul { list-style-type: circle; }
-        ul ul ul { list-style-type: square; }
+        ol[type="1"], li[type="1"] { list-style-type: decimal; }
+        ol[type=a s], li[type=a s] { list-style-type: lower-alpha; }
+        ol[type=A s], li[type=A s] { list-style-type: upper-alpha; }
+        ol[type=i s], li[type=i s] { list-style-type: lower-roman; }
+        ol[type=I s], li[type=I s] { list-style-type: upper-roman; }
+        ul[type=none i], li[type=none i] { list-style-type: none; }
+        ul[type=disc i], li[type=disc i] { list-style-type: disc; }
+        ul[type=circle i], li[type=circle i] { list-style-type: circle; }
+        ul[type=square i], li[type=square i] { list-style-type: square; }
         hr {
           display: block;
           margin: 0.5em 0;
@@ -84,10 +116,20 @@ public static class UaStyleSheet
           border-color: #888888;
           border-width: 1px 0 0 0;
         }
-        a { color: blue; text-decoration: underline; }
+        /* HTML §15.3.4 phrasing content. */
+        :link { color: #0000ee; }
+        :visited { color: #551a8b; }
+        :any-link { text-decoration: underline; cursor: pointer; }
         u, ins { text-decoration: underline; }
         s, strike, del { text-decoration: line-through; }
+        abbr[title], acronym[title] { text-decoration: dotted underline; }
         b, strong { font-weight: 700; }
+        big { font-size: larger; }
+        small { font-size: smaller; }
+        sub { vertical-align: sub; }
+        sup { vertical-align: super; }
+        sub, sup { line-height: normal; font-size: smaller; }
+        mark { background: yellow; color: black; }
 
         /* HTML §15.3.13: <details>/<summary> defaults. Each is block-level, and
            a closed <details> renders only its <summary> child — every other
@@ -98,8 +140,7 @@ public static class UaStyleSheet
            inherit the parent's flow. */
         details, summary { display: block; }
         details:not([open]) > :not(summary) { display: none; }
-        i, em, cite { font-style: italic; }
-        pre { white-space: pre; font-family: monospace; }
+        cite, dfn, em, i, var { font-style: italic; }
 
         /* HTML4 presentational tags. Legacy pages (notably google.com) still
            emit these, so the UA sheet has to render them sensibly even though

@@ -124,15 +124,15 @@ public sealed class DisplayListBuilderTests
     [TestMethod]
     public void Underlined_link_emits_text_and_underline_decoration()
     {
-        // UA stylesheet: a { color: blue; text-decoration: underline; }. The
-        // underline is now a typed decoration primitive (was a FillRect hack),
-        // colored with the link's currentColor (blue).
+        // UA stylesheet: :link { color: #0000ee } and :any-link { text-decoration:
+        // underline }. The underline is a typed decoration primitive, colored with
+        // the link's currentColor.
         var dl = BuildList("<body><a href=\"/next\">go next</a></body>", new Size(400, 300));
 
         dl.Items.OfType<DrawText>().Should().Contain(d => d.Text.Contains("go", StringComparison.Ordinal));
         dl.Items.OfType<DrawTextDecoration>().Should().Contain(d =>
             d.Lines.HasFlag(TextDecorationLines.Underline)
-            && d.Color.B == 255 && d.Color.R == 0 && d.Color.G == 0
+            && d.Color.B == 238 && d.Color.R == 0 && d.Color.G == 0
             && d.Width > 0);
     }
 
@@ -140,11 +140,11 @@ public sealed class DisplayListBuilderTests
     public void Underline_decoration_no_longer_emitted_as_fill_rect()
     {
         // Regression: the old FillRect underline hack is gone. No 1–2px tall
-        // blue fill should be emitted for an underlined link.
+        // link-colored fill should be emitted for an underlined link.
         var dl = BuildList("<body><a href=\"/next\">go next</a></body>", new Size(400, 300));
 
         dl.Items.OfType<FillRect>().Should().NotContain(r =>
-            r.Color.B == 255 && r.Color.R == 0 && r.Color.G == 0 && r.Bounds.Height <= 2);
+            r.Color.B == 238 && r.Color.R == 0 && r.Color.G == 0 && r.Bounds.Height <= 2);
     }
 
     [TestMethod]
@@ -169,11 +169,11 @@ public sealed class DisplayListBuilderTests
             return [.. decorations.Where(d => Math.Abs(d.X - text.X) < 0.01 && Math.Abs(d.BaselineY - text.BaselineY) < 0.01)];
         }
 
-        Under("linkspan").Should().ContainSingle(d => d.Lines == TextDecorationLines.Underline && d.Color.B == 255 && d.Color.R == 0);
+        Under("linkspan").Should().ContainSingle(d => d.Lines == TextDecorationLines.Underline && d.Color.B == 238 && d.Color.R == 0);
         Under("boldu").Should().ContainSingle(d => d.Lines == TextDecorationLines.Underline);
 
         // The decorating box (the link) gives the color, not the red span.
-        Under("redspan").Should().ContainSingle(d => d.Color.B == 255 && d.Color.R == 0);
+        Under("redspan").Should().ContainSingle(d => d.Color.B == 238 && d.Color.R == 0);
 
         Under("aa").Should().ContainSingle();
         Under("blockish").Should().BeEmpty("decorations do not propagate into atomic inlines");

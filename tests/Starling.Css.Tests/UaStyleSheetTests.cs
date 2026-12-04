@@ -50,24 +50,6 @@ public sealed class UaStyleSheetTests
     }
 
     [TestMethod]
-    public void Anchor_gets_blue_color_and_underline()
-    {
-        var doc = new Document();
-        var body = doc.CreateElement("body");
-        var a = doc.CreateElement("a");
-        doc.AppendChild(body);
-        body.AppendChild(a);
-
-        var style = new StyleEngine().Compute(a);
-
-        // The `a` rule wins over `body { color: black }` because the body's
-        // color reaches the anchor only through inheritance, which is weaker
-        // than a direct rule on the element itself.
-        style.GetColor(PropertyId.Color).Should().Be(new CssColor(0, 0, 255));
-        style.Get(PropertyId.TextDecorationLine).Should().Be(new CssKeyword("underline"));
-    }
-
-    [TestMethod]
     public void Nobr_element_disables_wrapping()
     {
         var doc = new Document();
@@ -129,6 +111,85 @@ public sealed class UaStyleSheetTests
         style.Get(PropertyId.FontFamily).Should().Be(new CssKeyword("sans-serif"));
         style.Get(PropertyId.FontSize).Should().Be(new CssLength(20, CssLengthUnit.Px));
         style.GetColor(PropertyId.Color).Should().Be(new CssColor(0, 128, 0));
+    }
+
+    /// <summary>
+    /// Computed values from the HTML rendering section's UA sheet, checked
+    /// against Chrome's getComputedStyle. <paramref name="path"/> is a chain of
+    /// nested elements; the last one is measured. An element may carry one
+    /// attribute as <c>tag[name=value]</c>.
+    /// </summary>
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html", "#flow-content-3")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html", "#phrasing-content-3")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html", "#lists")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html", "#hidden-elements")]
+    [DataRow("blockquote", "margin-left", "40px")]
+    [DataRow("blockquote", "margin-top", "16px")]
+    [DataRow("figure", "margin-right", "40px")]
+    [DataRow("address", "font-style", "italic")]
+    [DataRow("listing", "display", "block")]
+    [DataRow("xmp", "white-space", "pre")]
+    [DataRow("xmp", "font-family", "monospace")]
+    [DataRow("search", "display", "block")]
+    [DataRow("hgroup", "display", "block")]
+    [DataRow("dialog", "display", "none")]
+    [DataRow("dialog[open=]", "display", "block")]
+    [DataRow("dialog[open=]", "position", "absolute")]
+    [DataRow("div[popover=auto]", "display", "none")]
+    [DataRow("datalist", "display", "none")]
+    [DataRow("template", "display", "none")]
+    [DataRow("dfn", "font-style", "italic")]
+    [DataRow("var", "font-style", "italic")]
+    [DataRow("small", "font-size", "13.333333333333334px")]
+    [DataRow("big", "font-size", "19.2px")]
+    [DataRow("sub", "vertical-align", "sub")]
+    [DataRow("sup", "vertical-align", "super")]
+    [DataRow("sup", "font-size", "13.333333333333334px")]
+    [DataRow("mark", "background-color", "rgb(255, 255, 0)")]
+    [DataRow("abbr[title=x]", "text-decoration-style", "dotted")]
+    [DataRow("acronym[title=x]", "text-decoration-line", "underline")]
+    [DataRow("a", "text-decoration-line", "none")]
+    [DataRow("a[href=x]", "color", "rgb(0, 0, 238)")]
+    [DataRow("a[href=x]", "text-decoration-line", "underline")]
+    [DataRow("dir", "display", "block")]
+    [DataRow("dir", "padding-left", "40px")]
+    [DataRow("dl", "margin-top", "16px")]
+    [DataRow("dd", "margin-left", "40px")]
+    [DataRow("ul>li>ul", "margin-top", "0px")]
+    [DataRow("ol>li>ol", "margin-bottom", "0px")]
+    [DataRow("dl>dd>ul", "margin-top", "0px")]
+    [DataRow("ul>li>dl", "margin-top", "0px")]
+    [DataRow("ul>li>menu", "list-style-type", "circle")]
+    [DataRow("ol>li>ul", "list-style-type", "circle")]
+    [DataRow("ol>li>ul>li>dir", "list-style-type", "square")]
+    [DataRow("ol[type=a]", "list-style-type", "lower-alpha")]
+    [DataRow("ol[type=A]", "list-style-type", "upper-alpha")]
+    [DataRow("ol[type=i]", "list-style-type", "lower-roman")]
+    [DataRow("ul[type=square]", "list-style-type", "square")]
+    public void Html_rendering_defaults_match_the_ua_sheet(string path, string property, string expected)
+    {
+        var doc = new Document();
+        Node parent = doc;
+        Element? last = null;
+        foreach (var step in path.Split('>'))
+        {
+            var bracket = step.IndexOf('[');
+            last = doc.CreateElement(bracket < 0 ? step : step[..bracket]);
+            if (bracket >= 0)
+            {
+                var pair = step[(bracket + 1)..^1].Split('=');
+                last.SetAttribute(pair[0], pair[1]);
+            }
+
+            parent.AppendChild(last);
+            parent = last;
+        }
+
+        var style = new StyleEngine().Compute(last!);
+        PropertyRegistry.TryGetPropertyId(property, out var id).Should().BeTrue();
+
+        style.Get(id).ToString().Should().Be(expected);
     }
 
     [TestMethod]

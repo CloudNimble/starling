@@ -1984,9 +1984,27 @@ public sealed class StyleEngine
         {
             CssLength { Unit: CssLengthUnit.Px } len => len.Value,
             CssNumber n => n.Value,
+            CssKeyword keyword => FontSizeKeywordPx(keyword.Name, parentFontPx),
             _ => parentFontPx,
         };
     }
+
+    // CSS Fonts 4 §2.5: Chrome's absolute-size table at a 16px medium, and a
+    // 1.2 step for the relative keywords.
+    private static double FontSizeKeywordPx(string keyword, double parentFontPx) => keyword switch
+    {
+        "xx-small" => 9,
+        "x-small" => 10,
+        "small" => 13,
+        "medium" => 16,
+        "large" => 18,
+        "x-large" => 24,
+        "xx-large" => 32,
+        "xxx-large" => 48,
+        "smaller" => parentFontPx / 1.2,
+        "larger" => parentFontPx * 1.2,
+        _ => parentFontPx,
+    };
 
     private static void RegisterLayers(IReadOnlyList<CssRule> rules, LayerOrder layerOrder, string? currentPath)
     {

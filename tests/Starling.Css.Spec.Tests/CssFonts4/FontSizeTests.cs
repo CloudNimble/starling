@@ -158,4 +158,35 @@ public sealed class FontSizeTests
         // CSS Fonts 4 §4.5 — initial is `medium`; Starling resolves to 16px.
         PropertyRegistry.InitialValue(PropertyId.FontSize).Should().Be(new CssLength(16, CssLengthUnit.Px));
     }
+
+    // ── computed value ────────────────────────────────────────────────────
+
+    /// <summary>Chrome's computed sizes: its absolute-size table at a 16px
+    /// medium, and a 1.2 ratio for the relative keywords under a 20px parent.</summary>
+    [SpecFact]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/", "#absolute-size-mapping")]
+    [DataRow("xx-small", 9d)]
+    [DataRow("x-small", 10d)]
+    [DataRow("small", 13d)]
+    [DataRow("medium", 16d)]
+    [DataRow("large", 18d)]
+    [DataRow("x-large", 24d)]
+    [DataRow("xx-large", 32d)]
+    [DataRow("xxx-large", 48d)]
+    [DataRow("smaller", 20d / 1.2)]
+    [DataRow("larger", 24d)]
+    public void Size_keywords_compute_to_pixels(string keyword, double expectedPx)
+    {
+        var doc = new Starling.Dom.Document();
+        var parent = doc.CreateElement("div");
+        var child = doc.CreateElement("span");
+        doc.AppendChild(parent);
+        parent.AppendChild(child);
+        var engine = new Starling.Css.Cascade.StyleEngine();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet($"div {{ font-size: 20px }} span {{ font-size: {keyword} }}"));
+
+        var size = engine.Compute(child).GetLength(PropertyId.FontSize);
+
+        size.Value.Should().BeApproximately(expectedPx, 0.001);
+    }
 }
