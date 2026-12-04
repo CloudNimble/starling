@@ -125,6 +125,26 @@ public sealed class PositionLayoutTests
     }
 
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#abs-non-replaced-height", section: "10.6.4")]
+    public void Absolute_box_lays_its_contents_out_at_its_inset_or_specified_height()
+    {
+        // Chrome: the insets or the height make the box's height known before
+        // its contents, so grid rows and flex items fill it and percentage
+        // heights inside resolve against it.
+        var root = Layout("""
+            <body style="margin:0">
+            <div style="position:relative; width:400px; height:100px"><div style="position:absolute; inset:0; display:grid; grid-template-rows:repeat(2, minmax(0, 1fr))"><span id="row"></span><span></span></div></div>
+            <div style="position:relative; width:400px; height:100px"><div style="position:absolute; top:0; width:400px; height:80px; display:flex; flex-direction:column"><span id="item" style="flex:1"></span><span style="flex:1"></span></div></div>
+            <div style="position:relative; width:400px; height:100px"><div style="position:absolute; inset:10px"><div id="pct" style="height:50%"></div></div></div>
+            </body>
+            """, new Size(800, 600));
+
+        ById(root, "row")!.Frame.Height.Should().Be(50);
+        ById(root, "item")!.Frame.Height.Should().Be(40);
+        ById(root, "pct")!.Frame.Height.Should().Be(40);
+    }
+
+    [TestMethod]
     public void Position_absolute_percentage_top_resolves_against_containing_block_height()
     {
         var root = Layout("""

@@ -73,6 +73,70 @@ public sealed class FormControlLayoutTests
     }
 
     [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#form-controls", section: "15.3.11")]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#box-sizing", section: "4.1")]
+    public void Buttons_selects_and_check_controls_size_their_border_box()
+    {
+        // Chrome's UA sheet gives these controls box-sizing: border-box, so a
+        // specified width or height is the border-box size.
+        var root = Layout(
+            """
+            <body style="margin:0">
+            <div style="display:flex"><button id=flexbtn style="height:40px">Sign up</button></div>
+            <p><button id=btn style="width:100px;height:40px">Go</button></p>
+            <p><input id=submit type=submit style="width:100px;height:40px"></p>
+            <p><input id=reset type=reset style="width:100px;height:40px"></p>
+            <p><input id=plain type=button style="width:100px;height:40px"></p>
+            <p><select id=sel style="width:100px;height:40px"><option>a</option></select></p>
+            <p><input id=check type=checkbox><input id=radio type=radio></p>
+            <p><input id=text style="width:100px;height:40px"></p>
+            </body>
+            """, new Size(800, 600));
+
+        ById(root, "flexbtn").Frame.Height.Should().Be(40);
+        string[] fixedSize = ["btn", "submit", "reset", "plain", "sel"];
+        fixedSize.Select(id => (ById(root, id).Frame.Width, ById(root, id).Frame.Height)).Should().AllBeEquivalentTo((100d, 40d));
+        string[] glyphs = ["check", "radio"];
+        glyphs.Select(id => (ById(root, id).Frame.Width, ById(root, id).Frame.Height)).Should().AllBeEquivalentTo((13d, 13d));
+        var text = ById(root, "text");
+        (text.Frame.Width, text.Frame.Height).Should().Be((100 + text.Padding.Horizontal + text.Border.Horizontal, 40 + text.Padding.Vertical + text.Border.Vertical), "a text input keeps content-box sizing");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#button-layout", section: "15.5.4")]
+    [Spec("css-sizing-3", "https://www.w3.org/TR/css-sizing-3/#valdef-width-fit-content", section: "3.2")]
+    public void Blockified_button_takes_its_fit_content_width()
+    {
+        // Chrome: a block-level button or button-type input in a 400px block
+        // is as wide as its label, not as wide as the block. A long button
+        // label wraps at the block width; an input's label stays on one line.
+        const string longLabel = "a much longer label than four hundred pixels can hold on a single line of text in this box";
+        var root = Layout(
+            $"""
+            <body style="margin:0">
+            <p><input id=ref type=submit value=Send><button id=refbtn>Send</button></p>
+            <div style="width:400px"><input id=submit type=submit style="display:block" value=Send></div>
+            <div style="width:400px"><input id=plain type=button style="display:block" value=Send></div>
+            <div style="width:400px"><button id=btn style="display:block">Send</button></div>
+            <div style="width:400px"><input id=reset type=reset style="display:block"><input id=resetref type=reset></div>
+            <div style="width:400px"><input id=longinput type=submit style="display:block" value="{longLabel}"></div>
+            <div style="width:400px"><button id=longbtn style="display:block">{longLabel}</button></div>
+            </body>
+            """, new Size(800, 600));
+
+        var reference = ById(root, "ref").Frame;
+        reference.Width.Should().BeLessThan(100);
+        ById(root, "submit").Frame.Width.Should().Be(reference.Width);
+        ById(root, "plain").Frame.Width.Should().Be(reference.Width);
+        ById(root, "btn").Frame.Width.Should().Be(ById(root, "refbtn").Frame.Width);
+        ById(root, "reset").Frame.Width.Should().Be(ById(root, "resetref").Frame.Width);
+        ById(root, "longinput").Frame.Width.Should().BeGreaterThan(400);
+        ById(root, "longinput").Frame.Height.Should().Be(reference.Height, "an input's label does not wrap");
+        ById(root, "longbtn").Frame.Width.Should().Be(400);
+        ById(root, "longbtn").Frame.Height.Should().BeGreaterThan(reference.Height, "a button's label wraps at the block width");
+    }
+
+    [TestMethod]
     public void Larger_size_attribute_widens_the_input()
     {
         var rootDefault = Layout("<body><input type=\"text\"></body>", new Size(2000, 600));

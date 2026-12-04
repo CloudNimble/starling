@@ -418,10 +418,36 @@ internal sealed class PositionLayout
                 staticStart: staticDocX);
         }
 
+        var bothVerticalInsets =
+            props.Top.Resolve(cbDocRect.Height) is not null &&
+            props.Bottom.Resolve(cbDocRect.Height) is not null;
+
+        // CSS 2.1 §10.6.4: a specified height, or an auto height between two
+        // set insets, is known before the contents, so the formatting context
+        // the box establishes lays out at it: grid rows and flex lines fill it,
+        // and percentage heights inside resolve against it.
+        double? definiteHeight = heightResolved;
+        if (definiteHeight is null && bothVerticalInsets && box is not Box.ImageBox)
+        {
+            definiteHeight = ResolveAxis(
+                startInset: props.Top,
+                endInset: props.Bottom,
+                cbStart: cbDocRect.Y,
+                cbExtent: cbDocRect.Height,
+                explicitSize: null,
+                startMargin: box.Margin.Top,
+                endMargin: box.Margin.Bottom,
+                outerInsets: box.Padding.Vertical + box.Border.Vertical,
+                staticStart: staticDocY).UsedSize;
+        }
+
         // Lay the contents out at the used width in the formatting context the
         // box establishes (block, flex or grid) for its natural height.
         var contentWidth = System.Math.Max(0, usedWidth - box.Padding.Horizontal - box.Border.Horizontal);
-        var naturalHeight = _block.LayoutItem(box, contentWidth, containerHeight: null);
+        var contentHeight = definiteHeight is { } outerHeight
+            ? System.Math.Max(0, outerHeight - box.Padding.Vertical - box.Border.Vertical)
+            : (double?)null;
+        var naturalHeight = _block.LayoutItem(box, contentWidth, contentHeight);
 
         // CSS 2.1 §10.6.5 — a replaced element (e.g. <img>) with height:auto takes
         // its height from the intrinsic ratio at the used width, NOT from the
@@ -443,9 +469,6 @@ internal sealed class PositionLayout
         // Only when at most one vertical inset is set does auto height shrink-wrap
         // to the content. Without this, an inset-sized overlay (e.g. a glow with
         // `inset: -56px`) collapsed to its zero content height and never painted.
-        var bothVerticalInsets =
-            props.Top.Resolve(cbDocRect.Height) is not null &&
-            props.Bottom.Resolve(cbDocRect.Height) is not null;
         var heightExplicit = heightResolved ?? replacedHeight ?? (bothVerticalInsets
             ? (double?)null
             : naturalHeight + box.Padding.Vertical + box.Border.Vertical);

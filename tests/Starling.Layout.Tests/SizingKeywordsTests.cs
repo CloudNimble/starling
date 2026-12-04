@@ -65,6 +65,49 @@ public sealed class SizingKeywordsTests
             "aspect-ratio: 2/1 transfers the definite 300px width into a 150px height");
     }
 
+    [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio", section: "5")]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#the-height-property", section: "10.5")]
+    [TestMethod]
+    public void Percentage_height_resolves_against_a_height_from_aspect_ratio()
+    {
+        // Chrome: the 400px-wide 4/1 box is a definite 100px tall, so its
+        // children's percentage heights resolve against it.
+        var root = Layout(
+            """
+            <body style="margin:0">
+            <div style="width:400px; aspect-ratio:4/1"><div id="full" style="height:100%"></div></div>
+            <div style="width:400px; aspect-ratio:4/1"><div id="half" style="height:50%"></div></div>
+            </body>
+            """,
+            new Size(800, 600));
+
+        FindById(root, "full")!.Frame.Height.Should().Be(100);
+        FindById(root, "half")!.Frame.Height.Should().Be(50);
+    }
+
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#the-height-property", section: "10.5")]
+    [TestMethod]
+    public void Img_percentage_height_resolves_against_a_definite_parent_height()
+    {
+        // Chrome: a 600x390 image with width and height 100% fills a 240x238
+        // parent; in an auto-height parent the height is auto and follows the
+        // ratio (156).
+        var root = LayoutWithImage(
+            """
+            <body style="margin:0">
+            <div style="width:240px; height:238px"><img id="fixed" src="x.png" style="display:block; width:100%; height:100%"></div>
+            <div style="width:240px"><img id="auto" src="x.png" style="display:block; width:100%; height:100%"></div>
+            </body>
+            """,
+            intrinsicW: 600, intrinsicH: 390, new Size(800, 600));
+
+        (FindById(root, "fixed")!.Frame.Width, FindById(root, "fixed")!.Frame.Height).Should().Be((240d, 238d));
+        (FindById(root, "auto")!.Frame.Width, FindById(root, "auto")!.Frame.Height).Should().Be((240d, 156d));
+    }
+
+    private static Box.Box? FindById(Box.Box root, string id)
+        => root.Element?.GetAttribute("id") == id ? root : root.Children.Select(c => FindById(c, id)).FirstOrDefault(b => b is not null);
+
     [Spec("css-sizing-4", "https://drafts.csswg.org/css-sizing-4/#aspect-ratio-minimum", section: "5.2")]
     [TestMethod]
     public void Min_height_overrides_the_transferred_height()

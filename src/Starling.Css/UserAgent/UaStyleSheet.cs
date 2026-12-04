@@ -132,6 +132,13 @@ public static class UaStyleSheet
         }
         input[type="hidden"] { display: none; }
 
+        /* HTML §15.3.11 and Chrome: buttons, selects and check controls size
+           their border box; text fields and textareas keep content-box. */
+        button, input[type="submit"], input[type="button"], input[type="reset"],
+        input[type="checkbox"], input[type="radio"], select {
+          box-sizing: border-box;
+        }
+
         /* Without an explicit height an empty `<input>` collapses to 0 because
            we don't render the platform widget's intrinsic chrome. Force a
            text-line's worth of min-height so empty fields are still visible;

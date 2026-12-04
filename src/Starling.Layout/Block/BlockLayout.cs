@@ -217,9 +217,8 @@ internal sealed class BlockLayout
     /// </summary>
     internal double LayoutChildren(Box.Box parent, double containerWidth, double? containerHeight, bool measure, bool reuseHeight = false)
     {
-        if (parent is not InlineBox && Inline.InlineLayout.IsTextEntryInput(parent.Element))
+        if (parent is not InlineBox && Inline.InlineLayout.IsSingleLineInput(parent.Element))
         {
-            parent.TextControlWidth = _inline.InputSizeWidth(parent);
             return _inline.LayoutBlockTextControl(parent, containerWidth);
         }
 
@@ -813,11 +812,19 @@ internal sealed class BlockLayout
         {
             tentative = tw;
         }
-        else if (box is not InlineBox && Inline.InlineLayout.IsTextEntryInput(box.Element))
+        else if (box is not InlineBox && Inline.InlineLayout.IsSingleLineInput(box.Element))
         {
-            // A blockified text-entry widget keeps its fit-content width, which
-            // its size attribute sets (HTML §15.5.15).
-            tentative = _inline.InputSizeWidth(box);
+            // A blockified text field or button-type input keeps its intrinsic
+            // width: its size attribute or its one-line label (HTML §15.5.4,
+            // §15.5.15).
+            _inline.LayoutBlockTextControl(box, available);
+            tentative = box.TextControlWidth ?? 0;
+        }
+        else if (box is not InlineBox && box.Element is { LocalName: "button", Namespace: Starling.Dom.Element.HtmlNamespace })
+        {
+            // HTML §15.5.4: an auto-width button is fit-content sized, also
+            // when it is block-level; a long label wraps at the available width.
+            tentative = FitContentWidth(box, available, containerWidth);
         }
         else if (box.Element is { LocalName: "table", Namespace: Starling.Dom.Element.HtmlNamespace })
         {
@@ -1057,8 +1064,9 @@ internal sealed class BlockLayout
     /// <c>min-height</c> and <c>max-height</c>. A
     /// flex or grid container whose clamped height differs from its content
     /// lays its contents out again at that height, so its items stretch,
-    /// shrink and align in it. A block container does not: its height stays
-    /// indefinite for its children's percentages.
+    /// shrink and align in it. A block container does so only for a height
+    /// transferred through aspect-ratio, which is definite for its children's
+    /// percentages; other auto heights stay indefinite.
     /// </summary>
     private double AutoHeight(Box.Box box, double width, double? containerHeight, ref double contentHeight, bool measure, bool reuseHeight)
     {
@@ -1072,6 +1080,13 @@ internal sealed class BlockLayout
         if (height != contentHeight && !columnFromContainment && (IsFlexContainer(box.Style) || IsGridContainer(box.Style)))
         {
             contentHeight = LayoutContents(box, width, height, measure, reuseHeight);
+        }
+        else if (transferred is not null && !IsFlexContainer(box.Style) && !IsGridContainer(box.Style))
+        {
+            // A height transferred from a definite width through aspect-ratio
+            // is definite (css-sizing-4 §5), so the children's percentage
+            // heights resolve against it (CSS 2.1 §10.5).
+            contentHeight = LayoutChildren(box, width, height, measure, reuseHeight);
         }
 
         return height;

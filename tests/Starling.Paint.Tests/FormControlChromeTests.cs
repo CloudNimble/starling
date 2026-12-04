@@ -125,8 +125,8 @@ public sealed class FormControlChromeTests
     [TestMethod]
     public void Select_paints_chevron_right_of_center()
     {
-        // Border box: 120px content + 20px padding + 2px border = 142px wide
-        // starting at x=10 — the horizontal midpoint is x=81. The chevron is
+        // A select sizes its border box (box-sizing: border-box), so it spans
+        // x=10..130 and its horizontal midpoint is x=70. The chevron is
         // right-aligned (5px in from the right border edge).
         using var bmp = Render(
             "<body><select style=\"position:absolute;left:10px;top:10px;width:120px;height:24px;color:#ff0000\"></select></body>");
@@ -134,8 +134,8 @@ public sealed class FormControlChromeTests
         var extent = RedExtent(bmp);
         extent.Should().NotBeNull("the select paints a currentColor chevron");
         var (minX, _, maxX, _) = extent!.Value;
-        minX.Should().BeGreaterThan(81, "the chevron sits right of the control's centre");
-        maxX.Should().BeGreaterThan(130, "the chevron hugs the right edge");
+        minX.Should().BeGreaterThan(70, "the chevron sits right of the control's centre");
+        maxX.Should().BeInRange(118, 130, "the chevron hugs the right edge");
     }
 
     // ----- placeholder -------------------------------------------------------

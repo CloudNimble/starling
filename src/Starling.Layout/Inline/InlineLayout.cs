@@ -1120,31 +1120,48 @@ internal sealed class InlineLayout
     }
 
     /// <summary>
-    /// Lays out a blockified text-entry <c>&lt;input&gt;</c>, which stays a
-    /// text-entry widget (HTML §15.5.15): its value or placeholder sits on one
-    /// line, and its content box is one line tall even when empty. Returns the
-    /// content height.
+    /// Lays out a blockified text-entry or button-type <c>&lt;input&gt;</c>,
+    /// which keeps its widget layout (HTML §15.5.4, §15.5.15): its value,
+    /// placeholder or label sits on one line, and its content box is one line
+    /// tall even when empty. Sets <see cref="Box.Box.TextControlWidth"/> to its
+    /// intrinsic width: the <c>size</c> width for a text field, the label
+    /// width for a button. Returns the content height.
     /// </summary>
     internal double LayoutBlockTextControl(Box.Box control, double contentWidth)
     {
         var fontSize = ResolveFontSize(control.Style);
         var spec = ResolveFontSpec(control.Style);
         var lineHeight = ResolveLineHeight(control.Style, fontSize, spec);
+        var labelWidth = 0d;
         foreach (var child in control.Children)
         {
             if (child.Kind == BoxKind.AnonymousBlock)
             {
                 child.Frame = new Rect(0, 0, contentWidth, lineHeight);
-                LayoutAtomicContent(child, fontSize, spec);
+                labelWidth = Math.Max(labelWidth, LayoutAtomicContent(child, fontSize, spec));
             }
         }
 
-        LayoutAtomicContent(control, fontSize, spec);
+        labelWidth = Math.Max(labelWidth, LayoutAtomicContent(control, fontSize, spec));
+        control.TextControlWidth = IsTextEntryInput(control.Element) ? InputSizeWidth(control) : labelWidth;
         return lineHeight;
     }
 
     /// <summary>True for an <c>&lt;input&gt;</c> whose <c>size</c> attribute sets its width.</summary>
     internal static bool IsTextEntryInput(Element? element) => ResolveInputSizeCols(element) > 0;
+
+    /// <summary>
+    /// True for a text-entry <c>&lt;input&gt;</c> or a button-type one
+    /// (<c>submit</c>, <c>button</c>, <c>reset</c>): a control whose one-line
+    /// value or label sets its intrinsic width.
+    /// </summary>
+    internal static bool IsSingleLineInput(Element? element)
+        => IsTextEntryInput(element)
+            || (element is { Namespace: Element.HtmlNamespace, LocalName: "input" }
+                && element.GetAttribute("type")?.Trim() is { } type
+                && (type.Equals("submit", StringComparison.OrdinalIgnoreCase)
+                    || type.Equals("button", StringComparison.OrdinalIgnoreCase)
+                    || type.Equals("reset", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// The content width that an <c>&lt;input&gt;</c>'s <c>size</c> attribute
@@ -1415,12 +1432,9 @@ internal sealed class InlineLayout
         // (css-sizing-3 §5.2.1), so the box contributes its natural size.
         var basis = Block.IntrinsicSizes.PercentageBasis(availableWidth);
         var specW = Block.BlockLayout.ResolveLength(style, PropertyId.Width, basis, _viewport, allowAuto: true);
-        // Height percentages need a known containing-block height; in inline
-        // context we don't have one, so leave height as auto when authored
-        // as a percentage. Lengths still resolve normally.
-        var specH = style?.Get(PropertyId.Height) is CssPercentage
-            ? (double?)null
-            : Block.BlockLayout.ResolveLength(style, PropertyId.Height, 0, _viewport, allowAuto: true);
+        // CSS 2.1 §10.5: a percentage height resolves against the containing
+        // block's definite height and is auto without one.
+        var specH = Block.BlockLayout.ResolveHeight(style, PropertyId.Height, _percentageHeightBasis, _viewport, allowAuto: true);
 
         double w, h;
         if (specW.HasValue && specH.HasValue)
