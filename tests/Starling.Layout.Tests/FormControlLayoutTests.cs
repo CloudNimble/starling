@@ -454,6 +454,37 @@ public sealed class FormControlLayoutTests
         OffsetInButton(button, marker).Should().BeApproximately(0, 0.5);
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget", section: "15.5.15")]
+    [DataRow("")]
+    [DataRow("display:block")]
+    [DataRow("flex-item")]
+    public void Taller_text_input_centers_its_text_line(string display)
+    {
+        // Chrome centers the 20px line in the 40px content box for every
+        // display type, including an input stretched by its flex container,
+        // and puts the baseline at the same place in that line.
+        var (input, lineTop, baseline) = InputTextLine(display);
+        var (_, _, inlineBaseline) = InputTextLine("");
+
+        input.Frame.Height.Should().BeApproximately(40, 0.01);
+        lineTop.Should().BeApproximately(10, 0.01);
+        baseline.Should().BeApproximately(inlineBaseline, 0.01);
+    }
+
+    private static (Box.Box Input, double LineTop, double Baseline) InputTextLine(string display)
+    {
+        var inputStyle = "border:0; padding:0; font-size:14px; line-height:20px; width:100px";
+        var html = display == "flex-item"
+            ? $"<div style=\"display:flex; height:40px\"><input id=\"i\" placeholder=\"Go to file\" style=\"{inputStyle}\"></div>"
+            : $"<input id=\"i\" placeholder=\"Go to file\" style=\"{inputStyle}; height:40px; {display}\">";
+
+        var input = ById(Layout($"<body>{html}</body>", new Size(800, 600)), "i");
+        var text = AllBoxes(input).OfType<TextBox>().First(t => t.Fragments.Count > 0);
+        var lineTop = OffsetInButton(input, text);
+        return (input, lineTop, lineTop + text.Fragments[0].Baseline);
+    }
+
     [TestMethod]
     public void Non_button_box_does_not_center_its_content()
     {

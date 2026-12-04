@@ -1085,17 +1085,7 @@ internal sealed class InlineLayout
         Block.BlockLayout.CenterButtonContent(box, contentHeight, naturalHeight);
         if (HasControlTextLine(box))
         {
-            var (lineTop, lineBaseline) = ControlTextLine(box, contentHeight);
-            foreach (var child in box.Children)
-            {
-                if (child is TextBox text)
-                {
-                    for (var i = 0; i < text.Fragments.Count; i++)
-                    {
-                        text.Fragments[i] = text.Fragments[i] with { Y = lineTop, Height = lineHeight, Baseline = lineBaseline - lineTop };
-                    }
-                }
-            }
+            PlaceControlTextLine(box, contentHeight);
         }
 
         var outerWidth = contentWidth + box.Padding.Horizontal + box.Border.Horizontal;
@@ -1155,13 +1145,42 @@ internal sealed class InlineLayout
     /// <paramref name="contentHeight"/>: its top and its baseline, from the
     /// content box's top.
     /// </summary>
-    private (double Top, double Baseline) ControlTextLine(InlineBox box, double contentHeight)
+    private (double Top, double Baseline) ControlTextLine(Box.Box box, double contentHeight)
     {
         var fontSize = ResolveFontSize(box.Style);
         var spec = ResolveFontSpec(box.Style);
         var lineHeight = ResolveLineHeight(box.Style, fontSize, spec);
         var top = (contentHeight - lineHeight) / 2;
         return (top, top + _measurer.Baseline(fontSize, spec) + HalfLeading(lineHeight, fontSize, spec));
+    }
+
+    /// <summary>Puts the text fragments of one-line control <paramref name="box"/>
+    /// on its text line, centred in its <paramref name="contentHeight"/>.</summary>
+    private void PlaceControlTextLine(Box.Box box, double contentHeight)
+    {
+        var lineHeight = ResolveLineHeight(box.Style, ResolveFontSize(box.Style), ResolveFontSpec(box.Style));
+        var (lineTop, lineBaseline) = ControlTextLine(box, contentHeight);
+        Place(box);
+
+        void Place(Box.Box parent)
+        {
+            foreach (var child in parent.Children)
+            {
+                if (child is TextBox text)
+                {
+                    for (var i = 0; i < text.Fragments.Count; i++)
+                    {
+                        text.Fragments[i] = text.Fragments[i] with { Y = lineTop, Height = lineHeight, Baseline = lineBaseline - lineTop };
+                    }
+                }
+                else if (child.Kind == BoxKind.AnonymousBlock)
+                {
+                    // A blockified control wraps its text in an anonymous
+                    // block one line tall.
+                    Place(child);
+                }
+            }
+        }
     }
 
     /// <summary>The content height of a one-line form control: Chrome's 16px
@@ -1237,6 +1256,8 @@ internal sealed class InlineLayout
         }
 
         labelWidth = Math.Max(labelWidth, LayoutAtomicContent(control, fontSize, spec));
+        // The block formatting context centres this line in a taller box.
+        PlaceControlTextLine(control, lineHeight);
         control.TextControlWidth = IsTextEntryInput(control.Element) ? InputContentWidth(control) : labelWidth;
         return lineHeight;
     }

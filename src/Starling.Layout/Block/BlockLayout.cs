@@ -1556,14 +1556,19 @@ internal sealed class BlockLayout
     /// or grid container lays its content out in an anonymous button content
     /// box, centered in the block axis when it is shorter than the button's
     /// content box. A flex or grid button keeps the author's alignment, and
-    /// content taller than the box stays at the top. Shifts the in-flow
-    /// content laid out at <paramref name="usedHeight"/> by half the slack.
+    /// content taller than the box stays at the top. A block-level one-line
+    /// <c>&lt;input&gt;</c> centers its text line the same way (HTML §15.5.15),
+    /// as the inline formatting context does for an inline-level one. Shifts
+    /// the in-flow content laid out at <paramref name="usedHeight"/> by half
+    /// the slack.
     /// </summary>
     internal static void CenterButtonContent(Box.Box box, double contentHeight, double usedHeight)
     {
         var dy = (contentHeight - usedHeight) / 2d;
+        var centers = box.Element is { LocalName: "button" or "select", Namespace: Starling.Dom.Element.HtmlNamespace }
+            || (box is not InlineBox && Inline.InlineLayout.IsSingleLineInput(box.Element));
         if (dy <= 0
-            || box.Element is not { LocalName: "button" or "select", Namespace: Starling.Dom.Element.HtmlNamespace }
+            || !centers
             || IsFlexContainer(box.Style)
             || IsGridContainer(box.Style))
         {
