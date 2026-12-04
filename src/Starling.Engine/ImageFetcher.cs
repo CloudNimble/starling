@@ -4,6 +4,8 @@ using Microsoft.Extensions.Logging;
 using Starling.Codecs;
 using Starling.Common.Diagnostics;
 using Starling.Common.Image;
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout.Tree;
 using Starling.Net;
@@ -90,12 +92,13 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
 
     /// <summary>
     /// Rasterize an inline <c>&lt;svg&gt;</c> on demand: serialize the subtree
-    /// to an SVG document and run the managed rasterizer, resolving
-    /// <c>currentColor</c> against the element's computed color. Cached per
-    /// element so repeated layout passes decode once. Fail-soft — a malformed or
-    /// empty SVG returns false and layout falls back to the accessible name.
+    /// with its computed painting properties to an SVG document and run the
+    /// managed rasterizer, resolving <c>currentColor</c> against the element's
+    /// computed color. Cached per element so repeated layout passes decode
+    /// once. Fail-soft — a malformed or empty SVG returns false and layout
+    /// falls back to the accessible name.
     /// </summary>
-    public bool TryResolveInlineSvg(Element svg, Starling.Css.Values.CssColor currentColor, out ResolvedImage image)
+    public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
     {
         if (_byElement.TryGetValue(svg, out image))
         {
@@ -104,8 +107,8 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
 
         try
         {
-            var doc = InlineSvgSerializer.Serialize(svg);
-            var decoded = SvgImageDecoder.DecodeText(doc, currentColor);
+            var doc = InlineSvgSerializer.Serialize(svg, styleOf);
+            var decoded = SvgImageDecoder.DecodeText(doc, styleOf(svg).GetColor(PropertyId.Color));
             image = new ResolvedImage(decoded.Width, decoded.Height, decoded);
             _byElement[svg] = image;
             _inlineSvg.Add(decoded);

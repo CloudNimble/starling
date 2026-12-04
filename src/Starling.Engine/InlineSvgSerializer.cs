@@ -1,4 +1,7 @@
 using System.Text;
+using Starling.Css.Cascade;
+using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Dom;
 
 namespace Starling.Engine;
@@ -12,24 +15,39 @@ namespace Starling.Engine;
 /// </summary>
 internal static class InlineSvgSerializer
 {
-    public static string Serialize(Element svg)
+    // The painting properties the document cascade computes. The decoder sees
+    // neither document style sheets nor var(), so each element carries the
+    // computed value in its style attribute, which the decoder applies last.
+    private static readonly (PropertyId Id, string Name)[] s_paintProperties =
+    [
+        (PropertyId.Fill, "fill"),
+        (PropertyId.Stroke, "stroke"),
+        (PropertyId.StrokeWidth, "stroke-width"),
+        (PropertyId.StopColor, "stop-color"),
+    ];
+
+    public static string Serialize(Element svg, Func<Element, ComputedStyle> styleOf)
     {
         var sb = new StringBuilder();
-        WriteElement(sb, svg);
+        // The decoder starts the root from initial values, not from what the
+        // svg inherits, so the root compares against those.
+        WriteElement(sb, svg, styleOf, parentStyle: null);
         return sb.ToString();
     }
 
-    private static void WriteElement(StringBuilder sb, Element el)
+    private static void WriteElement(StringBuilder sb, Element el, Func<Element, ComputedStyle> styleOf, ComputedStyle? parentStyle)
     {
         var tag = el.LocalName;
+        var style = styleOf(el);
         sb.Append('<').Append(tag);
 
         foreach (var attr in el.Attributes)
         {
             // Skip namespace declarations: the decoder ignores namespaces and a
             // bare `xmlns` round-trips fine, but `xmlns:foo` prefixed attrs add
-            // nothing the local-name lookup uses.
-            if (attr.Name.StartsWith("xmlns:", StringComparison.Ordinal))
+            // nothing the local-name lookup uses. The style attribute is
+            // written below with the computed declarations.
+            if (attr.Name.StartsWith("xmlns:", StringComparison.Ordinal) || attr.Name == "style")
             {
                 continue;
             }
@@ -38,6 +56,8 @@ internal static class InlineSvgSerializer
             AppendEscaped(sb, attr.Value, attribute: true);
             sb.Append('"');
         }
+
+        WriteStyle(sb, el, style, parentStyle);
 
         if (el.FirstChild is null)
         {
@@ -51,7 +71,7 @@ internal static class InlineSvgSerializer
             switch (child)
             {
                 case Element childEl:
-                    WriteElement(sb, childEl);
+                    WriteElement(sb, childEl, styleOf, style);
                     break;
                 case Text text:
                     AppendEscaped(sb, text.Data, attribute: false);
@@ -60,6 +80,52 @@ internal static class InlineSvgSerializer
         }
         sb.Append("</").Append(tag).Append('>');
     }
+
+    /// <summary>
+    /// Write the style attribute followed by each computed painting property
+    /// the decoder could otherwise get wrong: one the element sets itself, or
+    /// one whose value differs from what the decoder inherits or defaults to.
+    /// An inherited value stays implicit, so a <c>&lt;use&gt;</c> instance
+    /// still passes its own paint to the shapes it references.
+    /// </summary>
+    private static void WriteStyle(StringBuilder sb, Element el, ComputedStyle style, ComputedStyle? parentStyle)
+    {
+        var authored = el.GetAttribute("style");
+        var start = sb.Length;
+        sb.Append(" style=\"");
+        AppendEscaped(sb, authored, attribute: true);
+        var any = !string.IsNullOrEmpty(authored);
+        foreach (var (id, name) in s_paintProperties)
+        {
+            var value = style.Get(id);
+            var unset = PropertyRegistry.Inherits(id) && parentStyle is not null
+                ? Equals(value, parentStyle.Get(id))
+                : Equals(value, PropertyRegistry.InitialValue(id));
+            if (unset && authored is null && !el.HasAttribute(name))
+            {
+                continue;
+            }
+
+            sb.Append(';').Append(name).Append(':');
+            AppendEscaped(sb, PaintText(value, style), attribute: true);
+            any = true;
+        }
+
+        if (!any)
+        {
+            sb.Length = start;
+            return;
+        }
+
+        sb.Append('"');
+    }
+
+    // currentColor resolves against the element's own color, which the
+    // decoder does not know when a style sheet sets it.
+    private static string PaintText(CssValue value, ComputedStyle style)
+        => value is CssKeyword { Name: var name } && name.Equals("currentColor", StringComparison.OrdinalIgnoreCase)
+            ? ComputedStyle.ToCssText(style.GetColor(PropertyId.Color))
+            : ComputedStyle.ToCssText(value);
 
     private static void AppendEscaped(StringBuilder sb, string? value, bool attribute)
     {

@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Common.Image;
 using Starling.Css.Cascade;
+using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Html;
@@ -23,9 +24,9 @@ public sealed class InlineSvgBoxTests
     {
         public CssColor? LastCurrentColor;
         public bool TryResolve(Element element, out ResolvedImage image) { image = default; return false; }
-        public bool TryResolveInlineSvg(Element svg, CssColor currentColor, out ResolvedImage image)
+        public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
         {
-            LastCurrentColor = currentColor;
+            LastCurrentColor = styleOf(svg).GetColor(PropertyId.Color);
             var decoded = DecodedImage.FromBuffer(24, 24, new byte[24 * 24 * 4]);
             image = new ResolvedImage(24, 24, decoded);
             return true;

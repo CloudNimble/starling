@@ -71,6 +71,9 @@ public static class PropertyRegistry
         PropertyId.ListStylePosition,
         PropertyId.ListStyleImage,
         PropertyId.Quotes,
+        PropertyId.Fill,
+        PropertyId.Stroke,
+        PropertyId.StrokeWidth,
     ]);
 
     // Properties that, when they change, never alter any box's geometry — they
@@ -116,6 +119,8 @@ public static class PropertyRegistry
         PropertyId.BackgroundAttachment, PropertyId.BackgroundOrigin, PropertyId.BackgroundClip,
         // Outline — drawn outside the box, never takes layout space.
         PropertyId.OutlineWidth, PropertyId.OutlineStyle, PropertyId.OutlineOffset,
+        // SVG painting — paint-time.
+        PropertyId.Fill, PropertyId.Stroke, PropertyId.StrokeWidth, PropertyId.StopColor,
     ]);
 
     public static IReadOnlyList<PropertyId> All { get; } = Enum.GetValues<PropertyId>();
@@ -466,6 +471,11 @@ public static class PropertyRegistry
             // -webkit-box-orient companion defaults to `inline-axis`.
             PropertyId.LineClamp => new CssKeyword("none"),
             PropertyId.BoxOrient => new CssKeyword("inline-axis"),
+
+            // SVG 2 painting and gradient stop initial values.
+            PropertyId.Fill or PropertyId.StopColor => CssColor.Black,
+            PropertyId.Stroke => new CssKeyword("none"),
+            PropertyId.StrokeWidth => new CssLength(1, CssLengthUnit.Px),
 
             _ => new CssKeyword("initial"),
         };

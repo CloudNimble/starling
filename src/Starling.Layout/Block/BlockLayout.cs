@@ -897,7 +897,7 @@ internal sealed class BlockLayout
     /// min-content and max-content — shrink-to-fit with the caller's stretch
     /// size in place of the available space.
     /// </summary>
-    private double FitContentWidth(Box.Box box, double stretch, double containerWidth)
+    internal double FitContentWidth(Box.Box box, double stretch, double containerWidth)
     {
         var min = MinContentWidth(box);
         var max = MaxContentWidth(box, containerWidth);

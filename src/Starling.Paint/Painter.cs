@@ -304,6 +304,10 @@ public sealed class Painter
             style = CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme);
         }
 
+        // The layout measurer is disposed when this pass ends, but the style
+        // engine keeps computing styles for script reads, so the metrics come
+        // from the cached measurer for the same fonts.
+        style.FontMetrics = new MeasuredFontMetricsProvider(() => GetOrCreateIncrementalMeasurer(webFonts));
         var measurer = PaintBackendSelector.CreateMeasurer(_fonts, webFonts);
         try
         {

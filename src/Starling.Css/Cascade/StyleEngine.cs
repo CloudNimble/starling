@@ -1134,6 +1134,11 @@ public sealed class StyleEngine
         var selectorScratch = new List<SelectorIndexEntry<IndexedStyleRule>>();
         var selectorScratchSeen = new HashSet<int>();
 
+        if (context.PseudoElement is null && element.Namespace == SvgNamespace)
+        {
+            AddPresentationAttributes(element, allCandidates, customCandidates, ref order);
+        }
+
         // CSS Shadow 1 §3.2.1: the selectors of a sheet match within the
         // sheet's own tree. User agent and user sheets apply in every tree.
         var treeContext = context.WithShadowHost(tree?.Host);
@@ -1906,6 +1911,51 @@ public sealed class StyleEngine
         }
         return sb.ToString();
     }
+
+    /// <summary>
+    /// SVG 2 §6.6: a presentation attribute is an author-level declaration with
+    /// zero specificity that every author style sheet overrides. A value that
+    /// is not one valid declaration of the attribute's property is ignored.
+    /// </summary>
+    private static void AddPresentationAttributes(
+        Element element,
+        Dictionary<PropertyId, List<CascadedValue>> candidates,
+        Dictionary<string, List<CustomPropertyValue>> customCandidates,
+        ref int order)
+    {
+        foreach (var name in s_svgPresentationAttributes)
+        {
+            if (element.GetAttribute(name) is not { } value)
+            {
+                continue;
+            }
+
+            var declarations = new CssParser(string.Concat(name, ":", value)).ParseDeclarationList();
+            if (declarations is not [{ Important: false } declaration] || !declaration.Name.Equals(name, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            AddDeclarations(
+                declarations,
+                StyleOrigin.Author,
+                inline: false,
+                new Specificity(0, 0, 0),
+                candidates,
+                customCandidates,
+                ref order,
+                layerIndex: PresentationAttributeLayerIndex,
+                layerPath: null,
+                OwnTreeContextRank);
+        }
+    }
+
+    private const string SvgNamespace = "http://www.w3.org/2000/svg";
+
+    // Below every layer index and the unlayered index, so any author rule wins.
+    private const int PresentationAttributeLayerIndex = int.MinValue;
+
+    private static readonly string[] s_svgPresentationAttributes = ["fill", "stroke", "stroke-width", "stop-color"];
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,

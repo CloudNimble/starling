@@ -5,6 +5,7 @@ using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
+using Starling.Spec;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
 
@@ -174,6 +175,18 @@ public sealed class FormControlChromeTests
             .Should().BeGreaterThan(0, "the value text paints in the element's (black) color");
         BitmapPixels.PixelsEqual(a, b).Should().BeTrue(
             "a non-empty value hides the placeholder entirely");
+    }
+
+    [TestMethod]
+    [Spec("css-pseudo-4", "https://drafts.csswg.org/css-pseudo-4/#placeholder-pseudo", section: "4.3")]
+    public void Placeholder_pseudo_element_opacity_zero_hides_the_placeholder()
+    {
+        using var bmp = Render(
+            "<style>input::placeholder{opacity:0}</style>" +
+            "<body><input type=\"text\" placeholder=\"Search here\"" +
+            " style=\"position:absolute;left:10px;top:10px;width:200px;border:none\"></body>");
+
+        BitmapPixels.CountNonWhite(bmp).Should().Be(0, "::placeholder { opacity: 0 } hides the placeholder text");
     }
 
     // ----- appearance: none --------------------------------------------------

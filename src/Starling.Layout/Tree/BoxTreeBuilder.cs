@@ -241,7 +241,7 @@ internal sealed class BoxTreeBuilder
         }
         if (string.Equals(element.LocalName, "svg", StringComparison.OrdinalIgnoreCase))
         {
-            BuildSvg(element, elementStyle, parentBox);
+            BuildSvg(element, elementStyle, parentBox, cache);
             return;
         }
         // An iframe whose child document the resolver rasterized is a replaced
@@ -262,8 +262,9 @@ internal sealed class BoxTreeBuilder
         // parent's line box (shrink-to-fit), so they're InlineBoxes here. When
         // the parent itself blockifies its children (a flex/grid container), the
         // child becomes a block-level item regardless.
+        // CSS Display 3 §2.7: an absolutely positioned box is blockified.
         var isInlineLevel = display is "inline" or "inline-block" or "inline-flex" or "inline-grid";
-        Box.Box box = isInlineLevel && !blockifyChildren
+        Box.Box box = isInlineLevel && !blockifyChildren && !Block.BlockLayout.IsOutOfFlow(elementStyle)
             ? new InlineBox(elementStyle, element)
             : new BlockBox(elementStyle, element);
         box.Hints = StackingContextResolver.Resolve(box, elementStyle);
@@ -979,10 +980,9 @@ internal sealed class BoxTreeBuilder
     /// rather than vanishing.
     /// </para>
     /// </summary>
-    private void BuildSvg(Element svg, ComputedStyle style, Box.Box parentBox)
+    private void BuildSvg(Element svg, ComputedStyle style, Box.Box parentBox, CascadeCache cache)
     {
-        var currentColor = style.GetColor(PropertyId.Color);
-        if (_images.TryResolveInlineSvg(svg, currentColor, out var resolved))
+        if (_images.TryResolveInlineSvg(svg, el => Compute(el, cache), out var resolved))
         {
             var (width, height) = ResolveImageSize(svg, resolved);
             // A `viewBox`-only svg (no width/height attribute) has an intrinsic
@@ -1072,7 +1072,7 @@ internal sealed class BoxTreeBuilder
         return (iw, ih);
     }
 
-    private static void AppendInputLabel(Element input, ComputedStyle style, Box.Box box)
+    private void AppendInputLabel(Element input, ComputedStyle style, Box.Box box)
     {
         var type = (input.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
 
@@ -1112,7 +1112,7 @@ internal sealed class BoxTreeBuilder
             // placeholder gray instead of the element's color.
             if (input.GetAttribute("placeholder") is { Length: > 0 } placeholder)
             {
-                box.AppendChild(new TextBox(placeholder, style) { IsPlaceholder = true });
+                box.AppendChild(PlaceholderText(input, placeholder, style));
             }
 
             return;
@@ -1123,7 +1123,7 @@ internal sealed class BoxTreeBuilder
         }
     }
 
-    private static void AppendFormControlLabel(Element element, ComputedStyle style, Box.Box box)
+    private void AppendFormControlLabel(Element element, ComputedStyle style, Box.Box box)
     {
         if (element.LocalName == "select")
         {
@@ -1147,9 +1147,17 @@ internal sealed class BoxTreeBuilder
         // alone does not clear it. Flagged so the painter mutes it.
         if (element.GetAttribute("placeholder") is { Length: > 0 } placeholder)
         {
-            box.AppendChild(new TextBox(placeholder, style) { IsPlaceholder = true });
+            box.AppendChild(PlaceholderText(element, placeholder, style));
         }
     }
+
+    /// <summary>
+    /// CSS Pseudo 4 §4.3: the placeholder text is styled by the control's
+    /// <c>::placeholder</c> rules, so author <c>opacity</c> or
+    /// <c>visibility</c> there applies to the placeholder alone.
+    /// </summary>
+    private TextBox PlaceholderText(Element control, string placeholder, ComputedStyle controlStyle)
+        => new(placeholder, _style.ComputePseudoElement(control, PseudoElement.Placeholder, controlStyle)) { IsPlaceholder = true };
 
     private static string SelectedOptionLabel(Element select)
     {

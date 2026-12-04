@@ -87,7 +87,7 @@ internal sealed class PositionLayout
     /// </summary>
     private void ApplyRelativeOffsets(Box.Box box, double parentOriginX, double parentOriginY)
     {
-        var props = PositionParser.Parse(box.Style);
+        var props = PropsOf(box);
         if (props.Kind is PositionKind.Relative)
         {
             // Percentage basis for top/bottom is the containing block's
@@ -230,7 +230,7 @@ internal sealed class PositionLayout
         var contentOriginX = paddingBoxRect.X + box.Padding.Left;
         var contentOriginY = paddingBoxRect.Y + box.Padding.Top;
 
-        var props = PositionParser.Parse(box.Style);
+        var props = PropsOf(box);
 
         // Sticky constraints at layout time (scroll-model.md WP5): natural
         // frame, containing block, resolved insets, and the one scroller this
@@ -368,10 +368,8 @@ internal sealed class PositionLayout
         // box's own padding + border added back — without that, a padded
         // positioned box lost its padding from the frame (and the content
         // width subtraction below removed it a second time).
-        // An auto width that shrinks to fit takes the empty width of an
-        // inline-size-contained box (css-contain-2 §3.2).
         var widthResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Width, cbDocRect.Width, _viewport, allowAuto: true), horizontal: true)
-            ?? (props.Left.Resolve(cbDocRect.Width) is null || props.Right.Resolve(cbDocRect.Width) is null ? IntrinsicSizes.ContainedWidth(box) : null);
+            ?? ShrinkToFitWidth(box, props, cbDocRect, staticDocX);
         var heightResolved = BlockLayout.ContentBoxSize(box, BlockLayout.ResolveLength(box.Style, PropertyId.Height, cbDocRect.Height, _viewport, allowAuto: true), horizontal: false);
         if (widthResolved is { } wr)
         {
@@ -452,6 +450,36 @@ internal sealed class PositionLayout
             docY - parentContentOriginY,
             usedWidth,
             usedHeight);
+    }
+
+    /// <summary>
+    /// A text box shares the style of the element box that holds it, and that
+    /// box is positioned itself, so the text box is never positioned again.
+    /// </summary>
+    private static PositionedProps PropsOf(Box.Box box)
+        => box is Box.TextBox ? PositionedProps.Static : PositionParser.Parse(box.Style);
+
+    /// <summary>
+    /// CSS 2.1 §10.3.7: the content width of a non-replaced box with an auto
+    /// width and at least one auto horizontal inset is
+    /// min(max(min-content, available), max-content). The available width
+    /// excludes the set inset, or the static position when both are auto.
+    /// Returns null when both insets are set, so the insets size the box, and
+    /// for a replaced box.
+    /// </summary>
+    private double? ShrinkToFitWidth(Box.Box box, PositionedProps props, Rect cbDocRect, double staticDocX)
+    {
+        var left = props.Left.Resolve(cbDocRect.Width);
+        var right = props.Right.Resolve(cbDocRect.Width);
+        if ((left is not null && right is not null) || box is Box.ImageBox)
+        {
+            return null;
+        }
+
+        var start = left ?? (right is null ? staticDocX - cbDocRect.X : 0);
+        var available = cbDocRect.Width - start - (right ?? 0)
+            - box.Margin.Horizontal - box.Padding.Horizontal - box.Border.Horizontal;
+        return _block.FitContentWidth(box, System.Math.Max(0, available), cbDocRect.Width);
     }
 
     /// <summary>

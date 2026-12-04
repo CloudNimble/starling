@@ -1,8 +1,11 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using Starling.Css.Values;
+using Starling.Css.Cascade;
+using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Html;
+using Starling.Layout.Tree;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -19,13 +22,27 @@ public sealed class InlineSvgFetcherTests
     private static Element FirstSvg(string html)
         => HtmlParser.Parse(html).GetElementsByTagName("svg").First();
 
+    private static Func<Element, ComputedStyle> StylesOf(string css)
+    {
+        var engine = new StyleEngine();
+        engine.AddStyleSheet(CssParser.ParseStyleSheet(css));
+        return engine.Compute;
+    }
+
+    private static (byte R, byte G, byte B, byte A) Pixel(ResolvedImage image, int x, int y)
+    {
+        var px = image.Source.Pixels.Span;
+        var i = (y * image.Source.Width + x) * 4;
+        return (px[i], px[i + 1], px[i + 2], px[i + 3]);
+    }
+
     [TestMethod]
     public void Serializer_round_trips_tags_attributes_and_escaping()
     {
         var svg = FirstSvg(
             """<body><svg viewBox="0 0 24 24" stroke="currentColor"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.35-4.35"></path></svg></body>""");
 
-        var xml = InlineSvgSerializer.Serialize(svg);
+        var xml = InlineSvgSerializer.Serialize(svg, StylesOf(string.Empty));
 
         xml.Should().StartWith("<svg");
         xml.Should().Contain("viewBox=\"0 0 24 24\"").And.Contain("stroke=\"currentColor\"");
@@ -46,7 +63,7 @@ public sealed class InlineSvgFetcherTests
             NullLoggerFactory.Instance,
             () => throw new InvalidOperationException("inline svg must not hit the network"));
 
-        var ok = fetcher.TryResolveInlineSvg(svg, new CssColor(0, 128, 255), out var resolved);
+        var ok = fetcher.TryResolveInlineSvg(svg, StylesOf("svg { color: rgb(0, 128, 255) }"), out var resolved);
 
         ok.Should().BeTrue();
         resolved.Width.Should().Be(24);
@@ -78,8 +95,54 @@ public sealed class InlineSvgFetcherTests
 
         using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException());
 
-        fetcher.TryResolveInlineSvg(svg, CssColor.Black, out var a).Should().BeTrue();
-        fetcher.TryResolveInlineSvg(svg, CssColor.Black, out var b).Should().BeTrue();
+        var styles = StylesOf(string.Empty);
+        fetcher.TryResolveInlineSvg(svg, styles, out var a).Should().BeTrue();
+        fetcher.TryResolveInlineSvg(svg, styles, out var b).Should().BeTrue();
         ReferenceEquals(a.Source, b.Source).Should().BeTrue("a second resolve returns the cached raster");
+    }
+
+    [TestMethod]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/painting.html#SpecifyingFillPaint", section: "13.2")]
+    public void Inline_svg_paints_fill_set_by_a_document_style_sheet()
+    {
+        var svg = FirstSvg(
+            """<body><svg width="40" height="10" viewBox="0 0 40 10"><path class="p" d="M0 0h10v10H0z"></path><path class="p" d="M20 0h10v10H20z"></path></svg></body>""");
+        var styles = StylesOf(":root { --purple: #b870ff } .p:first-child { fill: var(--purple) } .p:nth-child(2) { fill: rgb(251, 143, 68) }");
+
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException());
+        fetcher.TryResolveInlineSvg(svg, styles, out var image).Should().BeTrue();
+
+        Pixel(image, 5, 5).Should().Be(((byte)184, (byte)112, (byte)255, (byte)255));
+        Pixel(image, 25, 5).Should().Be(((byte)251, (byte)143, (byte)68, (byte)255));
+    }
+
+    [TestMethod]
+    [Spec("svg2", "https://www.w3.org/TR/SVG2/styling.html#PresentationAttributes", section: "6.6")]
+    public void Inline_svg_resolves_var_in_presentation_attributes()
+    {
+        var svg = FirstSvg(
+            """
+            <body><svg width="80" height="40" viewBox="0 0 8 4" preserveAspectRatio="none">
+              <defs><linearGradient id="g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--canvas)" stop-opacity="1"></stop><stop offset="1" stop-color="var(--canvas)" stop-opacity="0"></stop></linearGradient></defs>
+              <rect fill="var(--canvas)" width="8" height="4"></rect>
+              <rect fill="url(#g)" width="8" height="4"></rect>
+              <path class="grid" d="M 4 0 V 4" stroke="var(--border)"></path>
+            </svg></body>
+            """);
+        var styles = StylesOf(":root { --canvas: #f2f5f3; --border: #d1d9e0 } .grid { fill: none; stroke-width: .5px }");
+
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException());
+        fetcher.TryResolveInlineSvg(svg, styles, out var image).Should().BeTrue();
+
+        ShouldBeNear(Pixel(image, 10, 10), (242, 245, 243), "the canvas rect and the gradient over it share one color");
+        ShouldBeNear(Pixel(image, 40, 30), (209, 217, 224), "the line is 5px wide around x=40");
+        ShouldBeNear(Pixel(image, 34, 30), (242, 245, 243), "the .grid stroke-width is .5 user units, not 1");
+    }
+
+    private static void ShouldBeNear((byte R, byte G, byte B, byte A) actual, (int R, int G, int B) expected, string because)
+    {
+        actual.A.Should().Be(255, because);
+        new[] { actual.R - expected.R, actual.G - expected.G, actual.B - expected.B }
+            .Should().AllSatisfy(d => Math.Abs(d).Should().BeLessThanOrEqualTo(2), because);
     }
 }

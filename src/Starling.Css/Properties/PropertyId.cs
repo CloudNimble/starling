@@ -319,4 +319,11 @@ public enum PropertyId
     // -webkit-box-orient companion that keys the clamp pattern.
     LineClamp,
     BoxOrient,
+
+    // SVG 2 painting and gradient stop properties, computed for inline SVG,
+    // whose rasterizer takes them from the document cascade.
+    Fill,
+    Stroke,
+    StrokeWidth,
+    StopColor,
 }

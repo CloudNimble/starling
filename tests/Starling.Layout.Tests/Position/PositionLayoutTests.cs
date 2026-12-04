@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Css.Cascade;
 using Starling.Html;
 using Starling.Layout.Box;
+using Starling.Spec;
 namespace Starling.Layout.Tests.Position;
 
 /// <summary>
@@ -272,6 +273,53 @@ public sealed class PositionLayoutTests
         var a = ById(root, "a")!;
         a.Frame.Height.Should().BeApproximately(70, 0.5);
         a.Frame.Y.Should().BeApproximately(40, 0.5);
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visudet.html#abs-non-replaced-width", section: "10.3.7")]
+    [Spec("css-display-3", "https://drafts.csswg.org/css-display-3/#transformations", section: "2.7")]
+    public void Absolutely_positioned_inline_shrinks_to_fit_its_text()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:400px; height:200px">
+              <span id="ref" style="display:inline-block">Enter your email</span>
+              <span id="fits" style="position:absolute; left:16px; top:50%">Enter your email</span>
+              <span id="wraps" style="position:absolute; left:340px; top:0">Enter your email</span>
+            </div></body>
+            """, new Size(800, 600));
+
+        var reference = ById(root, "ref")!.Frame;
+        var fits = ById(root, "fits")!.Frame;
+        var wraps = ById(root, "wraps")!.Frame;
+
+        reference.Width.Should().BeInRange(61, 339, "the text is wider than the 60px left of the box at x=340");
+        fits.Width.Should().BeApproximately(reference.Width, 0.5, "the max-content width fits in the containing block");
+        fits.Height.Should().BeApproximately(reference.Height, 0.5, "the text stays on one line");
+        wraps.Width.Should().BeLessThanOrEqualTo(60.5, "the available width is 400px - 340px");
+        wraps.Height.Should().BeGreaterThan(reference.Height, "the text wraps at the available width");
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS21/visuren.html#positioning-scheme", section: "9.3")]
+    public void Positioned_box_offsets_its_text_once()
+    {
+        var root = Layout("""
+            <body style="margin:0"><div style="position:relative; width:400px; height:200px">
+              <div id="rel" style="position:relative; left:16px; top:5px">rel</div>
+              <span id="abs" style="position:absolute; left:30px; top:100px">abs</span>
+            </div></body>
+            """, new Size(800, 600));
+
+        foreach (var id in new[] { "rel", "abs" })
+        {
+            var box = ById(root, id)!;
+            var text = (TextBox)FindBox(box, static b => b is TextBox)!;
+            var glyphX = DocumentRectOf(text).X + text.Fragments[0].X;
+            var glyphY = DocumentRectOf(text).Y + text.Fragments[0].Y;
+
+            glyphX.Should().BeApproximately(DocumentRectOf(box).X, 0.5, $"#{id}'s text starts at its content edge");
+            glyphY.Should().BeInRange(DocumentRectOf(box).Y - 0.5, DocumentRectOf(box).Y + 5, $"#{id}'s text sits on its first line");
+        }
     }
 
     // ----- helpers ------------------------------------------------------
