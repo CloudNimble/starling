@@ -69,6 +69,8 @@ public sealed class PageScripting : IDisposable
 
     public void Resize(int width, int height) => _session.Resize(width, height);
 
+    public void SetDevicePixelRatio(double ratio) => _session.SetDevicePixelRatio(ratio);
+
     /// <summary>
     /// Dispatch <paramref name="evt"/> to <paramref name="target"/> with the
     /// realm's VM active so JS listeners run, then drain the microtasks they

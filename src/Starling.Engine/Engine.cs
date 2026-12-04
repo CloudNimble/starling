@@ -346,7 +346,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, jsLayoutHost, viewport, windowState, ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, jsLayoutHost, viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -820,7 +820,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, progressiveHost, viewport, windowState, ct);
+                        var session = BeginScripts(doc, u, scripts, progressiveHost, viewport, options.DeviceScaleFactor, windowState, ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -932,7 +932,7 @@ public sealed partial class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        await RunScriptsAsync(doc, u, scripts, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, windowState, ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1058,6 +1058,7 @@ public sealed partial class StarlingEngine
         return _painter.PaintCpuViewport(
             page.Root,
             new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
+            1f,
             page.Images,
             page.WebFonts,
             page.ScrollState);
@@ -1319,7 +1320,8 @@ public sealed partial class StarlingEngine
     /// </remarks>
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher,
-        ILayoutHost? layoutHost, LayoutSize viewport, WindowState windowState, CancellationToken ct)
+        ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
+        CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
         // DOMContentLoaded/load events, and the microtask/timer/dynamic-script
@@ -1335,7 +1337,7 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
 
-        var session = BeginScripts(document, baseUrl, scriptFetcher, layoutHost, viewport, windowState, ct);
+        var session = BeginScripts(document, baseUrl, scriptFetcher, layoutHost, viewport, devicePixelRatio, windowState, ct);
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
@@ -1375,7 +1377,8 @@ public sealed partial class StarlingEngine
     /// </summary>
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher,
-        ILayoutHost? layoutHost, LayoutSize viewport, WindowState windowState, CancellationToken ct)
+        ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
+        CancellationToken ct)
     {
         var http = _httpFactory();
 
@@ -1401,6 +1404,7 @@ public sealed partial class StarlingEngine
                 _painter.GetAnimationTimeline(document).Animations),
             ViewportWidth = (int)viewport.Width,
             ViewportHeight = (int)viewport.Height,
+            DevicePixelRatio = devicePixelRatio,
             // Same navigation ct that drives the HTTP/pump path: the backend
             // observes it from inside the interpreter so Stop interrupts a
             // synchronous script (e.g. a tight `while(true)` or heavy reflow
@@ -2348,6 +2352,12 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = 32f)
     /// Roz safety budgets for render-time, memory, and DOM growth limits.
     /// </summary>
     public RenderRozOptions Roz { get; init; } = RenderRozOptions.Default;
+
+    /// <summary>
+    /// Device pixels per CSS pixel. Layout stays in CSS pixels; scripts read it as
+    /// <c>window.devicePixelRatio</c> and <see cref="PageSession.RenderAsync"/> paints at this scale.
+    /// </summary>
+    public double DeviceScaleFactor { get; init; } = 1;
 }
 
 /// <summary>

@@ -158,7 +158,7 @@ public static class WindowBinding
         global.DefineOwnProperty("innerHeight",
             PropertyDescriptor.Data(JsValue.Number(options.InnerHeight), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("devicePixelRatio",
-            PropertyDescriptor.Data(JsValue.Number(1), writable: true, enumerable: true, configurable: true));
+            PropertyDescriptor.Data(JsValue.Number(options.DevicePixelRatio ?? 1), writable: true, enumerable: true, configurable: true));
         // CSSOM-View §4 window.screen. The headless/embedded "screen" is the
         // viewport: real pages only use it for sizing heuristics (React Native
         // Web's Dimensions reads screen.height at boot and throws when the
@@ -652,7 +652,11 @@ public readonly record struct WindowInstallOptions(
     CookieJar? CookieJar = null,
     ILayoutHost? LayoutHost = null,
     IAnimationHost? AnimationHost = null,
-    Func<double>? MonotonicTimeMs = null);
+    Func<double>? MonotonicTimeMs = null)
+{
+    /// <summary>Value of <c>window.devicePixelRatio</c>; null means 1.</summary>
+    public double? DevicePixelRatio { get; init; }
+}
 
 internal static class ConditionalWeakTableExtensions
 {

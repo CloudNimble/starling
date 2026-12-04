@@ -150,10 +150,14 @@ public sealed class Painter
         }
     }
 
-    /// <summary>Paint an existing layout to CPU pixels using the page's scroll offsets.</summary>
+    /// <summary>
+    /// Paint an existing layout to CPU pixels using the page's scroll offsets, at <paramref name="scale"/>
+    /// device pixels per CSS pixel. The bitmap size is <see cref="CpuViewportPixelSize"/>.
+    /// </summary>
     public RenderedBitmap PaintCpuViewport(
         Starling.Layout.Box.BlockBox root,
         LayoutRect viewport,
+        float scale,
         IImageResolver? images = null,
         FontFaceRegistry? webFonts = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
@@ -165,8 +169,12 @@ public sealed class Painter
             canvasRect: viewport,
             stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
         using var backend = new ImageSharpBackend(_fonts, webFonts, useWebGpu: false);
-        return backend.Render(list, viewport);
+        return backend.Render(list, viewport, scale);
     }
+
+    /// <summary>Width and height in device pixels of a <see cref="PaintCpuViewport"/> bitmap, without painting.</summary>
+    public static (int Width, int Height) CpuViewportPixelSize(double width, double height, float scale)
+        => (ImageSharpBackend.DeviceExtent(width, scale), ImageSharpBackend.DeviceExtent(height, scale));
 
     /// <summary>Paint an existing box tree without running cascade or layout.</summary>
     public RenderedBitmap PaintLaidOut(

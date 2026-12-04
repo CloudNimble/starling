@@ -40,8 +40,12 @@ The host displays or encodes those pixels. `RenderAsync` always uses CPU paint, 
 | Read diagnostics | `GetConsoleAsync`, `GetNetworkAsync` |
 | Run timers, scroll events and animation frames | `AdvanceAsync` |
 | Get viewport pixels | `RenderAsync` |
+| Set device pixels per CSS pixel | `SetDeviceScaleAsync` |
+| Read the next frame's pixel size, or whether it would change | `GetFrameSizeAsync`, `NeedsRenderAsync` |
 
-Coordinates use viewport CSS pixels. `ScrollToAsync` uses absolute document offsets. Selector clicks target the first match and send mouse events at `(0, 0)` without scrolling it into view. Use coordinate clicks to test hit targets.
+Coordinates use viewport CSS pixels. Frames use device pixels: the viewport size times `RenderOptions.DeviceScaleFactor` or the value from `SetDeviceScaleAsync`, each rounded up. Scripts read the factor as `window.devicePixelRatio`. CSS `resolution` media queries, `srcset` density selection and iframe rasters still assume a factor of 1.
+
+`NeedsRenderAsync` returns false only when `RenderAsync` would repeat the last frame. It compares the document, its DOM mutation count, scroll offsets, focus, hover target, viewport, scale, web fonts and, while an animation or transition runs, the frame time against their values at the last render. A host loop can call `AdvanceAsync`, then render only when `NeedsRenderAsync` is true. `ScrollToAsync` uses absolute document offsets. Selector clicks target the first match and send mouse events at `(0, 0)` without scrolling it into view. Use coordinate clicks to test hit targets.
 
 There is no background frame loop. Call `AdvanceAsync()` from the host loop to use elapsed time, or pass an increasing millisecond timestamp for controlled tests. Time starts at zero after each navigation. Rendering does not advance time.
 

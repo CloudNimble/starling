@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.InteropServices;
+
+namespace Starling.Native;
+
+public static unsafe partial class NativeExports
+{
+    [UnmanagedCallersOnly(EntryPoint = "starling_set_device_scale")]
+    public static int SetDeviceScale(IntPtr session, double scale)
+    {
+        try
+        {
+            Get(session).Page.SetDeviceScaleAsync(scale).GetAwaiter().GetResult();
+            return Ok;
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.GetBaseException().Message);
+        }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_frame_size")]
+    public static int FrameSize(IntPtr session, int* width, int* height)
+    {
+        try
+        {
+            var size = Get(session).Page.GetFrameSizeAsync().GetAwaiter().GetResult();
+            *width = size.Width;
+            *height = size.Height;
+            return Ok;
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.GetBaseException().Message);
+        }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "starling_needs_render")]
+    public static int NeedsRender(IntPtr session)
+    {
+        try
+        {
+            return Get(session).Page.NeedsRenderAsync().GetAwaiter().GetResult() ? 1 : 0;
+        }
+        catch (Exception ex)
+        {
+            return Fail(ex.GetBaseException().Message);
+        }
+    }
+}
