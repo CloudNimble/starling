@@ -15,11 +15,24 @@ public sealed class WebUrl
     private Uri _uri;
 
     public WebUrl(string input, string? baseUrl)
+        : this(Parse(input, baseUrl))
     {
-        _uri = Parse(input, baseUrl);
+    }
+
+    private WebUrl(Uri uri)
+    {
+        _uri = uri;
         SearchParams = new UrlSearchParams(_uri.Query);
         SearchParams.Changed += query => Mutate(b => b.Query = query);
     }
+
+    /// <summary>URL §6.1 <c>URL.parse()</c>: the parsed URL, or null where the
+    /// constructor would throw.</summary>
+    public static WebUrl? TryParse(string input, string? baseUrl) =>
+        TryParseUri(input, baseUrl) is { } uri ? new WebUrl(uri) : null;
+
+    /// <summary>URL §6.1 <c>URL.canParse()</c>.</summary>
+    public static bool CanParse(string input, string? baseUrl) => TryParseUri(input, baseUrl) is not null;
 
     public UrlSearchParams SearchParams
     {
@@ -106,20 +119,28 @@ public sealed class WebUrl
 
     public string ToJSON() => Href;
 
-    private static Uri Parse(string input, string? baseUrl)
+    private static Uri Parse(string input, string? baseUrl) =>
+        TryParseUri(input, baseUrl) ?? throw new InvalidWebUrlException();
+
+    private static Uri? TryParseUri(string input, string? baseUrl)
     {
-        if (baseUrl is null && Uri.TryCreate(input, UriKind.Absolute, out var absolute))
+        // System.Uri reads a leading slash as a local file path. In a URL it is a
+        // relative reference, which needs a base and cannot be one.
+        if (baseUrl is null && !IsRootedPath(input) && Uri.TryCreate(input, UriKind.Absolute, out var absolute))
         {
             return absolute;
         }
 
-        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var parent) && Uri.TryCreate(parent, input, out var relative))
+        if (baseUrl is not null && !IsRootedPath(baseUrl)
+            && Uri.TryCreate(baseUrl, UriKind.Absolute, out var parent) && Uri.TryCreate(parent, input, out var relative))
         {
             return relative;
         }
 
-        throw new InvalidWebUrlException();
+        return null;
     }
+
+    private static bool IsRootedPath(string value) => value.AsSpan().TrimStart().StartsWith('/');
 
     private void SyncSearchParams() => SearchParams.ReplaceQuery(_uri.Query.Length == 0 ? "" : _uri.Query[1..]);
 

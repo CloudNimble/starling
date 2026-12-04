@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
+
 namespace Starling.Dom;
 
 public enum DocumentReadyState
@@ -17,10 +19,29 @@ public static class HtmlDocumentMembers
         public Element? ActiveElement => document.FocusedElement ?? document.Body;
         public string CharacterSet => "UTF-8";
         public string CompatMode => document.Mode == QuirksMode.Quirks ? "BackCompat" : "CSS1Compat";
-        public DocumentReadyState ReadyState => DocumentReadyState.Complete;
         public DocumentVisibilityState VisibilityState => DocumentVisibilityState.Visible;
         public bool Hidden => false;
         public bool HasFocus() => true;
+
+        /// <summary>HTML §3.1.5: local time as MM/DD/YYYY hh:mm:ss. No load records the
+        /// source's modification time, so this is the current time, as the standard
+        /// requires when the time is unknown.</summary>
+        public string LastModified => DateTime.Now.ToString("MM/dd/yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+
+        /// <summary>HTML §3.2.6.4: reflects the <c>dir</c> attribute of the html element,
+        /// limited to known values. Empty, and ignored on set, without that element.</summary>
+        public string Dir
+        {
+            get => document.DocumentElement is { LocalName: "html", Namespace: Element.HtmlNamespace } root
+                ? ReflectedAttributes.GetEnumerated(root, "dir", ["ltr", "rtl", "auto"], missing: "", invalid: "", empty: "") ?? "" : "";
+            set
+            {
+                if (document.DocumentElement is { LocalName: "html", Namespace: Element.HtmlNamespace } root)
+                {
+                    root.SetAttribute("dir", value);
+                }
+            }
+        }
 
         public Element? HtmlBody
         {

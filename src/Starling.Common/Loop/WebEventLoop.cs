@@ -3,7 +3,8 @@ namespace Starling.Loop;
 /// <summary>
 /// Deterministic event loop core for tests/headless hosts. Microtasks drain
 /// before timers; timers run once their due time is reached;
-/// requestAnimationFrame callbacks fire once per <see cref="RunFrame(long)"/>.
+/// requestAnimationFrame callbacks fire once per <see cref="RunFrame(long)"/>;
+/// idle callbacks run after them, in the time left before the next timer.
 /// </summary>
 public sealed class WebEventLoop
 {
@@ -13,15 +14,24 @@ public sealed class WebEventLoop
     // snapshotted at the top of RunFrame so callbacks scheduled *during* the
     // drain land in the queue for the *next* frame, not the current one.
     private readonly List<RafCallback> _animationCallbacks = new();
+    // requestIdleCallback §4: requests wait in the first list and move to the
+    // second when an idle period starts, so a request made by an idle callback
+    // waits for the next period.
+    private readonly List<IdleCallback> _idleRequests = new();
+    private readonly List<IdleCallback> _runnableIdleCallbacks = new();
     private long _nowMs;
     private int _nextTimerId = 1;
     private int _nextRafId = 1;
+    private int _nextIdleCallbackId = 1;
     private long _sequence;
+
+    private const int MaxIdlePeriodMilliseconds = 50;
 
     public long NowMilliseconds => _nowMs;
     public int PendingTimerCount => _timers.Count;
     public int PendingMicrotaskCount => _microtasks.Count;
     public int PendingAnimationFrameCount => _animationCallbacks.Count;
+    public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
 
     public void QueueMicrotask(Action callback)
     {
@@ -90,6 +100,26 @@ public sealed class WebEventLoop
         return false;
     }
 
+    /// <summary>Schedule <paramref name="callback"/> for the next idle period:
+    /// the end of a <see cref="RunFrame(long)"/> that leaves time before the next
+    /// timer. A positive <paramref name="timeoutMilliseconds"/> bounds the wait:
+    /// once it elapses the callback runs after that frame's timers with
+    /// <see cref="IdleDeadline.DidTimeout"/> set. Null or zero means no bound.
+    /// Returns a handle usable with <see cref="CancelIdleCallback(int)"/>.</summary>
+    public int RequestIdleCallback(Action<IdleDeadline> callback, int? timeoutMilliseconds)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        var id = _nextIdleCallbackId++;
+        long? timeoutAt = timeoutMilliseconds is > 0 ? _nowMs + timeoutMilliseconds.Value : null;
+        _idleRequests.Add(new IdleCallback(id, callback, timeoutAt));
+        return id;
+    }
+
+    /// <summary>Cancel a pending idle callback by handle. Returns true if one
+    /// was removed.</summary>
+    public bool CancelIdleCallback(int handle) =>
+        _idleRequests.RemoveAll(c => c.Id == handle) + _runnableIdleCallbacks.RemoveAll(c => c.Id == handle) > 0;
+
     public void AdvanceBy(int milliseconds)
     {
         if (milliseconds < 0)
@@ -103,8 +133,9 @@ public sealed class WebEventLoop
     /// <summary>
     /// Advance the loop's monotonic clock to <paramref name="nowMs"/>, then
     /// run one "task + frame" cycle: drain microtasks, fire due timers (each
-    /// followed by a microtask drain), drain the rAF queue (snapshotted, so
-    /// nested rAFs land on the *next* frame), and drain microtasks once more.
+    /// followed by a microtask drain), run the idle callbacks whose timeout has
+    /// elapsed, drain the rAF queue (snapshotted, so nested rAFs land on the
+    /// *next* frame), drain microtasks once more, and run one idle period.
     /// All rAF callbacks in a single frame observe the same
     /// <paramref name="nowMs"/> timestamp — required by CSS Animations 1 §3.5
     /// for synchronized samples across animations in one frame.
@@ -118,6 +149,7 @@ public sealed class WebEventLoop
 
         _nowMs = nowMs;
         RunUntilIdle();
+        RunTimedOutIdleCallbacks();
 
         if (_animationCallbacks.Count > 0)
         {
@@ -137,6 +169,7 @@ public sealed class WebEventLoop
         }
 
         DrainMicrotasks();
+        RunIdlePeriod();
     }
 
     public void RunUntilIdle()
@@ -146,6 +179,70 @@ public sealed class WebEventLoop
         {
             var task = _timers.Dequeue();
             task.Callback();
+            DrainMicrotasks();
+        }
+    }
+
+    // requestIdleCallback §5.3 "invoke idle callback timeout algorithm", earliest
+    // timeout first.
+    private void RunTimedOutIdleCallbacks()
+    {
+        if (PendingIdleCallbackCount == 0)
+        {
+            return;
+        }
+
+        while (NextTimedOutIdleCallback() is { } callback)
+        {
+            CancelIdleCallback(callback.Id);
+            callback.Callback(new IdleDeadline(0, didTimeout: true));
+            DrainMicrotasks();
+        }
+    }
+
+    private IdleCallback? NextTimedOutIdleCallback()
+    {
+        IdleCallback? next = null;
+        foreach (var callback in _runnableIdleCallbacks.Concat(_idleRequests))
+        {
+            if (callback.TimeoutAtMilliseconds <= _nowMs
+                && (next is null || callback.TimeoutAtMilliseconds < next.Value.TimeoutAtMilliseconds))
+            {
+                next = callback;
+            }
+        }
+
+        return next;
+    }
+
+    // requestIdleCallback §5.1 and §5.2: the idle period lasts until the next
+    // timer is due, and no longer than MaxIdlePeriodMilliseconds. The clock
+    // stands still during the period, so every runnable callback gets its turn.
+    private void RunIdlePeriod()
+    {
+        if (PendingIdleCallbackCount == 0)
+        {
+            return;
+        }
+
+        var deadline = _nowMs + MaxIdlePeriodMilliseconds;
+        if (_timers.TryPeek(out _, out var key) && key.DueMilliseconds < deadline)
+        {
+            deadline = key.DueMilliseconds;
+        }
+
+        if (deadline <= _nowMs)
+        {
+            return;
+        }
+
+        _runnableIdleCallbacks.AddRange(_idleRequests);
+        _idleRequests.Clear();
+        while (_runnableIdleCallbacks.Count > 0)
+        {
+            var callback = _runnableIdleCallbacks[0];
+            _runnableIdleCallbacks.RemoveAt(0);
+            callback.Callback(new IdleDeadline(deadline - _nowMs, didTimeout: false));
             DrainMicrotasks();
         }
     }
@@ -161,6 +258,8 @@ public sealed class WebEventLoop
     private readonly record struct TimerTask(int Id, Action Callback, bool Cancelled);
 
     private readonly record struct RafCallback(int Id, Action<double> Callback, bool Cancelled);
+
+    private readonly record struct IdleCallback(int Id, Action<IdleDeadline> Callback, long? TimeoutAtMilliseconds);
 
     private readonly record struct TimerKey(long DueMilliseconds, long Sequence) : IComparable<TimerKey>
     {

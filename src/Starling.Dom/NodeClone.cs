@@ -28,6 +28,7 @@ public static class NodeClone
             Comment c => doc?.CreateComment(c.Data) ?? new Comment(c.Data),
             ProcessingInstruction pi => doc?.CreateProcessingInstruction(pi.Target, pi.Data)
                 ?? new ProcessingInstruction(pi.Target, pi.Data),
+            ShadowRoot => throw DomException.Create("NotSupportedError", "A shadow root cannot be cloned."),
             DocumentFragment when doc is not null => doc.CreateDocumentFragment(),
             DocumentFragment => new DocumentFragment(),
             DocumentType dt => doc?.CreateDocumentType(dt.Name, dt.PublicId, dt.SystemId)
@@ -42,6 +43,7 @@ public static class NodeClone
     public static Node Deep(Node source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        using var reactions = new CustomElementReactionScope(source);
         var clone = Shallow(source);
         if (ReferenceEquals(clone, source))
         {
@@ -53,7 +55,23 @@ public static class NodeClone
             clone.AppendChild(Deep(c));
         }
 
+        CopyTemplateContents(source, clone);
         return clone;
+    }
+
+    /// <summary>HTML cloning steps for <c>&lt;template&gt;</c>, which apply to a
+    /// subtree clone only: copy the template contents into the clone's contents.</summary>
+    internal static void CopyTemplateContents(Node source, Node clone)
+    {
+        if (source is not HtmlTemplateElement template || clone is not HtmlTemplateElement copy)
+        {
+            return;
+        }
+
+        for (var c = template.Content.FirstChild; c is not null; c = c.NextSibling)
+        {
+            copy.Content.AppendChild(Deep(c));
+        }
     }
 
     private static Element CloneElement(Document doc, Element el)
@@ -64,6 +82,11 @@ public static class NodeClone
         foreach (var attr in el.Attributes)
         {
             clone.Attributes.SetNamedItemNS(attr.Clone());
+        }
+
+        if (clone.CustomElementState == CustomElementState.Undefined)
+        {
+            doc.CustomElementHost?.Cloned(clone);
         }
 
         return clone;

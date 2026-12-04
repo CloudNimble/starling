@@ -1,6 +1,6 @@
 namespace Starling.Dom;
 
-public sealed class DocumentFragment : Node
+public class DocumentFragment : Node
 {
     public override NodeKind Kind => NodeKind.DocumentFragment;
 

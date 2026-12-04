@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Spec;
 namespace Starling.Dom.Tests;
 
 [TestClass]
@@ -446,6 +447,34 @@ public class DomTreeTests
         }
 
         removed.Should().Be(ManySiblings, "every removal must finish inside the time budget");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#the-template-element:concept-node-clone-ext", "4.12.3")]
+    public void Deep_clone_of_a_template_copies_its_contents()
+    {
+        var doc = new Document();
+        var template = (HtmlTemplateElement)doc.CreateElement("template");
+        var item = doc.CreateElement("li");
+        item.AppendChild(doc.CreateTextNode("row"));
+        template.Content.AppendChild(item);
+
+        var deep = (HtmlTemplateElement)template.CloneNode(true);
+        var shallow = (HtmlTemplateElement)template.CloneNode(false);
+        var viaRange = (HtmlTemplateElement)NodeClone.Deep(template);
+
+        foreach (var copy in new[] { deep, viaRange })
+        {
+            copy.ChildNodes.Should().BeEmpty();
+            var copiedItem = copy.Content.ChildNodes.OfType<Element>().Single();
+            copiedItem.LocalName.Should().Be("li");
+            copiedItem.TextContent.Should().Be("row");
+            copiedItem.Should().NotBeSameAs(item);
+            copiedItem.OwnerDocument.Should().BeSameAs(copy.Content.OwnerDocument);
+        }
+
+        shallow.Content.ChildNodes.Should().BeEmpty();
+        template.Content.ChildNodes.Should().Equal(item);
     }
 
     private static int AppendWithinBudget(Document doc, Element parent)

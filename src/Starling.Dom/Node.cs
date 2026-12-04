@@ -37,7 +37,9 @@ public abstract class Node : EventTarget
     {
         get
         {
-            for (Node? n = this; n is not null; n = n.ParentNode)
+            // DOM §4.2.2: connected means the shadow-including root is a
+            // document, so a shadow root continues at its host.
+            for (Node? n = this; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
             {
                 if (n is Document)
                 {
@@ -85,8 +87,9 @@ public abstract class Node : EventTarget
                 $"Node of type '{GetType().Name}' cannot have children");
         }
 
-        // The child must not be an inclusive ancestor of the parent (cycle check).
-        for (var p = (Node?)this; p is not null; p = p.ParentNode)
+        // The child must not be a host-including inclusive ancestor of the
+        // parent (cycle check).
+        for (var p = (Node?)this; p is not null; p = p.ParentNode ?? (p as ShadowRoot)?.Host)
         {
             if (ReferenceEquals(p, child))
             {
@@ -142,7 +145,7 @@ public abstract class Node : EventTarget
             throw DomException.Create("HierarchyRequestError", $"Node of type '{GetType().Name}' cannot have children");
         }
 
-        for (var p = (Node?)this; p is not null; p = p.ParentNode)
+        for (var p = (Node?)this; p is not null; p = p.ParentNode ?? (p as ShadowRoot)?.Host)
         {
             if (ReferenceEquals(p, newChild))
             {
@@ -181,16 +184,26 @@ public abstract class Node : EventTarget
     /// <summary>WHATWG DOM §4.4 "isSameNode": identity comparison.</summary>
     public bool IsSameNode(Node? other) => ReferenceEquals(this, other);
 
-    /// <summary>The topmost ancestor. Composed roots are not distinct in this tree.</summary>
+    /// <summary>DOM §4.4 <c>getRootNode</c>: the root of this node's tree, or
+    /// its shadow-including root when <c>Composed</c> is set.</summary>
     public Node GetRootNode(GetRootNodeOptions options)
     {
         var root = this;
-        while (root.ParentNode is { } parent)
+        while (true)
         {
-            root = parent;
+            if (root.ParentNode is { } parent)
+            {
+                root = parent;
+            }
+            else if (options.Composed && root is ShadowRoot shadow)
+            {
+                root = shadow.Host;
+            }
+            else
+            {
+                return root;
+            }
         }
-
-        return root;
     }
 
     /// <summary>WHATWG DOM §4.4 "isEqualNode": structural equality.</summary>
@@ -519,6 +532,7 @@ public abstract class Node : EventTarget
     /// <summary>ParentNode "append": insert each node after the last child.</summary>
     public void Append(IReadOnlyList<Node> nodes)
     {
+        using var reactions = new CustomElementReactionScope(this);
         foreach (var n in nodes)
         {
             AppendChild(n);
@@ -528,6 +542,7 @@ public abstract class Node : EventTarget
     /// <summary>ParentNode "prepend": insert each node before the first child.</summary>
     public void Prepend(IReadOnlyList<Node> nodes)
     {
+        using var reactions = new CustomElementReactionScope(this);
         var reference = FirstChild;
         foreach (var n in nodes)
         {
@@ -543,6 +558,7 @@ public abstract class Node : EventTarget
             return;
         }
 
+        using var reactions = new CustomElementReactionScope(parent);
         foreach (var n in nodes)
         {
             parent.InsertBefore(n, this);
@@ -557,6 +573,7 @@ public abstract class Node : EventTarget
             return;
         }
 
+        using var reactions = new CustomElementReactionScope(parent);
         var reference = NextSibling;
         foreach (var n in nodes)
         {
@@ -572,6 +589,7 @@ public abstract class Node : EventTarget
             return;
         }
 
+        using var reactions = new CustomElementReactionScope(parent);
         var reference = NextSibling;
         RemoveFromParent();
         foreach (var n in nodes)
@@ -583,6 +601,7 @@ public abstract class Node : EventTarget
     /// <summary>ParentNode "replaceChildren": replace all children with the given nodes.</summary>
     public void ReplaceChildren(IReadOnlyList<Node> nodes)
     {
+        using var reactions = new CustomElementReactionScope(this);
         while (FirstChild is { } c)
         {
             c.RemoveFromParent();
@@ -598,6 +617,8 @@ public abstract class Node : EventTarget
     public Node InsertBefore(Node child, Node? referenceChild)
     {
         ArgumentNullException.ThrowIfNull(child);
+        using var childReactions = new CustomElementReactionScope(child);
+        using var reactions = new CustomElementReactionScope(this);
         if (referenceChild is not null && referenceChild.ParentNode != this)
         {
             throw DomException.Create("NotFoundError", "The reference child is not a child of this node.");
@@ -613,7 +634,9 @@ public abstract class Node : EventTarget
             throw DomException.Create("HierarchyRequestError", "A node cannot be its own child.");
         }
 
-        for (var ancestor = this.ParentNode; ancestor is not null; ancestor = ancestor.ParentNode)
+        for (var ancestor = ParentNode ?? (this as ShadowRoot)?.Host;
+             ancestor is not null;
+             ancestor = ancestor.ParentNode ?? (ancestor as ShadowRoot)?.Host)
         {
             if (ancestor == child)
             {
@@ -725,13 +748,16 @@ public abstract class Node : EventTarget
         OnTreeMutated(affectsLayout: childAffectsLayout);
         if (childAffectsLayout)
         {
-            (OwnerDocument ?? this as Document)?.RecordLayoutMutation(this, LayoutChangeKind.ChildInserted);
+            var document = OwnerDocument ?? this as Document;
+            document?.RecordLayoutMutation(this, LayoutChangeKind.ChildInserted);
+            document?.RecordSlotTreeChange(this, child);
         }
     }
 
     /// <summary>If <paramref name="inserted"/> is now connected to a document
     /// that has a host hook attached, raise the connection notification for the
-    /// inserted node and every descendant. The engine uses this to discover
+    /// inserted node and every shadow-including descendant, in
+    /// shadow-including tree order. The engine uses this to discover
     /// <c>&lt;script&gt;</c> elements injected at runtime; pure-DOM callers pay
     /// only a null check.</summary>
     private void NotifyConnected(Node inserted)
@@ -739,13 +765,39 @@ public abstract class Node : EventTarget
         var document = OwnerDocument ?? (this as Document);
         // Insertion into a detached subtree (such as a fragment the HTML
         // fragment parser is building) connects nothing.
-        if (document?.NodeConnected is null || !inserted.IsConnectedToDocument)
+        var customElementHost = document?.CustomElementHost is { HasDefinitions: true } h ? h : null;
+        if (document is null
+            || (document.NodeConnected is null && customElementHost is null)
+            || !inserted.IsConnectedToDocument)
+        {
+            return;
+        }
+
+        // HTML queues the custom element reactions of every inserted element
+        // before any inserted script runs.
+        if (customElementHost is { } host)
+        {
+            if (inserted is Element { CustomElementState: CustomElementState.Custom or CustomElementState.Undefined } root)
+            {
+                host.Connected(root);
+            }
+
+            foreach (var descendant in inserted.ShadowIncludingDescendants())
+            {
+                if (descendant is Element { CustomElementState: CustomElementState.Custom or CustomElementState.Undefined } element)
+                {
+                    host.Connected(element);
+                }
+            }
+        }
+
+        if (document.NodeConnected is null)
         {
             return;
         }
 
         document.NotifyNodeConnected(inserted);
-        foreach (var descendant in inserted.Descendants())
+        foreach (var descendant in inserted.ShadowIncludingDescendants())
         {
             document.NotifyNodeConnected(descendant);
         }
@@ -760,6 +812,7 @@ public abstract class Node : EventTarget
             throw DomException.Create("NotFoundError", "The old child is not a child of this node.");
         }
 
+        using var reactions = new CustomElementReactionScope(this);
         InsertBefore(newChild, oldChild);
         RemoveChild(oldChild);
         return oldChild;
@@ -792,6 +845,12 @@ public abstract class Node : EventTarget
         {
             return;
         }
+
+        using var reactions = new CustomElementReactionScope(parent);
+        var customElementHost = (OwnerDocument ?? this as Document)?.CustomElementHost;
+        var wasConnected = customElementHost is { HasDefinitions: true } && IsConnectedToDocument;
+        // HTML §4.2.4: a link's sheet leaves the cascade with the link.
+        var removesLinkSheet = IsConnectedToDocument && HoldsLinkElement(this);
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
         if ((OwnerDocument ?? this as Document) is { } doc)
@@ -835,13 +894,36 @@ public abstract class Node : EventTarget
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
         {
-            (parent.OwnerDocument ?? parent as Document)?.RecordLayoutMutation(parent, LayoutChangeKind.ChildRemoved);
+            var document = parent.OwnerDocument ?? parent as Document;
+            document?.RecordLayoutMutation(parent, LayoutChangeKind.ChildRemoved);
+            document?.RecordSlotTreeChange(parent, this);
+        }
+
+        if (removesLinkSheet)
+        {
+            (parent.OwnerDocument ?? parent as Document)?.NotifyStyleSheetsChanged();
         }
 
         if (!suppressObservers)
         {
             (parent.OwnerDocument ?? parent as Document)?.ChildListMutated?.Invoke(
                 parent, null, new[] { this }, oldPrev, oldNext);
+        }
+
+        if (wasConnected)
+        {
+            if (this is Element { CustomElementState: CustomElementState.Custom } root)
+            {
+                customElementHost!.Disconnected(root);
+            }
+
+            foreach (var descendant in ShadowIncludingDescendants())
+            {
+                if (descendant is Element { CustomElementState: CustomElementState.Custom } element)
+                {
+                    customElementHost!.Disconnected(element);
+                }
+            }
         }
     }
 
@@ -877,6 +959,60 @@ public abstract class Node : EventTarget
     }
 
     public IEnumerable<Element> DescendantElements() => Descendants().OfType<Element>();
+
+    private static bool HoldsLinkElement(Node root)
+    {
+        if (root is not Element element)
+        {
+            return false;
+        }
+
+        if (element.LocalName == "link")
+        {
+            return true;
+        }
+
+        foreach (var node in element.Descendants())
+        {
+            if (node is Element { LocalName: "link" })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The shadow-including descendants in shadow-including tree
+    /// order (DOM §4.8): the descendants, with the shadow root of each host
+    /// and that root's tree just after the host. Roots of every mode are
+    /// entered. <see cref="Descendants"/> stops at each shadow boundary.</summary>
+    public IEnumerable<Node> ShadowIncludingDescendants()
+    {
+        var stack = new Stack<Node>();
+        PushShadowIncludingChildren(this, stack);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            yield return node;
+            PushShadowIncludingChildren(node, stack);
+        }
+    }
+
+    // The shadow root is pushed last, so it leaves the stack before the
+    // host's own children.
+    private static void PushShadowIncludingChildren(Node node, Stack<Node> stack)
+    {
+        for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
+        {
+            stack.Push(child);
+        }
+
+        if (node is Element { ShadowRoot: { } shadow })
+        {
+            stack.Push(shadow);
+        }
+    }
 
     // ---- Namespace lookup (DOM §4.4 "locate a namespace / prefix").
     private const string XmlnsNamespace = "http://www.w3.org/2000/xmlns/";
@@ -988,6 +1124,7 @@ public abstract class Node : EventTarget
         }
         set
         {
+            using var reactions = new CustomElementReactionScope(this);
             while (FirstChild is not null)
             {
                 RemoveChild(FirstChild);
@@ -1075,13 +1212,30 @@ public abstract class Node : EventTarget
             var node = stack.Pop();
             if (node is not Document)
             {
+                var previous = node.OwnerDocument;
                 node.OwnerDocument = document;
+                if (node is Element { CustomElementState: CustomElementState.Custom } element
+                    && previous is not null && document is not null && !ReferenceEquals(previous, document)
+                    && (document.CustomElementHost ?? previous.CustomElementHost) is { } host)
+                {
+                    host.Adopted(element, previous, document);
+                }
+
+                // The new document's script realm, if any, takes over the
+                // element's event handler content attributes.
+                if (node is Element adopted && document is not null && !ReferenceEquals(previous, document))
+                {
+                    foreach (var attribute in adopted.Attributes)
+                    {
+                        if (Element.IsEventHandlerAttributeName(attribute))
+                        {
+                            document.NoteEventHandlerAttribute(adopted, attribute.LocalName);
+                        }
+                    }
+                }
             }
 
-            for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
-            {
-                stack.Push(child);
-            }
+            PushShadowIncludingChildren(node, stack);
         }
     }
 }

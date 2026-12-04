@@ -24,6 +24,11 @@ public enum LayoutChangeKind : byte
     /// <summary>A child was removed. The target is the (former) parent
     /// <see cref="Node"/> whose child list changed.</summary>
     ChildRemoved,
+
+    /// <summary>A CSSOM edit changed the author rules. The target is the
+    /// <see cref="Document"/>. Any element can restyle, so this forces a full
+    /// rebuild.</summary>
+    StyleSheetsChanged,
 }
 
 /// <summary>

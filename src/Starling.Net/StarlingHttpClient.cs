@@ -75,6 +75,9 @@ public sealed class StarlingHttpClient : IDisposable
     /// send (sites compare the two).</summary>
     public string UserAgent => _options.UserAgent;
 
+    /// <summary>The jar this client reads and fills, or null when it sends no cookies.</summary>
+    public CookieJar? CookieJar => _options.CookieJar;
+
     public Task<Result<HttpResponse, NetworkError>> GetAsync(string url, CancellationToken ct = default)
     {
         var parsed = global::Starling.Url.UrlParser.Parse(url);

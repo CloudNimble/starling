@@ -16,6 +16,7 @@ public class Element : Node
         LocalName = tagName.ToLowerInvariant();
         Namespace = @namespace ?? HtmlNamespace;
         TagName = LocalName;
+        CustomElementState = InitialCustomElementState(Namespace, LocalName);
         Attributes = new NamedNodeMap(this);
         ClassList = new DomTokenList(
             () => GetAttribute("class") ?? string.Empty,
@@ -32,6 +33,7 @@ public class Element : Node
         LocalName = localName;
         Prefix = prefix;
         Namespace = @namespace;
+        CustomElementState = InitialCustomElementState(Namespace, LocalName);
         Attributes = new NamedNodeMap(this);
         ClassList = new DomTokenList(
             () => GetAttribute("class") ?? string.Empty,
@@ -54,6 +56,79 @@ public class Element : Node
     }
 
     public override NodeKind Kind => NodeKind.Element;
+
+    // DOM "create an element" without a definition: an HTML element with a
+    // valid custom element name waits as "undefined" for its upgrade.
+    private static CustomElementState InitialCustomElementState(string @namespace, string localName) =>
+        @namespace == HtmlNamespace && CustomElementNames.IsValid(localName)
+            ? CustomElementState.Undefined
+            : CustomElementState.Uncustomized;
+
+    /// <summary>DOM custom element state. The <c>:defined</c> pseudo-class
+    /// matches an uncustomized or custom element.</summary>
+    public CustomElementState CustomElementState
+    {
+        get;
+        internal set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            if (OwnerDocument is { } d)
+            {
+                d.BumpMutationVersion();
+                d.BumpLayoutInvalidationVersion();
+                d.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+            }
+        }
+    }
+
+    /// <summary>The shadow root this element hosts, whatever its mode, or
+    /// null. Not a child: child and descendant walks do not enter it.</summary>
+    public ShadowRoot? ShadowRoot { get; private set; }
+
+    /// <summary>DOM §4.9 <c>shadowRoot</c>: the shadow root when its mode is
+    /// open, else null.</summary>
+    public ShadowRoot? OpenShadowRoot => ShadowRoot is { Mode: ShadowRootMode.Open } shadow ? shadow : null;
+
+    /// <summary>DOM §4.9 "attach a shadow root". Throws "NotSupportedError"
+    /// for an element that cannot be a host or already is one. The
+    /// definition's "disable shadow" check is not made.</summary>
+    public ShadowRoot AttachShadow(ShadowRootInit init)
+    {
+        ArgumentNullException.ThrowIfNull(init);
+        if (Namespace != HtmlNamespace || !IsValidShadowHostName(LocalName))
+        {
+            throw DomException.Create("NotSupportedError", $"A '{LocalName}' element cannot host a shadow root.");
+        }
+
+        if (ShadowRoot is not null)
+        {
+            throw DomException.Create("NotSupportedError", "The element already hosts a shadow root.");
+        }
+
+        var shadow = new ShadowRoot(this, init);
+        ShadowRoot = shadow;
+
+        // The host now renders its shadow tree instead of its children.
+        if (OwnerDocument is { } document)
+        {
+            document.BumpMutationVersion();
+            document.RecordSlotAssignmentChange(this);
+        }
+
+        return shadow;
+    }
+
+    // DOM §4.9 valid shadow host name.
+    private static bool IsValidShadowHostName(string localName) =>
+        localName is "article" or "aside" or "blockquote" or "body" or "div" or "footer"
+            or "h1" or "h2" or "h3" or "h4" or "h5" or "h6"
+            or "header" or "main" or "nav" or "p" or "section" or "span"
+        || CustomElementNames.IsValid(localName);
 
     public override string NodeName => TagName;
 
@@ -315,12 +390,19 @@ public class Element : Node
 
     public override string ToString() => $"<{TagName}>";
 
-    internal void OnAttributeMutated(string attrName, string? oldValue = null)
+    internal void OnAttributeMutated(AttrNode attribute, string? oldValue = null)
     {
+        var attrName = attribute.Name;
         if (OwnerDocument is { } d)
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
             d.AttributeMutated?.Invoke(this, attrName, oldValue);
+            d.ResourceAttributeChanged?.Invoke(this, attrName);
+            if (IsEventHandlerAttributeName(attribute))
+            {
+                d.NoteEventHandlerAttribute(this, attribute.LocalName);
+            }
+
             d.NoteAttributeMutation(attrName);
             // Always advance MutationVersion — observers, PumpFrame, and live
             // collections rely on "any DOM change advances this counter". But
@@ -337,11 +419,43 @@ public class Element : Node
                 d.BumpLayoutInvalidationVersion();
                 d.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
             }
+
+            // DOM §4.2.2.1 and §4.2.2.2: a slottable's `slot` and a slot's
+            // `name` decide which slot renders which child of the host.
+            if (attrName == "slot")
+            {
+                if (ParentNode is Element { ShadowRoot: not null } shadowHost)
+                {
+                    d.RecordSlotAssignmentChange(shadowHost);
+                }
+            }
+            else if (attrName == "name" && FlatTree.IsSlotElement(this) && GetRootNode(default) is ShadowRoot shadow)
+            {
+                d.RecordSlotAssignmentChange(shadow.Host);
+            }
+
+            if (CustomElementState == CustomElementState.Custom && d.CustomElementHost is { } host)
+            {
+                host.EnterReactionScope();
+                try
+                {
+                    host.AttributeChanged(this, attribute, oldValue,
+                        ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+                }
+                finally
+                {
+                    host.LeaveReactionScope();
+                }
+            }
             return;
         }
         // Detached element — fall back to the parent walk in OnTreeMutated.
         OnTreeMutated();
     }
+
+    // HTML §8.1.8.1: event handler content attributes are on* names with no namespace.
+    internal static bool IsEventHandlerAttributeName(AttrNode attribute)
+        => attribute.Namespace is null && attribute.LocalName.StartsWith("on", StringComparison.Ordinal);
 
     /// <summary>Called by <see cref="AttrNode.Value"/> setter to propagate a
     /// value change on an attached attribute node back into any dependent state
@@ -352,6 +466,6 @@ public class Element : Node
         // The AttrNode._value field is already updated by the caller.
         // Fire the same mutation hook that setAttribute fires so all observers
         // (cascade invalidation, mutation records) are notified.
-        OnAttributeMutated(attr.Name, oldValue);
+        OnAttributeMutated(attr, oldValue);
     }
 }

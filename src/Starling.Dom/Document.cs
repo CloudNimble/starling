@@ -54,6 +54,23 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>Advances when a CSSOM edit changes the rules of a style sheet
+    /// that applies to this document. A style engine built at an older value
+    /// holds stale author rules.</summary>
+    public int StyleSheetVersion { get; private set; }
+
+    /// <summary>Records a change to the rules this document's cascade reads.
+    /// It also advances <see cref="MutationVersion"/> and
+    /// <see cref="LayoutInvalidationVersion"/>, so cached layouts are
+    /// rebuilt.</summary>
+    internal void NotifyStyleSheetsChanged()
+    {
+        StyleSheetVersion++;
+        BumpMutationVersion();
+        BumpLayoutInvalidationVersion();
+        RecordLayoutMutation(this, LayoutChangeKind.StyleSheetsChanged);
+    }
+
     // ---- Per-frame layout-mutation batch (incremental layout) ----------------
     //
     // When RecordLayoutMutations is on, every layout-relevant DOM change appends
@@ -84,6 +101,48 @@ public sealed class Document : Node
 
         (_layoutMutations ??= new List<LayoutMutation>()).Add(new LayoutMutation(target, kind));
         NoteRecentlyMutated(target);
+    }
+
+    /// <summary>The flat tree under <paramref name="host"/> changed without a
+    /// change to its own children: it gained a shadow root, or its slots take
+    /// different nodes. The caller has advanced <see cref="MutationVersion"/>.</summary>
+    internal void RecordSlotAssignmentChange(Element host)
+    {
+        BumpLayoutInvalidationVersion();
+        RecordLayoutMutation(host, LayoutChangeKind.LayoutRelevantAttr);
+    }
+
+    /// <summary>Reports a node that entered or left <paramref name="parent"/>
+    /// when it can move a slot: a slot inserted into or removed from a shadow
+    /// tree changes what other slots of that tree render.</summary>
+    internal void RecordSlotTreeChange(Node parent, Node child)
+    {
+        if (!RecordLayoutMutations
+            || child is not Element element
+            || parent.GetRootNode(default) is not ShadowRoot shadow)
+        {
+            return;
+        }
+
+        if (!FlatTree.IsSlotElement(element))
+        {
+            var found = false;
+            foreach (var node in element.Descendants())
+            {
+                if (node is Element descendant && FlatTree.IsSlotElement(descendant))
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                return;
+            }
+        }
+
+        RecordLayoutMutation(shadow.Host, LayoutChangeKind.LayoutRelevantAttr);
     }
 
     // ---- Recently-mutated element tracker (compositor isolation) --------------
@@ -342,6 +401,47 @@ public sealed class Document : Node
     /// </summary>
     internal Action<Node>? NodeConnected { get; set; }
 
+    /// <summary>Host hook fired after an attribute of an element in this
+    /// document changes: (element, qualifiedName). The engine subscribes while
+    /// it runs scripts, to fetch a <c>&lt;link&gt;</c> again when its
+    /// <c>href</c>, <c>rel</c> or <c>disabled</c> changes.</summary>
+    internal Action<Element, string>? ResourceAttributeChanged { get; set; }
+
+    // HTML §8.1.8.1 event handler content attributes (on*) set while no script
+    // realm handles them. The realm takes them once it attaches, so the parser
+    // records an attribute and does no other work for it.
+    private List<(Element Element, string Name)>? _pendingEventHandlerAttributes;
+    private Action<Element, string>? _eventHandlerAttributeChanged;
+
+    /// <summary>True once an element of this document has had an <c>on*</c>
+    /// content attribute. A host starts scripting for such a document even when
+    /// it has no <c>&lt;script&gt;</c> element.</summary>
+    public bool HasEventHandlerAttributes { get; private set; }
+
+    /// <summary>Installs the hook that receives (element, attribute local name)
+    /// for every later <c>on*</c> content attribute change, and returns the
+    /// changes recorded before it, in order. Null detaches the hook.</summary>
+    internal IReadOnlyList<(Element Element, string Name)> AttachEventHandlerAttributes(Action<Element, string>? changed)
+    {
+        _eventHandlerAttributeChanged = changed;
+        var pending = _pendingEventHandlerAttributes;
+        _pendingEventHandlerAttributes = null;
+        return pending ?? [];
+    }
+
+    internal void NoteEventHandlerAttribute(Element element, string localName)
+    {
+        HasEventHandlerAttributes = true;
+        if (_eventHandlerAttributeChanged is { } changed)
+        {
+            changed(element, localName);
+        }
+        else
+        {
+            (_pendingEventHandlerAttributes ??= []).Add((element, localName));
+        }
+    }
+
     /// <summary>Fired after an attribute mutation on an element in this document:
     /// (element, qualifiedName, oldValue). Subscribed by MutationObserverBinding
     /// to queue attribute MutationRecords. Null when no observer is installed.</summary>
@@ -358,6 +458,10 @@ public sealed class Document : Node
     /// (target, oldData). Subscribed by MutationObserverBinding for characterData
     /// MutationRecords.</summary>
     internal Action<Node, string>? CharacterDataMutated { get; set; }
+
+    /// <summary>The custom element registry and reaction queues of this
+    /// document's realm. Null for a document without a browsing context.</summary>
+    internal ICustomElementHost? CustomElementHost { get; set; }
 
     /// <summary>Raise <see cref="NodeConnected"/> for <paramref name="node"/>
     /// if a host has subscribed. Called from the tree-mutation path.</summary>
@@ -396,11 +500,33 @@ public sealed class Document : Node
     /// <c>createAttribute</c> (HTML lower-cases, XML preserves).</summary>
     public bool IsHtml { get; set; } = true;
 
-    /// <summary>DOM §4.5 — the document's content type. Null defers to the
-    /// <see cref="IsHtml"/> default ("text/html" vs "application/xml").
+    /// <summary>HTML §3.1.4 current document readiness. A document that no loader
+    /// drives is complete.</summary>
+    public DocumentReadyState ReadyState { get; private set; } = DocumentReadyState.Complete;
+
+    /// <summary>HTML §3.1.4 "update the current document readiness": sets the
+    /// readiness and fires <c>readystatechange</c> when it changes.</summary>
+    public void UpdateReadiness(DocumentReadyState readiness)
+    {
+        if (ReadyState == readiness)
+        {
+            return;
+        }
+
+        ReadyState = readiness;
+        DispatchEvent(new Events.Event("readystatechange", new Events.EventInit(Bubbles: false, Cancelable: false)));
+    }
+
+    /// <summary>DOM §4.5 — the document's content type. Until one is set it is
+    /// "text/html" for an HTML document and "application/xml" for any other.
     /// <c>createDocument</c> sets it from the root element's namespace
     /// (HTML → application/xhtml+xml, SVG → image/svg+xml, else application/xml).</summary>
-    public string? ContentType { get; set; }
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public string ContentType
+    {
+        get => field ?? (IsHtml ? "text/html" : "application/xml");
+        set;
+    }
 
     // ---- DOM §4.9 — createAttribute / createAttributeNS --------------------
 

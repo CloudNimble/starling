@@ -49,7 +49,20 @@ public static class DocumentFactories
 
         public Node AdoptNode(Node node)
         {
+            if (node is ShadowRoot)
+            {
+                throw DomException.Create("HierarchyRequestError", "A shadow root cannot be adopted.");
+            }
+
+            // The node may come from a document of another realm or without one.
+            using var oldDocumentReactions = new CustomElementReactionScope(node);
+            using var reactions = new CustomElementReactionScope(document);
             node.RemoveFromParent();
+            if (node is not Document)
+            {
+                node.SetOwnerDocumentRecursive(document);
+            }
+
             return node;
         }
     }
@@ -58,12 +71,18 @@ public static class DocumentFactories
     {
         public Node CloneNode(bool deep)
         {
+            if (node is ShadowRoot)
+            {
+                throw DomException.Create("NotSupportedError", "A shadow root cannot be cloned.");
+            }
+
             // Other node kinds retain their identity in this API.
             if (node is not (Element or Text or Comment or DocumentFragment))
             {
                 return node;
             }
 
+            using var reactions = new CustomElementReactionScope(node);
             var clone = NodeClone.Shallow(node);
             if (deep)
             {
@@ -71,6 +90,8 @@ public static class DocumentFactories
                 {
                     clone.AppendChild(child.CloneNode(true));
                 }
+
+                NodeClone.CopyTemplateContents(node, clone);
             }
 
             return clone;

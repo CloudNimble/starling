@@ -95,13 +95,13 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
                 old.OwnerElement = null;
                 attr.OwnerElement = _owner;
                 _attributes[i] = attr;
-                _owner.OnAttributeMutated(attr.Name, oldValue);
+                _owner.OnAttributeMutated(attr, oldValue);
                 return old;
             }
         }
         attr.OwnerElement = _owner;
         _attributes.Add(attr);
-        _owner.OnAttributeMutated(attr.Name);
+        _owner.OnAttributeMutated(attr);
         return null;
     }
 
@@ -115,7 +115,7 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
                 var removed = _attributes[i];
                 removed.OwnerElement = null;
                 _attributes.RemoveAt(i);
-                _owner.OnAttributeMutated(removed.Name, removed.Value);
+                _owner.OnAttributeMutated(removed, removed.Value);
                 return removed;
             }
         }
@@ -171,13 +171,13 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
                 old.OwnerElement = null;
                 attr.OwnerElement = _owner;
                 _attributes[i] = attr;
-                _owner.OnAttributeMutated(attr.Name, oldValue);
+                _owner.OnAttributeMutated(attr, oldValue);
                 return old;
             }
         }
         attr.OwnerElement = _owner;
         _attributes.Add(attr);
-        _owner.OnAttributeMutated(attr.Name);
+        _owner.OnAttributeMutated(attr);
         return null;
     }
 
@@ -191,7 +191,7 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
                 var removed = _attributes[i];
                 removed.OwnerElement = null;
                 _attributes.RemoveAt(i);
-                _owner.OnAttributeMutated(removed.Name, removed.Value);
+                _owner.OnAttributeMutated(removed, removed.Value);
                 return removed;
             }
         }
@@ -207,7 +207,7 @@ public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
     {
         // The AttrNode IS the backing store — _attributes holds the same reference,
         // so the value field is already updated. We just fire the mutation callback.
-        _owner.OnAttributeMutated(attr.Name);
+        _owner.OnAttributeMutated(attr);
     }
 
     // ---- Compatibility bridge: iterate as (Name, Value) tuples --------------

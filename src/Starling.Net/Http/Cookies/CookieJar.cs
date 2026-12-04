@@ -71,6 +71,17 @@ public sealed class CookieJar
     /// accepted cookies for telemetry only.
     /// </summary>
     public int StoreFromHeaders(StarlingUrl requestUrl, IReadOnlyList<string> setCookieHeaders)
+        => Store(requestUrl, setCookieHeaders, httpApi: true);
+
+    /// <summary>
+    /// Store one set-cookie-string from a "non-HTTP" API such as
+    /// <c>document.cookie</c>. Such a cookie may not be HttpOnly or replace an
+    /// HttpOnly cookie (§5.7 steps 15 and 23.2). Returns true when stored.
+    /// </summary>
+    public bool StoreFromNonHttpApi(StarlingUrl documentUrl, string setCookieString)
+        => Store(documentUrl, [setCookieString], httpApi: false) == 1;
+
+    private int Store(StarlingUrl requestUrl, IReadOnlyList<string> setCookieHeaders, bool httpApi)
     {
         ArgumentNullException.ThrowIfNull(requestUrl);
         ArgumentNullException.ThrowIfNull(setCookieHeaders);
@@ -102,13 +113,17 @@ public sealed class CookieJar
                     continue;
                 }
 
-                var cookie = AdoptCookie(parsed, canonicalHost, requestPath, isSecureScheme, now);
-                if (cookie is null)
+                if (parsed.HttpOnly && !httpApi)
                 {
                     continue;
                 }
 
-                StoreCookie(cookie, now);
+                var cookie = AdoptCookie(parsed, canonicalHost, requestPath, isSecureScheme, now);
+                if (cookie is null || !StoreCookie(cookie, now, httpApi))
+                {
+                    continue;
+                }
+
                 accepted++;
             }
         }
@@ -119,7 +134,15 @@ public sealed class CookieJar
     /// Build the <c>Cookie</c> header value for an outgoing request.
     /// Returns an empty string when no cookies apply.
     /// </summary>
-    public string BuildCookieHeader(StarlingUrl requestUrl)
+    public string BuildCookieHeader(StarlingUrl requestUrl) => Retrieve(requestUrl, httpApi: true);
+
+    /// <summary>
+    /// The cookie-string for a "non-HTTP" retrieval such as <c>document.cookie</c>:
+    /// HttpOnly cookies are omitted (§5.8.3).
+    /// </summary>
+    public string BuildNonHttpCookieString(StarlingUrl documentUrl) => Retrieve(documentUrl, httpApi: false);
+
+    private string Retrieve(StarlingUrl requestUrl, bool httpApi)
     {
         ArgumentNullException.ThrowIfNull(requestUrl);
         var host = requestUrl.Host;
@@ -158,6 +181,11 @@ public sealed class CookieJar
                     }
 
                     if (c.Secure && !isSecureScheme)
+                    {
+                        continue;
+                    }
+
+                    if (c.HttpOnly && !httpApi)
                     {
                         continue;
                     }
@@ -316,7 +344,7 @@ public sealed class CookieJar
         };
     }
 
-    private void StoreCookie(Cookie cookie, DateTimeOffset now)
+    private bool StoreCookie(Cookie cookie, DateTimeOffset now, bool httpApi)
     {
         if (!_byDomain.TryGetValue(cookie.Domain, out var list))
         {
@@ -330,6 +358,11 @@ public sealed class CookieJar
             if (string.Equals(existing.Name, cookie.Name, StringComparison.Ordinal)
                 && string.Equals(existing.Path, cookie.Path, StringComparison.Ordinal))
             {
+                if (existing.HttpOnly && !httpApi)
+                {
+                    return false;
+                }
+
                 // Per §5.5 step 11.3, preserve original creation time.
                 list[i] = new Cookie
                 {
@@ -346,17 +379,18 @@ public sealed class CookieJar
                     HttpOnly = cookie.HttpOnly,
                     SameSite = cookie.SameSite,
                 };
-                return;
+                return true;
             }
         }
 
         // Don't store an already-expired cookie (deletes a non-existent one).
         if (cookie.IsExpired(now))
         {
-            return;
+            return true;
         }
 
         list.Add(cookie);
+        return true;
     }
 
     /// <summary>§5.1.4 default-path: the request URL's path with the last slash truncation.</summary>

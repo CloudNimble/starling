@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Dom;
+using Starling.Spec;
 
 namespace Starling.Html.Tests;
 
@@ -87,5 +88,31 @@ public sealed class TemplateContentTests
         var fragment = HtmlParsing.Backend.ParseFragment("<tr><td>c</td></tr>", tpl, doc);
 
         fragment.TextContent.Should().Be("c");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-innerhtml", "8.5.5")]
+    public void InnerHTML_setter_replaces_the_template_contents_not_the_children()
+    {
+        var doc = HtmlParser.Parse("<body><template><i>old</i></template></body>");
+        var tpl = FirstTemplate(doc);
+
+        tpl.InnerHTML = "<tr><td>c</td></tr>";
+
+        tpl.ChildNodes.Should().BeEmpty();
+        tpl.Content.ChildNodes.OfType<Element>().Select(e => e.LocalName).Should().Equal("tr");
+        tpl.Content.TextContent.Should().Be("c");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments", "13.3")]
+    public void Serialization_emits_the_template_contents()
+    {
+        var doc = HtmlParser.Parse("<body><div><template><b>x</b><template><i>y</i></template></template></div></body>");
+        var tpl = FirstTemplate(doc);
+
+        tpl.InnerHTML.Should().Be("<b>x</b><template><i>y</i></template>");
+        tpl.OuterHTML.Should().Be("<template><b>x</b><template><i>y</i></template></template>");
+        ((Element)tpl.ParentNode!).InnerHTML.Should().Be("<template><b>x</b><template><i>y</i></template></template>");
     }
 }

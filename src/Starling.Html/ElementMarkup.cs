@@ -21,13 +21,17 @@ public static class ElementMarkup
             get => HtmlSerializer.SerializeChildren(element);
             set
             {
+                using var reactions = new CustomElementReactionScope(element);
                 var fragment = ParseFragment(element, value);
-                while (element.FirstChild is { } child)
+
+                // HTML "target for HTML insertion": markup set on a template replaces its contents.
+                Node target = element is HtmlTemplateElement template ? template.Content : element;
+                while (target.FirstChild is { } child)
                 {
-                    element.RemoveChild(child);
+                    target.RemoveChild(child);
                 }
 
-                element.AppendChild(fragment);
+                target.AppendChild(fragment);
             }
         }
 
@@ -37,6 +41,7 @@ public static class ElementMarkup
             set
             {
                 var parent = element.ParentNode ?? throw new HtmlMarkupException("Cannot set outerHTML on an element with no parent");
+                using var reactions = new CustomElementReactionScope(parent);
                 parent.InsertBefore(ParseFragment(parent as Element ?? element, value), element);
                 parent.RemoveChild(element);
             }
@@ -49,7 +54,29 @@ public static class ElementMarkup
                 throw new HtmlMarkupException($"insertAdjacentHTML: '{position}' is not a valid position");
             }
 
+            using var reactions = new CustomElementReactionScope(element);
             parent?.InsertBefore(ParseFragment(parent as Element ?? element, markup), before);
+        }
+    }
+
+    extension(ShadowRoot shadowRoot)
+    {
+        /// <summary>HTML <c>ShadowRoot.innerHTML</c>: the fragment is parsed
+        /// with the host as the context element.</summary>
+        public string InnerHTML
+        {
+            get => HtmlSerializer.SerializeChildren(shadowRoot);
+            set
+            {
+                using var reactions = new CustomElementReactionScope(shadowRoot);
+                var fragment = ParseFragment(shadowRoot.Host, value);
+                while (shadowRoot.FirstChild is { } child)
+                {
+                    shadowRoot.RemoveChild(child);
+                }
+
+                shadowRoot.AppendChild(fragment);
+            }
         }
     }
 

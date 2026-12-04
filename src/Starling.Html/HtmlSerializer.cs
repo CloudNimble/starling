@@ -13,8 +13,9 @@ namespace Starling.Html;
 /// attribute values are escaped per the spec; raw-text elements
 /// (<c>&lt;script&gt;</c>, <c>&lt;style&gt;</c>, …) emit their text verbatim;
 /// comments, doctypes, and CDATA are serialized.
+/// A <c>&lt;template&gt;</c> serializes its template contents.
 /// <para><b>Deferred:</b> the spec's <c>&lt;pre&gt;</c>/<c>&lt;textarea&gt;</c>
-/// leading-newline rule and the <c>&lt;template&gt;</c> content document.</para>
+/// leading-newline rule.</para>
 /// </remarks>
 public static class HtmlSerializer
 {
@@ -26,13 +27,17 @@ public static class HtmlSerializer
     {
         ArgumentNullException.ThrowIfNull(node);
         var sb = new StringBuilder();
-        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        var source = ChildSource(node);
+        for (var child = source.FirstChild; child is not null; child = child.NextSibling)
         {
-            SerializeNode(child, node, sb);
+            SerializeNode(child, source, sb);
         }
 
         return sb.ToString();
     }
+
+    // §13.3 step 1: a template element stands for its template contents.
+    private static Node ChildSource(Node node) => node is HtmlTemplateElement template ? template.Content : node;
 
     /// <summary>Serialize <paramref name="node"/> itself and its subtree (the
     /// <c>outerHTML</c> shape).</summary>
@@ -107,9 +112,10 @@ public static class HtmlSerializer
         }
         else
         {
-            for (var child = element.FirstChild; child is not null; child = child.NextSibling)
+            var source = ChildSource(element);
+            for (var child = source.FirstChild; child is not null; child = child.NextSibling)
             {
-                SerializeNode(child, element, sb);
+                SerializeNode(child, source, sb);
             }
         }
 

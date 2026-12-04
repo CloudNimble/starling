@@ -152,7 +152,11 @@ public sealed class DomTokenList : IReadOnlyList<string>
         return true;
     }
 
-    public IEnumerator<string> GetEnumerator() => Tokens.GetEnumerator();
+    // A struct enumerator, so selector indexing can walk an element's classes
+    // without allocating.
+    public List<string>.Enumerator GetEnumerator() => Tokens.GetEnumerator();
+
+    IEnumerator<string> IEnumerable<string>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
