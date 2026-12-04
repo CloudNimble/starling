@@ -1,6 +1,7 @@
 using Starling.Css.Properties;
 using Starling.Css.Values;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 using Starling.Layout.Text;
 using DomElement = Starling.Dom.Element;
 using DomNode = Starling.Dom.Node;
@@ -75,58 +76,25 @@ public static class BoxHitTester
     {
         ArgumentNullException.ThrowIfNull(root);
 
-        // CSS positioning §9.9: `position: fixed` (and absolute) subtrees paint
-        // in their own stacking layer, ABOVE in-flow siblings. The flat
-        // tree-order walk below would always prefer later siblings (typically
-        // the main content area), so clicks on the painted-on-top fixed
-        // sidebar would steal-into the main-frame underneath. Collect every
-        // fixed subtree once and test them in reverse paint order before
-        // falling back to the in-flow walk; the first hit wins.
-        var fixedRoots = new List<(Box Root, double OriginX, double OriginY)>();
-        CollectFixedRoots(root, originX: 0, originY: 0, fixedRoots);
-        for (var i = fixedRoots.Count - 1; i >= 0; i--)
-        {
-            var fr = fixedRoots[i];
-            var hit = FindDeepest(fr.Root, x, y, fr.OriginX, fr.OriginY, viewportX, viewportY, scrollOffsets, stickyShifts);
-            if (hit is not null)
-            {
-                return new HitResult(hit, FindLinkAnchor(hit));
-            }
-        }
-
-        var inflowHit = FindDeepest(root, x, y, originX: 0, originY: 0, viewportX, viewportY, scrollOffsets, stickyShifts);
-        if (inflowHit is null)
-        {
-            return new HitResult(null, null);
-        }
-
-        return new HitResult(inflowHit, FindLinkAnchor(inflowHit));
+        var query = new HitQuery(x, y, viewportX, viewportY, scrollOffsets, stickyShifts);
+        var hit = HitStackingContext(root, query, originX: 0, originY: 0);
+        return hit is null ? new HitResult(null, null) : new HitResult(hit, FindLinkAnchor(hit));
     }
+
+    private sealed record HitQuery(
+        double X,
+        double Y,
+        double ViewportX,
+        double ViewportY,
+        Func<DomElement, (double X, double Y)>? ScrollOffsets,
+        Func<DomElement, (double X, double Y)>? StickyShifts);
 
     /// <summary>
-    /// Walks the box tree once to find every <c>position: fixed</c> subtree
-    /// root, recording the page-coord origin its parent would have passed to a
-    /// <see cref="FindDeepest"/> recursion so the fixed pass can resume from
-    /// exactly the spot the in-flow pass would have started from.
+    /// Tests the paint steps of a stacking context from the topmost down
+    /// (CSS 2.2 Appendix E), then the context box itself, so the box that
+    /// painted the pixel under the point wins.
     /// </summary>
-    private static void CollectFixedRoots(Box box, double originX, double originY, List<(Box Root, double OriginX, double OriginY)> sink)
-    {
-        if (IsFixedPositioned(box))
-        {
-            sink.Add((box, originX, originY));
-        }
-
-        var frameX = originX + box.Frame.X;
-        var frameY = originY + box.Frame.Y;
-        var contentX = frameX + box.Border.Left + box.Padding.Left;
-        var contentY = frameY + box.Border.Top + box.Padding.Top;
-        foreach (var child in box.Children)
-        {
-            CollectFixedRoots(child, contentX, contentY, sink);
-        }
-    }
-
-    private static Box? FindDeepest(Box box, double x, double y, double originX, double originY, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts)
+    private static Box? HitStackingContext(Box box, HitQuery query, double originX, double originY)
     {
         var frameX = originX + box.Frame.X;
         var frameY = originY + box.Frame.Y;
@@ -138,23 +106,47 @@ public static class BoxHitTester
         // matches its (newly translated) frame.
         if (box.FixedToViewport)
         {
-            frameX += viewportX;
-            frameY += viewportY;
+            frameX += query.ViewportX;
+            frameY += query.ViewportY;
         }
 
         // Mirror the painter's sticky shift (scroll-model.md WP5): the frame
         // is the natural layout position; the painted position adds the
         // store-computed shift, and so must the hit test.
-        if (stickyShifts is not null && box.Element is { } stickyEl && IsStickyPositioned(box))
+        if (query.StickyShifts is not null && box.Element is { } stickyEl && IsStickyPositioned(box))
         {
-            var shift = stickyShifts(stickyEl);
+            var shift = query.StickyShifts(stickyEl);
             frameX += shift.X;
             frameY += shift.Y;
         }
 
-        var insideSelf = x >= frameX && x < frameX + box.Frame.Width
-            && y >= frameY && y < frameY + box.Frame.Height;
+        if (box.Children.Count > 0)
+        {
+            var steps = new List<PaintStep<(double X, double Y)>>();
+            StackingOrder.Collect(
+                box,
+                ContentOrigin(box, frameX, frameY, query.ScrollOffsets),
+                b => b.Style,
+                (b, origin) => ContentOrigin(b, origin.X + b.Frame.X, origin.Y + b.Frame.Y, query.ScrollOffsets),
+                steps);
+            for (var i = steps.Count - 1; i >= 0; i--)
+            {
+                var (kind, stepBox, origin) = steps[i];
+                var hit = kind is PaintStepKind.StackingContext
+                    ? HitStackingContext(stepBox, query, origin.X, origin.Y)
+                    : HitOwnContent(stepBox, query, origin.X + stepBox.Frame.X, origin.Y + stepBox.Frame.Y);
+                if (hit is not null)
+                {
+                    return hit;
+                }
+            }
+        }
 
+        return HitOwnContent(box, query, frameX, frameY);
+    }
+
+    private static Box? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
+    {
         // Text fragments are positioned in the enclosing block's content area;
         // a TextBox's own Frame may be zero-sized, so test its fragments too.
         if (box is TextBox tb)
@@ -171,69 +163,36 @@ public static class BoxHitTester
 
                 var fx = frameX + frag.X;
                 var fy = frameY + frag.Y;
-                if (x >= fx && x < fx + frag.Width && y >= fy && y < fy + frag.Height)
+                if (query.X >= fx && query.X < fx + frag.Width && query.Y >= fy && query.Y < fy + frag.Height)
                 {
                     return box;
                 }
             }
-            return insideSelf ? box : null;
         }
 
+        var insideSelf = query.X >= frameX && query.X < frameX + box.Frame.Width
+            && query.Y >= frameY && query.Y < frameY + box.Frame.Height;
+        return insideSelf ? box : null;
+    }
+
+    /// <summary>
+    /// The origin of a box's content area. `overflow: scroll | auto`
+    /// containers translate their children by (-X, -Y) at paint time, and the
+    /// hit test does the same so the children stay clickable where they paint.
+    /// </summary>
+    private static (double X, double Y) ContentOrigin(Box box, double frameX, double frameY, Func<DomElement, (double X, double Y)>? scrollOffsets)
+    {
         var contentX = frameX + box.Border.Left + box.Padding.Left;
         var contentY = frameY + box.Border.Top + box.Padding.Top;
-
-        // `overflow: scroll | auto` containers translate their children by
-        // (-X, -Y) at paint time so the scrolled-to portion lines up with the
-        // container's box. Same translation in hit-test space so the painted
-        // children remain clickable at their painted positions.
-        if (scrollOffsets is not null && box.Element is { } el && IsScrollContainer(box))
+        if (scrollOffsets is not null && box.Kind is not BoxKind.AnonymousBlock && box.Element is { } el && IsScrollContainer(box))
         {
             var off = scrollOffsets(el);
             contentX -= off.X;
             contentY -= off.Y;
         }
 
-        // Last child wins ties — later siblings paint on top. With a scroll
-        // model, sticky children paint ABOVE in-flow siblings (the painter
-        // hoists them per CSS 2.1 Appendix E), so test them first.
-        if (stickyShifts is not null)
-        {
-            for (var i = box.Children.Count - 1; i >= 0; i--)
-            {
-                var child = box.Children[i];
-                if (child.Element is null || !IsStickyPositioned(child))
-                {
-                    continue;
-                }
-
-                var stickyHit = FindDeepest(child, x, y, contentX, contentY, viewportX, viewportY, scrollOffsets, stickyShifts);
-                if (stickyHit is not null)
-                {
-                    return stickyHit;
-                }
-            }
-        }
-        for (var i = box.Children.Count - 1; i >= 0; i--)
-        {
-            var child = box.Children[i];
-            if (stickyShifts is not null && child.Element is not null && IsStickyPositioned(child))
-            {
-                continue;
-            }
-
-            var childHit = FindDeepest(child, x, y, contentX, contentY, viewportX, viewportY, scrollOffsets, stickyShifts);
-            if (childHit is not null)
-            {
-                return childHit;
-            }
-        }
-
-        return insideSelf ? box : null;
+        return (contentX, contentY);
     }
-
-    private static bool IsFixedPositioned(Box box)
-        => box.Style?.Get(PropertyId.Position) is CssKeyword k
-           && k.Name.Equals("fixed", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsStickyPositioned(Box box)
         => box.Style?.Get(PropertyId.Position) is CssKeyword k

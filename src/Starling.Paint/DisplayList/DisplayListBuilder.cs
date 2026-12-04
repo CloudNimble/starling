@@ -5,6 +5,7 @@ using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
+using Starling.Layout.Compositor;
 using Starling.Layout.Text;
 using Starling.Layout.Tree;
 
@@ -427,75 +428,194 @@ public sealed class DisplayListBuilder
     }
 
     /// <summary>
-    /// Paints <paramref name="box"/>'s children in CSS 2.2 Appendix E order:
-    /// negative z-index, in-flow boxes, positioned boxes with z-index auto or
-    /// 0 in tree order, then positive z-index ascending. z-index applies to
-    /// positioned boxes and to flex and grid items (CSS Flexbox §4.3). Only
-    /// siblings are reordered: a positioned descendant of an in-flow child
-    /// paints with that child.
+    /// Paints the descendants of the stacking context <paramref name="box"/>
+    /// in CSS 2.2 Appendix E order. A descendant hoisted out of a box that
+    /// clips or scrolls its overflow paints inside that box's clip and scroll
+    /// offset; the brackets open and close only around the steps that need them.
     /// </summary>
-    private void VisitChildren(Box box, DisplayList list, double contentOriginX, double contentOriginY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
+    private void PaintStackingContextChildren(Box box, DisplayList list, double contentOriginX, double contentOriginY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
     {
-        var itemsStack = EffectiveStyle(box, styleOverride) is { } parentStyle && IsFlexOrGridContainer(parentStyle);
-        List<(int Layer, int ZIndex, Box Child)>? ordered = null;
-        for (var i = 0; i < box.Children.Count; i++)
+        var steps = new List<PaintStep<PaintState>>();
+        StackingOrder.Collect(
+            box,
+            new PaintState(contentOriginX, contentOriginY, current, cull, Clips: null),
+            b => EffectiveStyle(b, styleOverride),
+            (b, state) => EnterChildren(b, state, styleOverride),
+            steps);
+
+        ClipFrame? open = null;
+        foreach (var step in steps)
         {
-            var child = box.Children[i];
-            var (layer, zIndex) = PaintLayer(child, itemsStack, styleOverride);
-            if (ordered is null && layer != InFlowLayer)
+            _abort.ThrowIfCancellationRequested();
+            var mark = list.Items.Count;
+            var openBefore = open;
+            open = SwitchClips(list, open, step.State.Clips);
+            var painted = list.Items.Count;
+            var state = step.State;
+            if (step.Kind is PaintStepKind.StackingContext)
             {
-                ordered = new List<(int, int, Box)>(box.Children.Count);
-                for (var j = 0; j < i; j++)
-                {
-                    ordered.Add((InFlowLayer, 0, box.Children[j]));
-                }
+                Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, styleOverride, images, slice);
+            }
+            else
+            {
+                PaintOwnContent(step.Box, list, state, styleOverride, images);
             }
 
-            ordered?.Add((layer, zIndex, child));
+            // A culled step leaves no empty clip bracket behind.
+            if (list.Items.Count == painted && painted != mark)
+            {
+                list.TruncateTo(mark);
+                open = openBefore;
+            }
         }
 
-        if (ordered is null)
-        {
-            foreach (var child in box.Children)
-            {
-                Visit(child, list, contentOriginX, contentOriginY, current, cull, styleOverride, images, slice);
-            }
+        SwitchClips(list, open, target: null);
+    }
 
+    /// <summary>Paints a box's own decorations and text or replaced content, without its children.</summary>
+    private void PaintOwnContent(Box box, DisplayList list, PaintState state, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var frameX = state.OriginX + box.Frame.X;
+        var frameY = state.OriginY + box.Frame.Y;
+        var selfVisible = IsSelfVisible(box, styleOverride);
+        var paintsBox = selfVisible
+            && (box.Kind is BoxKind.BlockContainer
+                || (box.Kind is BoxKind.Inline or BoxKind.Replaced && box.Frame.Width > 0 && box.Frame.Height > 0));
+        EmitOwnDecorations(box, list, list, frameX, frameY, state.Current, state.Cull, styleOverride, images, paintsBox, selfVisible);
+        if (!selfVisible)
+        {
             return;
         }
 
-        // List.Sort is not stable; OrderBy keeps tree order within a layer.
-        foreach (var (_, _, child) in ordered.OrderBy(o => o.Layer).ThenBy(o => o.ZIndex))
+        if (box is TextBox textBox)
         {
-            Visit(child, list, contentOriginX, contentOriginY, current, cull, styleOverride, images, slice);
+            EmitTextFragments(textBox, frameX, frameY, list, state.Current, state.Cull, styleOverride);
+        }
+        else if (box is ImageBox imageBox)
+        {
+            EmitReplacedImage(imageBox, frameX, frameY, list, state.Current, state.Cull, styleOverride);
         }
     }
 
-    private const int InFlowLayer = 1;
-
-    /// <summary>The Appendix E layer of <paramref name="child"/> among its
-    /// siblings (0 negative, 1 in-flow, 2 positioned or z-index 0, 3 positive)
-    /// and its z-index.</summary>
-    private static (int Layer, int ZIndex) PaintLayer(Box child, bool itemsStack, Func<Box, ComputedStyle?>? styleOverride)
+    /// <summary>The state for <paramref name="box"/>'s content box, with its overflow clip and scroll offset.</summary>
+    private PaintState EnterChildren(Box box, PaintState state, Func<Box, ComputedStyle?>? styleOverride)
     {
-        if (child.Element is null || EffectiveStyle(child, styleOverride) is not { } style)
+        var frameX = state.OriginX + box.Frame.X;
+        var frameY = state.OriginY + box.Frame.Y;
+        var contentX = frameX + box.Border.Left + box.Padding.Left;
+        var contentY = frameY + box.Border.Top + box.Padding.Top;
+        if (box.Kind is BoxKind.AnonymousBlock || EffectiveStyle(box, styleOverride) is not { } style)
         {
-            return (InFlowLayer, 0);
+            return state with { OriginX = contentX, OriginY = contentY };
         }
 
-        var positioned = style.Get(PropertyId.Position) is CssKeyword { Name: var position }
-            && !position.Equals("static", StringComparison.OrdinalIgnoreCase);
-        if ((positioned || itemsStack) && style.Get(PropertyId.ZIndex) is CssNumber { Value: var z })
+        var cull = state.Cull;
+        Rect? clipBounds = null;
+        var clipRadii = CornerRadii.None;
+        if (ClipsOverflow(style))
         {
-            var zIndex = (int)z;
-            return (zIndex < 0 ? 0 : zIndex == 0 ? 2 : 3, zIndex);
+            var clipRect = TransformedAabb(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), state.Current);
+            cull = cull is { } c ? IntersectRect(c, clipRect) : clipRect;
+            if (box.Frame.Width > 0 && box.Frame.Height > 0)
+            {
+                clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+                clipRadii = ReadCornerRadii(style, box.Frame.Width, box.Frame.Height);
+            }
         }
 
-        return (positioned ? 2 : InFlowLayer, 0);
+        Matrix2D? scroll = null;
+        var current = state.Current;
+        if (box.Element is { } scrollElement && _scrollOffsets is { } offsets && ScrollsOverflow(style))
+        {
+            var (scrollX, scrollY) = offsets(scrollElement);
+            if (scrollX != 0 || scrollY != 0)
+            {
+                scroll = Matrix2D.Translate(-scrollX, -scrollY);
+                current = current.Multiply(scroll.Value);
+            }
+        }
+
+        var clips = clipBounds is null && scroll is null
+            ? state.Clips
+            : new ClipFrame(state.Clips, clipBounds, clipRadii, scroll);
+        return new PaintState(contentX, contentY, current, cull, clips);
     }
 
-    private static bool IsFlexOrGridContainer(ComputedStyle style)
-        => style.Get(PropertyId.Display) is CssKeyword { Name: "flex" or "inline-flex" or "grid" or "inline-grid" };
+    /// <summary>Closes the open clip brackets down to the frame shared with
+    /// <paramref name="target"/>, then opens the rest of <paramref name="target"/>'s chain.</summary>
+    private static ClipFrame? SwitchClips(DisplayList list, ClipFrame? open, ClipFrame? target)
+    {
+        var shared = open;
+        var other = target;
+        while ((shared?.Depth ?? 0) > (other?.Depth ?? 0))
+        {
+            shared = shared!.Parent;
+        }
+
+        while ((other?.Depth ?? 0) > (shared?.Depth ?? 0))
+        {
+            other = other!.Parent;
+        }
+
+        while (!ReferenceEquals(shared, other))
+        {
+            shared = shared!.Parent;
+            other = other!.Parent;
+        }
+
+        for (var frame = open; frame is not null && !ReferenceEquals(frame, shared); frame = frame.Parent)
+        {
+            if (frame.Scroll is not null)
+            {
+                list.Add(PopTransform.Instance);
+            }
+
+            if (frame.Bounds is not null)
+            {
+                list.Add(PopClip.Instance);
+            }
+        }
+
+        var opening = new Stack<ClipFrame>();
+        for (var frame = target; frame is not null && !ReferenceEquals(frame, shared); frame = frame.Parent)
+        {
+            opening.Push(frame);
+        }
+
+        foreach (var frame in opening)
+        {
+            if (frame.Bounds is { } bounds)
+            {
+                list.Add(new PushClip(bounds, frame.Radii));
+            }
+
+            if (frame.Scroll is { } scroll)
+            {
+                list.Add(new PushTransform(scroll));
+            }
+        }
+
+        return target;
+    }
+
+    /// <summary>Where a box's content paints: the origin of its content box, the
+    /// active transform and cull rect, and the clips of non-context ancestors.</summary>
+    private readonly record struct PaintState(double OriginX, double OriginY, Matrix2D Current, Rect? Cull, ClipFrame? Clips);
+
+    /// <summary>The overflow clip and scroll offset of a box that is not a
+    /// stacking context, which its hoisted descendants still paint inside.</summary>
+    private sealed class ClipFrame(ClipFrame? parent, Rect? bounds, CornerRadii radii, Matrix2D? scroll)
+    {
+        public ClipFrame? Parent { get; } = parent;
+
+        public int Depth { get; } = (parent?.Depth ?? 0) + 1;
+
+        public Rect? Bounds { get; } = bounds;
+
+        public CornerRadii Radii { get; } = radii;
+
+        public Matrix2D? Scroll { get; } = scroll;
+    }
 
     /// <summary>
     /// Adds <paramref name="item"/> to <paramref name="list"/> unless culling is
@@ -534,81 +654,14 @@ public sealed class DisplayListBuilder
     private static bool Intersects(Rect a, Rect b)
         => a.X < b.Right && a.Right > b.X && a.Y < b.Bottom && a.Bottom > b.Y;
 
-    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
+    /// <summary>
+    /// Paints <paramref name="box"/>'s own background, shadows, border,
+    /// outline and form-control chrome, or an inline box's decorations.
+    /// Backdrop and outer shadows go on <paramref name="list"/>; the rest on
+    /// <paramref name="activeList"/>, which a mask or clip-path may wrap.
+    /// </summary>
+    private void EmitOwnDecorations(Box box, DisplayList list, DisplayList activeList, double frameX, double frameY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, bool paintsBox, bool selfVisible)
     {
-        // Backgrounds and borders for box-bearing boxes. Only BlockContainer
-        // qualifies unconditionally; InlineBox qualifies only when it is an
-        // atomic inline (display:inline-block) — flattened spans have a zero
-        // frame and would otherwise emit a phantom rect at the origin. A
-        // replaced box paints its decorations under its replaced content.
-        //
-        // AnonymousBlock must NOT paint decorations: per CSS 2.2 §9.2.2.1 an
-        // anonymous box inherits only inheritable properties from its enclosing
-        // box; non-inherited ones (background, border, box-shadow, …) take their
-        // initial values. Our AnonymousBlockBox carries the *parent's* full
-        // ComputedStyle (for text/font inheritance), so painting its background
-        // here re-painted the parent's — visible as a brighter rectangle behind
-        // the text whenever that background was semi-transparent (e.g. a pill or
-        // search field with rgba()/#rrggbbaa fill).
-        // CSS 2.2 §11.2 — `visibility: hidden`/`collapse` makes a box invisible
-        // (no background, border, text, or replaced content) while it still
-        // takes part in layout. It is inherited, but a descendant may flip back
-        // to `visible`, so we suppress only THIS box's own painting and always
-        // recurse into children.
-        var selfVisible = IsSelfVisible(box, styleOverride);
-
-        var hasFrame = box.Frame.Width > 0 && box.Frame.Height > 0;
-        var paintsBox = selfVisible
-            && (box.Kind is BoxKind.BlockContainer
-                || (box.Kind is BoxKind.Inline or BoxKind.Replaced && hasFrame));
-
-        // CSS Masking 1 §5 — when the box carries a paintable mask-image the
-        // entire element (background + border + content + descendants) is
-        // composited into an offscreen surface and then masked. Per the spec,
-        // box-shadows paint OUTSIDE the masked group (they are not affected by
-        // the element's own mask), so they are emitted first on the main list
-        // and the PushMask bracket only wraps the box-interior paint.
-        //
-        // To wire this up: detect the mask here; emit outer shadows on the main
-        // list; collect box-interior + children into `innerList`; wrap with
-        // PushMask / PopMask and flush to the main list at the end.
-        MaskGeometry? maskGeometry = null;
-        if (paintsBox && EffectiveStyle(box, styleOverride) is { } maskCheckStyle)
-        {
-            maskGeometry = TryResolveMaskGeometry(box, frameX, frameY, maskCheckStyle, images);
-        }
-
-        // CSS Masking 1 §7 — clip-path clips the ENTIRE element rendering
-        // (background + border + content + descendants), unlike overflow which
-        // clips only descendants. Detect a non-none, non-url clip-path here and,
-        // when present, wrap all interior paint in PushClipPath/PopClipPath.
-        // box-shadows are NOT clipped by clip-path (they are outside the element).
-        CssClipPath? clipPathValue = null;
-        if (paintsBox && EffectiveStyle(box, styleOverride) is { } clipCheckStyle)
-        {
-            clipPathValue = TryResolveClipPath(clipCheckStyle);
-        }
-
-        // When there is a mask, innerList is a scratch list that collects all
-        // box-interior paint (background + border + content + descendants).
-        // When there is no mask, innerList == list — no extra allocation.
-        var innerList = maskGeometry is not null ? new DisplayList() : list;
-
-        // When clip-path applies, we need yet another scratch layer to collect
-        // the items that go inside the clip bracket. The layering from outermost
-        // to innermost is: list → [PushMask → innerList → [PushClipPath → clipList]].
-        // When there is no mask, innerList == list, so the bracket collapses cleanly.
-        DisplayList? clipList = null;
-        if (clipPathValue is not null)
-        {
-            clipList = new DisplayList();
-        }
-
-        // activeList is the target for all box-interior paint (backgrounds, borders,
-        // content, children). When clip-path is active it is the clipList scratch;
-        // otherwise it is innerList (which may itself be a mask scratch or == list).
-        var activeList = clipList ?? innerList;
-
         if (paintsBox && EffectiveStyle(box, styleOverride) is { } style)
         {
             var bounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
@@ -703,6 +756,84 @@ public sealed class DisplayListBuilder
         {
             EmitInlineBoxDecorations(box, inlineMetrics, frameX, frameY, activeList, current, cull, inlineStyle);
         }
+    }
+
+    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
+    {
+        // Backgrounds and borders for box-bearing boxes. Only BlockContainer
+        // qualifies unconditionally; InlineBox qualifies only when it is an
+        // atomic inline (display:inline-block) — flattened spans have a zero
+        // frame and would otherwise emit a phantom rect at the origin. A
+        // replaced box paints its decorations under its replaced content.
+        //
+        // AnonymousBlock must NOT paint decorations: per CSS 2.2 §9.2.2.1 an
+        // anonymous box inherits only inheritable properties from its enclosing
+        // box; non-inherited ones (background, border, box-shadow, …) take their
+        // initial values. Our AnonymousBlockBox carries the *parent's* full
+        // ComputedStyle (for text/font inheritance), so painting its background
+        // here re-painted the parent's — visible as a brighter rectangle behind
+        // the text whenever that background was semi-transparent (e.g. a pill or
+        // search field with rgba()/#rrggbbaa fill).
+        // CSS 2.2 §11.2 — `visibility: hidden`/`collapse` makes a box invisible
+        // (no background, border, text, or replaced content) while it still
+        // takes part in layout. It is inherited, but a descendant may flip back
+        // to `visible`, so we suppress only THIS box's own painting and always
+        // recurse into children.
+        var selfVisible = IsSelfVisible(box, styleOverride);
+
+        var hasFrame = box.Frame.Width > 0 && box.Frame.Height > 0;
+        var paintsBox = selfVisible
+            && (box.Kind is BoxKind.BlockContainer
+                || (box.Kind is BoxKind.Inline or BoxKind.Replaced && hasFrame));
+
+        // CSS Masking 1 §5 — when the box carries a paintable mask-image the
+        // entire element (background + border + content + descendants) is
+        // composited into an offscreen surface and then masked. Per the spec,
+        // box-shadows paint OUTSIDE the masked group (they are not affected by
+        // the element's own mask), so they are emitted first on the main list
+        // and the PushMask bracket only wraps the box-interior paint.
+        //
+        // To wire this up: detect the mask here; emit outer shadows on the main
+        // list; collect box-interior + children into `innerList`; wrap with
+        // PushMask / PopMask and flush to the main list at the end.
+        MaskGeometry? maskGeometry = null;
+        if (paintsBox && EffectiveStyle(box, styleOverride) is { } maskCheckStyle)
+        {
+            maskGeometry = TryResolveMaskGeometry(box, frameX, frameY, maskCheckStyle, images);
+        }
+
+        // CSS Masking 1 §7 — clip-path clips the ENTIRE element rendering
+        // (background + border + content + descendants), unlike overflow which
+        // clips only descendants. Detect a non-none, non-url clip-path here and,
+        // when present, wrap all interior paint in PushClipPath/PopClipPath.
+        // box-shadows are NOT clipped by clip-path (they are outside the element).
+        CssClipPath? clipPathValue = null;
+        if (paintsBox && EffectiveStyle(box, styleOverride) is { } clipCheckStyle)
+        {
+            clipPathValue = TryResolveClipPath(clipCheckStyle);
+        }
+
+        // When there is a mask, innerList is a scratch list that collects all
+        // box-interior paint (background + border + content + descendants).
+        // When there is no mask, innerList == list — no extra allocation.
+        var innerList = maskGeometry is not null ? new DisplayList() : list;
+
+        // When clip-path applies, we need yet another scratch layer to collect
+        // the items that go inside the clip bracket. The layering from outermost
+        // to innermost is: list → [PushMask → innerList → [PushClipPath → clipList]].
+        // When there is no mask, innerList == list, so the bracket collapses cleanly.
+        DisplayList? clipList = null;
+        if (clipPathValue is not null)
+        {
+            clipList = new DisplayList();
+        }
+
+        // activeList is the target for all box-interior paint (backgrounds, borders,
+        // content, children). When clip-path is active it is the clipList scratch;
+        // otherwise it is innerList (which may itself be a mask scratch or == list).
+        var activeList = clipList ?? innerList;
+
+        EmitOwnDecorations(box, list, activeList, frameX, frameY, current, cull, styleOverride, images, paintsBox, selfVisible);
 
         // Inline content: text fragments live on TextBoxes, positioned in their
         // anonymous-block parent's content box.
@@ -801,7 +932,7 @@ public sealed class DisplayListBuilder
             var scrollMatrix = Matrix2D.Translate(-scrollOffset.X, -scrollOffset.Y);
             var composed = current.Multiply(scrollMatrix);
             var scratch = new DisplayList();
-            VisitChildren(box, scratch, contentOriginX, contentOriginY, composed, childCull, styleOverride, images, slice);
+            PaintStackingContextChildren(box, scratch, contentOriginX, contentOriginY, composed, childCull, styleOverride, images, slice);
             if (scratch.Items.Count > 0)
             {
                 // Emit the clip bracket around the scrolled children so they
@@ -838,7 +969,7 @@ public sealed class DisplayListBuilder
         {
             var clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
             activeList.Add(new PushClip(clipBounds, clipRadii));
-            VisitChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images, slice);
+            PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images, slice);
             activeList.Add(PopClip.Instance);
             FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
             if (maskGeometry is not null)
@@ -849,7 +980,7 @@ public sealed class DisplayListBuilder
             return;
         }
 
-        VisitChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images, slice);
+        PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images, slice);
 
         FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
         if (maskGeometry is not null)

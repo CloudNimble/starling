@@ -56,6 +56,24 @@ public sealed class BoxHitTesterTests
     }
 
     [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/zindex.html", section: "E.2")]
+    public void Point_hits_the_box_that_paints_on_top_across_stacking_levels()
+    {
+        // The z-index 5 box sits in a non-positioned wrapper, so it joins the
+        // root stacking context and paints above the later z-index 1 sibling.
+        var root = Layout("""
+            <body style="margin:0">
+              <div><div id="top" style="position:relative;z-index:5;height:50px"></div></div>
+              <div id="under" style="position:relative;z-index:1;margin-top:-50px;height:50px"></div>
+            </body>
+            """, new Size(800, 600));
+
+        var hit = BoxHitTester.HitTest(root, 25, 25);
+
+        hit.Box?.Element?.GetAttribute("id").Should().Be("top");
+    }
+
+    [TestMethod]
     public void CollectFragments_includes_inter_word_whitespace()
     {
         var root = Layout("<body><p>hello world</p></body>", new Size(800, 600));

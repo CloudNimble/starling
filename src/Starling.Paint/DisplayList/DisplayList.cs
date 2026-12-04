@@ -12,4 +12,7 @@ public sealed class DisplayList
         ArgumentNullException.ThrowIfNull(item);
         _items.Add(item);
     }
+
+    /// <summary>Removes the items added after the first <paramref name="count"/>.</summary>
+    internal void TruncateTo(int count) => _items.RemoveRange(count, _items.Count - count);
 }
