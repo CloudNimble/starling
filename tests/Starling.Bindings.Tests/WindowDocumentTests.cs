@@ -329,13 +329,25 @@ public sealed class WindowDocumentTests
     public void Window_add_event_listener_fires_on_window_dispatch()
     {
         var (runtime, _) = BuildEnv();
-        // Note: unqualified `addEventListener('x', fn)` doesn't fire here because
-        // the VM passes `this = undefined` to plain calls (strict default), so
-        // EventTarget.addEventListener can't resolve a host target. Real
-        // browsers coerce `this` to globalThis in sloppy mode. Use `window.`.
         Eval(runtime, """
             fired = 0;
             window.addEventListener('hello', function () { fired = fired + 1; });
+            window.dispatchEvent(new Event('hello'));
+        """);
+        runtime.GetGlobal("fired").AsNumber.Should().Be(1);
+    }
+
+    [TestMethod]
+    public void Unqualified_event_target_calls_act_on_the_window()
+    {
+        // Web IDL: an operation called with a null or undefined this value uses the global object.
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            fired = 0;
+            function count() { fired = fired + 1; }
+            addEventListener('hello', count);
+            dispatchEvent(new Event('hello'));
+            removeEventListener('hello', count);
             window.dispatchEvent(new Event('hello'));
         """);
         runtime.GetGlobal("fired").AsNumber.Should().Be(1);

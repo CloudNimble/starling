@@ -68,9 +68,9 @@ public static class EventTargetBinding
         var etProto = new JsObject(realm.ObjectPrototype);
         realm.EventTargetPrototype = etProto;
 
-        DefineMethod(realm, etProto, "addEventListener", (thisV, args) => AddListener(realm, thisV, args), length: 2);
-        DefineMethod(realm, etProto, "removeEventListener", (thisV, args) => RemoveListener(realm, thisV, args), length: 2);
-        DefineMethod(realm, etProto, "dispatchEvent", (thisV, args) => DispatchEvent(realm, thisV, args), length: 1);
+        DefineMethod(realm, etProto, "addEventListener", (thisV, args) => AddListener(realm, ThisOrGlobal(realm, thisV), args), length: 2);
+        DefineMethod(realm, etProto, "removeEventListener", (thisV, args) => RemoveListener(realm, ThisOrGlobal(realm, thisV), args), length: 2);
+        DefineMethod(realm, etProto, "dispatchEvent", (thisV, args) => DispatchEvent(realm, ThisOrGlobal(realm, thisV), args), length: 1);
 
         var etCtor = new JsNativeFunction(realm, "EventTarget", 0, (thisV, args) =>
         {
@@ -543,6 +543,11 @@ public static class EventTargetBinding
     }
 
     /// <summary>Resolve the JS wrapper's underlying host EventTarget, or null.</summary>
+    // Web IDL operation steps: a null or undefined this value means the realm's
+    // global object, so a bare addEventListener(...) in a page script reaches the window.
+    private static JsValue ThisOrGlobal(JsRealm realm, JsValue thisV) =>
+        thisV.IsNullish ? JsValue.Object(realm.GlobalObject) : thisV;
+
     internal static EventTarget? ResolveHost(JsValue thisV) =>
         thisV.IsObject && WrapperToTarget.TryGetValue(thisV.AsObject, out var t) ? t : null;
 
