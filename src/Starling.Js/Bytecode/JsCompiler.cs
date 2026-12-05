@@ -3249,12 +3249,14 @@ public sealed partial class JsCompiler
     /// <remarks>
     /// Per §14.7.4.4 ForBodyEvaluation, <c>for (let|const i = ...; ...; ...)</c>
     /// creates a fresh binding per iteration (CreatePerIterationEnvironment).
-    /// The compiler allocates a Cell-backed local slot for each let/const
-    /// binding declared in the init, emits the init normally, and then
-    /// emits <see cref="Opcode.RefreshLetBinding"/> at the top of every
-    /// iteration (after init, before test) so closures formed inside the
-    /// iteration body capture the iteration's own cell. <c>for (var i = ...)</c>
-    /// is unchanged: a single binding for the whole loop.
+    /// When a closure may capture a binding, the compiler allocates a
+    /// Cell-backed local slot for each let/const binding declared in the init,
+    /// emits the init normally, and then emits
+    /// <see cref="Opcode.RefreshLetBinding"/> at the top of every iteration
+    /// (after init, before test) so closures formed inside the iteration body
+    /// capture the iteration's own cell. Otherwise each binding is one plain
+    /// lexical slot. <c>for (var i = ...)</c> is unchanged: a single binding
+    /// for the whole loop.
     /// </remarks>
     private void EmitFor(ForStatement f, string? label = null)
     {
@@ -3262,10 +3264,17 @@ public sealed partial class JsCompiler
 
         // Per-iteration let/const bindings: route the init through a
         // Cell-backed local slot, then emit RefreshLetBinding at loopStart.
+        // Only a closure, possibly one a direct eval creates, can observe the
+        // per-iteration copies; without one, a plain slot behaves the same.
         List<int>? perIterSlots = null;
         if (f.Init is VariableDeclaration vdLet && (vdLet.Kind == "let" || vdLet.Kind == "const"))
         {
-            perIterSlots = EmitForLetInit(vdLet);
+            var perIterationCells = ForLetBindingsMayBeCaptured(f, vdLet);
+            var slots = EmitForLetInit(vdLet, perIterationCells);
+            if (perIterationCells)
+            {
+                perIterSlots = slots;
+            }
         }
         else
         {
@@ -3353,21 +3362,21 @@ public sealed partial class JsCompiler
         PopScope();
     }
 
-    /// <summary>Allocate Cell-backed local slots for each identifier declared
-    /// in a <c>for (let|const ... ; ... ; ...)</c> init, emit the init
+    /// <summary>Allocate local slots for each identifier declared in a
+    /// <c>for (let|const ... ; ... ; ...)</c> init, emit the init
     /// expressions, and return the slot list so the caller can emit
     /// <see cref="Opcode.RefreshLetBinding"/> at the top of each iteration.
     /// Unlike <see cref="EmitVarDecl"/>, this path bypasses the
     /// script-top-as-global routing: spec requires <c>let</c> in a for-loop
-    /// init to be lexically scoped to the loop, never a global. Each
-    /// binding's slot is unconditionally marked captured (cell-backed) so
-    /// the refresh opcode can swap it per iteration without checking.
-    /// Destructured names get the same per-iteration cells.</summary>
-    private List<int> EmitForLetInit(VariableDeclaration vd)
+    /// init to be lexically scoped to the loop, never a global. With
+    /// <paramref name="perIterationCells"/> every slot, destructured names
+    /// included, is cell-backed so the refresh opcode can swap it per
+    /// iteration without checking.</summary>
+    private List<int> EmitForLetInit(VariableDeclaration vd, bool perIterationCells)
     {
         // §14.7.4.2 step 1-3 — every bound name of the declaration exists, in
         // TDZ, before any initializer runs, so `for (let b = b;;)` throws.
-        var slots = ReserveForOfLetSlots(vd);
+        var slots = ReserveForOfLetSlots(vd, perIterationCells);
         var prev = _inLexicalDeclInit;
         _inLexicalDeclInit = true;
         foreach (var d in vd.Declarations)
@@ -3393,11 +3402,41 @@ public sealed partial class JsCompiler
         return slots;
     }
 
+    /// <summary>Whether a closure may capture a binding of a <c>for (let|const …)</c>
+    /// head: a nested function names it, or the loop or a nested function
+    /// names <c>eval</c>, whose code can create such a closure.</summary>
+    private bool ForLetBindingsMayBeCaptured(ForStatement f, VariableDeclaration vd)
+    {
+        if (_capturedNames.Contains("eval")
+            || CaptureAnalysis.ReferencesFreeName("eval", Array.Empty<Expression>(), [f]))
+        {
+            return true;
+        }
+
+        var names = new List<string>();
+        foreach (var d in vd.Declarations)
+        {
+            CollectBoundNames(d.Id, names);
+        }
+
+        foreach (var name in names)
+        {
+            if (IsNameCaptured(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Per-iteration let/const binding for a loop head: allocate a
-    /// Cell-backed lexical slot for each bound name, including destructured
-    /// names, declare it in the loop's scope and return the slot list. The
-    /// bindings start uninitialized (TDZ) until the head initializes them.</summary>
-    private List<int> ReserveForOfLetSlots(VariableDeclaration vd)
+    /// lexical slot for each bound name, including destructured names, declare
+    /// it in the loop's scope and return the slot list. With
+    /// <paramref name="perIterationCells"/> each slot holds a Cell that
+    /// RefreshLetBinding replaces per iteration. The bindings start
+    /// uninitialized (TDZ) until the head initializes them.</summary>
+    private List<int> ReserveForOfLetSlots(VariableDeclaration vd, bool perIterationCells)
     {
         var slots = new List<int>(vd.Declarations.Count);
         var names = new List<string>();
@@ -3408,7 +3447,7 @@ public sealed partial class JsCompiler
 
         foreach (var name in names)
         {
-            // Always a loop-local cell, even at script top: the binding must
+            // Always a loop-local slot, even at script top: the binding must
             // not reach the global object (§14.7.4.2, §14.7.5.5).
             var slot = _b.ReserveLocal();
             _scopes[^1][name] = slot;
@@ -3418,8 +3457,16 @@ public sealed partial class JsCompiler
                 MarkConst(name);
             }
 
-            _b.MarkCaptured(slot);
-            _b.EmitSlot(Opcode.InitCellLocalTdz, slot);
+            if (perIterationCells)
+            {
+                _b.MarkCaptured(slot);
+                _b.EmitSlot(Opcode.InitCellLocalTdz, slot);
+            }
+            else
+            {
+                _b.EmitSlot(Opcode.DeclareLocalTdz, slot);
+            }
+
             slots.Add(slot);
         }
         return slots;
@@ -3487,7 +3534,7 @@ public sealed partial class JsCompiler
         {
             if (vd0.Kind == "let" || vd0.Kind == "const")
             {
-                perIterSlots = ReserveForOfLetSlots(vd0);
+                perIterSlots = ReserveForOfLetSlots(vd0, perIterationCells: true);
             }
             else
             {
@@ -3757,7 +3804,7 @@ public sealed partial class JsCompiler
         {
             if (vd0.Kind == "let" || vd0.Kind == "const")
             {
-                perIterSlots = ReserveForOfLetSlots(vd0);
+                perIterSlots = ReserveForOfLetSlots(vd0, perIterationCells: true);
             }
             else
             {

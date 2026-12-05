@@ -187,6 +187,40 @@ public class JsLetPerIterationTests
             fs.map(f => f()).join();
         ").AsString.Should().Be("0,1,2");
 
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-createperiterationenvironment", "14.7.4.4")]
+    [SpecFact]
+    public void For_let_closures_made_through_eval_get_per_iteration_bindings()
+        => Eval(@"
+            var fs = [];
+            (function () {
+                for (let i = 0; i < 3; i++) fs.push(eval('(function () { return i; })'));
+            })();
+            (function () {
+                for (let j = 0; j < 3; j++) fs.push(function () { return eval('j'); });
+            })();
+            (function () {
+                for (let k = 0; k < 3; k++) fs.push(() => eval('k'));
+            })();
+            fs.map(f => f()).join();
+        ").AsString.Should().Be("0,1,2,0,1,2,0,1,2");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forloopevaluation", "14.7.4.2")]
+    [SpecFact]
+    public void Uncaptured_for_let_keeps_TDZ_const_and_update_semantics()
+        => Eval(@"
+            var r = [];
+            (function () {
+                try { for (const c = 0; c < 1;) { c++; } } catch (e) { r.push(e.name); }
+                try { for (let b = b; false;) {} } catch (e) { r.push(e.name); }
+                var n = 0;
+                for (let k = 0, m = 10; k < 3; k++, m--) { if (k === 1) continue; n += k * m; }
+                r.push(n);
+            })();
+            for (let t = 0, u = 1; t < 4; t++) { u *= 2; r.push(u); }
+            r.push(typeof t);
+            r.join();
+        ").AsString.Should().Be("TypeError,ReferenceError,16,2,4,8,16,undefined");
+
     [Spec("ecma262", "https://tc39.es/ecma262/#sec-runtime-semantics-forinofloopevaluation", "14.7.5.5")]
     [SpecFact]
     public void Destructured_loop_head_names_do_not_leak_from_script_top()
