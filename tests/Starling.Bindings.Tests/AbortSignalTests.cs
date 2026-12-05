@@ -125,6 +125,55 @@ public sealed class AbortSignalTests
     }
 
     [SpecFact]
+    [Spec(Dom, "https://dom.spec.whatwg.org/#add-an-event-listener", "add an event listener")]
+    public void A_listener_signal_removes_the_listener_on_abort()
+    {
+        var runtime = NewWindow();
+
+        FetchTests.Eval(runtime, """
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            var log = [];
+            var t = new EventTarget();
+            var c = new AbortController();
+            t.addEventListener('x', function () { log.push('a'); }, { signal: c.signal });
+            t.addEventListener('x', function () { log.push('b'); }, { signal: AbortSignal.abort() });
+            t.dispatchEvent(new Event('x'));
+            c.abort();
+            t.dispatchEvent(new Event('x'));
+            var again = function () { log.push('c'); };
+            t.addEventListener('x', again, { signal: c.signal });
+            t.dispatchEvent(new Event('x'));
+            globalThis.result = [log.join(''),
+                name(function () { t.addEventListener('x', again, { signal: null }); }),
+                name(function () { t.addEventListener('x', again, { signal: {} }); })].join(',');
+            """);
+
+        runtime.GetGlobal("result").AsString.Should().Be("a,TypeError,TypeError");
+    }
+
+    [SpecFact]
+    [Spec(Dom, "https://dom.spec.whatwg.org/#add-an-event-listener", "add an event listener")]
+    public void A_signal_leaves_a_listener_added_again_after_removal_in_place()
+    {
+        var runtime = NewWindow();
+
+        FetchTests.Eval(runtime, """
+            var log = [];
+            var t = new EventTarget();
+            var c = new AbortController();
+            var f = function () { log.push('f'); };
+            t.addEventListener('x', f, { signal: c.signal });
+            t.removeEventListener('x', f);
+            t.addEventListener('x', f);
+            c.abort();
+            t.dispatchEvent(new Event('x'));
+            globalThis.result = log.join('');
+            """);
+
+        runtime.GetGlobal("result").AsString.Should().Be("f");
+    }
+
+    [SpecFact]
     [Spec(Dom, "https://dom.spec.whatwg.org/#dom-abortsignal-timeout", "AbortSignal.timeout")]
     public async Task Timeout_aborts_with_a_TimeoutError()
     {
