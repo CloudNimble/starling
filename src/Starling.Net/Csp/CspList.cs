@@ -452,6 +452,70 @@ public sealed class CspList
         return new CspVerdict(blocked, violations.ToImmutable());
     }
 
+    /// <summary>Trusted Types §4.2.4 "Does sink type require trusted types?" for
+    /// the <c>'script'</c> sink group, the only group the directive defines.</summary>
+    /// <param name="includeReportOnly">Whether a report-only policy counts.</param>
+    public bool RequiresTrustedTypes(bool includeReportOnly)
+    {
+        foreach (var policy in _policies)
+        {
+            if (policy.RequiresTrustedTypesForScript && (includeReportOnly || policy.Disposition == CspDisposition.Enforce))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Trusted Types §4.2.5 "Should sink type mismatch violation be
+    /// blocked by Content Security Policy?" for the <c>'script'</c> sink group.</summary>
+    /// <param name="sink">The sink name, such as <c>Element innerHTML</c>.</param>
+    /// <param name="source">The string the sink refused, for the sample.</param>
+    public CspVerdict CheckTrustedTypesSink(string sink, string source)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        ArgumentNullException.ThrowIfNull(source);
+        var policies = _policies;
+        if (policies.IsEmpty)
+        {
+            return CspVerdict.Allowed;
+        }
+
+        var sample = sink == "Function" ? WithoutFunctionPrefix(source) : source.AsSpan();
+        var blocked = false;
+        var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        foreach (var policy in policies)
+        {
+            if (!policy.RequiresTrustedTypesForScript)
+            {
+                continue;
+            }
+
+            violations.Add(new CspViolation(policy, "require-trusted-types-for", new CspResource.TrustedTypesSink())
+            {
+                Sample = string.Concat(sink, "|", sample.Length <= 40 ? sample : sample[..40]),
+            });
+            blocked |= policy.Disposition == CspDisposition.Enforce;
+        }
+
+        return new CspVerdict(blocked, violations.ToImmutable());
+    }
+
+    // The code of a dynamic function starts with its own header, which the sample drops.
+    private static ReadOnlySpan<char> WithoutFunctionPrefix(string source)
+    {
+        foreach (var prefix in (ReadOnlySpan<string>)["function anonymous", "async function anonymous", "function* anonymous", "async function* anonymous"])
+        {
+            if (source.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return source.AsSpan(prefix.Length);
+            }
+        }
+
+        return source;
+    }
+
     /// <summary>The first 40 UTF-16 code units of <paramref name="source"/>.</summary>
     public static string Sample(string source)
     {

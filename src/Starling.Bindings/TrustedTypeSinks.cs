@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Dom;
+using Starling.Js.Hosting;
+using Starling.Js.Runtime;
+
+namespace Starling.Bindings;
+
+/// <summary>
+/// Trusted Types enforcement at injection sinks. Every sink that takes a
+/// <c>TrustedHTML</c>, <c>TrustedScript</c> or <c>TrustedScriptURL</c>, or a
+/// string in its place, gets its text here: a value of the required type gives
+/// its own data, and any other value goes through "get Trusted Type compliant
+/// string", which throws <c>TypeError</c> when an enforced policy refuses it.
+/// </summary>
+internal static class TrustedTypeSinks
+{
+    private static readonly ConditionalWeakTable<JsRealm, Registration> Registrations = [];
+
+    private sealed record Registration(TrustedTypePolicyFactory Factory, Func<string, string, bool> IsEventHandler);
+
+    /// <summary>Makes <paramref name="factory"/> the <c>trustedTypes</c> state of <paramref name="realm"/>'s global.</summary>
+    public static void Install(JsRealm realm, TrustedTypePolicyFactory factory) =>
+        Registrations.AddOrUpdate(realm, new Registration(factory, (ns, name) => EventHandlers.IsContentAttribute(realm, ns, name)));
+
+    /// <summary>The <c>trustedTypes</c> state of <paramref name="realm"/>'s global, or null when it has none.</summary>
+    public static TrustedTypePolicyFactory? FactoryOf(JsRealm realm) =>
+        Registrations.TryGetValue(realm, out var registration) ? registration.Factory : null;
+
+    /// <summary>Whether a name is an event handler content attribute in <paramref name="realm"/>.</summary>
+    public static Func<string, string, bool> EventHandlerTest(JsRealm realm) =>
+        Registrations.TryGetValue(realm, out var registration) ? registration.IsEventHandler : (ns, name) => EventHandlers.IsContentAttribute(realm, ns, name);
+
+    /// <summary>A <c>(TrustedHTML or DOMString)</c> sink value.</summary>
+    public static string Html(JsRealm realm, JsValue value, string sink) =>
+        IdlInterfaces.Unwrap<TrustedHtml>(value) is { } trusted
+            ? trusted.Data
+            : Compliant(realm, TrustedTypeKind.Html, IdlMarshal.ToDomString(realm, value), sink);
+
+    /// <summary>A <c>(TrustedHTML or [LegacyNullToEmptyString] DOMString)</c> sink value.</summary>
+    public static string HtmlNullAsEmpty(JsRealm realm, JsValue value, string sink) =>
+        IdlInterfaces.Unwrap<TrustedHtml>(value) is { } trusted
+            ? trusted.Data
+            : Compliant(realm, TrustedTypeKind.Html, value.IsNull ? "" : IdlMarshal.ToDomString(realm, value), sink);
+
+    /// <summary>A <c>(TrustedScript or DOMString)</c> sink value.</summary>
+    public static string Script(JsRealm realm, JsValue value, string sink) =>
+        IdlInterfaces.Unwrap<TrustedScript>(value) is { } trusted
+            ? trusted.Data
+            : Compliant(realm, TrustedTypeKind.Script, IdlMarshal.ToDomString(realm, value), sink);
+
+    /// <summary>A <c>(TrustedScriptURL or USVString)</c> sink value.</summary>
+    public static string ScriptUrl(JsRealm realm, JsValue value, string sink) =>
+        IdlInterfaces.Unwrap<TrustedScriptUrl>(value) is { } trusted
+            ? trusted.Data
+            : Compliant(realm, TrustedTypeKind.ScriptUrl, IdlMarshal.ToUsvString(realm, value), sink);
+
+    /// <summary>The sink value of an element property in the sink table, for a
+    /// property whose IDL type is a plain string. With <paramref name="nullAsEmpty"/>,
+    /// null converts to the empty string, as for <c>[LegacyNullToEmptyString]</c>
+    /// and nullable string properties.</summary>
+    public static string Property(JsRealm realm, Element element, string property, JsValue value, bool nullAsEmpty)
+    {
+        if (TrustedTypeSinkTable.ForProperty(element.LocalName, property, element.Namespace) is not { } sink)
+        {
+            throw new InvalidOperationException($"{property} is not a Trusted Types sink of {element.LocalName}.");
+        }
+
+        if (nullAsEmpty && value.IsNull)
+        {
+            return Compliant(realm, sink.Kind, "", sink.Name);
+        }
+
+        return sink.Kind switch
+        {
+            TrustedTypeKind.Html => Html(realm, value, sink.Name),
+            TrustedTypeKind.Script => Script(realm, value, sink.Name),
+            _ => ScriptUrl(realm, value, sink.Name),
+        };
+    }
+
+    /// <summary>The IDL conversion of a <c>(TrustedType or DOMString)</c>
+    /// attribute value, before the attribute that receives it is known.</summary>
+    public static AttributeInput ToAttributeInput(JsRealm realm, JsValue value) =>
+        IdlInterfaces.Unwrap<TrustedValue>(value) is { } trusted ? AttributeInput.Of(trusted) : AttributeInput.Of(IdlMarshal.ToDomString(realm, value));
+
+    /// <summary>Trusted Types "get Trusted Types-compliant attribute value":
+    /// the text to store in attribute <paramref name="localName"/> of
+    /// <paramref name="element"/>, in <paramref name="attributeNamespace"/>,
+    /// where null or empty means none. An attribute that is not a sink takes the
+    /// input as it is.</summary>
+    public static string AttributeValue(JsRealm realm, Element element, string localName, string? attributeNamespace, AttributeInput input)
+    {
+        if (TrustedTypeSinkTable.ForAttribute(element.LocalName, localName, element.Namespace, attributeNamespace, EventHandlerTest(realm)) is not { } sink
+            || input.Trusted?.Kind == sink.Kind)
+        {
+            return input.Text;
+        }
+
+        return Compliant(realm, sink.Kind, input.Text, sink.Name);
+    }
+
+    /// <summary>Trusted Types "get Trusted Type compliant string" for an input
+    /// that is not of the <paramref name="expected"/> type.</summary>
+    /// <exception cref="JsThrow">A <c>TypeError</c> when an enforced policy refuses the input.</exception>
+    public static string Compliant(JsRealm realm, TrustedTypeKind expected, string input, string sink)
+    {
+        if (!Registrations.TryGetValue(realm, out var registration))
+        {
+            return input;
+        }
+
+        return registration.Factory.CompliantString(expected, input, sink)
+            ?? throw new JsThrow(realm.NewTypeError(
+                $"Failed to set '{sink}': This document requires '{TrustedTypeSinkTable.TypeName(expected)}' assignment."));
+    }
+}
+
+/// <summary>A <c>(TrustedType or DOMString)</c> value: a trusted value and its
+/// data, or a string.</summary>
+internal readonly struct AttributeInput
+{
+    private AttributeInput(TrustedValue? trusted, string text)
+    {
+        Trusted = trusted;
+        Text = text;
+    }
+
+    /// <summary>Null for a string.</summary>
+    public TrustedValue? Trusted { get; }
+
+    public string Text { get; }
+
+    public static AttributeInput Of(TrustedValue trusted) => new(trusted, trusted.Data);
+
+    public static AttributeInput Of(string text) => new(null, text);
+}

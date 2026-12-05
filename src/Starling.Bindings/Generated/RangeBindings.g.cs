@@ -222,7 +222,7 @@ internal static partial class RangeBindings
         {
             var self = IdlMarshal.Receiver<DomRange>(realm, thisValue, "Range", "createContextualFragment");
             IdlMarshal.RequireArguments(realm, args, 1, "Range", "createContextualFragment");
-            var arg0 = (IdlInterfaces.Unwrap<TrustedHtml>(IdlMarshal.Argument(args, 0))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0)));
+            var arg0 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 0), "Range createContextualFragment");
             return IdlMarshal.Wrap<DocumentFragment>(realm, self.CreateContextualFragment(arg0));
         });
     }

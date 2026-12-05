@@ -202,13 +202,15 @@ public static class WindowBinding
         EnvironmentOrigins.Set(document, state.Origin);
         var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), state.Clipboard,
             new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey));
-        var host = new Hosting.WindowHost(state, navigator);
+        var trustedTypes = new Hosting.TrustedTypePolicyFactory(() => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));
+        var host = new Hosting.WindowHost(state, navigator, trustedTypes);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
         WebLocksBindings.Install(realm);
         StorageManagerBindings.Install(realm);
         TrustedTypesBindings.Install(realm);
+        TrustedTypeSinks.Install(realm, trustedTypes);
         // Trusted Types §4.9: eval runs the code of a TrustedScript.
         realm.HostGetCodeForEval = static value => IdlInterfaces.Unwrap<Hosting.TrustedScript>(JsValue.Object(value))?.Data;
         StringCompilation.Install(realm, () => EnvironmentPolicies.Of(realm, document), violations => CspReporting.Queue(document, null, violations));

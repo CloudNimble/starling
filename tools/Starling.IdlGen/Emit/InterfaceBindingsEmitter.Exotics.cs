@@ -111,7 +111,7 @@ public sealed partial class InterfaceBindingsEmitter
     // replaces a supported index and decides whether a new index is allowed.
     private string IndexedAssignment(IdlOperation op, string member, string ifaceName, string type)
     {
-        if (Convert(op.Arguments[1].Type, "value") is { } converted)
+        if (Convert(op.Arguments[1].Type, "value", null) is { } converted)
         {
             return $"self.{member}({converted}, index)";
         }

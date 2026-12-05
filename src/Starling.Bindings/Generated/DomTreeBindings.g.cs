@@ -223,20 +223,14 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Operation(realm, prototype, "setAttribute", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttribute");
-            IdlMarshal.RequireArguments(realm, args, 2, null, "setAttribute");
-            var arg0 = IdlMarshal.RequireString(realm, args, 0, "setAttribute", 2);
-            var arg1 = (IdlInterfaces.Unwrap<TrustedValue>(IdlMarshal.Argument(args, 1))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
-            return ElementSetAttribute(realm, self, thisValue.AsObject, arg0, arg1);
+            IdlMarshal.RequireArguments(realm, args, 2, "Element", "setAttribute");
+            return ElementSetAttribute(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "setAttributeNS", 3, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttributeNS");
-            IdlMarshal.RequireArguments(realm, args, 3, null, "setAttributeNS");
-            var arg0 = IdlMarshal.RequireNullableString(realm, args, 0, "setAttributeNS", 3);
-            var arg1 = IdlMarshal.RequireString(realm, args, 1, "setAttributeNS", 3);
-            var arg2 = (IdlInterfaces.Unwrap<TrustedValue>(IdlMarshal.Argument(args, 2))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 2)));
-            self.SetAttributeNS(arg0, arg1, arg2);
-            return JsValue.Undefined;
+            IdlMarshal.RequireArguments(realm, args, 3, "Element", "setAttributeNS");
+            return ElementSetAttributeNS(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "removeAttribute", 1, (thisValue, args) =>
         {
@@ -765,7 +759,9 @@ internal static partial class DomTreeBindings
 
     private static partial JsValue ElementAssignedSlot(JsRealm realm, Element self, JsObject wrapper);
 
-    private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsObject wrapper, string @qualifiedName, string @value);
+    private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue ElementSetAttributeNS(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue ElementAttachShadow(JsRealm realm, Element self, JsValue[] args);
 

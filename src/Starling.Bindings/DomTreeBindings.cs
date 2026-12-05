@@ -6,11 +6,18 @@ namespace Starling.Bindings;
 
 internal static partial class DomTreeBindings
 {
-    // DOM §4.9: only an HTML element in an HTML document lower-cases the name.
-    // Element.SetAttribute always lower-cases, so other elements keep the case here.
-    private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsObject wrapper, string qualifiedName, string value)
+    // DOM §4.9 setAttribute(): the value goes through the Trusted Types check of
+    // the attribute it lands in, once the name is known. Only an HTML element in
+    // an HTML document lower-cases the name. Element.SetAttribute always
+    // lower-cases, so other elements keep the case here.
+    private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsValue[] args)
     {
-        if (self.Namespace == Element.HtmlNamespace && (self.OwnerDocument?.IsHtml ?? true))
+        var qualifiedName = IdlMarshal.ToDomString(realm, args[0]);
+        var input = TrustedTypeSinks.ToAttributeInput(realm, args[1]);
+        var html = self.Namespace == Element.HtmlNamespace && (self.OwnerDocument?.IsHtml ?? true);
+        var name = html ? qualifiedName.ToLowerInvariant() : qualifiedName;
+        var value = TrustedTypeSinks.AttributeValue(realm, self, name, null, input);
+        if (html)
         {
             self.SetAttribute(qualifiedName, value);
         }
@@ -24,6 +31,15 @@ internal static partial class DomTreeBindings
         }
 
         NodeBindings.AfterReflectedAttributeSet(realm, self, qualifiedName);
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue ElementSetAttributeNS(JsRealm realm, Element self, JsValue[] args)
+    {
+        var ns = args[0].IsNullish ? null : IdlMarshal.ToDomString(realm, args[0]);
+        var qualifiedName = IdlMarshal.ToDomString(realm, args[1]);
+        var input = TrustedTypeSinks.ToAttributeInput(realm, args[2]);
+        self.SetAttributeNS(ns, qualifiedName, TrustedTypeSinks.AttributeValue(realm, self, NamedNodeMap.LocalNameOf(qualifiedName), ns, input));
         return JsValue.Undefined;
     }
 

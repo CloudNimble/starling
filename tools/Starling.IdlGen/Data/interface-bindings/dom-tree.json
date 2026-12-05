@@ -186,6 +186,7 @@
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "Element.setAttribute",
+    "Element.setAttributeNS",
     "Element.attachShadow",
     "Element.assignedSlot",
     "Text.assignedSlot"

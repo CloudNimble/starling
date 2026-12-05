@@ -41,7 +41,11 @@ internal static partial class TrustedTypesBindings
             callArgs[0] = JsValue.String(input);
             for (var i = 0; i < arguments.Count; i++)
             {
-                callArgs[i + 1] = (JsValue)arguments[i];
+                callArgs[i + 1] = arguments[i] switch
+                {
+                    string text => JsValue.String(text),
+                    var value => (JsValue)value,
+                };
             }
 
             var result = AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, callArgs);
@@ -89,18 +93,12 @@ internal static partial class TrustedTypesBindings
 
     private static partial JsValue TrustedTypePolicyFactoryGetAttributeType(JsRealm realm, TrustedTypePolicyFactory self, JsObject wrapper,
         string @tagName, string @attribute, string? @elementNs, string? @attrNs) =>
-        TypeName(TrustedTypePolicyFactory.AttributeType(@tagName, @attribute, @elementNs, @attrNs,
-            (ns, localName) => EventHandlers.IsContentAttribute(realm, ns, localName)));
+        TypeName(TrustedTypeSinkTable.AttributeType(@tagName, @attribute, @elementNs, @attrNs, TrustedTypeSinks.EventHandlerTest(realm)));
 
     private static partial JsValue TrustedTypePolicyFactoryGetPropertyType(JsRealm realm, TrustedTypePolicyFactory self, JsObject wrapper,
         string @tagName, string @property, string? @elementNs) =>
-        TypeName(TrustedTypePolicyFactory.PropertyType(@tagName, @property, @elementNs));
+        TypeName(TrustedTypeSinkTable.PropertyType(@tagName, @property, @elementNs));
 
-    private static JsValue TypeName(TrustedTypeKind? kind) => kind switch
-    {
-        TrustedTypeKind.Html => JsValue.String("TrustedHTML"),
-        TrustedTypeKind.Script => JsValue.String("TrustedScript"),
-        TrustedTypeKind.ScriptUrl => JsValue.String("TrustedScriptURL"),
-        _ => JsValue.Null,
-    };
+    private static JsValue TypeName(TrustedTypeKind? kind) =>
+        kind is { } known ? JsValue.String(TrustedTypeSinkTable.TypeName(known)) : JsValue.Null;
 }

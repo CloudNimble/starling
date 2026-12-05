@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests.Csp;
+
+/// <summary>With <c>require-trusted-types-for 'script'</c>, an injection sink
+/// refuses a plain string unless the default policy converts it.</summary>
+[TestClass]
+public sealed class TrustedTypesSinkTests
+{
+    private const string Spec = "trusted-types";
+    private const string CompliantUrl = "https://w3c.github.io/trusted-types/dist/spec/#get-trusted-type-compliant-string-algorithm";
+    private const string CompliantSection = "4.1.3 Get Trusted Type compliant string";
+    private const string AttributeUrl = "https://w3c.github.io/trusted-types/dist/spec/#get-trusted-types-compliant-attribute-value";
+    private const string AttributeSection = "4.1.6 Get Trusted Types-compliant attribute value";
+    private const string Require = "require-trusted-types-for 'script'";
+
+    private static readonly RenderOptions Options = new(new ViewportSize(800, 600), 16f);
+
+    // Each row assigns markup with an element of id x to one sink, then says
+    // whether that element reached the tree or fragment the sink writes to.
+    [SpecFact]
+    [Spec(Spec, CompliantUrl, CompliantSection)]
+    [DataRow("Element innerHTML", "host.innerHTML = '<b id=x></b>'", "document.getElementById('x') !== null")]
+    [DataRow("Element outerHTML", "child.outerHTML = '<b id=x></b>'", "document.getElementById('x') !== null")]
+    [DataRow("Element insertAdjacentHTML", "host.insertAdjacentHTML('beforeend', '<b id=x></b>')", "document.getElementById('x') !== null")]
+    [DataRow("Element setHTMLUnsafe", "host.setHTMLUnsafe('<b id=x></b>')", "document.getElementById('x') !== null")]
+    [DataRow("ShadowRoot innerHTML", "shadow.innerHTML = '<b id=x></b>'", "shadow.getElementById('x') !== null")]
+    [DataRow("ShadowRoot setHTMLUnsafe", "shadow.setHTMLUnsafe('<b id=x></b>')", "shadow.getElementById('x') !== null")]
+    [DataRow("Range createContextualFragment", "window.made = range.createContextualFragment('<b id=x></b>')", "!!window.made && window.made.querySelector('#x') !== null")]
+    public async Task A_markup_sink_refuses_a_plain_string(string sink, string assign, string inserted)
+    {
+        var body = await RunAsync(Require, Probe(assign, inserted));
+
+        body.Should().Equal(("out", "TypeError|false"), ("sample", sink + "|<b id=x></b>"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, AttributeUrl, AttributeSection)]
+    [DataRow("Element onclick", "host.setAttribute('onclick', 'document.body.dataset.ran = 1'); host.click()", "host.hasAttribute('onclick') || !!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("HTMLIFrameElement srcdoc", "frame.setAttribute('SRCDOC', '<b>x</b>')", "frame.hasAttribute('srcdoc')", "<b>x</b>")]
+    [DataRow("HTMLScriptElement src", "script.setAttribute('src', 'data:,1')", "script.hasAttribute('src')", "data:,1")]
+    [DataRow("SVGScriptElement href", "svgScript.setAttribute('href', 'data:,1')", "svgScript.hasAttribute('href')", "data:,1")]
+    [DataRow("SVGScriptElement href", "svgScript.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', 'data:,1')", "svgScript.hasAttribute('xlink:href')", "data:,1")]
+    [DataRow("Element onclick", "host.setAttributeNS(null, 'onclick', 'document.body.dataset.ran = 1'); host.click()", "host.hasAttribute('onclick') || !!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    public async Task An_attribute_sink_refuses_a_plain_string(string sink, string assign, string inserted, string value)
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline'", Probe(assign, inserted));
+
+        body.Should().Equal(("out", "TypeError|false"), ("sample", sink + "|" + value));
+    }
+
+    [SpecFact]
+    [Spec(Spec, AttributeUrl, AttributeSection)]
+    public async Task An_attribute_sink_takes_its_own_trusted_type_and_other_attributes_take_strings()
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline'", """
+            <div id=host></div>
+            <script>
+            var p = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; }, createScript: function (s) { return s; } });
+            var host = document.getElementById('host');
+            function attempt(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+            document.body.dataset.out = [
+                attempt(function () { host.setAttribute('onclick', p.createScript('document.body.dataset.ran = 1')); host.click(); }),
+                attempt(function () { host.setAttribute('onmouseover', p.createHTML('1')); }),
+                attempt(function () { host.setAttribute('title', '<b>'); }),
+                attempt(function () { host.setAttribute('data-x', p.createHTML('<i>')); }),
+                host.getAttribute('title'), host.getAttribute('data-x'), host.hasAttribute('onmouseover')].join('|');
+            </script>
+            """);
+
+        body.Should().Equal(("out", "ok|TypeError|ok|ok|<b>|<i>|false"), ("ran", "1"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, CompliantUrl, CompliantSection)]
+    public async Task A_markup_sink_takes_the_string_when_no_policy_requires_trusted_types()
+    {
+        var body = await RunAsync("script-src 'unsafe-inline'", Probe("host.innerHTML = '<b id=x></b>'", "document.getElementById('x') !== null"));
+
+        body.Should().Equal(("out", "ok|true"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, CompliantUrl, CompliantSection)]
+    public async Task A_markup_sink_takes_a_TrustedHTML_value()
+    {
+        var body = await RunAsync(Require, Probe(
+            "host.innerHTML = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; } }).createHTML('<b id=x></b>')",
+            "document.getElementById('x') !== null"));
+
+        body.Should().Equal(("out", "ok|true"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#process-value-with-a-default-policy-algorithm", "4.1.4 Process value with a default policy")]
+    public async Task The_default_policy_converts_a_plain_string_and_null_refuses_it()
+    {
+        var body = await RunAsync(Require, """
+            <div id=host></div>
+            <script>
+            var seen = [];
+            trustedTypes.createPolicy('default', { createHTML: function (s, type, sink) {
+                seen.push(type + '/' + sink);
+                return s.indexOf('bad') >= 0 ? null : s.replace('<i>', '<em>');
+            } });
+            var host = document.getElementById('host');
+            host.innerHTML = '<i>a</i>';
+            var refused;
+            try { host.innerHTML = 'bad'; refused = 'no'; } catch (e) { refused = e.name; }
+            document.body.dataset.out = [host.innerHTML, refused, seen.join(',')].join('|');
+            </script>
+            """);
+
+        body.Should().Equal(("out", "<em>a</em>|TypeError|TrustedHTML/Element innerHTML,TrustedHTML/Element innerHTML"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#process-value-with-a-default-policy-algorithm", "4.1.4 Process value with a default policy")]
+    public async Task A_default_policy_without_the_callback_refuses_and_a_throwing_one_propagates()
+    {
+        var body = await RunAsync(Require, """
+            <div id=host></div>
+            <script>
+            trustedTypes.createPolicy('default', { createScript: function (s) { return s; } });
+            var host = document.getElementById('host');
+            function attempt(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+            document.body.dataset.out = [attempt(function () { host.innerHTML = '<b></b>'; }), host.childNodes.length].join('|');
+            </script>
+            """);
+
+        body.Should().Equal(("out", "TypeError|0"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#process-value-with-a-default-policy-algorithm", "4.1.4 Process value with a default policy")]
+    public async Task An_exception_from_the_default_policy_reaches_the_caller()
+    {
+        var body = await RunAsync(Require, """
+            <div id=host></div>
+            <script>
+            trustedTypes.createPolicy('default', { createHTML: function () { throw new RangeError('no'); } });
+            var host = document.getElementById('host');
+            var out;
+            try { host.innerHTML = '<b></b>'; out = 'ok'; } catch (e) { out = e.name; }
+            document.body.dataset.out = out + '|' + host.childNodes.length;
+            </script>
+            """);
+
+        body.Should().Equal(("out", "RangeError|0"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#process-value-with-a-default-policy-algorithm", "4.1.4 Process value with a default policy")]
+    public async Task A_default_policy_that_writes_to_a_sink_gets_a_catchable_error()
+    {
+        var body = await RunAsync(Require, """
+            <div id=host></div>
+            <script>
+            var host = document.getElementById('host');
+            var inner = 'none';
+            trustedTypes.createPolicy('default', { createHTML: function (s) {
+                try { host.innerHTML = s; inner = 'ok'; } catch (e) { inner = e.name; }
+                return s;
+            } });
+            host.innerHTML = '<b>x</b>';
+            document.body.dataset.out = [inner, host.innerHTML].join('|');
+            </script>
+            """);
+
+        body.Should().Equal(("out", "TypeError|<b>x</b>"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#should-block-sink-type-mismatch", "4.2.5 Should sink type mismatch violation be blocked by Content Security Policy?")]
+    public async Task A_refused_sink_reports_a_violation_with_a_short_sample()
+    {
+        var body = await RunAsync(Require, """
+            <div id=host></div>
+            <script>
+            document.addEventListener('securitypolicyviolation', function (e) {
+                document.body.dataset.seen = [e.effectiveDirective, e.violatedDirective, e.blockedURI, e.sample, e.disposition].join('|');
+            });
+            try { document.getElementById('host').innerHTML = '0123456789012345678901234567890123456789TAIL'; } catch (e) {}
+            </script>
+            """);
+
+        body.Should().Equal(("seen", "require-trusted-types-for|require-trusted-types-for|trusted-types-sink|Element innerHTML|0123456789012345678901234567890123456789|enforce"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, CompliantUrl, CompliantSection)]
+    public async Task A_report_only_policy_reports_and_lets_the_string_through()
+    {
+        await using var server = CspTestServer.Start();
+        server.Page("/", """
+            <!doctype html><head></head><body><div id=host></div>
+            <script>
+            document.addEventListener('securitypolicyviolation', function (e) {
+                document.body.dataset.seen = [e.effectiveDirective, e.disposition].join('|');
+            });
+            document.getElementById('host').innerHTML = '<b id=x></b>';
+            document.body.dataset.out = String(document.getElementById('x') !== null);
+            </script>
+            """,
+            ("Content-Security-Policy-Report-Only", Require));
+
+        var body = await LoadAsync(server);
+
+        body.Should().Equal(("out", "true"), ("seen", "require-trusted-types-for|report"));
+    }
+
+    // A page script that tries one assignment and records the error name, whether
+    // the element arrived, and the sample of the first violation.
+    private static string Probe(string assign, string inserted) => $$"""
+        <div id=host><p id=child></p></div><div id=shadowHost></div>
+        <iframe id=frame></iframe><svg><script id=svgScript></script></svg>
+        <script>
+        document.addEventListener('securitypolicyviolation', function (e) {
+            if (!document.body.dataset.sample) { document.body.dataset.sample = e.sample; }
+        });
+        var host = document.getElementById('host');
+        var child = document.getElementById('child');
+        var shadow = document.getElementById('shadowHost').attachShadow({ mode: 'open' });
+        var range = document.createRange();
+        range.selectNodeContents(host);
+        var frame = document.getElementById('frame');
+        var script = document.createElement('script');
+        var svgScript = document.getElementById('svgScript');
+        var out;
+        try { {{assign}}; out = 'ok'; } catch (e) { out = e.name; }
+        document.body.dataset.out = out + '|' + ({{inserted}});
+        </script>
+        """;
+
+    // Loads the page under the header policy and returns the body's data attributes in name order.
+    private static async Task<(string Name, string Value)[]> RunAsync(string policy, string bodyHtml)
+    {
+        await using var server = CspTestServer.Start();
+        server.Page("/", "<!doctype html><head></head><body>" + bodyHtml, ("Content-Security-Policy", policy));
+        return await LoadAsync(server);
+    }
+
+    private static async Task<(string Name, string Value)[]> LoadAsync(CspTestServer server)
+    {
+        var result = await new StarlingEngine().LayoutPageAsync(server.Origin + "/", Options, CancellationToken.None);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        using var page = result.Value;
+        return page.Document.Body!.Attributes
+            .Where(a => a.Name.StartsWith("data-", StringComparison.Ordinal))
+            .Select(a => (a.Name["data-".Length..], a.Value))
+            .OrderBy(a => a.Item1, StringComparer.Ordinal)
+            .ToArray();
+    }
+}
