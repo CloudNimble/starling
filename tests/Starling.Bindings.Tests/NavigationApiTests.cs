@@ -361,11 +361,33 @@ public sealed class NavigationApiTests
             navigation.onnavigate = () => { depth++; navigation.navigate('#d' + depth); };
             navigation.navigate('#start');
             log(depth > 1);
+            navigation.onnavigate = null;
+            var before = navigation.entries().length;
+            history.pushState(null, '', 'after');
+            log([location.pathname, navigation.entries().length - before].join(' '));
             """);
         page.PumpUntilIdle();
 
-        page.Log.Should().Equal("true");
+        page.Log.Should().Equal("true", "/app/after 1");
         page.Errors.Should().Contain(error => error.StartsWith("Uncaught (in event listener)", StringComparison.Ordinal));
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "#inform-the-navigation-api-about-aborting-navigation", "7.2.6.10")]
+    public void A_navigateerror_listener_that_always_navigates_cannot_hold_the_abort_loop()
+    {
+        using var page = new SessionPage();
+
+        page.Run("""
+            var errors = 0;
+            navigation.onnavigate = e => e.intercept({ handler: () => new Promise(() => {}) });
+            navigation.onnavigateerror = () => { errors++; location.hash = 'n' + errors; };
+            navigation.navigate('#a');
+            navigation.navigate('#b');
+            log([errors, location.hash].join(' '));
+            """);
+
+        page.Log.Should().Equal("32 #b");
     }
 
     [SpecFact]

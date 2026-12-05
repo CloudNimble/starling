@@ -1055,18 +1055,23 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     // ---- Aborting ---------------------------------------------------------------------
 
-    // HTML "inform the navigation API about aborting navigation". A navigateerror listener
-    // can start another navigation, which this loop aborts in turn.
+    // HTML "inform the navigation API about aborting navigation". A navigateerror or abort
+    // listener can start another navigation, which this loop aborts in turn. Past the limit the
+    // aborts run no script, so a listener that always navigates again cannot keep the loop going.
     private void AbortOngoingNavigations()
     {
-        while (Navigation.OngoingNavigateEvent is not null)
+        for (var round = 0; Navigation.OngoingNavigateEvent is not null; round++)
         {
-            AbortOngoingNavigation();
+            AbortOngoingNavigation(runScript: round < MaxScriptedAbortRounds);
         }
     }
 
+    private const int MaxScriptedAbortRounds = 32;
+
+    private void AbortOngoingNavigation() => AbortOngoingNavigation(runScript: true);
+
     // HTML "abort the ongoing navigation".
-    private void AbortOngoingNavigation()
+    private void AbortOngoingNavigation(bool runScript)
     {
         var navigateEvent = Navigation.OngoingNavigateEvent!;
         _focusAtStart = null;
@@ -1075,23 +1080,33 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             navigateEvent.DefaultPrevented = true;
         }
 
-        AbortNavigateEvent(navigateEvent, DomExceptionBinding.Make(Realm, "AbortError", "The navigation was aborted."));
+        AbortNavigateEvent(navigateEvent, DomExceptionBinding.Make(Realm, "AbortError", "The navigation was aborted."), runScript);
     }
 
-    // HTML "abort a NavigateEvent".
-    private void AbortNavigateEvent(NavigateEvent navigateEvent, JsValue reason)
+    private void AbortNavigateEvent(NavigateEvent navigateEvent, JsValue reason) => AbortNavigateEvent(navigateEvent, reason, runScript: true);
+
+    // HTML "abort a NavigateEvent". Without runScript, the signal's abort event and navigateerror
+    // do not fire. Promise reactions still run later as microtasks.
+    private void AbortNavigateEvent(NavigateEvent navigateEvent, JsValue reason, bool runScript)
     {
         Navigation.OngoingNavigateEvent = null;
-        NavigationBindings.Script(navigateEvent).Signal.DoAbort(Realm, reason);
+        if (runScript)
+        {
+            NavigationBindings.Script(navigateEvent).Signal.DoAbort(Realm, reason);
+        }
+
         if (_ongoingTracker is { } tracker)
         {
             RejectFinished(tracker, reason);
         }
 
-        var message = reason.IsObject ? IdlMarshal.ToDomString(Realm, reason.AsObject.Get("message")) : IdlMarshal.ToDomString(Realm, reason);
-        var error = new ErrorEventHost("navigateerror", default) { Message = message, Error = reason };
-        ErrorReporting.TrackErrorEvent(Realm, error);
-        Fire(Navigation, error);
+        if (runScript)
+        {
+            var error = new ErrorEventHost("navigateerror", default) { Message = ErrorMessage(reason), Error = reason };
+            ErrorReporting.TrackErrorEvent(Realm, error);
+            Fire(Navigation, error);
+        }
+
         if (Navigation.Transition is not { } transition)
         {
             return;
@@ -1101,6 +1116,19 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         Reject(promises.Committed, reason);
         Reject(promises.Finished, reason);
         Navigation.Transition = null;
+    }
+
+    // The message of an ErrorEvent is implementation-defined. A getter or conversion that throws gives "".
+    private string ErrorMessage(JsValue reason)
+    {
+        try
+        {
+            return reason.IsObject ? IdlMarshal.ToDomString(Realm, reason.AsObject.Get("message")) : IdlMarshal.ToDomString(Realm, reason);
+        }
+        catch (JsThrow)
+        {
+            return "";
+        }
     }
 
     // ---- Focus and scroll ---------------------------------------------------------------
