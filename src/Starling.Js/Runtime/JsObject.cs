@@ -80,6 +80,7 @@ public class JsObject
         }
         _slots[slot] = value;
         _shape = next;
+        BumpEpochIfPrototype();
     }
 
     /// <summary>Install a precomputed fast-mode shape and a matching slot array
@@ -96,9 +97,29 @@ public class JsObject
     {
         _shape = shape;
         _slots = slots;
+        BumpEpochIfPrototype();
     }
 
-    private bool _supportsInlineCache = true;
+    private OwnLookup _ownLookup = OwnLookup.Storage;
+
+    /// <summary>How this object's own string-keyed properties relate to its
+    /// shape or dictionary storage. Inline caches read that storage directly,
+    /// without the virtual property methods.</summary>
+    private enum OwnLookup : byte
+    {
+        /// <summary>The storage holds every own property.</summary>
+        Storage,
+
+        /// <summary>The object also exposes names outside its storage, but
+        /// only names that neither its storage nor any object above it on the
+        /// prototype chain has. A name found in storage on the chain is
+        /// therefore the right answer; a name found nowhere is not known to
+        /// be absent.</summary>
+        StorageThenUnshadowedNames,
+
+        /// <summary>Own properties can differ from the storage in any way.</summary>
+        Exotic,
+    }
 
     /// <summary>Whether this object is the [[Prototype]] of some other object.
     /// Set when an object is created with it as prototype (or relinked to it).
@@ -108,13 +129,14 @@ public class JsObject
     private bool _isUsedAsPrototype;
 
     /// <summary>Global prototype-mutation epoch. Bumped whenever an object that
-    /// is used as a prototype changes its string-key structure (add / delete /
-    /// redefine / migrate to dictionary mode) or is relinked. A proto-chain read
-    /// cache and an add-transition write cache snapshot this and re-check it on a
-    /// hit: an unchanged epoch proves no prototype anywhere gained or lost the
-    /// cached name, so the cached holder slot / add transition stays valid. Agents
-    /// on other threads bump it too, so the increment is atomic: a lost bump could
-    /// move the epoch back and revalidate a stale cache.</summary>
+    /// is used as a prototype is relinked, or adds, deletes or redefines a
+    /// string-keyed property, or migrates to dictionary mode. A write to the
+    /// value of an existing data property does not bump it, so a cache reads
+    /// inherited data values from the holder on every hit. A proto-chain read
+    /// cache and an add-transition write cache snapshot the epoch and re-check
+    /// it on a hit; see <see cref="InlineCache"/> for what that proves. Agents
+    /// on other threads bump it too, so the increment is atomic: a lost bump
+    /// could move the epoch back and revalidate a stale cache.</summary>
     internal static int ProtoEpoch;
 
     private void BumpEpochIfPrototype()
@@ -125,19 +147,38 @@ public class JsObject
         }
     }
 
-    /// <summary>True iff this object stores its string data properties in the
-    /// shape/slots backing, so the inline cache may read a slot directly. Exotic
-    /// subclasses that override property access (arrays, proxies, string
-    /// objects, mapped arguments, typed arrays, module namespaces) disable it so
-    /// the cache always takes their slow path — important because such an exotic
-    /// can share a Shape with a plain object (e.g. a mapped <c>arguments</c>
-    /// object and <c>{0:…,1:…}</c>), and its overridden <c>Get</c> may return
-    /// something other than the raw slot (a live binding, a trap result).</summary>
-    internal bool SupportsInlineCache => _supportsInlineCache;
+    /// <summary>True iff an inline cache may read this object's shape or
+    /// dictionary storage in place of its property methods. False for an
+    /// exotic object, whose overridden lookup may return something other than
+    /// the stored value (a live binding, a trap result). Such an exotic can
+    /// share a Shape with a plain object, e.g. a mapped <c>arguments</c> object
+    /// and <c>{0:…,1:…}</c>.</summary>
+    internal bool SupportsInlineCache => _ownLookup != OwnLookup.Exotic;
 
-    /// <summary>Opt this object out of inline-cache fast paths. Called from an
-    /// exotic subclass constructor.</summary>
-    private protected void DisableInlineCache() => _supportsInlineCache = false;
+    /// <summary>True iff a name that the storage of this object and of every
+    /// object above it lacks may still be an own property of this object.</summary>
+    internal bool HasUnshadowedNames => _ownLookup == OwnLookup.StorageThenUnshadowedNames;
+
+    /// <summary>Keeps inline caches away from this object. A subclass calls
+    /// it from its constructor when it overrides string-keyed property lookup
+    /// (<see cref="GetOwnPropertyDescriptor(string)"/>, <see cref="Get(string)"/>,
+    /// <see cref="HasOwn(string)"/>) so that an own property can differ from
+    /// what <see cref="DefineOwnProperty(string, PropertyDescriptor)"/> stored.</summary>
+    protected void DisableInlineCache() => _ownLookup = OwnLookup.Exotic;
+
+    /// <summary>Declares that this object overrides string-keyed property
+    /// lookup only to expose extra own names, and never exposes a name that
+    /// is a stored own property or a property of any object on its prototype
+    /// chain. Inline caches then stay valid for names found in storage, and
+    /// a name found nowhere goes through the property methods. A subclass
+    /// calls it from its constructor.</summary>
+    protected void ExposeOnlyUnshadowedNames() => _ownLookup = OwnLookup.StorageThenUnshadowedNames;
+
+    /// <summary>Own string-keyed descriptor of a dictionary-mode object, read
+    /// from storage without the virtual lookup. The caller has checked
+    /// <see cref="SupportsInlineCache"/> and that <see cref="Shape"/> is null.</summary>
+    internal bool TryGetDictionaryProperty(string name, out PropertyDescriptor descriptor)
+        => _properties!.TryGetValue(name, out descriptor);
 
     /// <summary>Insert or update a string-keyed descriptor in dictionary mode,
     /// maintaining <see cref="_stringKeyOrder"/>. A brand-new key is appended

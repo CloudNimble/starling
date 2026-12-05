@@ -199,6 +199,83 @@ public sealed partial class JsVm
         return true;
     }
 
+    /// <summary>A named read that the fast paths in the dispatch loop did not
+    /// answer: a hit on a data property of a dictionary-mode prototype, or a
+    /// miss, which resolves the property and refills the site's cache.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private JsValue LoadPropertyOutOfLine(Chunk chunk, int cacheId, JsObject o, string name)
+    {
+        var shape = o.Shape;
+        if (shape is null || !o.SupportsInlineCache)
+        {
+            return AbstractOperations.Get(this, o, name);
+        }
+
+        ref readonly var ic = ref chunk.Caches[cacheId];
+        if (ic.Kind == InlineCacheKind.ProtoDictionaryData
+            && ReferenceEquals(shape, ic.Shape) && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
+            && ic.Target!.Shape is null && ic.Target.TryGetDictionaryProperty(name, out var cached) && !cached.IsAccessor)
+        {
+            return cached.Value;
+        }
+
+        // One walk both resolves the read and describes it for the cache. It
+        // reads each object's storage directly, which is [[GetOwnProperty]]
+        // for every object that supports inline caches; any other object
+        // sends the read to the generic [[Get]].
+        if (shape.TryGet(name, out var own))
+        {
+            chunk.Caches[cacheId] = InlineCache.OwnSlot(shape, own.Slot);
+            return o.ReadSlot(own.Slot);
+        }
+
+        var unshadowedNames = o.HasUnshadowedNames;
+        var proto = o.Prototype;
+        var epoch = JsObject.ProtoEpoch;
+        for (var holder = proto; holder is not null; holder = holder.Prototype)
+        {
+            if (!holder.SupportsInlineCache)
+            {
+                return AbstractOperations.Get(this, o, name);
+            }
+
+            unshadowedNames |= holder.HasUnshadowedNames;
+            if (holder.Shape is { } holderShape)
+            {
+                if (holderShape.TryGet(name, out var slot))
+                {
+                    chunk.Caches[cacheId] = InlineCache.ProtoSlot(shape, proto!, epoch, holder, slot.Slot);
+                    return holder.ReadSlot(slot.Slot);
+                }
+
+                continue;
+            }
+
+            if (!holder.TryGetDictionaryProperty(name, out var found))
+            {
+                continue;
+            }
+
+            if (!found.IsAccessor)
+            {
+                chunk.Caches[cacheId] = InlineCache.ProtoDictionaryData(shape, proto!, epoch, holder);
+                return found.Value;
+            }
+
+            if (found.Getter is null)
+            {
+                return JsValue.Undefined;
+            }
+
+            // Filled before the call: a getter that changes the chain bumps
+            // the epoch, which retires this entry.
+            chunk.Caches[cacheId] = InlineCache.ProtoGetter(shape, proto!, epoch, found.Getter);
+            return AbstractOperations.Call(this, JsValue.Object(found.Getter), JsValue.Object(o), Array.Empty<JsValue>());
+        }
+
+        return unshadowedNames ? AbstractOperations.Get(this, o, name) : JsValue.Undefined;
+    }
+
     /// <summary>The prototype that hosts the methods of a primitive value, or
     /// null if not a primitive with a wrapper prototype. Used to resolve a
     /// property on a primitive without allocating a wrapper object.</summary>
@@ -1495,39 +1572,36 @@ public sealed partial class JsVm
                                 var sh = o.Shape;
                                 if (cacheId != 0xFFFF)
                                 {
-                                    var ic = chunk.Caches[cacheId];
+                                    // Slot reads and getter calls are answered here.
+                                    // Dictionary-mode holders and every miss go out
+                                    // of line, to keep their locals off this frame.
+                                    ref readonly var ic = ref chunk.Caches[cacheId];
                                     if (sh is not null && ReferenceEquals(sh, ic.Shape) && o.SupportsInlineCache)
                                     {
-                                        // Own data property at a known slot.
-                                        if (ic.Holder is null) { Push(frame, ref stack, ref sp, ref maxSp, o.ReadSlot(ic.Slot)); break; }
-                                        // One-hop inherited data property. Same shape proves
-                                        // no own shadow; same direct prototype proves the
-                                        // same chain; unchanged epoch proves the holder
-                                        // still has the property at that slot.
-                                        if (ReferenceEquals(o.Prototype, ic.Holder) && ic.Epoch == JsObject.ProtoEpoch)
+                                        if (ic.Kind == InlineCacheKind.OwnSlot)
                                         {
-                                            Push(frame, ref stack, ref sp, ref maxSp, ic.Holder.ReadSlot(ic.Slot));
+                                            Push(frame, ref stack, ref sp, ref maxSp, o.ReadSlot(ic.Slot));
                                             break;
                                         }
-                                    }
-                                    var result = AbstractOperations.Get(this, o, name);
-                                    if (sh is not null && o.SupportsInlineCache)
-                                    {
-                                        if (sh.TryGet(name, out var ownHit))
+
+                                        if (ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch)
                                         {
-                                            chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = ownHit.Slot };
-                                        }
-                                        else if (o.Prototype is { Shape: { } dsh } dp && dp.SupportsInlineCache
-                                            && dsh.TryGet(name, out var pp))
-                                        {
-                                            // Property lives on the DIRECT prototype as fast
-                                            // data (one hop). Multi-hop and accessor/dict
-                                            // holders are left to the slow path.
-                                            chunk.Caches[cacheId] = new InlineCache
-                                            { Shape = sh, Slot = pp.Slot, Holder = dp, Epoch = JsObject.ProtoEpoch };
+                                            if (ic.Kind == InlineCacheKind.ProtoSlot)
+                                            {
+                                                Push(frame, ref stack, ref sp, ref maxSp, ic.Target!.ReadSlot(ic.Slot));
+                                                break;
+                                            }
+
+                                            if (ic.Kind == InlineCacheKind.ProtoGetter)
+                                            {
+                                                Push(frame, ref stack, ref sp, ref maxSp,
+                                                    AbstractOperations.Call(this, JsValue.Object(ic.Target!), obj, Array.Empty<JsValue>()));
+                                                break;
+                                            }
                                         }
                                     }
-                                    Push(frame, ref stack, ref sp, ref maxSp, result);
+
+                                    Push(frame, ref stack, ref sp, ref maxSp, LoadPropertyOutOfLine(chunk, cacheId, o, name));
                                     break;
                                 }
                                 Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, o, name));
@@ -1580,13 +1654,13 @@ public sealed partial class JsVm
                                 var sh = o.Shape;
                                 if (cacheId != 0xFFFF && sh is not null && o.SupportsInlineCache)
                                 {
-                                    var ic = chunk.Caches[cacheId];
+                                    ref readonly var ic = ref chunk.Caches[cacheId];
                                     if (ReferenceEquals(sh, ic.Shape))
                                     {
                                         // Write an existing own writable data slot — an own
                                         // writable data property shadows the chain, so this
                                         // is safe regardless of the prototype.
-                                        if (ic.NextShape is null)
+                                        if (ic.Kind == InlineCacheKind.StoreSlot)
                                         {
                                             o.WriteSlot(ic.Slot, value);
                                             Push(frame, ref stack, ref sp, ref maxSp, value);
@@ -1596,9 +1670,10 @@ public sealed partial class JsVm
                                         // Valid only for the same direct prototype (same
                                         // chain) with an unchanged epoch (no inherited
                                         // setter / non-writable data appeared for this name).
-                                        if (ReferenceEquals(o.Prototype, ic.Holder) && ic.Epoch == JsObject.ProtoEpoch)
+                                        if (ic.Kind == InlineCacheKind.StoreAdd
+                                            && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch)
                                         {
-                                            o.FastAdd(ic.NextShape, ic.Slot, value);
+                                            o.FastAdd(ic.NextShape!, ic.Slot, value);
                                             Push(frame, ref stack, ref sp, ref maxSp, value);
                                             break;
                                         }
@@ -1625,11 +1700,11 @@ public sealed partial class JsVm
                                             // own [[Set]] (a Proxy's set trap must run on every add).
                                             if (ReferenceEquals(after, sh))
                                             {
-                                                chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot };
+                                                chunk.Caches[cacheId] = InlineCache.StoreSlot(sh, p.Slot);
                                             }
                                             else if (ChainSupportsInlineCache(o.Prototype))
                                             {
-                                                chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot, NextShape = after, Holder = o.Prototype, Epoch = JsObject.ProtoEpoch };
+                                                chunk.Caches[cacheId] = InlineCache.StoreAdd(sh, o.Prototype, JsObject.ProtoEpoch, after, p.Slot);
                                             }
                                         }
                                     }
