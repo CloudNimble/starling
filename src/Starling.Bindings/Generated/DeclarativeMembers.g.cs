@@ -664,7 +664,7 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("HTMLButtonElement"))
         {
-            m.ElementRef("commandForElement", "commandforelement");
+            m.ElementRef("commandForElement", "commandfor");
             m.Bool("disabled", "disabled");
             m.ActionUrl("formAction", "formaction");
             m.Enumerated("formEnctype", "formenctype", ["application/x-www-form-urlencoded", "multipart/form-data", "text/plain"], "", "application/x-www-form-urlencoded", "application/x-www-form-urlencoded");

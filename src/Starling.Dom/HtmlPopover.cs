@@ -132,6 +132,21 @@ public static class HtmlPopover
         }
     }
 
+    /// <summary>The popover commands of a command button.</summary>
+    internal static void RunCommand(Element popover, string command, Element invoker)
+    {
+        var open = IsOpen(popover);
+        if (open && command is "hide-popover" or "toggle-popover")
+        {
+            Hide(popover, fireEvents: true, throwExceptions: false, ignoreDomState: false);
+        }
+        else if (!open && command is "show-popover" or "toggle-popover"
+            && CheckValidity(popover, expectedToBeShowing: false, throwExceptions: false))
+        {
+            Show(popover, throwExceptions: false, invoker);
+        }
+    }
+
     /// <summary>Hides the auto popovers that are not ancestors of
     /// <paramref name="element"/>, as showing a dialog does.</summary>
     internal static void HidePopoversOutside(Element element)

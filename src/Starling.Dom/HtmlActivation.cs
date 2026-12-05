@@ -163,7 +163,11 @@ public static class HtmlActivation
                 break;
             case "button":
                 ActivateButton(element, @event.IsTrusted);
-                HtmlPopover.TargetActivation(element, @event.Target);
+                if (!HtmlCommands.Activate(element))
+                {
+                    HtmlPopover.TargetActivation(element, @event.Target);
+                }
+
                 break;
             case "a" or "area":
                 FollowHyperlink(element, @event.IsTrusted);

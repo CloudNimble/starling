@@ -399,6 +399,8 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             ("HTMLOptionElement", "value") => "m.OptionValue(\"value\", \"value\");",
             // HTML §6.12.3: popoverTargetElement reflects popovertarget.
             ("HTMLButtonElement" or "HTMLInputElement", "popoverTargetElement") => "m.ElementRef(\"popoverTargetElement\", \"popovertarget\");",
+            // HTML §4.10.6: commandForElement reflects commandfor.
+            ("HTMLButtonElement", "commandForElement") => "m.ElementRef(\"commandForElement\", \"commandfor\");",
             // HTML §16.3.1: the legacy color members of Document reflect attributes of the body element.
             ("Document", "fgColor") => "m.BodyAttribute(\"fgColor\", \"text\");",
             ("Document", "linkColor") => "m.BodyAttribute(\"linkColor\", \"link\");",
