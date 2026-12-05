@@ -151,6 +151,21 @@ public sealed class FontLoadingBindingTests
 
     [Spec(Spec, Draft + "#font-face-css-connection", section: "2.3")]
     [SpecFact]
+    public void Family_names_that_are_not_identifiers_match_on_both_sides_of_the_connection()
+    {
+        var rt = NewSession("@font-face { font-family: \"Font Awesome 6 Free\"; src: url(a.ttf); }");
+        Eval(rt, "var rule = document.styleSheets[0].cssRules[0]; var face = [...document.fonts][0];");
+
+        Text(rt, "result = face.family;").Should().Be("Font Awesome 6 Free");
+        Eval(rt, "result = document.fonts.check('16px \"Font Awesome 6 Free\"');").AsBool.Should().BeFalse("the unloaded face matches");
+        Text(rt, "face.family = 'A 1'; result = face.family + '|' + rule.style.getPropertyValue('font-family') + '|' + document.fonts.check('16px \"A 1\"');")
+            .Should().Be("A 1|\"A 1\"|false");
+        Text(rt, "var own = new FontFace('Font Awesome 6 Free', 'url(b.ttf)'); result = own.status + '|' + own.family;")
+            .Should().Be("unloaded|Font Awesome 6 Free");
+    }
+
+    [Spec(Spec, Draft + "#font-face-css-connection", section: "2.3")]
+    [SpecFact]
     public void Changing_src_or_removing_the_rule_ends_the_connection()
     {
         var rt = NewSession(SampleFace);
@@ -188,7 +203,7 @@ public sealed class FontLoadingBindingTests
         {
             ("style", "sideways"), ("weight", "0"), ("weight", "bolder"), ("stretch", "-10%"),
             ("unicodeRange", "U+110000"), ("featureSettings", "\"lig\""), ("variationSettings", "\"wght\""),
-            ("display", "fast"), ("ascentOverride", "-1%"), ("family", "serif"), ("family", "inherit"),
+            ("display", "fast"), ("ascentOverride", "-1%"),
         })
         {
             Text(rt, $"try {{ f.{attribute} = '{value.Replace("\"", "\\\"", StringComparison.Ordinal)}'; result = 'set'; }} catch (e) {{ result = e.name; }}")
@@ -377,6 +392,8 @@ public sealed class FontLoadingBindingTests
             result = seen.join() === '1,1' && entries.length === 2 && entries[1][0] === a && entries[1][1] === a
                 && [...document.fonts.keys()][1] === a && [...document.fonts.values()][1] === a
                 && FontFaceSet.prototype[Symbol.iterator] === FontFaceSet.prototype.values
+                && FontFaceSet.prototype.keys === FontFaceSet.prototype.values && FontFaceSet.prototype.values.name === 'values'
+                && FontFaceSet.prototype.values.length === 0 && FontFaceSet.prototype.forEach.length === 1
                 && Object.prototype.toString.call(document.fonts.values()) === '[object Set Iterator]';
             """).AsBool.Should().BeTrue();
         Text(rt, "try { document.fonts.has({}); } catch (e) { result = e.name; }").Should().Be("TypeError");

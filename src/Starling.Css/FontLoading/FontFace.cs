@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Cssom;
 using Starling.Css.FontFace;
+using Starling.Css.Selectors;
 using Starling.Dom;
 
 namespace Starling.Css.FontLoading;
@@ -117,8 +118,8 @@ public sealed class FontFace
 
     public string LineGapOverride { get => Get(FontFaceDescriptor.LineGapOverride); set => Set(FontFaceDescriptor.LineGapOverride, value); }
 
-    /// <summary>The family name used for matching, without CSS quoting.</summary>
-    public string FamilyName => FontFaceDescriptorParser.FamilyNameOf(Family);
+    /// <summary>The family name used for matching.</summary>
+    public string FamilyName => Family;
 
     /// <summary>True when the face's weight range reaches the bold threshold (600).</summary>
     public bool IsBold => FontFaceDescriptorParser.WeightRange(Weight).Max >= 600;
@@ -301,6 +302,11 @@ public sealed class FontFace
                 own.Values[descriptor] = parsed;
                 break;
             case DescriptorStore.Connected connected:
+                if (descriptor == FontFaceDescriptor.Family)
+                {
+                    parsed = SelectorSerializer.SerializeString(parsed);
+                }
+
                 var name = descriptor == FontFaceDescriptor.Stretch && connected.Rule.Style.GetPropertyValue("font-width").Length > 0
                     ? "font-width"
                     : FontFaceDescriptors.CssName(descriptor);
@@ -322,6 +328,12 @@ public sealed class FontFace
         if (text.Length == 0 && descriptor == FontFaceDescriptor.Stretch)
         {
             text = rule.Style.GetPropertyValue("font-width");
+        }
+
+        // A face's family is the name itself; the rule holds it in CSS syntax.
+        if (descriptor == FontFaceDescriptor.Family)
+        {
+            return FontFaceDescriptorParser.FamilyNameOf(text);
         }
 
         return text.Length > 0 && FontFaceDescriptorParser.Parse(descriptor, text) is { } parsed

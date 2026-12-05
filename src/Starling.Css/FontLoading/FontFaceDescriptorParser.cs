@@ -45,6 +45,14 @@ public static class FontFaceDescriptorParser
             return UrangeParser.Canonicalize(text);
         }
 
+        // The draft parses family as <family-name>, but Chrome, Firefox and
+        // Safari keep any string, and pages rely on names such as
+        // "Font Awesome 6 Free" that <family-name> rejects.
+        if (descriptor == FontFaceDescriptor.Family)
+        {
+            return text;
+        }
+
         if (FontValueReader.Create(text) is not { } reader)
         {
             return null;
@@ -52,7 +60,6 @@ public static class FontFaceDescriptorParser
 
         return descriptor switch
         {
-            FontFaceDescriptor.Family => FamilyName(reader),
             FontFaceDescriptor.Style => Style(reader),
             FontFaceDescriptor.Weight => Weight(reader),
             FontFaceDescriptor.Stretch => Width(reader),
@@ -147,17 +154,6 @@ public static class FontFaceDescriptorParser
             default:
                 return new FontSlope.Upright();
         }
-    }
-
-    // <family-name> = <string> | <custom-ident>+
-    private static string? FamilyName(FontValueReader reader)
-    {
-        if (ReadFamilyName(reader, allowGeneric: false) is not { } name || !reader.AtEnd)
-        {
-            return null;
-        }
-
-        return name.Quoted ? SelectorSerializer.SerializeString(name.Name) : name.Serialized;
     }
 
     internal sealed record ParsedFamily(string Name, bool Quoted, bool IsGeneric, string Serialized);
