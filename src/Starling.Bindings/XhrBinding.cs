@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
 using Starling.Dom;
+using Starling.Dom.Events;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Fetch;
@@ -22,18 +23,19 @@ namespace Starling.Bindings;
 /// stream chunks, so HEADERS_RECEIVED/LOADING are dispatched together with
 /// DONE on the microtask drain).</para>
 ///
+/// <para><b>Fetch.</b> <c>send()</c> runs the Fetch Standard's fetch in CORS
+/// mode, so cross-origin responses need CORS headers and redirects are
+/// followed. <c>withCredentials</c> picks the credentials mode.</para>
+///
 /// <para><b>Threading.</b> Same contract as fetch: the actual request runs on
 /// the thread pool; readystate transitions enqueue microtasks. The host must
 /// pump (<see cref="JsRuntime.DrainMicrotasks"/> or another script Run).</para>
 ///
-/// <para><b>Fetch.</b> <c>send()</c> runs the Fetch Standard's fetch in CORS
-/// mode, so cross-origin responses need CORS headers and redirects are
-/// followed.</para>
-///
 /// <para><b>Simplifications.</b> Synchronous XHR (<c>async === false</c>)
 /// throws. <c>responseXML</c> always null. <c>responseType = 'document'</c>
 /// resolves the same as <c>'text'</c>. <c>overrideMimeType</c> is accepted
-/// and ignored. <c>upload</c> object not implemented.</para>
+/// and ignored. The body uploads and downloads in one piece, so each
+/// direction reports one <c>progress</c> event.</para>
 /// </remarks>
 public static class XhrBinding
 {
@@ -60,11 +62,14 @@ public static class XhrBinding
             EventTargetBinding.BindWrapper(wrapper, wrapper.HostTarget);
             return wrapper;
         });
-        foreach (var name in new[] { "onreadystatechange", "onload", "onerror", "onabort", "onloadstart", "onloadend", "onprogress" })
+        IdlInterfaces.RegisterWrapper<XhrUpload>(realm, (prototype, upload) =>
         {
-            proto.DefineOwnProperty(name, PropertyDescriptor.Data(JsValue.Null, true, true, true));
-        }
+            var wrapper = new XhrUploadObject(realm, prototype, upload);
+            EventTargetBinding.BindWrapper(wrapper, wrapper.HostTarget);
+            return wrapper;
+        });
 
+        Generated.DeclarativeMembersGenerated.Install(realm, "XMLHttpRequestEventTarget");
         Generated.DeclarativeMembersGenerated.Install(realm, "XMLHttpRequest");
     }
 }
@@ -82,6 +87,12 @@ internal sealed class XhrObject(JsObject prototype, XhrRequest request, JsRuntim
         get; set;
     }
 
+    /// <summary>[XHR] the upload listener flag of the current send.</summary>
+    public bool UploadListening { get; set; }
+
+    /// <summary>When the current send started, for the timeout.</summary>
+    public long SendStarted { get; set; }
+
     /// <summary>Terminates the fetch in progress, if any.</summary>
     public void Cancel()
     {
@@ -89,6 +100,12 @@ internal sealed class XhrObject(JsObject prototype, XhrRequest request, JsRuntim
         Cts = null;
         cts?.Cancel();
     }
+}
+
+internal sealed class XhrUploadObject(JsRealm realm, JsObject prototype, XhrUpload upload)
+    : IdlInterfaces.PlatformObject(realm, prototype, upload)
+{
+    public InMemoryEventTarget HostTarget { get; } = new();
 }
 
 internal static partial class WebXhrBindings
@@ -125,7 +142,7 @@ internal static partial class WebXhrBindings
 
         wrapper.Cancel();
         self.Open(FetchHeaderRules.NormalizeMethod(method), parsed);
-        FireEvent(realm, wrapper, "readystatechange");
+        FireEvent(wrapper, "readystatechange");
         return JsValue.Undefined;
     }
 
@@ -176,7 +193,6 @@ internal static partial class WebXhrBindings
             }
         }
 
-        self.TryStartSend();
         var wrapper = (XhrObject)IdlInterfaces.Wrap(realm, self).AsObject;
         SendImpl(wrapper, body);
         return JsValue.Undefined;
@@ -188,12 +204,39 @@ internal static partial class WebXhrBindings
         x.Cancel();
         if (self.Abort())
         {
-            FireEvent(realm, x, "readystatechange");
-            FireEvent(realm, x, "abort");
-            FireEvent(realm, x, "loadend");
+            RequestError(realm, x, "abort");
         }
 
+        self.ResetAfterAbort();
         return JsValue.Undefined;
+    }
+
+    private static partial JsValue GetXMLHttpRequestTimeout(JsRealm realm, XhrRequest self, JsObject wrapper) =>
+        JsValue.Number(unchecked((uint)self.Timeout));
+
+    // [XHR] The timeout counts from the start of the send, even when set later.
+    private static partial void SetXMLHttpRequestTimeout(JsRealm realm, XhrRequest self, JsObject wrapper, JsValue value)
+    {
+        self.Timeout = IdlMarshal.ToUnsignedLong(realm, value);
+        var x = (XhrObject)wrapper;
+        if (self.Sending && x.Cts is { } cts)
+        {
+            ScheduleTimeout(x, cts);
+        }
+    }
+
+    private static void ScheduleTimeout(XhrObject x, CancellationTokenSource cts)
+    {
+        var timeout = unchecked((uint)x.Request.Timeout);
+        if (timeout == 0)
+        {
+            cts.CancelAfter(Timeout.InfiniteTimeSpan);
+            return;
+        }
+
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(x.SendStarted);
+        var remaining = TimeSpan.FromMilliseconds(timeout) - elapsed;
+        cts.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
     }
 
     private static partial JsValue GetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper) => JsValue.String(self.ResponseType);
@@ -214,10 +257,22 @@ internal static partial class WebXhrBindings
         var runtime = x.Runtime;
         var realm = runtime.Realm;
         var request = x.Request;
+        var url = request.Url!;
+        BlobUrlEntry? blobEntry = url.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, url) : null;
+        request.BeginSend(body?.Length ?? 0);
+        var upload = UploadTarget(realm, x);
+        x.UploadListening = upload.HasListeners;
+        if (url.IsBlob && blobEntry is null)
+        {
+            RequestError(realm, x, "error");
+            return;
+        }
+
         var networkRequest = new NetworkRequest
         {
             Method = request.Method,
-            Url = request.Url!,
+            Url = url,
+            BlobUrlEntry = blobEntry,
             Headers = request.RequestHeaders.Clone(),
             Body = body,
             Origin = WebSocketBinding.DocumentOrigin(realm, x.Document),
@@ -233,7 +288,19 @@ internal static partial class WebXhrBindings
 
         var cts = new CancellationTokenSource();
         x.Cts = cts;
-        FireEvent(realm, x, "loadstart");
+        x.SendStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        ScheduleTimeout(x, cts);
+        FireProgress(x.HostTarget, "loadstart", 0, 0);
+        if (!request.UploadComplete && x.UploadListening)
+        {
+            FireProgress(upload.Target, "loadstart", 0, request.RequestBodyLength);
+        }
+
+        // A loadstart listener can abort or reopen the request.
+        if (!request.IsOpened || !request.Sending || !ReferenceEquals(x.Cts, cts))
+        {
+            return;
+        }
 
         // STARLING_DIAG_NET=1 surfaces every XHR through the JS console.
         var diagNet = Environment.GetEnvironmentVariable("STARLING_DIAG_NET") == "1";
@@ -271,6 +338,14 @@ internal static partial class WebXhrBindings
                     return;
                 }
 
+                // Only abort and the timeout cancel the token, and abort returned above.
+                if (cts.IsCancellationRequested)
+                {
+                    x.Cts = null;
+                    RequestError(realm, x, "timeout");
+                    return;
+                }
+
                 x.Cts = null;
                 if (result.IsErr)
                 {
@@ -283,10 +358,7 @@ internal static partial class WebXhrBindings
                         realm.ConsoleSink(ConsoleLevel.Warn, $"[net:xhr] ERR {request.Method} {request.RequestUrl}: {result.Error.Message}");
                     }
 
-                    request.Fail();
-                    FireEvent(realm, x, "readystatechange");
-                    FireEvent(realm, x, "error");
-                    FireEvent(realm, x, "loadend");
+                    RequestError(realm, x, "error");
                     return;
                 }
 
@@ -296,36 +368,70 @@ internal static partial class WebXhrBindings
                     realm.ConsoleSink(ConsoleLevel.Info, $"[net:xhr] {response.Status} {request.Method} {request.RequestUrl} ({bytes.Length} bytes)");
                 }
 
-                request.Receive(response, bytes, () => FireEvent(realm, x, "readystatechange"));
-                FireEvent(realm, x, "load");
-                FireEvent(realm, x, "loadend");
+                // [XHR] process request end-of-body.
+                if (!request.UploadComplete)
+                {
+                    request.CompleteUpload();
+                    if (x.UploadListening)
+                    {
+                        var length = request.RequestBodyLength;
+                        FireProgress(upload.Target, "progress", length, length);
+                        FireProgress(upload.Target, "load", length, length);
+                        FireProgress(upload.Target, "loadend", length, length);
+                    }
+                }
+
+                // [XHR] handle response end-of-body.
+                double transmitted = 0;
+                double total = 0;
+                request.Receive(response, bytes, () => FireEvent(x, "readystatechange"), () =>
+                {
+                    transmitted = request.ResponseBytes.Length;
+                    total = request.ResponseLength;
+                    FireProgress(x.HostTarget, "progress", transmitted, total);
+                });
+                FireProgress(x.HostTarget, "load", transmitted, total);
+                FireProgress(x.HostTarget, "loadend", transmitted, total);
             }));
         }, CancellationToken.None);
     }
 
-    private static void FireEvent(JsRealm realm, XhrObject x, string type)
+    /// <summary>[XHR] the request error steps for <paramref name="type"/>
+    /// (<c>error</c>, <c>abort</c> or <c>timeout</c>).</summary>
+    private static void RequestError(JsRealm realm, XhrObject x, string type)
     {
-        // Per-event on{type} handler.
-        var handler = x.Get("on" + type);
-        if (AbstractOperations.IsCallable(handler))
+        var uploadPending = !x.Request.UploadComplete;
+        x.Request.Fail();
+        FireEvent(x, "readystatechange");
+        if (uploadPending && x.UploadListening)
         {
-            try
-            {
-                AbstractOperations.Call(realm.ActiveVm, handler, JsValue.Object(x), Array.Empty<JsValue>());
-            }
-            catch (JsThrow ex)
-            {
-                ErrorReporting.Report(realm, ex.Value, ex, "Uncaught (in XHR)");
-            }
+            var upload = UploadTarget(realm, x).Target;
+            FireProgress(upload, type, 0, 0);
+            FireProgress(upload, "loadend", 0, 0);
         }
-        FireEventOnly(realm, x, type);
+
+        FireProgress(x.HostTarget, type, 0, 0);
+        FireProgress(x.HostTarget, "loadend", 0, 0);
     }
 
-    private static void FireEventOnly(JsRealm realm, XhrObject x, string type)
+    private static (InMemoryEventTarget Target, bool HasListeners) UploadTarget(JsRealm realm, XhrObject x)
     {
-        var ev = new Starling.Dom.Events.Event(type);
-        x.HostTarget.DispatchEvent(ev);
+        var target = ((XhrUploadObject)IdlInterfaces.Wrap(realm, x.Request.Upload).AsObject).HostTarget;
+        return (target, target.ListenersSnapshot().Any(listener => !listener.Removed));
     }
+
+    private static void FireEvent(XhrObject x, string type) =>
+        x.HostTarget.DispatchEvent(new Event(type) { IsTrusted = true });
+
+    // [XHR] "fire a progress event": lengthComputable is whether the total is known.
+    private static void FireProgress(EventTarget target, string type, double loaded, double total) =>
+        target.DispatchEvent(new ProgressEvent(type)
+        {
+            IsTrusted = true,
+            Loaded = loaded,
+            Total = total,
+            LengthComputable = total != 0,
+        });
 
     private static JsValue SafeJsonParse(JsRealm realm, string text)
     {

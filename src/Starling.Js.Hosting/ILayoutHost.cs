@@ -57,6 +57,12 @@ public interface ILayoutHost
     /// has no computed style.</summary>
     string GetComputedProperty(Element element, string propertyName);
 
+    /// <summary>Computed value of <paramref name="propertyName"/> on
+    /// <paramref name="element"/> before animations and transitions apply,
+    /// formatted as <see cref="GetComputedProperty"/> formats it. Default:
+    /// empty, meaning unknown.</summary>
+    string GetBaseComputedProperty(Element element, string propertyName) => string.Empty;
+
     /// <summary>Computed value of <paramref name="propertyName"/> on the
     /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
     /// <c>"marker"</c>) of <paramref name="element"/>, formatted as
@@ -172,11 +178,13 @@ public readonly record struct ScrollMetrics(
     double ClientLeft = 0,
     double ClientTop = 0);
 
-/// <summary>HTMLElement-shaped offset / client metrics in CSS px.</summary>
+/// <summary>HTMLElement-shaped offset / client metrics in CSS px. <see cref="OffsetParent"/> is
+/// null when the element has no offset parent.</summary>
 public readonly record struct OffsetMetrics(
     double OffsetWidth,
     double OffsetHeight,
     double OffsetTop,
     double OffsetLeft,
     double ClientWidth,
-    double ClientHeight);
+    double ClientHeight,
+    Element? OffsetParent);

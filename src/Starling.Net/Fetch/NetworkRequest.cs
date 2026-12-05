@@ -16,6 +16,10 @@ public sealed record NetworkRequest
 
     public required StarlingUrl Url { get; init; }
 
+    /// <summary>The blob URL entry resolved when the script parsed a
+    /// <c>blob:</c> URL, or null to resolve it from the client's store.</summary>
+    public required BlobUrlEntry? BlobUrlEntry { get; init; }
+
     /// <summary>The author's headers. They contain no forbidden request-header.</summary>
     public required HttpHeaders Headers { get; init; }
 

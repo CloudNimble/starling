@@ -21,12 +21,30 @@ internal static partial class EventsBindings
 
         InstallAnimationEvent(realm);
         InstallTransitionEvent(realm);
-        InstallEvent(realm);
         InstallUIEvent(realm);
         InstallMouseEvent(realm);
+        InstallPointerEvent(realm);
+        InstallWheelEvent(realm);
         InstallKeyboardEvent(realm);
         InstallInputEvent(realm);
         InstallFocusEvent(realm);
+        InstallCompositionEvent(realm);
+        InstallTouch(realm);
+        InstallTouchList(realm);
+        InstallTouchEvent(realm);
+        InstallPopStateEvent(realm);
+        InstallHashChangeEvent(realm);
+        InstallPageTransitionEvent(realm);
+        InstallPageRevealEvent(realm);
+        InstallPageSwapEvent(realm);
+        InstallBeforeUnloadEvent(realm);
+        InstallToggleEvent(realm);
+        InstallCommandEvent(realm);
+        InstallProgressEvent(realm);
+        InstallAnimationPlaybackEvent(realm);
+        InstallContentVisibilityAutoStateChangeEvent(realm);
+        InstallEvent(realm);
+        IdlInterfaces.RegisterWrapper<TouchList>(realm, (proto, self) => TouchListProperties.Wrap(realm, proto, self));
     }
 
     private static void InstallAnimationEvent(JsRealm realm)
@@ -49,6 +67,371 @@ internal static partial class EventsBindings
             JsValue.Number(IdlMarshal.Receiver<TransitionEvent>(realm, thisValue, "TransitionEvent", "elapsedTime").ElapsedTime));
         IdlInterfaces.Getter(realm, prototype, "pseudoElement", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<TransitionEvent>(realm, thisValue, "TransitionEvent", "pseudoElement").PseudoElement));
+    }
+
+    private static void InstallUIEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<UiEvent>(realm, "UIEvent", "Event", 1, args => ConstructUIEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "view", thisValue =>
+            UIEventView(realm, IdlMarshal.Receiver<UiEvent>(realm, thisValue, "UIEvent", "view"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "detail", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<UiEvent>(realm, thisValue, "UIEvent", "detail").Detail));
+        IdlInterfaces.Operation(realm, prototype, "initUIEvent", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<UiEvent>(realm, thisValue, "UIEvent", "initUIEvent");
+            IdlMarshal.RequireArguments(realm, args, 1, "UIEvent", "initUIEvent");
+            return UIEventInitUIEvent(realm, self, args);
+        });
+        IdlInterfaces.Getter(realm, prototype, "which", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<UiEvent>(realm, thisValue, "UIEvent", "which").Which)));
+    }
+
+    private static void InstallMouseEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<MouseEvent>(realm, "MouseEvent", "UIEvent", 1, args => ConstructMouseEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "screenX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "screenX").ScreenX));
+        IdlInterfaces.Getter(realm, prototype, "screenY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "screenY").ScreenY));
+        IdlInterfaces.Getter(realm, prototype, "clientX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "clientX").ClientX));
+        IdlInterfaces.Getter(realm, prototype, "clientY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "clientY").ClientY));
+        IdlInterfaces.Getter(realm, prototype, "ctrlKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "ctrlKey").CtrlKey));
+        IdlInterfaces.Getter(realm, prototype, "shiftKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "shiftKey").ShiftKey));
+        IdlInterfaces.Getter(realm, prototype, "altKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "altKey").AltKey));
+        IdlInterfaces.Getter(realm, prototype, "metaKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "metaKey").MetaKey));
+        IdlInterfaces.Getter(realm, prototype, "button", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "button").Button));
+        IdlInterfaces.Getter(realm, prototype, "buttons", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "buttons").Buttons));
+        IdlInterfaces.Getter(realm, prototype, "relatedTarget", thisValue =>
+            IdlMarshal.Wrap<EventTarget>(realm, IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "relatedTarget").RelatedTarget));
+        IdlInterfaces.Operation(realm, prototype, "getModifierState", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "getModifierState");
+            IdlMarshal.RequireArguments(realm, args, 1, "MouseEvent", "getModifierState");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return JsValue.Boolean(self.GetModifierState(arg0));
+        });
+        IdlInterfaces.Getter(realm, prototype, "pageX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageX").ClientX));
+        IdlInterfaces.Getter(realm, prototype, "pageY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageY").ClientY));
+        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "x").ClientX));
+        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "y").ClientY));
+        IdlInterfaces.Getter(realm, prototype, "offsetX", thisValue =>
+            MouseEventOffsetX(realm, IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "offsetX"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "offsetY", thisValue =>
+            MouseEventOffsetY(realm, IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "offsetY"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "initMouseEvent", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "initMouseEvent");
+            IdlMarshal.RequireArguments(realm, args, 1, "MouseEvent", "initMouseEvent");
+            return MouseEventInitMouseEvent(realm, self, args);
+        });
+    }
+
+    private static void InstallPointerEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<PointerEvent>(realm, "PointerEvent", "MouseEvent", 1, args => ConstructPointerEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "pointerId", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "pointerId").PointerId));
+        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "width").Width));
+        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "height").Height));
+        IdlInterfaces.Getter(realm, prototype, "pressure", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "pressure").Pressure));
+        IdlInterfaces.Getter(realm, prototype, "tangentialPressure", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "tangentialPressure").TangentialPressure));
+        IdlInterfaces.Getter(realm, prototype, "tiltX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "tiltX").TiltX));
+        IdlInterfaces.Getter(realm, prototype, "tiltY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "tiltY").TiltY));
+        IdlInterfaces.Getter(realm, prototype, "twist", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "twist").Twist));
+        IdlInterfaces.Getter(realm, prototype, "altitudeAngle", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "altitudeAngle").AltitudeAngle));
+        IdlInterfaces.Getter(realm, prototype, "azimuthAngle", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "azimuthAngle").AzimuthAngle));
+        IdlInterfaces.Getter(realm, prototype, "pointerType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "pointerType").PointerType));
+        IdlInterfaces.Getter(realm, prototype, "isPrimary", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "isPrimary").IsPrimary));
+        IdlInterfaces.Getter(realm, prototype, "persistentDeviceId", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "persistentDeviceId").PersistentDeviceId));
+        IdlInterfaces.Operation(realm, prototype, "getCoalescedEvents", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "getCoalescedEvents");
+            return PointerEventGetCoalescedEvents(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getPredictedEvents", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "getPredictedEvents");
+            return PointerEventGetPredictedEvents(realm, self, thisValue.AsObject);
+        });
+    }
+
+    private static void InstallWheelEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<WheelEvent>(realm, "WheelEvent", "MouseEvent", 1, args => ConstructWheelEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "deltaX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<WheelEvent>(realm, thisValue, "WheelEvent", "deltaX").DeltaX));
+        IdlInterfaces.Getter(realm, prototype, "deltaY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<WheelEvent>(realm, thisValue, "WheelEvent", "deltaY").DeltaY));
+        IdlInterfaces.Getter(realm, prototype, "deltaZ", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<WheelEvent>(realm, thisValue, "WheelEvent", "deltaZ").DeltaZ));
+        IdlInterfaces.Getter(realm, prototype, "deltaMode", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<WheelEvent>(realm, thisValue, "WheelEvent", "deltaMode").DeltaMode)));
+    }
+
+    private static void InstallKeyboardEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<KeyboardEvent>(realm, "KeyboardEvent", "UIEvent", 1, args => ConstructKeyboardEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "key", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "key").Key));
+        IdlInterfaces.Getter(realm, prototype, "code", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "code").Code));
+        IdlInterfaces.Getter(realm, prototype, "location", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "location").Location)));
+        IdlInterfaces.Getter(realm, prototype, "ctrlKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "ctrlKey").CtrlKey));
+        IdlInterfaces.Getter(realm, prototype, "shiftKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "shiftKey").ShiftKey));
+        IdlInterfaces.Getter(realm, prototype, "altKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "altKey").AltKey));
+        IdlInterfaces.Getter(realm, prototype, "metaKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "metaKey").MetaKey));
+        IdlInterfaces.Getter(realm, prototype, "repeat", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "repeat").Repeat));
+        IdlInterfaces.Getter(realm, prototype, "isComposing", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "isComposing").IsComposing));
+        IdlInterfaces.Operation(realm, prototype, "getModifierState", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "getModifierState");
+            IdlMarshal.RequireArguments(realm, args, 1, "KeyboardEvent", "getModifierState");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return JsValue.Boolean(self.GetModifierState(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "initKeyboardEvent", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "initKeyboardEvent");
+            IdlMarshal.RequireArguments(realm, args, 1, "KeyboardEvent", "initKeyboardEvent");
+            return KeyboardEventInitKeyboardEvent(realm, self, args);
+        });
+        IdlInterfaces.Getter(realm, prototype, "charCode", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "charCode").CharCode)));
+        IdlInterfaces.Getter(realm, prototype, "keyCode", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "keyCode").KeyCode)));
+    }
+
+    private static void InstallInputEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<InputEvent>(realm, "InputEvent", "UIEvent", 1, args => ConstructInputEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "data", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "data").Data));
+        IdlInterfaces.Getter(realm, prototype, "isComposing", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "isComposing").IsComposing));
+        IdlInterfaces.Getter(realm, prototype, "inputType", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "inputType").InputType));
+    }
+
+    private static void InstallFocusEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<FocusEvent>(realm, "FocusEvent", "UIEvent", 1, args => ConstructFocusEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "relatedTarget", thisValue =>
+            IdlMarshal.Wrap<EventTarget>(realm, IdlMarshal.Receiver<FocusEvent>(realm, thisValue, "FocusEvent", "relatedTarget").RelatedTarget));
+    }
+
+    private static void InstallCompositionEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<CompositionEvent>(realm, "CompositionEvent", "UIEvent", 1, args => ConstructCompositionEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "data", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CompositionEvent>(realm, thisValue, "CompositionEvent", "data").Data));
+        IdlInterfaces.Operation(realm, prototype, "initCompositionEvent", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CompositionEvent>(realm, thisValue, "CompositionEvent", "initCompositionEvent");
+            IdlMarshal.RequireArguments(realm, args, 1, "CompositionEvent", "initCompositionEvent");
+            return CompositionEventInitCompositionEvent(realm, self, args);
+        });
+    }
+
+    private static void InstallTouch(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<Touch>(realm, "Touch", null, 1, args => ConstructTouch(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "identifier", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "identifier").Identifier));
+        IdlInterfaces.Getter(realm, prototype, "target", thisValue =>
+            IdlMarshal.Wrap<EventTarget>(realm, IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "target").Target));
+        IdlInterfaces.Getter(realm, prototype, "screenX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "screenX").ScreenX));
+        IdlInterfaces.Getter(realm, prototype, "screenY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "screenY").ScreenY));
+        IdlInterfaces.Getter(realm, prototype, "clientX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "clientX").ClientX));
+        IdlInterfaces.Getter(realm, prototype, "clientY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "clientY").ClientY));
+        IdlInterfaces.Getter(realm, prototype, "pageX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "pageX").PageX));
+        IdlInterfaces.Getter(realm, prototype, "pageY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "pageY").PageY));
+        IdlInterfaces.Getter(realm, prototype, "radiusX", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "radiusX").RadiusX));
+        IdlInterfaces.Getter(realm, prototype, "radiusY", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "radiusY").RadiusY));
+        IdlInterfaces.Getter(realm, prototype, "rotationAngle", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "rotationAngle").RotationAngle));
+        IdlInterfaces.Getter(realm, prototype, "force", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "force").Force));
+        IdlInterfaces.Getter(realm, prototype, "altitudeAngle", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "altitudeAngle").AltitudeAngle));
+        IdlInterfaces.Getter(realm, prototype, "azimuthAngle", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "azimuthAngle").AzimuthAngle));
+        IdlInterfaces.Getter(realm, prototype, "touchType", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<Touch>(realm, thisValue, "Touch", "touchType").TouchType switch { TouchType.Direct => "direct", TouchType.Stylus => "stylus", _ => throw new InvalidOperationException("Invalid TouchType.") }));
+    }
+
+    private static void InstallTouchList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<TouchList>(realm, "TouchList", null);
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<TouchList>(realm, thisValue, "TouchList", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TouchList>(realm, thisValue, "TouchList", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "TouchList", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.Item(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallTouchEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<TouchEvent>(realm, "TouchEvent", "UIEvent", 1, args => ConstructTouchEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "touches", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "touches").Touches));
+        IdlInterfaces.Getter(realm, prototype, "targetTouches", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "targetTouches").TargetTouches));
+        IdlInterfaces.Getter(realm, prototype, "changedTouches", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "changedTouches").ChangedTouches));
+        IdlInterfaces.Getter(realm, prototype, "altKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "altKey").AltKey));
+        IdlInterfaces.Getter(realm, prototype, "metaKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "metaKey").MetaKey));
+        IdlInterfaces.Getter(realm, prototype, "ctrlKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "ctrlKey").CtrlKey));
+        IdlInterfaces.Getter(realm, prototype, "shiftKey", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "shiftKey").ShiftKey));
+        IdlInterfaces.Operation(realm, prototype, "getModifierState", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TouchEvent>(realm, thisValue, "TouchEvent", "getModifierState");
+            IdlMarshal.RequireArguments(realm, args, 1, "TouchEvent", "getModifierState");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return JsValue.Boolean(self.GetModifierState(arg0));
+        });
+    }
+
+    private static void InstallPopStateEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<PopStateEvent>(realm, "PopStateEvent", "Event", 1, args => ConstructPopStateEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "state", thisValue =>
+            PopStateEventState(realm, IdlMarshal.Receiver<PopStateEvent>(realm, thisValue, "PopStateEvent", "state"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "hasUAVisualTransition", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<PopStateEvent>(realm, thisValue, "PopStateEvent", "hasUAVisualTransition").HasUAVisualTransition));
+    }
+
+    private static void InstallHashChangeEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<HashChangeEvent>(realm, "HashChangeEvent", "Event", 1, args => ConstructHashChangeEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "oldURL", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<HashChangeEvent>(realm, thisValue, "HashChangeEvent", "oldURL").OldURL));
+        IdlInterfaces.Getter(realm, prototype, "newURL", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<HashChangeEvent>(realm, thisValue, "HashChangeEvent", "newURL").NewURL));
+    }
+
+    private static void InstallPageTransitionEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<PageTransitionEvent>(realm, "PageTransitionEvent", "Event", 1, args => ConstructPageTransitionEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "persisted", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<PageTransitionEvent>(realm, thisValue, "PageTransitionEvent", "persisted").Persisted));
+    }
+
+    private static void InstallPageRevealEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<PageRevealEvent>(realm, "PageRevealEvent", "Event", 1, args => ConstructPageRevealEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "viewTransition", thisValue =>
+            PageRevealEventViewTransition(realm, IdlMarshal.Receiver<PageRevealEvent>(realm, thisValue, "PageRevealEvent", "viewTransition"), thisValue.AsObject));
+    }
+
+    private static void InstallPageSwapEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<PageSwapEvent>(realm, "PageSwapEvent", "Event", 1, args => ConstructPageSwapEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "activation", thisValue =>
+            PageSwapEventActivation(realm, IdlMarshal.Receiver<PageSwapEvent>(realm, thisValue, "PageSwapEvent", "activation"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "viewTransition", thisValue =>
+            PageSwapEventViewTransition(realm, IdlMarshal.Receiver<PageSwapEvent>(realm, thisValue, "PageSwapEvent", "viewTransition"), thisValue.AsObject));
+    }
+
+    private static void InstallBeforeUnloadEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<BeforeUnloadEvent>(realm, "BeforeUnloadEvent", "Event");
+        IdlInterfaces.Accessor(realm, prototype, "returnValue", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<BeforeUnloadEvent>(realm, thisValue, "BeforeUnloadEvent", "returnValue").ReturnValue), (thisValue, value) => IdlMarshal.Receiver<BeforeUnloadEvent>(realm, thisValue, "BeforeUnloadEvent", "returnValue").ReturnValue = IdlMarshal.ToDomString(realm, value));
+    }
+
+    private static void InstallToggleEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<ToggleEvent>(realm, "ToggleEvent", "Event", 1, args => ConstructToggleEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "oldState", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<ToggleEvent>(realm, thisValue, "ToggleEvent", "oldState").OldState));
+        IdlInterfaces.Getter(realm, prototype, "newState", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<ToggleEvent>(realm, thisValue, "ToggleEvent", "newState").NewState));
+        IdlInterfaces.Getter(realm, prototype, "source", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ToggleEvent>(realm, thisValue, "ToggleEvent", "source").Source));
+    }
+
+    private static void InstallCommandEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<CommandEvent>(realm, "CommandEvent", "Event", 1, args => ConstructCommandEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "source", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<CommandEvent>(realm, thisValue, "CommandEvent", "source").Source));
+        IdlInterfaces.Getter(realm, prototype, "command", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CommandEvent>(realm, thisValue, "CommandEvent", "command").Command));
+    }
+
+    private static void InstallProgressEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<ProgressEvent>(realm, "ProgressEvent", "Event", 1, args => ConstructProgressEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "lengthComputable", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<ProgressEvent>(realm, thisValue, "ProgressEvent", "lengthComputable").LengthComputable));
+        IdlInterfaces.Getter(realm, prototype, "loaded", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<ProgressEvent>(realm, thisValue, "ProgressEvent", "loaded").Loaded));
+        IdlInterfaces.Getter(realm, prototype, "total", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<ProgressEvent>(realm, thisValue, "ProgressEvent", "total").Total));
+    }
+
+    private static void InstallAnimationPlaybackEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<AnimationPlaybackEvent>(realm, "AnimationPlaybackEvent", "Event", 1, args => ConstructAnimationPlaybackEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "currentTime", thisValue =>
+            (IdlMarshal.Receiver<AnimationPlaybackEvent>(realm, thisValue, "AnimationPlaybackEvent", "currentTime").CurrentTime is { } number ? JsValue.Number(number) : JsValue.Null));
+        IdlInterfaces.Getter(realm, prototype, "timelineTime", thisValue =>
+            (IdlMarshal.Receiver<AnimationPlaybackEvent>(realm, thisValue, "AnimationPlaybackEvent", "timelineTime").TimelineTime is { } number ? JsValue.Number(number) : JsValue.Null));
+    }
+
+    private static void InstallContentVisibilityAutoStateChangeEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<ContentVisibilityAutoStateChangeEvent>(realm, "ContentVisibilityAutoStateChangeEvent", "Event", 1, args => ConstructContentVisibilityAutoStateChangeEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "skipped", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<ContentVisibilityAutoStateChangeEvent>(realm, thisValue, "ContentVisibilityAutoStateChangeEvent", "skipped").Skipped));
     }
 
     private static void InstallEvent(JsRealm realm)
@@ -104,82 +487,76 @@ internal static partial class EventsBindings
         });
     }
 
-    private static void InstallUIEvent(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "UIEvent");
-        IdlInterfaces.Getter(realm, prototype, "detail", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<UiEvent>(realm, thisValue, "UIEvent", "detail").Detail));
-    }
-
-    private static void InstallMouseEvent(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "MouseEvent");
-        IdlInterfaces.Getter(realm, prototype, "clientX", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "clientX").ClientX));
-        IdlInterfaces.Getter(realm, prototype, "clientY", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "clientY").ClientY));
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "x").ClientX));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "y").ClientY));
-        IdlInterfaces.Getter(realm, prototype, "screenX", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "screenX").ScreenX));
-        IdlInterfaces.Getter(realm, prototype, "screenY", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "screenY").ScreenY));
-        IdlInterfaces.Getter(realm, prototype, "pageX", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageX").ClientX));
-        IdlInterfaces.Getter(realm, prototype, "pageY", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageY").ClientY));
-        IdlInterfaces.Getter(realm, prototype, "button", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "button").Button));
-        IdlInterfaces.Getter(realm, prototype, "ctrlKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "ctrlKey").CtrlKey));
-        IdlInterfaces.Getter(realm, prototype, "shiftKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "shiftKey").ShiftKey));
-        IdlInterfaces.Getter(realm, prototype, "altKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "altKey").AltKey));
-        IdlInterfaces.Getter(realm, prototype, "metaKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "metaKey").MetaKey));
-        IdlInterfaces.Getter(realm, prototype, "relatedTarget", thisValue =>
-            IdlMarshal.Wrap<EventTarget>(realm, IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "relatedTarget").RelatedTarget));
-    }
-
-    private static void InstallKeyboardEvent(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "KeyboardEvent");
-        IdlInterfaces.Getter(realm, prototype, "key", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "key").Key));
-        IdlInterfaces.Getter(realm, prototype, "code", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "code").Code));
-        IdlInterfaces.Getter(realm, prototype, "repeat", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "repeat").Repeat));
-        IdlInterfaces.Getter(realm, prototype, "ctrlKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "ctrlKey").CtrlKey));
-        IdlInterfaces.Getter(realm, prototype, "shiftKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "shiftKey").ShiftKey));
-        IdlInterfaces.Getter(realm, prototype, "altKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "altKey").AltKey));
-        IdlInterfaces.Getter(realm, prototype, "metaKey", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<KeyboardEvent>(realm, thisValue, "KeyboardEvent", "metaKey").MetaKey));
-    }
-
-    private static void InstallInputEvent(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "InputEvent");
-        IdlInterfaces.Getter(realm, prototype, "data", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "data").Data));
-        IdlInterfaces.Getter(realm, prototype, "inputType", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<InputEvent>(realm, thisValue, "InputEvent", "inputType").InputType));
-    }
-
-    private static void InstallFocusEvent(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "FocusEvent");
-        IdlInterfaces.Getter(realm, prototype, "relatedTarget", thisValue =>
-            IdlMarshal.Wrap<EventTarget>(realm, IdlMarshal.Receiver<FocusEvent>(realm, thisValue, "FocusEvent", "relatedTarget").RelatedTarget));
-    }
+    internal static readonly IdlLegacyObject<TouchList>.Indexed TouchListProperties = new(
+        self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), null);
 
     private static partial Func<AnimationEvent> ConstructAnimationEvent(JsRealm realm, JsValue[] args);
 
     private static partial Func<TransitionEvent> ConstructTransitionEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue UIEventView(JsRealm realm, UiEvent self, JsObject wrapper);
+
+    private static partial JsValue UIEventInitUIEvent(JsRealm realm, UiEvent self, JsValue[] args);
+
+    private static partial Func<UiEvent> ConstructUIEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue MouseEventOffsetX(JsRealm realm, MouseEvent self, JsObject wrapper);
+
+    private static partial JsValue MouseEventOffsetY(JsRealm realm, MouseEvent self, JsObject wrapper);
+
+    private static partial JsValue MouseEventInitMouseEvent(JsRealm realm, MouseEvent self, JsValue[] args);
+
+    private static partial Func<MouseEvent> ConstructMouseEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue PointerEventGetCoalescedEvents(JsRealm realm, PointerEvent self, JsObject wrapper);
+
+    private static partial JsValue PointerEventGetPredictedEvents(JsRealm realm, PointerEvent self, JsObject wrapper);
+
+    private static partial Func<PointerEvent> ConstructPointerEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<WheelEvent> ConstructWheelEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue KeyboardEventInitKeyboardEvent(JsRealm realm, KeyboardEvent self, JsValue[] args);
+
+    private static partial Func<KeyboardEvent> ConstructKeyboardEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<InputEvent> ConstructInputEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<FocusEvent> ConstructFocusEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue CompositionEventInitCompositionEvent(JsRealm realm, CompositionEvent self, JsValue[] args);
+
+    private static partial Func<CompositionEvent> ConstructCompositionEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<Touch> ConstructTouch(JsRealm realm, JsValue[] args);
+
+    private static partial Func<TouchEvent> ConstructTouchEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue PopStateEventState(JsRealm realm, PopStateEvent self, JsObject wrapper);
+
+    private static partial Func<PopStateEvent> ConstructPopStateEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<HashChangeEvent> ConstructHashChangeEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<PageTransitionEvent> ConstructPageTransitionEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue PageRevealEventViewTransition(JsRealm realm, PageRevealEvent self, JsObject wrapper);
+
+    private static partial Func<PageRevealEvent> ConstructPageRevealEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue PageSwapEventActivation(JsRealm realm, PageSwapEvent self, JsObject wrapper);
+
+    private static partial JsValue PageSwapEventViewTransition(JsRealm realm, PageSwapEvent self, JsObject wrapper);
+
+    private static partial Func<PageSwapEvent> ConstructPageSwapEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<ToggleEvent> ConstructToggleEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<CommandEvent> ConstructCommandEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<ProgressEvent> ConstructProgressEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<AnimationPlaybackEvent> ConstructAnimationPlaybackEvent(JsRealm realm, JsValue[] args);
+
+    private static partial Func<ContentVisibilityAutoStateChangeEvent> ConstructContentVisibilityAutoStateChangeEvent(JsRealm realm, JsValue[] args);
 }

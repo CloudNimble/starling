@@ -19,12 +19,24 @@ internal static partial class WebXhrBindings
             return;
         }
 
+        InstallXMLHttpRequestEventTarget(realm);
+        InstallXMLHttpRequestUpload(realm);
         InstallXMLHttpRequest(realm);
+    }
+
+    private static void InstallXMLHttpRequestEventTarget(JsRealm realm)
+    {
+        IdlInterfaces.Define<Starling.Net.Http.XhrEventTarget>(realm, "XMLHttpRequestEventTarget", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+    }
+
+    private static void InstallXMLHttpRequestUpload(JsRealm realm)
+    {
+        IdlInterfaces.Define<Starling.Net.Http.XhrUpload>(realm, "XMLHttpRequestUpload", "XMLHttpRequestEventTarget");
     }
 
     private static void InstallXMLHttpRequest(JsRealm realm)
     {
-        var prototype = IdlInterfaces.DefineConstructible<Starling.Net.Http.XhrRequest>(realm, "XMLHttpRequest", IdlInterfaces.OptionalParent(realm, "EventTarget"), 0, args =>
+        var prototype = IdlInterfaces.DefineConstructible<Starling.Net.Http.XhrRequest>(realm, "XMLHttpRequest", "XMLHttpRequestEventTarget", 0, args =>
         {
             return () => new Starling.Net.Http.XhrRequest();
         });
@@ -44,9 +56,14 @@ internal static partial class WebXhrBindings
             var arg1 = IdlMarshal.ToByteString(realm, IdlMarshal.Argument(args, 1));
             return XMLHttpRequestSetRequestHeader(realm, self, thisValue.AsObject, arg0, arg1);
         });
+        IdlInterfaces.Accessor(realm, prototype, "timeout", thisValue =>
+            GetXMLHttpRequestTimeout(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "timeout"), thisValue.AsObject), (thisValue, value) =>
+            SetXMLHttpRequestTimeout(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "timeout"), thisValue.AsObject, value));
         IdlInterfaces.Accessor(realm, prototype, "withCredentials", thisValue =>
             GetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject), (thisValue, value) =>
             SetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject, value));
+        IdlInterfaces.Getter(realm, prototype, "upload", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "upload").Upload));
         IdlInterfaces.Operation(realm, prototype, "send", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "send");
@@ -97,6 +114,10 @@ internal static partial class WebXhrBindings
     private static partial JsValue XMLHttpRequestOpen(JsRealm realm, Starling.Net.Http.XhrRequest self, JsValue[] args);
 
     private static partial JsValue XMLHttpRequestSetRequestHeader(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, string @name, string @value);
+
+    private static partial JsValue GetXMLHttpRequestTimeout(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
+
+    private static partial void SetXMLHttpRequestTimeout(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, JsValue value);
 
     private static partial JsValue GetXMLHttpRequestWithCredentials(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
 

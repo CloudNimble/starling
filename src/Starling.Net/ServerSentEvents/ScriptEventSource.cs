@@ -253,6 +253,7 @@ public sealed class ScriptEventSource
         {
             Method = "GET",
             Url = _url,
+            BlobUrlEntry = null,
             Headers = headers,
             Body = null,
             Origin = documentOrigin,

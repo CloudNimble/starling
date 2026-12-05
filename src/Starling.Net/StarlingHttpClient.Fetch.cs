@@ -80,6 +80,11 @@ public sealed partial class StarlingHttpClient
                     return DataResponse();
                 }
 
+                if (Current.IsBlob)
+                {
+                    return BlobResponse();
+                }
+
                 if (_tainting == Tainting.Cors && NeedsPreflight() && await PreflightAsync(ct).ConfigureAwait(false) is { } preflightFailure)
                 {
                     return Result<NetworkResponse, FetchFailure>.Err(preflightFailure);
@@ -146,7 +151,7 @@ public sealed partial class StarlingHttpClient
 
             if (_tainting == Tainting.Basic && Referrers.SameOrigin(UrlComponents.Origin(Current), request.Origin))
             {
-                return Current.IsHttp || Current.IsHttps ? null : $"The scheme '{Current.Scheme}' is not supported.";
+                return Current.IsHttp || Current.IsHttps || Current.IsBlob ? null : $"The scheme '{Current.Scheme}' is not supported.";
             }
 
             switch (request.Mode)
@@ -465,6 +470,28 @@ public sealed partial class StarlingHttpClient
 
             return Result<NetworkResponse, FetchFailure>.Ok(
                 new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null));
+        }
+
+        // Fetch "scheme fetch" for a same-origin blob: URL. Only GET reads a blob.
+        private Result<NetworkResponse, FetchFailure> BlobResponse()
+        {
+            var entry = request.BlobUrlEntry ?? client.BlobUrls.Resolve(Current);
+            if (entry is null || _method != "GET")
+            {
+                return Blocked("The blob: URL names no blob, or the method is not GET.");
+            }
+
+            var bytes = entry.Blob.Bytes.ToArray();
+            if (request.Integrity.Length > 0 && !Integrity.Matches(bytes, request.Integrity))
+            {
+                return Blocked("The response does not match the request's integrity metadata.");
+            }
+
+            var headers = new HttpHeaders();
+            headers.Set("Content-Length", bytes.Length.ToString(CultureInfo.InvariantCulture));
+            headers.Set("Content-Type", entry.Blob.Type);
+            return Result<NetworkResponse, FetchFailure>.Ok(
+                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], new MemoryStream(bytes, writable: false), owner: null));
         }
 
         private static HttpHeaders BasicHeaders(HttpHeaders headers)

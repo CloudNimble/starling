@@ -528,6 +528,7 @@ public sealed class FetchAlgorithmTests
     {
         Method = "GET",
         Url = UrlParser.Parse(url).Value,
+        BlobUrlEntry = null,
         Headers = new HttpHeaders(),
         Body = null,
         Origin = origin,

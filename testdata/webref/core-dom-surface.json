@@ -1666,6 +1666,7 @@
       "type": "Location?",
       "nullable": true,
       "readonly": true,
+      "putForwards": "href",
       "required": false,
       "descriptor": {
         "kind": "accessor",
@@ -5040,6 +5041,7 @@
       "type": "DOMTokenList",
       "nullable": false,
       "readonly": true,
+      "putForwards": "value",
       "required": true,
       "descriptor": {
         "kind": "accessor",
@@ -5820,6 +5822,7 @@
       "type": "DOMTokenList",
       "nullable": false,
       "readonly": true,
+      "putForwards": "value",
       "required": false,
       "descriptor": {
         "kind": "accessor",

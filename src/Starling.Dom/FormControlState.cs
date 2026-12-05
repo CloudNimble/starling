@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace Starling.Dom;
+
+/// <summary>
+/// HTML form control state that lives outside content attributes. A null checkedness or
+/// selectedness means the control still follows its content attribute.
+/// </summary>
+internal sealed class FormControlState
+{
+    /// <summary>The checkedness of an input once script or the user changed it. Setting it
+    /// sets the dirty checkedness flag.</summary>
+    public bool? Checkedness { get; set; }
+
+    public bool Indeterminate { get; set; }
+
+    /// <summary>The selectedness of an option once script, the user or the select's
+    /// selectedness algorithm changed it.</summary>
+    public bool? Selectedness { get; private set; }
+
+    /// <summary>An option's dirtiness: true once script or the user set its selectedness.</summary>
+    public bool SelectednessDirty { get; private set; }
+
+    /// <summary>True once the user edited the value. The tooLong and tooShort constraints
+    /// apply only then.</summary>
+    public bool UserEditedValue { get; set; }
+
+    /// <summary>The output element's default value override, set once script assigned its value.</summary>
+    public string? OutputDefaultOverride { get; set; }
+
+    /// <summary>The element's ValidityState, which reads live state on each access.</summary>
+    public ValidityState? Validity { get; set; }
+
+    /// <summary>A select's options collection.</summary>
+    public HtmlOptionsCollection? OptionsCollection { get; set; }
+
+    /// <summary>The element's dataset map.</summary>
+    public DomStringMap? Dataset { get; set; }
+
+    /// <summary>A form's elements collection.</summary>
+    public HtmlFormControlsCollection? ControlsCollection { get; set; }
+
+    public void SetSelectedness(bool selected, bool dirty)
+    {
+        Selectedness = selected;
+        SelectednessDirty |= dirty;
+    }
+
+    /// <summary>Returns a clean option to its selected content attribute.</summary>
+    public void ResetSelectedness()
+    {
+        Selectedness = null;
+        SelectednessDirty = false;
+    }
+
+    /// <summary>HTML cloning steps of input and option: checkedness, selectedness and their
+    /// dirty flags carry over.</summary>
+    public void CopyFrom(FormControlState source)
+    {
+        Checkedness = source.Checkedness;
+        Selectedness = source.Selectedness;
+        SelectednessDirty = source.SelectednessDirty;
+    }
+}

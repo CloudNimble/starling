@@ -1,19 +1,59 @@
 {
   "name": "Events",
+  "exotics": [
+    { "interface": "TouchList", "implementation": "TouchList" }
+  ],
   "interfaces": [
     { "name": "AnimationEvent", "implementation": "AnimationEvent" },
-    { "name": "TransitionEvent", "implementation": "TransitionEvent" }
+    { "name": "TransitionEvent", "implementation": "TransitionEvent" },
+    { "name": "UIEvent", "implementation": "UiEvent" },
+    { "name": "MouseEvent", "implementation": "MouseEvent" },
+    { "name": "PointerEvent", "implementation": "PointerEvent" },
+    { "name": "WheelEvent", "implementation": "WheelEvent" },
+    { "name": "KeyboardEvent", "implementation": "KeyboardEvent" },
+    { "name": "InputEvent", "implementation": "InputEvent" },
+    { "name": "FocusEvent", "implementation": "FocusEvent" },
+    { "name": "CompositionEvent", "implementation": "CompositionEvent" },
+    { "name": "Touch", "implementation": "Touch" },
+    { "name": "TouchList", "implementation": "TouchList" },
+    { "name": "TouchEvent", "implementation": "TouchEvent" },
+    { "name": "PopStateEvent", "implementation": "PopStateEvent" },
+    { "name": "HashChangeEvent", "implementation": "HashChangeEvent" },
+    { "name": "PageTransitionEvent", "implementation": "PageTransitionEvent" },
+    { "name": "PageRevealEvent", "implementation": "PageRevealEvent" },
+    { "name": "PageSwapEvent", "implementation": "PageSwapEvent" },
+    { "name": "BeforeUnloadEvent", "implementation": "BeforeUnloadEvent" },
+    { "name": "ToggleEvent", "implementation": "ToggleEvent" },
+    { "name": "CommandEvent", "implementation": "CommandEvent" },
+    { "name": "ProgressEvent", "implementation": "ProgressEvent" },
+    { "name": "AnimationPlaybackEvent", "implementation": "AnimationPlaybackEvent" },
+    { "name": "ContentVisibilityAutoStateChangeEvent", "implementation": "ContentVisibilityAutoStateChangeEvent" }
   ],
   "extensions": [
-    { "interface": "Event", "members": ["type", "target", "srcElement", "currentTarget", "bubbles", "cancelable", "composed", "defaultPrevented", "isTrusted", "initEvent", "preventDefault", "stopPropagation", "stopImmediatePropagation"] },
-    { "interface": "UIEvent", "members": ["detail"] },
-    { "interface": "MouseEvent", "members": ["clientX", "clientY", "x", "y", "screenX", "screenY", "pageX", "pageY", "button", "ctrlKey", "shiftKey", "altKey", "metaKey", "relatedTarget"] },
-    { "interface": "KeyboardEvent", "members": ["key", "code", "repeat", "ctrlKey", "shiftKey", "altKey", "metaKey"] },
-    { "interface": "InputEvent", "members": ["data", "inputType"] },
-    { "interface": "FocusEvent", "members": ["relatedTarget"] }
+    { "interface": "Event", "members": ["type", "target", "srcElement", "currentTarget", "bubbles", "cancelable", "composed", "defaultPrevented", "isTrusted", "initEvent", "preventDefault", "stopPropagation", "stopImmediatePropagation"] }
   ],
-  "implementedAs": { "Event.srcElement": "Target", "MouseEvent.x": "ClientX", "MouseEvent.y": "ClientY", "MouseEvent.pageX": "ClientX", "MouseEvent.pageY": "ClientY" },
+  "implementedAs": {
+    "Event.srcElement": "Target",
+    "MouseEvent.x": "ClientX", "MouseEvent.y": "ClientY", "MouseEvent.pageX": "ClientX", "MouseEvent.pageY": "ClientY",
+    "TouchList.length": "Length"
+  },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["AnimationEvent.constructor", "TransitionEvent.constructor"],
-  "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation"]
+  "escapeHatches": [
+    "AnimationEvent.constructor", "TransitionEvent.constructor",
+    "UIEvent.constructor", "UIEvent.view", "UIEvent.initUIEvent",
+    "MouseEvent.constructor", "MouseEvent.initMouseEvent", "MouseEvent.offsetX", "MouseEvent.offsetY",
+    "PointerEvent.constructor", "PointerEvent.getCoalescedEvents", "PointerEvent.getPredictedEvents",
+    "WheelEvent.constructor",
+    "KeyboardEvent.constructor", "KeyboardEvent.initKeyboardEvent",
+    "InputEvent.constructor", "FocusEvent.constructor",
+    "CompositionEvent.constructor", "CompositionEvent.initCompositionEvent",
+    "Touch.constructor", "TouchEvent.constructor",
+    "PopStateEvent.constructor", "PopStateEvent.state",
+    "HashChangeEvent.constructor", "PageTransitionEvent.constructor",
+    "PageRevealEvent.constructor", "PageRevealEvent.viewTransition",
+    "PageSwapEvent.constructor", "PageSwapEvent.activation", "PageSwapEvent.viewTransition",
+    "ToggleEvent.constructor", "CommandEvent.constructor", "ProgressEvent.constructor",
+    "AnimationPlaybackEvent.constructor", "ContentVisibilityAutoStateChangeEvent.constructor"
+  ],
+  "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation", "MouseEvent.layerX", "MouseEvent.layerY"]
 }

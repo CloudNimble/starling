@@ -105,10 +105,18 @@ public static class FetchBinding
             return promise;
         }
 
+        BlobUrlEntry? blobEntry = null;
+        if (request.ParsedUrl.IsBlob && (blobEntry = FileApiBinding.ResolveSameOrigin(realm, request.ParsedUrl)) is null)
+        {
+            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {request.Url} names no blob this page may read"));
+            return promise;
+        }
+
         var networkRequest = new NetworkRequest
         {
             Method = request.Method,
             Url = request.ParsedUrl,
+            BlobUrlEntry = blobEntry,
             Headers = request.Headers.Clone(),
             Body = requestBody?.Source,
             Origin = WebSocketBinding.DocumentOrigin(realm, document),
