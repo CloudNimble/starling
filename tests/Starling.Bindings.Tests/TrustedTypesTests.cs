@@ -91,4 +91,21 @@ public sealed class TrustedTypesTests
 
         page.Log.Should().Equal("<i>a</i><b>b</b>|https://a.test/s.js");
     }
+
+    [SpecFact]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-performeval", "19.2.1.1 PerformEval")]
+    public void Eval_runs_the_code_of_a_TrustedScript()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var policy = trustedTypes.createPolicy('s', { createScript: function (s) { return s; } });
+            log('eval ' + String(eval(policy.createScript('1+1'))));
+            log('empty ' + String(eval(trustedTypes.emptyScript)));
+            log('indirect ' + (0, eval)(policy.createScript('2*3')));
+            var plain = { toString: function () { return '9'; } };
+            log('object ' + (eval(plain) === plain));
+            """);
+
+        page.Log.Should().Equal("eval 2", "empty undefined", "indirect 6", "object true");
+    }
 }

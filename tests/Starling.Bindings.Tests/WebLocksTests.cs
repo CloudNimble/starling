@@ -236,4 +236,25 @@ public sealed class WebLocksTests
 
         a.Log.Should().Equal("request SecurityError", "query SecurityError");
     }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#api-lock-manager-request", "3.3 request()")]
+    public void A_frame_window_waits_for_its_parents_lock()
+    {
+        using var a = Open("https://a.test/");
+        a.Run("""
+            var release;
+            navigator.locks.request('r', function () { log('top granted'); return new Promise(function (r) { release = r; }); });
+            var frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            frame.contentWindow.navigator.locks.request('r', function (lock) { log('frame granted ' + lock.name); });
+            """);
+        SharedHostWindow.Pump(a);
+        a.Log.Should().Equal("top granted");
+
+        a.Run("release();");
+        SharedHostWindow.Pump(a);
+
+        a.Log.Should().Equal("top granted", "frame granted r");
+    }
 }

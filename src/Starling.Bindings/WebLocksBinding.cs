@@ -107,6 +107,11 @@ internal static partial class WebLocksBindings
     // requester's event loop: the lock is released once the callback's promise settles.
     private static void Granted(JsRealm realm, LockManager manager, HeldLock held, JsValue callback, JsPromise released)
     {
+        if (manager.Closed)
+        {
+            return;
+        }
+
         var waiting = new JsPromise(realm.PromisePrototype);
         Settle(realm, waiting, () => Invoke(realm, callback, IdlInterfaces.Wrap(realm, held)));
         var release = new JsNativeFunction(realm, "", 1, (_, _) =>

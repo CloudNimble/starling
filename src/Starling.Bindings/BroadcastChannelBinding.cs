@@ -13,8 +13,11 @@ internal static class BroadcastChannelBinding
     {
         public BroadcastChannelHub Hub { get; } = hub;
 
-        // Each opaque-origin window is its own origin.
-        public object OpaqueOrigin { get; } = new();
+        /// <summary>The serialized origin of the current document; "null" when opaque.</summary>
+        public string Origin { get; set; } = "null";
+
+        // Each opaque-origin document is its own origin.
+        public object OpaqueOrigin { get; set; } = new();
 
         public List<BroadcastChannel> Open { get; } = [];
     }
@@ -22,15 +25,20 @@ internal static class BroadcastChannelBinding
     private static readonly ConditionalWeakTable<JsRealm, RealmChannels> Realms = new();
 
     /// <summary>Defines <c>BroadcastChannel</c> in a window realm.</summary>
-    public static void Install(JsRuntime runtime, BroadcastChannelHub hub)
+    /// <param name="runtime">The window's runtime.</param>
+    /// <param name="hub">The host's hub.</param>
+    /// <param name="origin">The serialized origin of the window's document, or null when it is opaque.</param>
+    public static void Install(JsRuntime runtime, BroadcastChannelHub hub, string? origin)
     {
         var realm = runtime.Realm;
-        if (Realms.TryGetValue(realm, out _))
+        if (Realms.TryGetValue(realm, out var existing))
         {
+            existing.Origin = origin ?? "null";
+            existing.OpaqueOrigin = new object();
             return;
         }
 
-        Realms.Add(realm, new RealmChannels(hub));
+        Realms.Add(realm, new RealmChannels(hub) { Origin = origin ?? "null" });
         BroadcastChannelBindings.Install(realm);
         IdlInterfaces.RegisterWrapper<BroadcastChannel>(realm, (prototype, implementation) =>
         {
@@ -112,7 +120,7 @@ internal static partial class BroadcastChannelBindings
         {
             var channels = BroadcastChannelBinding.Channels(realm);
             channels.Open.RemoveAll(static c => c.Closed);
-            var origin = WebSocketBinding.DocumentOrigin(realm, WindowBinding.AssociatedDocument(realm));
+            var origin = channels.Origin;
             object key = origin == "null" ? channels.OpaqueOrigin : origin;
             var box = new StrongBox<BroadcastChannel?>();
             var loop = WindowEventLoop.For(realm);

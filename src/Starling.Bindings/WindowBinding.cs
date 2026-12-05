@@ -162,8 +162,7 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
-        var origin = WebSocketBinding.DocumentOrigin(realm, document);
-        var shelfOrigin = origin == "null" ? null : origin;
+        var shelfOrigin = StorageOrigin(state);
         var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock),
             new Hosting.LockManager(state.Locks, shelfOrigin), new Hosting.StorageManager(shelfOrigin));
         var host = new Hosting.WindowHost(state, navigator);
@@ -173,6 +172,8 @@ public static class WindowBinding
         WebLocksBindings.Install(realm);
         StorageManagerBindings.Install(realm);
         TrustedTypesBindings.Install(realm);
+        // Trusted Types §4.9: eval runs the code of a TrustedScript.
+        realm.HostGetCodeForEval = static value => IdlInterfaces.Unwrap<Hosting.TrustedScript>(JsValue.Object(value))?.Data;
         InstallNavigatorExtras(realm, navigator);
         InstallEventTargetWrapper<Hosting.MediaQueryList>(realm);
         InstallEventTargetWrapper<Hosting.VisualViewport>(realm);
@@ -232,7 +233,7 @@ public static class WindowBinding
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, state.History);
         StorageBinding.Install(runtime, state.LocalStorage.ForDocument(state.StorageUrl), state.SessionStorage.ForDocument(state.StorageUrl));
-        BroadcastChannelBinding.Install(runtime, state.BroadcastChannels);
+        BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, shelfOrigin);
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
@@ -586,6 +587,13 @@ public static class WindowBinding
             target.DispatchEvent(change);
         }
     }
+
+    // Storage "obtain a storage key": an about:blank frame stores under its
+    // creator's origin, like localStorage and IndexedDB. Null means opaque.
+    private static string? StorageOrigin(Hosting.WindowState state) =>
+        Url.UrlParser.Parse(state.StorageUrl) is { IsOk: true } parsed && Url.UrlComponents.Origin(parsed.Value) is var origin && origin != "null"
+            ? origin
+            : null;
 
     /// <summary>Ends the window's Web Locks client: its held locks are released
     /// and its pending requests dropped.</summary>

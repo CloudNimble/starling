@@ -63,7 +63,7 @@ public sealed class BroadcastChannelTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-postmessage", "9.5 postMessage()")]
-    public void A_frame_window_receives_on_its_parents_loop()
+    public void A_frame_window_exchanges_messages_with_its_parent()
     {
         var hub = new BroadcastChannelHub();
         using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
@@ -71,19 +71,20 @@ public sealed class BroadcastChannelTests
             var frame = document.createElement('iframe');
             document.body.appendChild(frame);
             var child = frame.contentWindow;
-            var sender = new child.BroadcastChannel('c');
-            new child.BroadcastChannel('c').onmessage = function (e) {
+            var inFrame = new child.BroadcastChannel('c');
+            inFrame.onmessage = function (e) {
                 log('frame got ' + e.data.n + ':' + (e.data instanceof child.Object) + ':' + e.origin);
+                inFrame.postMessage('pong');
             };
-            new BroadcastChannel('c').onmessage = function () { log('top got it'); };
-            sender.postMessage({ n: 1 });
-            log('sent');
+            var top = new BroadcastChannel('c');
+            top.onmessage = function (e) { log('top got ' + e.data); };
+            top.postMessage({ n: 1 });
             """);
 
         SharedHostWindow.Pump(a);
 
-        // The about:blank frame has an opaque origin, so only its own channels match.
-        a.Log.Should().Equal("sent", "frame got 1:true:null");
+        // An about:blank frame stores under its creator's origin.
+        a.Log.Should().Equal("frame got 1:true:https://a.test", "top got pong");
     }
 
     [SpecFact]
