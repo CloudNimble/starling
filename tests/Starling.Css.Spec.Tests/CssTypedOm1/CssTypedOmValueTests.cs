@@ -54,7 +54,7 @@ public sealed class CssTypedOmValueTests
         unparsed.Item(2).Should().Be(new CssUnparsedSegment.Text(" + "));
         unparsed.Item(3).Should().BeOfType<CssUnparsedSegment.Variable>().Which.Reference.Fallback.Should().BeNull();
         unparsed.Item(4).Should().Be(new CssUnparsedSegment.Text(")"));
-        unparsed.Stringify().Should().Be("calc(42px + var(--foo,  15em) + var(--bar))");
+        unparsed.Stringify().Should().Be("calc(42px + var(--foo, 15em) + var(--bar))");
     }
 
     [Spec("css-typed-om-1", Spec + "#reify-stylevalue", "5")]
@@ -113,7 +113,7 @@ public sealed class CssTypedOmValueTests
         new CssTranslate(U(1, "px"), U(2, "px"), U(3, "px")).Stringify().Should().Be("translate3d(1px, 2px, 3px)");
         new CssScale(U(2, "number"), U(2, "number"), null).Stringify().Should().Be("scale(2)");
         new CssScale(U(2, "number"), U(3, "number"), null).Stringify().Should().Be("scale(2, 3)");
-        new CssRotate(U(1, "number"), U(0, "number"), U(0, "number"), U(45, "deg")).Stringify().Should().Be("rotate3d(1, 0, 0,45deg)");
+        new CssRotate(U(1, "number"), U(0, "number"), U(0, "number"), U(45, "deg")).Stringify().Should().Be("rotate3d(1, 0, 0, 45deg)");
         new CssSkew(U(10, "deg"), U(0, "deg")).Stringify().Should().Be("skew(10deg)");
         new CssPerspective(new CssPerspectiveLength.Length(U(-1, "px"))).Stringify().Should().Be("perspective(calc(-1px))");
         new CssPerspective(new CssPerspectiveLength.Keyword(new CssKeywordValue("none"))).Stringify().Should().Be("perspective(none)");

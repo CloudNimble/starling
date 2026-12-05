@@ -90,9 +90,10 @@ public sealed class CssUnparsedValue : CssStyleValue
                 case CssUnparsedSegment.Variable { Reference: var reference }:
                     Bounded(text, "var(");
                     Bounded(text, reference.Variable);
+                    // The fallback's tokens keep their own leading whitespace, so the source spacing round-trips.
                     if (reference.Fallback is { } fallback)
                     {
-                        text.Append(", ");
+                        text.Append(',');
                         Append(text, fallback, depth + 1, ref budget);
                     }
 

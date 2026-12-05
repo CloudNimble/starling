@@ -112,7 +112,7 @@ public sealed class CssTypedOmScriptTests
             v[3] = 'b';
             v[0] = 'c(';
             return [v.length, v[1].variable, v[1].fallback.length, [...v].length, v.toString()].join('|');
-            """).Should().Be("4|--x|1|4|c(var(--x, 1))b");
+            """).Should().Be("4|--x|1|4|c(var(--x,1))b");
         Run("var v = new CSSUnparsedValue([]); v[2] = 'x'; return v.length;").Should().Be("threw RangeError");
         Run("return new CSSVariableReferenceValue('x');").Should().Be("threw TypeError");
         Run("return CSSStyleValue.parse('width', 'var(--w)') instanceof CSSUnparsedValue;").Should().Be("true");

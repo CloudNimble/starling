@@ -180,10 +180,10 @@ public sealed class CssRotate : CssTransformComponent
         ? Matrix4.Rotation(0, 0, 1, Radians(_angle))
         : Matrix4.Rotation(Resolve(_x, CssUnits.Number), Resolve(_y, CssUnits.Number), Resolve(_z, CssUnits.Number), Radians(_angle));
 
-    // The spec's 3D form has no space after the third comma.
+    // The spec text omits the space before the angle; that is treated as an editorial error.
     public override string Stringify() => Is2D
         ? $"rotate({_angle.Stringify()})"
-        : $"rotate3d({Args(_x, _y, _z)},{_angle.Stringify()})";
+        : $"rotate3d({Args(_x, _y, _z)}, {_angle.Stringify()})";
 }
 
 /// <summary><c>CSSScale</c>.</summary>
