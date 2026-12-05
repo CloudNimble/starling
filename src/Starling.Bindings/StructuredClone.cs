@@ -29,6 +29,20 @@ internal static class StructuredClone
     private static readonly FrozenDictionary<JsTypedArrayKind, Value.ElementType> ElementTypes =
         ArrayKinds.ToFrozenDictionary(pair => pair.Value.Kind, pair => pair.Key);
 
+    // A value nested deeper than the native stack allows fails like script
+    // recursion does, with a RangeError, instead of ending the process.
+    private static T WithinStack<T>(JsRealm realm, Func<T> visit)
+    {
+        try
+        {
+            return visit();
+        }
+        catch (InsufficientExecutionStackException)
+        {
+            throw new JsThrow(realm.NewRangeError("Maximum call stack size exceeded"));
+        }
+    }
+
     public static Value Serialize(JsRealm realm, JsValue source) => Serialize(realm, source, transferred: null);
 
     /// <summary>HTML StructuredSerializeInternal with a memory that already
@@ -44,7 +58,7 @@ internal static class StructuredClone
             }
         }
 
-        return Visit(source);
+        return WithinStack(realm, () => Visit(source));
 
         Value Visit(JsValue value)
         {
@@ -129,7 +143,7 @@ internal static class StructuredClone
     public static JsValue Deserialize(JsRealm realm, Value source, IReadOnlyList<JsObject> ports)
     {
         var seen = new Dictionary<Value, JsObject>(ReferenceEqualityComparer.Instance);
-        return Visit(source);
+        return WithinStack(realm, () => Visit(source));
 
         JsObject Prototype(string name) => realm.GlobalObject.Get(name).AsObject.Get("prototype").AsObject;
 
