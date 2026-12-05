@@ -19,7 +19,7 @@ public sealed class WorkerScriptFetchLimitTests
     {
         var page = UrlParser.Parse(baseUrl + "/index.html").Value;
         var script = UrlParser.Parse(baseUrl + path).Value;
-        return WorkerScriptFetch.FetchAsync(http, script, null, page, Origin.Of(page), WorkerScriptKind.ClassicWorker, CancellationToken.None);
+        return WorkerScriptFetch.FetchAsync(http, script, null, page, Origin.Of(page), new Starling.Net.Csp.CspList(Starling.Net.Csp.CspSelfOrigin.Of(Origin.Of(page), page), []), WorkerScriptKind.ClassicWorker, CancellationToken.None);
     }
 
     [SpecFact]

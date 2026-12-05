@@ -128,6 +128,30 @@ public sealed class CspFetchDirectiveTests
         other.Hits("/x.png").Should().Be(1);
     }
 
+    [SpecFact]
+    [Spec(Spec, FetchUrl, FetchSection)]
+    public async Task A_nonced_module_script_imports_under_its_nonce_and_a_bytes_import_obeys_connect_src()
+    {
+        await using var page = CspTestServer.Start();
+        page.Serve("/m.js", new CspTestServer.Route("text/javascript", "import './dep.js'; import('./late.js').catch(() => 0);"));
+        page.Serve("/dep.js", new CspTestServer.Route("text/javascript", "document.body.dataset.dep = 'yes';"));
+        page.Serve("/b.js", new CspTestServer.Route("text/javascript", "import d from './x.bin' with { type: 'bytes' };"));
+        page.Serve("/x.bin", new CspTestServer.Route("application/octet-stream", "x"));
+        page.Page("/", """
+            <!doctype html><body>
+            <script type=module nonce=abc src=/m.js></script>
+            <script type=module nonce=abc src=/b.js></script>
+            <script type=module src=/dep.js></script>
+            """,
+            ("Content-Security-Policy", "script-src 'nonce-abc'; connect-src 'none'"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        laidOut.Document.Body!.GetAttribute("data-dep").Should().Be("yes");
+        page.Hits("/dep.js").Should().Be(1);
+        page.Hits("/x.bin").Should().Be(0);
+    }
+
     private static async Task<LaidOutPage> LoadAsync(string url)
     {
         var result = await new StarlingEngine().LayoutPageAsync(url, Options, CancellationToken.None);

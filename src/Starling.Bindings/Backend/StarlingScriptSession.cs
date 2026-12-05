@@ -172,18 +172,22 @@ internal sealed class StarlingScriptSession : IScriptSession
             RunModuleScriptAsync);
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
-        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
-        // A module's imports carry no nonce here, so a nonce alone does not allow them.
+        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
+        // with the nonce of the script element whose graph is being fetched.
         _moduleHost = new StarlingModuleHost(_baseUrl,
-            (url, token) => _fetcher(url, CorsSettings.Anonymous, new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, "", Net.Csp.ParserMetadata.NotParserInserted),
+            (url, token) => _fetcher(url, CorsSettings.Anonymous, new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
                 EnvironmentPolicies.Of(_runtime.Realm, _document), token),
-            options.Http);
+            options.Http,
+            () => EnvironmentPolicies.Of(_runtime.Realm, _document));
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
         Sessions.AddOrUpdate(_runtime.Realm, this);
         IFrameBinding.RegisterWindowFactory(_runtime.Realm, CreateFrameWindow);
     }
+
+    // The nonce of the module script whose graph is being fetched, "" otherwise.
+    private string _graphNonce = "";
 
     private StarlingScriptSession Root => _parent?.Root ?? this;
 
@@ -544,10 +548,19 @@ internal sealed class StarlingScriptSession : IScriptSession
 
                 // HTML §8.1.4.2: a graph with a module that cannot be fetched
                 // has a null result, and the element gets error instead.
-                fetched = _moduleLoader.FetchScriptGraph(key);
-                if (fetched)
+                // The fetch is synchronous, so the nonce belongs to this graph alone.
+                _graphNonce = Dom.ReflectedAttributes.GetNonce(element);
+                try
                 {
-                    _moduleLoader.LoadAndEvaluate(key);
+                    fetched = _moduleLoader.FetchScriptGraph(key);
+                    if (fetched)
+                    {
+                        _moduleLoader.LoadAndEvaluate(key);
+                    }
+                }
+                finally
+                {
+                    _graphNonce = "";
                 }
             }
             catch (JsThrow ex)

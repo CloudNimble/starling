@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
+using System.Collections.Immutable;
 using System.Text;
 using Starling.Common;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -10,8 +12,10 @@ using StarlingUrl = global::Starling.Url.Url;
 namespace Starling.Js.Hosting.Workers;
 
 /// <summary>A worker script body after a successful fetch. <see cref="Url"/>
-/// is the response URL, after redirects.</summary>
-public sealed record WorkerScript(StarlingUrl Url, string Source);
+/// is the response URL, after redirects. <see cref="Policies"/> are the
+/// policies of the response's CSP headers, empty for a response without
+/// headers.</summary>
+public sealed record WorkerScript(StarlingUrl Url, string Source, ImmutableArray<ContentSecurityPolicy> Policies);
 
 /// <summary>Which of the HTML §10.2.x worker fetch algorithms applies.</summary>
 public enum WorkerScriptKind
@@ -58,12 +62,12 @@ public static class WorkerScriptFetch
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Fetch <paramref name="url"/> for a client whose URL is
-    /// <paramref name="clientUrl"/>. For a <c>blob:</c> URL,
+    /// <paramref name="clientUrl"/> and whose policies are <paramref name="csp"/>. For a <c>blob:</c> URL,
     /// <paramref name="blob"/> is the entry it resolved to when it was
     /// parsed, or null when it resolved to none. Cancellation throws
     /// <see cref="OperationCanceledException"/>.</summary>
     public static async Task<Result<WorkerScript, string>> FetchAsync(
-        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, Origin clientOrigin, WorkerScriptKind kind, CancellationToken ct)
+        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, Origin clientOrigin, CspList csp, WorkerScriptKind kind, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
@@ -74,10 +78,19 @@ public static class WorkerScriptFetch
             throw new ArgumentOutOfRangeException(nameof(kind));
         }
 
+        // [CSP] a worker's own script is governed by worker-src, a script it imports by script-src-elem.
+        var metadata = RequestMetadata.ScriptApi(kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker
+            ? RequestDestination.Worker
+            : RequestDestination.Script);
+        if (csp.BlocksRequest(metadata, "", url, url, 0))
+        {
+            return Fail(CspList.BlockedMessage);
+        }
+
         if (url.IsData)
         {
             return DataUrl.TryDecode(url, out var payload)
-                ? Checked(url, payload.MediaType, payload.Bytes, kind, httpResponse: false)
+                ? Checked(url, payload.MediaType, payload.Bytes, kind, null)
                 : Fail($"Invalid data URL: {url}");
         }
 
@@ -99,6 +112,11 @@ public static class WorkerScriptFetch
         var current = url;
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
+            if (hop > 0 && csp.BlocksRequest(metadata, "", url, current, hop))
+            {
+                return Fail(CspList.BlockedMessage);
+            }
+
             if (kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker
                 && Origin.Of(current) != clientOrigin)
             {
@@ -135,7 +153,7 @@ public static class WorkerScriptFetch
                 return Fail($"{current} is cross-origin and its response does not allow {clientOrigin}");
             }
 
-            return Checked(current, response.Headers.Get("content-type"), response.Body.ToArray(), kind, httpResponse: true);
+            return Checked(current, response.Headers.Get("content-type"), response.Body.ToArray(), kind, CspList.PoliciesOf(response.Headers));
         }
 
         return Fail($"Too many redirects for {url}");
@@ -169,7 +187,7 @@ public static class WorkerScriptFetch
             return Fail($"{url} is not same-origin with {clientOrigin}");
         }
 
-        return Checked(url, blob.Blob.Type, blob.Blob.Bytes.ToArray(), kind, httpResponse: false);
+        return Checked(url, blob.Blob.Type, blob.Blob.Bytes.ToArray(), kind, null);
     }
 
     private static async Task<Result<WorkerScript, string>> FetchFileAsync(StarlingUrl url, WorkerScriptKind kind, CancellationToken ct)
@@ -201,20 +219,22 @@ public static class WorkerScriptFetch
         var type = extension.Equals(".js", StringComparison.OrdinalIgnoreCase) || extension.Equals(".mjs", StringComparison.OrdinalIgnoreCase)
             ? "text/javascript"
             : null;
-        return Checked(url, type, bytes, kind, httpResponse: false);
+        return Checked(url, type, bytes, kind, null);
     }
 
-    private static Result<WorkerScript, string> Checked(StarlingUrl url, string? contentType, byte[] body, WorkerScriptKind kind, bool httpResponse)
+    // Only an HTTP response has headers, so policies is empty for any other.
+    private static Result<WorkerScript, string> Checked(
+        StarlingUrl url, string? contentType, byte[] body, WorkerScriptKind kind, ImmutableArray<ContentSecurityPolicy>? policies)
     {
         // HTML "fetch a classic worker script" exempts responses of other
         // schemes from the MIME check for web compatibility.
-        var checkMime = kind != WorkerScriptKind.ClassicWorker || httpResponse;
+        var checkMime = kind != WorkerScriptKind.ClassicWorker || policies is not null;
         if (checkMime && !IsJavaScriptMimeType(contentType))
         {
             return Fail($"{url} has the MIME type '{contentType}', which is not a JavaScript MIME type");
         }
 
-        return Result<WorkerScript, string>.Ok(new WorkerScript(url, Utf8Decode(body)));
+        return Result<WorkerScript, string>.Ok(new WorkerScript(url, Utf8Decode(body), policies ?? []));
     }
 
     // Encoding §6 "UTF-8 decode": a leading byte order mark is dropped.

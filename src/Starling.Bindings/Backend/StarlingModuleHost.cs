@@ -1,6 +1,7 @@
 using Starling.Js.Modules;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -26,6 +27,7 @@ internal sealed class StarlingModuleHost : IModuleHost
     private readonly StarlingUrl _documentUrl;
     private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
     private readonly StarlingHttpClient _http;
+    private readonly Func<CspList> _policies;
 
     private readonly Dictionary<string, string> _inlineSources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StarlingUrl> _inlineBases = new(StringComparer.Ordinal);
@@ -36,11 +38,13 @@ internal sealed class StarlingModuleHost : IModuleHost
     public StarlingModuleHost(
         StarlingUrl documentUrl,
         Func<StarlingUrl, CancellationToken, Task<string?>> fetch,
-        StarlingHttpClient http)
+        StarlingHttpClient http,
+        Func<CspList> policies)
     {
         _documentUrl = documentUrl;
         _fetch = fetch;
         _http = http;
+        _policies = policies;
     }
 
     /// <summary>Register an inline module body, returning its synthetic key.</summary>
@@ -122,6 +126,14 @@ internal sealed class StarlingModuleHost : IModuleHost
         }
 
         var url = parsed.Value;
+
+        // A bytes module has no fetch destination of its own, so connect-src governs it.
+        // GetAsync does not follow redirects, so the request URL is the only URL to check.
+        if (_policies().BlocksRequest(RequestMetadata.ScriptApi(RequestDestination.Empty), "", url, url, 0))
+        {
+            return null;
+        }
+
         if (url.IsData)
         {
             return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
