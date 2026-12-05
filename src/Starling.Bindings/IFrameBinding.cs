@@ -98,7 +98,51 @@ public static class IFrameBinding
     /// The context's document is initialized as a fresh about:blank
     /// (<c>&lt;html&gt;&lt;head&gt;&lt;/head&gt;&lt;body&gt;&lt;/body&gt;&lt;/html&gt;</c>).
     /// </summary>
-    public static BrowsingContext EnsureContext(Element frame) => Contexts.GetValue(frame, static element => new BrowsingContext(new FrameContext(element)));
+    public static BrowsingContext EnsureContext(Element frame) => Contexts.GetValue(frame, static element =>
+    {
+        if (element.OwnerDocument is { } owner)
+        {
+            owner.FrameElementRemoved ??= FrameRemoved;
+        }
+
+        return new BrowsingContext(new FrameContext(element));
+    });
+
+    // HTML "destroy a child navigable": the frame's document, and every document
+    // nested in it, stops being fully active. A loop, not recursion: nesting
+    // depth is under page control.
+    private static void FrameRemoved(Element frame)
+    {
+        var pending = new Stack<Element>();
+        pending.Push(frame);
+        while (pending.TryPop(out var current))
+        {
+            if (!Contexts.TryGetValue(current, out var context))
+            {
+                continue;
+            }
+
+            EndWindow(context);
+            foreach (var (nested, nestedContext) in Contexts)
+            {
+                if (ReferenceEquals(nested.OwnerDocument, nestedContext.Document) || !ReferenceEquals(nested.OwnerDocument, context.Document))
+                {
+                    continue;
+                }
+
+                pending.Push(nested);
+            }
+        }
+    }
+
+    private static void EndWindow(BrowsingContext context)
+    {
+        if (context.Runtime is { } runtime)
+        {
+            BroadcastChannelBinding.Shutdown(runtime);
+            WindowBinding.ReleaseLocks(runtime);
+        }
+    }
 
     /// <summary>Get the existing context for <paramref name="frame"/>, or null
     /// if none has been created yet (no contentDocument/contentWindow read,
@@ -139,11 +183,7 @@ public static class IFrameBinding
     private static void AssignDocument(BrowsingContext ctx, Document doc, string url)
     {
         WindowBinding.DeactivateDocument(ctx.Document);
-        if (ctx.Runtime is { } replaced)
-        {
-            BroadcastChannelBinding.Shutdown(replaced);
-            WindowBinding.ReleaseLocks(replaced);
-        }
+        EndWindow(ctx);
 
         ctx.Context.Replace(doc, url);
         ctx.Runtime = null;

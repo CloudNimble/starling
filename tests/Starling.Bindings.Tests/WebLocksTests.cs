@@ -257,4 +257,101 @@ public sealed class WebLocksTests
 
         a.Log.Should().Equal("top granted", "frame granted r");
     }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#lock-lifetime", "2.2 Lock lifetime")]
+    public void Removing_a_frame_releases_its_locks_and_closes_its_channels()
+    {
+        using var a = Open("https://a.test/");
+        a.Run("""
+            var frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            var child = frame.contentWindow;
+            child.navigator.locks.request('L', function () { log('frame holds'); return new child.Promise(function () {}); });
+            child.navigator.locks.request('L', function () { log('frame second'); });
+            var inFrame = new child.BroadcastChannel('c');
+            inFrame.onmessage = function () { log('frame got message'); };
+            """);
+        SharedHostWindow.Pump(a);
+        a.Run("""
+            frame.remove();
+            var late = new child.BroadcastChannel('c');
+            late.onmessage = function () { log('late frame channel got message'); };
+            late.postMessage('from detached');
+            new BroadcastChannel('c').postMessage('hello');
+            navigator.locks.request('L', function () { log('top granted'); });
+            child.navigator.locks.request('M', function () {}).catch(function (e) { log('detached request ' + e.name); });
+            navigator.locks.query().then(function (s) { log('held ' + s.held.length + ' pending ' + s.pending.length); });
+            """);
+        SharedHostWindow.Pump(a);
+
+        a.Log.Should().Equal("frame holds", "held 1 pending 0", "top granted");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#lock-lifetime", "2.2 Lock lifetime")]
+    public void Removing_a_frame_releases_the_locks_of_frames_nested_in_it()
+    {
+        using var a = Open("https://a.test/");
+        a.Run("""
+            var outer = document.createElement('iframe');
+            document.body.appendChild(outer);
+            var inner = outer.contentDocument.createElement('iframe');
+            outer.contentDocument.body.appendChild(inner);
+            var grandchild = inner.contentWindow;
+            grandchild.navigator.locks.request('L', function () { return new grandchild.Promise(function () {}); });
+            """);
+        SharedHostWindow.Pump(a);
+        a.Run("navigator.locks.query().then(function (s) { log('held ' + s.held.length + ' pending ' + s.pending.length); });");
+        SharedHostWindow.Pump(a);
+        a.Run("""
+            outer.remove();
+            navigator.locks.request('L', function () { log('top granted'); });
+            """);
+        SharedHostWindow.Pump(a);
+
+        a.Log.Should().Equal("held 1 pending 0", "top granted");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#lock-lifetime", "2.2 Lock lifetime")]
+    public void Navigating_a_frame_releases_the_locks_of_its_old_document()
+    {
+        var page = Path.Combine(Path.GetTempPath(), $"pfs-next-{Guid.NewGuid():N}.html");
+        File.WriteAllText(page, "<!doctype html><p>next</p>");
+        try
+        {
+            using var a = Open("https://a.test/");
+            a.Run("""
+                var frame = document.createElement('iframe');
+                document.body.appendChild(frame);
+                var child = frame.contentWindow;
+                child.navigator.locks.request('L', function () { return new child.Promise(function () {}); });
+                var inFrame = new child.BroadcastChannel('c');
+                inFrame.onmessage = function () { log('old document got message'); };
+                """);
+            SharedHostWindow.Pump(a);
+            a.Run("frame.onload = function () { log('loaded'); }; frame.src = " + System.Text.Json.JsonSerializer.Serialize(new Uri(page).AbsoluteUri) + ";");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!a.Log.Contains("loaded") && clock.Elapsed < TimeSpan.FromSeconds(20))
+            {
+                if (!a.Session.PumpOnce())
+                {
+                    Thread.Yield();
+                }
+            }
+
+            a.Run("""
+                new BroadcastChannel('c').postMessage('hello');
+                navigator.locks.request('L', function () { log('top granted'); });
+                """);
+            SharedHostWindow.Pump(a);
+
+            a.Log.Should().Equal("loaded", "top granted");
+        }
+        finally
+        {
+            File.Delete(page);
+        }
+    }
 }
