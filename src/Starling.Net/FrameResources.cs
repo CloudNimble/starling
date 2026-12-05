@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
 using Starling.Common.Encoding;
+using Starling.Net.Csp;
 using Starling.Net.Http;
 using Starling.Url;
 
@@ -25,40 +26,60 @@ public static class FrameResources
         return href;
     }
 
-    public static async Task<(string Body, string ContentType)> FetchAsync(
-        StarlingHttpClient? http, string url, CancellationToken cancellationToken)
+    /// <summary>Fetches a frame's classic script as UTF-8 text. Null when
+    /// <paramref name="csp"/> blocks the request.</summary>
+    public static async Task<(string Body, string ContentType)?> FetchAsync(
+        StarlingHttpClient? http, string url, RequestMetadata metadata, CspList csp, CancellationToken cancellationToken)
     {
-        var (bytes, contentType, _) = await FetchBytesAsync(http, url, cancellationToken).ConfigureAwait(false);
-        return (Encoding.UTF8.GetString(bytes.Span), contentType);
-    }
-
-    /// <summary>Fetches a frame's document and decodes it with the encoding
-    /// that HTML encoding sniffing selects. <c>XFrameOptions</c> holds the values of
-    /// the response's <c>X-Frame-Options</c> headers, empty for a file.</summary>
-    public static async Task<(DecodedHtml Document, string ContentType, IReadOnlyList<string> XFrameOptions)> FetchDocumentAsync(
-        StarlingHttpClient? http, string url, CancellationToken cancellationToken)
-    {
-        var (bytes, contentType, xFrameOptions) = await FetchBytesAsync(http, url, cancellationToken).ConfigureAwait(false);
-        return (HtmlEncodingSniffer.Decode(contentType, bytes.Span), contentType, xFrameOptions);
-    }
-
-    private static async Task<(ReadOnlyMemory<byte> Body, string ContentType, IReadOnlyList<string> XFrameOptions)> FetchBytesAsync(
-        StarlingHttpClient? http, string url, CancellationToken cancellationToken)
-    {
-        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "file")
+        if (await FetchBytesAsync(http, url, metadata, csp, cancellationToken).ConfigureAwait(false) is not { } fetched)
         {
-            var path = u.LocalPath;
-            return (await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false), GuessTypeFromExt(path), []);
-        }
-        if (http is null)
-        {
-            throw new InvalidOperationException("subframe fetch requires an HTTP client on the parent realm");
+            return null;
         }
 
+        return (Encoding.UTF8.GetString(fetched.Body.Span), fetched.ContentType);
+    }
+
+    /// <summary>Fetches a frame's document for a container whose policies are
+    /// <paramref name="csp"/>, and decodes it with the encoding that HTML
+    /// encoding sniffing selects. Null when <paramref name="csp"/> blocks the
+    /// request.</summary>
+    public static async Task<FrameDocument?> FetchDocumentAsync(
+        StarlingHttpClient? http, string url, RequestDestination destination, CspList csp, CancellationToken cancellationToken)
+    {
+        if (await FetchBytesAsync(http, url, RequestMetadata.ScriptApi(destination), csp, cancellationToken).ConfigureAwait(false) is not { } fetched)
+        {
+            return null;
+        }
+
+        return new FrameDocument(HtmlEncodingSniffer.Decode(fetched.ContentType, fetched.Body.Span), fetched.ContentType, fetched.Headers);
+    }
+
+    private sealed record FetchedBytes(ReadOnlyMemory<byte> Body, string ContentType, HttpHeaders? Headers);
+
+    // SendAsync does not follow redirects, so the request URL is the only URL to check.
+    private static async Task<FetchedBytes?> FetchBytesAsync(
+        StarlingHttpClient? http, string url, RequestMetadata metadata, CspList csp, CancellationToken cancellationToken)
+    {
         var parsed = UrlParser.Parse(url);
         if (parsed.IsErr)
         {
             throw new IOException($"subframe URL parse failed: {parsed.Error}");
+        }
+
+        if (csp.BlocksRequest(metadata, "", parsed.Value, parsed.Value, 0))
+        {
+            return null;
+        }
+
+        if (parsed.Value.IsFile)
+        {
+            var path = parsed.Value.ToFileSystemPath();
+            return new FetchedBytes(await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false), GuessTypeFromExt(path), null);
+        }
+
+        if (http is null)
+        {
+            throw new InvalidOperationException("subframe fetch requires an HTTP client on the parent realm");
         }
 
         var req = HttpRequest.Get(parsed.Value);
@@ -69,7 +90,18 @@ public static class FrameResources
         }
 
         var resp = res.Value;
-        return (resp.Body, resp.Headers.GetFirst("content-type") ?? "text/html", resp.Headers.GetAll("x-frame-options"));
+        return new FetchedBytes(resp.Body, resp.Headers.GetFirst("content-type") ?? "text/html", resp.Headers);
+    }
+
+    /// <summary>A frame's fetched document. <see cref="Headers"/> is null for a file.</summary>
+    public sealed record FrameDocument(DecodedHtml Document, string ContentType, HttpHeaders? Headers)
+    {
+        /// <summary>The values of the response's <c>X-Frame-Options</c> headers.</summary>
+        public IReadOnlyList<string> XFrameOptions => Headers?.GetAll("x-frame-options") ?? [];
+
+        /// <summary>The policies the response's CSP headers deliver.</summary>
+        public System.Collections.Immutable.ImmutableArray<ContentSecurityPolicy> Policies =>
+            Headers is null ? [] : CspList.PoliciesOf(Headers);
     }
 
     private static string GuessTypeFromExt(string path) => Path.GetExtension(path).ToLowerInvariant() switch

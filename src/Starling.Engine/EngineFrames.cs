@@ -6,7 +6,6 @@ using Starling.Common.Image;
 using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Net;
-using Starling.Net.Csp;
 using Starling.Paint;
 using Starling.Url;
 using LayoutSize = Starling.Layout.Size;
@@ -287,8 +286,7 @@ public sealed partial class StarlingEngine
                 var engine = owner._engine;
                 // The frame document's own fetches are made by its origin.
                 var url = baseUrl ?? UrlParser.Parse("about:blank").Value;
-                var origin = Origin.Of(url);
-                var client = new FetchClient(url, origin, Js.Hosting.DocumentCsp.For(document) ?? new CspList(CspSelfOrigin.Of(origin, url), []));
+                var client = new FetchClient(url, Origin.Of(url), EnvironmentPolicies.ForFrameDocument(document, baseUrl));
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1));
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);

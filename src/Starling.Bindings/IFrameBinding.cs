@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Html;
@@ -414,6 +413,8 @@ public static partial class IFrameBinding
         }
 
         var ctx = EnsureContext(frame);
+        var destination = FrameDestination(frame);
+        var containerCsp = EnvironmentPolicies.ForElement(parentRealm, frame);
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
         var loop = WindowEventLoop.For(parentRealm);
 
@@ -423,13 +424,12 @@ public static partial class IFrameBinding
         var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
-            DecodedHtml? body = null;
-            string contentType = "text/html";
+            FrameResources.FrameDocument? body = null;
             var refused = false;
-            IReadOnlyList<string> xFrameOptions = [];
             try
             {
-                (body, contentType, xFrameOptions) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
+                body = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, destination, containerCsp, CancellationToken.None).ConfigureAwait(false);
+                refused = body is null;
             }
             catch (Exception ex)
             {
@@ -441,7 +441,7 @@ public static partial class IFrameBinding
                 session?.EndFrameLoad();
                 try
                 {
-                    if (body is not null && !AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
+                    if (body is not null && !AllowsEmbedding(parentRealm, frame, resolved, body.XFrameOptions))
                     {
                         IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
                         refused = true;
@@ -453,7 +453,7 @@ public static partial class IFrameBinding
                     }
                     else if (body is not null)
                     {
-                        LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
+                        LoadIntoFrame(ctx, parentEnv, resolved, body);
                     }
 
                     FireLoad(parentRealm, frame);
@@ -513,10 +513,15 @@ public static partial class IFrameBinding
         AssignDocument(context, document, "about:blank");
     }
 
+    private static Net.Csp.RequestDestination FrameDestination(Element frame) =>
+        frame.LocalName == "frame" ? Net.Csp.RequestDestination.Frame : Net.Csp.RequestDestination.IFrame;
+
     private static void LoadIntoFrame(
-        BrowsingContext ctx, ParentEnv parent, string url, DecodedHtml body, string contentType)
+        BrowsingContext ctx, ParentEnv parent, string url, FrameResources.FrameDocument body)
     {
-        AssignDocument(ctx, FrameDocumentParser.Parse(body, contentType), url);
+        var document = FrameDocumentParser.Parse(body.Document, body.ContentType);
+        AssignDocument(ctx, document, url);
+        EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
@@ -559,8 +564,15 @@ public static partial class IFrameBinding
 
                 try
                 {
-                    var (body, _) = FrameResources.FetchAsync(parent.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
-                    source = body;
+                    var metadata = new Net.Csp.RequestMetadata(
+                        Net.Csp.RequestDestination.Script, Dom.ReflectedAttributes.GetNonce(sc), Net.Csp.ParserMetadata.ParserInserted);
+                    var csp = Js.Hosting.DocumentCsp.ForElement(sc) ?? EnvironmentPolicies.Of(ctx.Runtime.Realm, ctx.Document);
+                    if (FrameResources.FetchAsync(parent.Http, resolved, metadata, csp, CancellationToken.None).GetAwaiter().GetResult() is not { } fetched)
+                    {
+                        continue;
+                    }
+
+                    source = fetched.Body;
                     label = resolved;
                 }
                 catch (Exception ex)
@@ -659,12 +671,13 @@ public static partial class IFrameBinding
         var ctx = EnsureContext(frame);
         try
         {
-            var (body, contentType, xFrameOptions) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
+            var body = FrameResources.FetchDocumentAsync(
+                parentEnv.Http, resolved, FrameDestination(frame), EnvironmentPolicies.ForElement(parentRealm, frame), CancellationToken.None).GetAwaiter().GetResult();
             session?.EndFrameLoad();
             session = null;
-            if (AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
+            if (body is not null && AllowsEmbedding(parentRealm, frame, resolved, body.XFrameOptions))
             {
-                LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
+                LoadIntoFrame(ctx, parentEnv, resolved, body);
             }
             else
             {

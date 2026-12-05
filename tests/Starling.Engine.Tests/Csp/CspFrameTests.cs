@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests.Csp;
+
+/// <summary>Each frame document has its own policy container: its response's
+/// policies, or a copy of its container's for an about:srcdoc document.</summary>
+[TestClass]
+public sealed class CspFrameTests
+{
+    private const string FetchUrl = "https://w3c.github.io/webappsec-csp/#should-block-request";
+    private const string FetchSection = "4.1.2 Should request be blocked by Content Security Policy?";
+    private const string InheritUrl = "https://html.spec.whatwg.org/multipage/browsers.html#policy-containers";
+    private const string InheritSection = "7.1.5 Policy containers";
+
+    private static readonly RenderOptions Options = new(new ViewportSize(800, 600), 16f);
+
+    [SpecFact]
+    [Spec("csp3", FetchUrl, FetchSection)]
+    public async Task Frame_src_self_keeps_a_frame_from_loading_another_origin()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        other.Page("/frame", "<!doctype html><p>framed");
+        page.Page("/", $"<!doctype html><body><iframe src='{other.Origin}/frame'></iframe><script>1</script>",
+            ("Content-Security-Policy", "frame-src 'self'"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.Hits("/frame").Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("csp3", FetchUrl, FetchSection)]
+    public async Task A_frame_response_policy_governs_the_frame_document_loads()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        other.Serve("/evil.js", new CspTestServer.Route("text/javascript", "1"));
+        other.Serve("/x.png", new CspTestServer.Route("image/png", "x"));
+        page.Page("/frame", $"<!doctype html><body><script src='{other.Origin}/evil.js'></script><img src='{other.Origin}/x.png'>",
+            ("Content-Security-Policy", "default-src 'self'"));
+        page.Page("/", "<!doctype html><body><iframe src='/frame'></iframe><script>1</script>");
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        page.Hits("/frame").Should().Be(1);
+        other.TotalHits.Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("html", InheritUrl, InheritSection)]
+    public async Task A_srcdoc_frame_inherits_its_container_policy()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        other.Serve("/x.png", new CspTestServer.Route("image/png", "x"));
+        other.Serve("/evil.js", new CspTestServer.Route("text/javascript", "1"));
+        page.Page("/", $"""<!doctype html><body><iframe srcdoc="<img src='{other.Origin}/x.png'><script src='{other.Origin}/evil.js'></script>"></iframe><script>1</script>""",
+            ("Content-Security-Policy", "img-src 'self'; script-src 'self' 'unsafe-inline'"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.TotalHits.Should().Be(0);
+    }
+
+    private static async Task<LaidOutPage> LoadAsync(string url)
+    {
+        var result = await new StarlingEngine().LayoutPageAsync(url, Options, CancellationToken.None);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        return result.Value;
+    }
+}

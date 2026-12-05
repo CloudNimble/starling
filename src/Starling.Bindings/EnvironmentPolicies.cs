@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Immutable;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
@@ -8,22 +9,44 @@ using Starling.Url;
 namespace Starling.Bindings;
 
 /// <summary>
-/// The CSP list of the environment a script request comes from. A document
-/// that the engine loaded has the list its response delivered. An
-/// about:blank or about:srcdoc frame document has a copy of its container's
-/// list. Any other document gets its own empty list on first use.
+/// The CSP list of a document's policy container. A document from a network
+/// response has the list its response delivered. An about:blank or
+/// about:srcdoc frame document has a copy of its container's list. Any other
+/// document gets its own empty list on first use.
 /// </summary>
-internal static class EnvironmentPolicies
+public static class EnvironmentPolicies
 {
     private static readonly Lock CreateLock = new();
 
-    public static CspList Of(JsRealm realm, Document document)
-    {
-        if (DocumentCsp.For(document) is { } list)
-        {
-            return list;
-        }
+    internal static CspList Of(JsRealm realm, Document document) =>
+        DocumentCsp.For(document) ?? Create(document, WindowBinding.UrlFor(realm, document), () => EnvironmentOrigins.Of(realm, document));
 
+    /// <summary>The policies that govern a request <paramref name="element"/> starts.</summary>
+    internal static CspList ForElement(JsRealm realm, Element element) =>
+        DocumentCsp.ForElement(element) ?? Of(realm, element.OwnerDocument ?? throw new InvalidOperationException("The element has no document."));
+
+    /// <summary>The list of a frame's document at <paramref name="url"/>, which
+    /// is null when the frame's URL does not parse.</summary>
+    public static CspList ForFrameDocument(Document document, Url.Url? url)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return DocumentCsp.For(document) ?? Create(document, url?.ToString() ?? "about:blank", () => url is null ? Origin.NewOpaque() : Origin.Of(url));
+    }
+
+    /// <summary>Gives <paramref name="document"/>, loaded from a response for
+    /// <paramref name="url"/>, a new policy container with the response's
+    /// policies and the policies of its parsed meta elements.</summary>
+    internal static void OpenForResponse(Document document, string url, ImmutableArray<ContentSecurityPolicy> policies)
+    {
+        var self = UrlParser.Parse(url) is { IsOk: true } parsed
+            ? CspSelfOrigin.Of(Origin.Of(parsed.Value), parsed.Value)
+            : new CspSelfOrigin(Origin.NewOpaque(), null);
+        DocumentCsp.Set(document, new CspList(self, policies));
+        DocumentCsp.ApplyParsedMetaPolicies(document);
+    }
+
+    private static CspList Create(Document document, string url, Func<Origin> origin)
+    {
         lock (CreateLock)
         {
             if (DocumentCsp.For(document) is { } created)
@@ -34,13 +57,13 @@ internal static class EnvironmentPolicies
             // HTML: an about:blank or srcdoc document inherits a copy of its
             // creator's policy container. A loop, as script sets the nesting depth.
             var source = document;
-            var url = WindowBinding.UrlFor(realm, source);
-            while (url is "about:blank" or "about:srcdoc"
+            var sourceUrl = url;
+            while (sourceUrl is "about:blank" or "about:srcdoc"
                 && DocumentCsp.For(source) is null
                 && FrameContext.FrameOf(source)?.OwnerDocument is { } container)
             {
                 source = container;
-                url = DocumentAddress.For(source)?.CurrentUrl ?? WindowBinding.UrlFor(realm, source);
+                sourceUrl = DocumentAddress.For(source)?.CurrentUrl ?? "";
             }
 
             CspList fresh;
@@ -50,9 +73,9 @@ internal static class EnvironmentPolicies
             }
             else
             {
-                var origin = EnvironmentOrigins.Of(realm, document);
+                var self = origin();
                 fresh = new CspList(
-                    UrlParser.Parse(url) is { IsOk: true } parsed ? CspSelfOrigin.Of(origin, parsed.Value) : new CspSelfOrigin(origin, null),
+                    UrlParser.Parse(url) is { IsOk: true } parsed ? CspSelfOrigin.Of(self, parsed.Value) : new CspSelfOrigin(self, null),
                     []);
             }
 
