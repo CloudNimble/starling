@@ -71,6 +71,10 @@ The page runs on a simulated clock. `performance.now()`, `Date.now()`, timer due
 
 Timers follow the HTML nesting rule. Past five nested levels, a delay under 4 ms becomes 4 ms. So a zero-delay timer chain or `setInterval(f, 0)` moves the clock forward, and a clock step ends. One clock step runs at most 10,000 timers. The rest wait for the next step.
 
+A timer that re-arms itself fires once per period of page time. An `AdvanceAsync` step that covers several periods runs it several times, so a 16 ms timer fires once per 16 ms step, but can fire twice in a 20 ms step.
+
+A zero-delay chain therefore costs page time. Its first six hops run at once, then one hop runs per 4 ms. Load advances the clock by at most two seconds for such work, so about 506 hops of a chain run before `NavigateAsync` returns. Load still fires `load` and reports success, with `document.readyState` set to `complete`. The rest of the chain runs during later `AdvanceAsync` calls, at most 250 hops per call, because a call moves the clock by at most one second.
+
 One microtask checkpoint runs at most 100,000 jobs. The jobs left over run first on the next pump, before any timer or frame. A promise chain that never ends therefore gets no timers or frames, but each `AdvanceAsync` still returns, and the eight-second limit ends its load. A synchronous script that never returns still blocks the call until the navigation is cancelled.
 
 An idle callback's `timeRemaining()` counts real time, because the page clock stands still during an idle period. Worker timers use the same nesting rule on their real-time clock.

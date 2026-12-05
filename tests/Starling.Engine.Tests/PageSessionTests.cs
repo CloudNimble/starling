@@ -1036,6 +1036,37 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public async Task A_long_zero_delay_chain_during_load_completes_the_load_and_finishes_across_later_advances()
+    {
+        using var files = new Pages();
+        var url = files.Write("chain.html", """
+            <p id=hops>0</p><p id=state>pending</p><p id=load>no</p>
+            <script>
+            var hops = 0;
+            addEventListener('load', function () { document.getElementById('load').textContent = document.readyState; });
+            setTimeout(function hop() {
+              document.getElementById('hops').textContent = ++hops;
+              if (hops < 1000) { setTimeout(hop, 0); } else { document.getElementById('state').textContent = 'done'; }
+            }, 0);
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.QueryAsync("#load")).Single().Text.Should().Be("complete");
+        (await CountAsync(session, "#hops")).Should().Be(506);
+        (await session.QueryAsync("#state")).Single().Text.Should().Be("pending");
+
+        await session.AdvanceAsync(1000);
+        (await CountAsync(session, "#hops")).Should().Be(756);
+
+        await session.AdvanceAsync(2000);
+        (await CountAsync(session, "#hops")).Should().Be(1000);
+        (await session.QueryAsync("#state")).Single().Text.Should().Be("done");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint", "8.1.7.3")]
     public async Task Endless_promise_chain_lets_load_and_advance_return()
     {
