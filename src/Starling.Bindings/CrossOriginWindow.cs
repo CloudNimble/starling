@@ -284,8 +284,8 @@ internal sealed class CrossOriginLocation : JsObject
 
     // HTML "Location-object navigate" on the target's navigable. The URL resolves
     // against the entry document, which is the caller's, and the target's
-    // navigation rules decide the rest, including the same-origin check for a
-    // javascript: URL.
+    // navigation rules decide the rest. A javascript: URL would run only for an
+    // initiator of the target's origin, and the accessor never has it.
     private void Navigate(bool replace, JsValue value)
     {
         var text = IdlMarshal.ToUsvString(_accessor, value);
@@ -295,7 +295,13 @@ internal sealed class CrossOriginLocation : JsObject
             throw DomExceptionBinding.Throw(_accessor, "SyntaxError", $"'{text}' is not a valid URL.");
         }
 
-        WindowBinding.LocationNavigate(_target, WindowBinding.AssociatedDocument(_target), parsed.Value.ToString(), replace);
+        if (parsed.Value.Scheme == "javascript")
+        {
+            return;
+        }
+
+        WindowBinding.LocationNavigate(_target, WindowBinding.AssociatedDocument(_target), parsed.Value.ToString(), replace,
+            WindowProxies.OriginOf(_accessor));
     }
 
     private JsThrow Denied(string name) =>
