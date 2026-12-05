@@ -1478,7 +1478,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, baseUrl, inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
