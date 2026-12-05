@@ -124,7 +124,7 @@ internal static partial class HtmlDomBindings
             : IFrameBinding.WindowForDocument(realm, self) is { } window ? JsValue.Object(window) : JsValue.Null;
 
     private static partial JsValue DocumentStyleSheets(JsRealm realm, Document self, JsObject wrapper) => CssomBinding.StyleSheetsAccessor(realm, JsValue.Object(wrapper));
-    private static partial JsValue DocumentGetAnimations(JsRealm realm, Document self, JsObject wrapper) => WebAnimationsBinding.GetAnimations(realm, null);
+    private static partial JsValue DocumentGetAnimations(JsRealm realm, Document self, JsObject wrapper) => WebAnimationsBinding.GetTreeAnimations(realm, self);
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
@@ -140,7 +140,7 @@ internal static partial class HtmlDomBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue SVGElementFocus(JsRealm realm, Element self, JsValue[] args) => HTMLElementFocus(realm, self, args);
+    private static partial JsValue SVGElementFocus(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsValue[] args) => HTMLElementFocus(realm, self, args);
     private static partial JsValue MathMLElementFocus(JsRealm realm, Element self, JsValue[] args) => HTMLElementFocus(realm, self, args);
 
     private static partial JsValue GetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper) =>
@@ -158,9 +158,9 @@ internal static partial class HtmlDomBindings
     private static string LegacyNullToEmptyString(JsRealm realm, JsValue value) => value.IsNull ? "" : IdlMarshal.ToDomString(realm, value);
 
     private static partial JsValue HTMLElementDataset(JsRealm realm, Element self, JsObject wrapper) => IdlInterfaces.Wrap(realm, DomStringMap.For(self));
-    private static partial JsValue SVGElementDataset(JsRealm realm, Element self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
+    private static partial JsValue SVGElementDataset(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
     private static partial JsValue MathMLElementDataset(JsRealm realm, Element self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
-    private static partial JsValue SVGElementStyle(JsRealm realm, Element self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
+    private static partial JsValue SVGElementStyle(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
     private static partial JsValue MathMLElementStyle(JsRealm realm, Element self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
 
     private static partial JsValue HTMLElementStyle(JsRealm realm, Element self, JsObject wrapper)
@@ -180,7 +180,7 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildInlineStyleMap(realm, self));
     private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildComputedStyleMap(realm, self));
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
-    private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetAnimations(realm, self);
+    private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetElementAnimations(realm, self, args);
 
     private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string property)
     {

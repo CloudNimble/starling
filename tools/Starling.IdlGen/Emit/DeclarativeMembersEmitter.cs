@@ -23,7 +23,8 @@ public sealed record DeclarativeMember(string Interface, string Member, Declarat
 
 // The output covers each exposed interface in the input, also one that Starling
 // does not expose yet: the runtime skips the members of a missing interface.
-public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<SurfaceObject> surface)
+// workerSurface is the surface of a dedicated worker's global object.
+public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<SurfaceObject> surface, IReadOnlyList<SurfaceObject> workerSurface)
 {
     // Touch Events §9: a user agent without touch input does not expose the
     // legacy touch handlers. Pages test them to detect a touch device.
@@ -104,8 +105,41 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
         sb.AppendLine("    {");
         sb.AppendLine("        var m = new DeclarativeMembers(realm, onlyInterface);");
 
-        var windowHandlers = MixinMemberNames("WindowEventHandlers");
-        foreach (var obj in surface)
+        EmitBlocks(sb, surface, MixinMemberNames("WindowEventHandlers"), enumCalls, members);
+
+        if (enumCalls.Count != 0)
+        {
+            throw new InvalidOperationException($"Enumerated attribute {enumCalls.Keys.First()} is not on the Window surface.");
+        }
+
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine("    // The interfaces and namespaces that Web IDL exposes on Window but not in a dedicated worker.");
+        sb.AppendLine("    internal static readonly string[] WindowOnlyNames =");
+        sb.AppendLine("    [");
+        var workerNames = workerSurface.Select(o => o.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var obj in surface.Where(o => !workerNames.Contains(o.Name)))
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"        \"{obj.Name}\",");
+        }
+
+        sb.AppendLine("    ];");
+        sb.AppendLine();
+        sb.AppendLine("    internal static void InstallDedicatedWorker(JsRealm realm)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        var m = new DeclarativeMembers(realm, null);");
+        // A worker has no body element, so no handler name reflects a Window there.
+        EmitBlocks(sb, workerSurface, [], [], members: null);
+        sb.AppendLine("    }");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    // members, when not null, receives the classification of each member.
+    private void EmitBlocks(StringBuilder sb, IReadOnlyList<SurfaceObject> objects, HashSet<string> windowHandlers,
+        Dictionary<(string, string), string> enumCalls, List<DeclarativeMember>? members)
+    {
+        foreach (var obj in objects)
         {
             if (obj.IsNamespace || !model.Interfaces.TryGetValue(obj.Name, out var iface))
             {
@@ -123,7 +157,7 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
                     : member is null
                     ? (DeclarativeKind.NeedsCode, "not in the merged model", null)
                     : Classify(obj.Name, member, surfaceMember.Placement, isElement, isGlobal, windowHandlers);
-                members.Add(new DeclarativeMember(obj.Name, surfaceMember.Name, kind, detail));
+                members?.Add(new DeclarativeMember(obj.Name, surfaceMember.Name, kind, detail));
                 if (line is not null)
                 {
                     lines.Add(line);
@@ -145,15 +179,6 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
 
             sb.AppendLine("        }");
         }
-
-        if (enumCalls.Count != 0)
-        {
-            throw new InvalidOperationException($"Enumerated attribute {enumCalls.Keys.First()} is not on the Window surface.");
-        }
-
-        sb.AppendLine("    }");
-        sb.AppendLine("}");
-        return sb.ToString();
     }
 
     private Dictionary<(string, string), string> EnumeratedCalls(IEnumerable<JsonElement> rows)
@@ -168,12 +193,12 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             string invalid = row.GetProperty("invalid").GetString()!;
             string empty = row.TryGetProperty("empty", out var alias) ? alias.GetString()! : invalid;
             var keywords = row.GetProperty("keywords").EnumerateArray().Select(k => k.GetString()!).ToArray();
-            if (!model.Interfaces.TryGetValue(iface, out var owner) || !InheritsFrom(owner, "HTMLElement")
+            if (!model.Interfaces.TryGetValue(iface, out var owner) || !InheritsFrom(owner, "Element")
                 || owner.Members.OfType<IdlAttribute>().SingleOrDefault(a => a.Name == name) is not
                 { Type.Name: "DOMString", Readonly: false, Static: false } attr
                 || attr.Type.Nullable != (missing is null))
             {
-                throw new InvalidOperationException($"Enumerated attribute {iface}.{name} does not match a writable HTML string attribute in IDL.");
+                throw new InvalidOperationException($"Enumerated attribute {iface}.{name} does not match a writable element string attribute in IDL.");
             }
 
             if (string.IsNullOrEmpty(content) || keywords.Length == 0 || keywords.Any(k => k is null || !Ascii.IsValid(k))

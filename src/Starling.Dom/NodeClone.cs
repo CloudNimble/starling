@@ -75,7 +75,9 @@ public static class NodeClone
 
     private static Element CloneElementWithState(Document? doc, Element el)
     {
-        var clone = doc is not null ? CloneElement(doc, el) : new Element(el.TagName, el.Namespace);
+        var clone = doc is not null ? CloneElement(doc, el)
+            : el.Namespace == Element.HtmlNamespace ? new Element(el.TagName, el.Namespace)
+            : Element.CreateNamespaced(el.Namespace, el.TagName);
         HtmlFormControls.CloneState(el, clone);
         return clone;
     }

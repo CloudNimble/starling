@@ -274,6 +274,15 @@ public class UrlParserTests
 
     [TestMethod]
     [Spec("url", "https://url.spec.whatwg.org/#no-scheme-state", "4.4")]
+    public void Fragment_reference_keeps_the_base_authority()
+    {
+        var baseUrl = UrlParser.Parse("https://user:pw@example.com:8443/page?q#old").Value;
+        UrlParser.Parse("#a", baseUrl).Value.ToString()
+            .Should().Be("https://user:pw@example.com:8443/page?q#a");
+    }
+
+    [TestMethod]
+    [Spec("url", "https://url.spec.whatwg.org/#no-scheme-state", "4.4")]
     public void Empty_reference_is_the_base_without_its_fragment()
     {
         var baseUrl = UrlParser.Parse("http://127.0.0.1:8000/dir/page.html?q#f").Value;

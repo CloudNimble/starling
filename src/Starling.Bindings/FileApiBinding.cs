@@ -50,6 +50,12 @@ public static class FileApiBinding
         Generated.DeclarativeMembersGenerated.Install(realm, "FileReader");
     }
 
+    /// <summary>Makes <c>URL.createObjectURL</c> in a realm without a window,
+    /// such as a worker's, add to <paramref name="blobUrls"/> with the
+    /// serialized origin that <paramref name="origin"/> returns.</summary>
+    internal static void UseBlobUrls(JsRealm realm, BlobUrlStore blobUrls, Func<string> origin) =>
+        Stores.AddOrUpdate(realm, new BlobUrls(blobUrls, origin));
+
     /// <summary>Revokes every blob URL that scripts of <paramref name="runtime"/> created.</summary>
     public static void Shutdown(JsRuntime runtime)
     {
@@ -83,6 +89,11 @@ public static class FileApiBinding
 
         return entry.Origin == urls.Origin() ? entry : null;
     }
+
+    /// <summary>The entry of a <c>blob:</c> URL from any origin, resolved now
+    /// as the URL parser does; null when the store has none.</summary>
+    internal static BlobUrlEntry? Resolve(JsRealm realm, Url.Url url) =>
+        Stores.TryGetValue(realm, out var urls) ? urls.Store.Resolve(url) : null;
 
     /// <summary>Resolves the blob URL entry of a page's request when the URL
     /// is parsed, as Fetch requires. Returns the request unchanged for other

@@ -25,10 +25,13 @@ public sealed partial class InterfaceBindingsEmitter
             var index = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] });
             var name = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "DOMString" }] });
             var setter = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Setter, Arguments: [{ Type.Name: "DOMString" }, { Type.Name: "DOMString" }], ReturnType.Name: "undefined" });
+            var indexSetter = specials.SingleOrDefault(op => op is { Name: null, Special: IdlSpecialKind.Setter, Arguments: [{ Type.Name: "unsigned long" }, _], ReturnType.Name: "undefined" });
             var deleter = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Deleter, Arguments: [{ Type.Name: "DOMString" }], ReturnType.Name: "undefined" });
 
-            // An anonymous indexed getter names its implementation method in the configuration.
-            if (specials.Any(op => (op.Name is null && (op != index || exotic.IndexedGetter is null)) || op != index && op != name && op != setter && op != deleter)
+            // An anonymous indexed getter or setter names its implementation method in the configuration.
+            if (specials.Any(op => (op.Name is null && op != indexSetter && (op != index || exotic.IndexedGetter is null))
+                    || op != index && op != name && op != setter && op != deleter && op != indexSetter)
+                || (indexSetter is null) != (exotic.IndexedSetter is null)
                 || (iface.Inherits is not null && (name is not null || setter is not null))
                 || iface.ExtendedAttributes.Any(a => a.Name is "Global" or "LegacyOverrideBuiltIns")
                 || (name is null) != (exotic.SupportedNames is null) || (name is null && exotic.NamedGetter is not null))
@@ -52,7 +55,20 @@ public sealed partial class InterfaceBindingsEmitter
                 string length = MemberName(iface.Name, "length");
                 Line($"    internal static readonly {wrapper}.Indexed {iface.Name}Properties = new(");
                 string getter = index.Name is null ? Identifier(exotic.IndexedGetter!) : MemberName(iface.Name, index.Name);
-                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length)}, {names});");
+                if (indexSetter is null)
+                {
+                    Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length)}, {names});");
+                }
+                else
+                {
+                    // Web IDL §3.9.2: an indexed setter receives every array index, also one past the length.
+                    string value = Convert(indexSetter.Arguments[1].Type, "value")
+                        ?? throw new InvalidOperationException($"{iface.Name}: no conversion for the indexed setter value.");
+                    Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length)}, {names})");
+                    Line("    {");
+                    Line($"        SetIndex = (realm, self, index, value) => self.{Identifier(exotic.IndexedSetter!)}({value}, index),");
+                    Line("    };");
+                }
             }
             else if (index is null && name is not null && setter is not null && deleter is not null)
             {

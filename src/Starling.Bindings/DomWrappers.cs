@@ -95,9 +95,10 @@ public static class DomWrappers
 
     // Pick the element's real per-interface prototype so instanceof and
     // Object.getPrototypeOf hold structurally. HTML elements resolve through the
-    // realm's tag→interface map (falling back to HTMLUnknownElement); SVG and
-    // MathML elements use SVGElement / MathMLElement until their per-tag
-    // interfaces are modeled; other namespaces keep Element.prototype.
+    // realm's tag→interface map (falling back to HTMLUnknownElement). An SVG
+    // element takes the interface bound to its C# type, or SVGElement for an
+    // unknown local name. MathML elements use MathMLElement; other namespaces
+    // keep Element.prototype.
     private static JsObject SelectElementPrototype(JsRealm realm, Element element)
     {
         if (element.Namespace == Element.HtmlNamespace)
@@ -120,6 +121,12 @@ public static class DomWrappers
                 ?? realm.HtmlElementPrototype
                 ?? realm.ElementPrototype
                 ?? realm.ObjectPrototype;
+        }
+
+        if (element is Dom.Svg.SvgElement
+            && IdlInterfaces.PrototypeBelow(realm, element.GetType(), typeof(Dom.Svg.SvgElement)) is { } svgPrototype)
+        {
+            return svgPrototype;
         }
 
         if (NodeBindings.ElementPrototypesByNamespace.TryGetValue(realm, out var byNamespace)

@@ -27,6 +27,7 @@ public sealed class WebEventLoop
     private int _nextTimerId = 1;
     private int _nextRafId = 1;
     private int _nextIdleCallbackId = 1;
+    private readonly Func<long>? _clock;
     private long _sequence;
     private int _runningTimerNestingLevel;
 
@@ -41,11 +42,42 @@ public sealed class WebEventLoop
     // keep the host inside one pass.
     private const int MaxTimerTasksPerPass = 10_000;
 
-    public long NowMilliseconds => _nowMs;
+    /// <summary>A loop whose clock moves only through <see cref="RunFrame"/>
+    /// and <see cref="AdvanceBy"/>.</summary>
+    public WebEventLoop()
+    {
+    }
+
+    /// <summary>A loop whose clock follows <paramref name="clock"/>, in
+    /// milliseconds. Timers measure their delay from the clock's time when
+    /// they are set.</summary>
+    public WebEventLoop(Func<long> clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        _clock = clock;
+    }
+
+    public long NowMilliseconds
+    {
+        get
+        {
+            SyncClock();
+            return _nowMs;
+        }
+    }
     public int PendingTimerCount => _liveTimers.Count;
     public int PendingMicrotaskCount => _microtasks.Count;
     public int PendingAnimationFrameCount => _animationCallbacks.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
+
+    /// <summary>The HTML "update animations and send events" step of each
+    /// frame, run with the frame time before the animation frame callbacks.
+    /// Null when nothing animates.</summary>
+    public Action<double>? UpdateAnimations { get; set; }
+
+    /// <summary>The clock time at which the earliest pending timer is due, or
+    /// null when no timer is pending.</summary>
+    public long? NextTimerDueMilliseconds => NextLiveTimerDue();
 
     public void QueueMicrotask(Action callback)
     {
@@ -83,6 +115,7 @@ public sealed class WebEventLoop
 
     private int Schedule(Action callback, int delayMilliseconds, int nestingLevel)
     {
+        SyncClock();
         var id = _nextTimerId++;
         _liveTimers.Add(id);
         _timers.Enqueue(new TimerTask(id, callback, nestingLevel), new TimerKey(_nowMs + delayMilliseconds, _sequence++));
@@ -166,6 +199,30 @@ public sealed class WebEventLoop
         _microtasks.Clear();
     }
 
+    /// <summary>Run the earliest timer that is due at the current clock time,
+    /// then drain microtasks. Returns false when no timer is due. A host that
+    /// also runs other tasks calls it once per turn, so a timer that keeps
+    /// rescheduling itself with no delay cannot starve those tasks.</summary>
+    public bool RunNextDueTimer()
+    {
+        SyncClock();
+        if (NextLiveTimerDue() is not { } due || due > _nowMs)
+        {
+            return false;
+        }
+
+        RunTimer(_timers.Dequeue(), due);
+        return true;
+    }
+
+    private void SyncClock()
+    {
+        if (_clock is not null)
+        {
+            _nowMs = Math.Max(_nowMs, _clock());
+        }
+    }
+
     public void AdvanceBy(int milliseconds)
     {
         if (milliseconds < 0)
@@ -196,6 +253,12 @@ public sealed class WebEventLoop
         _nowMs = nowMs;
         RunTimedOutIdleCallbacks();
 
+        if (UpdateAnimations is { } updateAnimations)
+        {
+            updateAnimations(nowMs);
+            DrainMicrotasks();
+        }
+
         if (_animationOrder.Count > 0)
         {
             var snapshot = _animationOrder.ToArray();
@@ -220,7 +283,11 @@ public sealed class WebEventLoop
     /// <summary>Drain microtasks, then run the timers due at the current
     /// time in expiry order, with a microtask drain after each. One pass runs
     /// at most 10,000 timers. The rest stay due for the next pass.</summary>
-    public void RunUntilIdle() => RunDueTimers(_nowMs);
+    public void RunUntilIdle()
+    {
+        SyncClock();
+        RunDueTimers(_nowMs);
+    }
 
     private void RunDueTimers(long untilMs)
     {
@@ -234,21 +301,24 @@ public sealed class WebEventLoop
                 continue;
             }
 
-            _timers.Dequeue();
-            _liveTimers.Remove(task.Id);
-            _nowMs = Math.Max(_nowMs, key.DueMilliseconds);
-            _runningTimerNestingLevel = task.NestingLevel;
-            try
-            {
-                task.Callback();
-                DrainMicrotasks();
-            }
-            finally
-            {
-                _runningTimerNestingLevel = 0;
-            }
-
+            RunTimer(_timers.Dequeue(), key.DueMilliseconds);
             ran++;
+        }
+    }
+
+    private void RunTimer(TimerTask task, long dueMilliseconds)
+    {
+        _liveTimers.Remove(task.Id);
+        _nowMs = Math.Max(_nowMs, dueMilliseconds);
+        _runningTimerNestingLevel = task.NestingLevel;
+        try
+        {
+            task.Callback();
+            DrainMicrotasks();
+        }
+        finally
+        {
+            _runningTimerNestingLevel = 0;
         }
     }
 

@@ -117,5 +117,30 @@ public sealed class WebEventLoopTests
         loop.PendingTimerCount.Should().Be(1);
         loop.AdvanceBy(2_000_000);
         fired.Should().Be(1);
+
+    [TestMethod]
+    public void A_host_driven_clock_runs_one_due_timer_per_turn()
+    {
+        long now = 100;
+        var loop = new WebEventLoop(() => now);
+        var log = new List<string>();
+        void Again() { log.Add("again"); loop.SetTimeout(Again, 0); }
+
+        var empty = loop.NextTimerDueMilliseconds;
+        loop.SetTimeout(() => log.Add("later"), 20);
+        loop.SetTimeout(Again, 0);
+        var due = loop.NextTimerDueMilliseconds;
+        var first = loop.RunNextDueTimer();
+        var second = loop.RunNextDueTimer();
+        now = 50;
+        var clock = loop.NowMilliseconds;
+        now = 120;
+        while (log.Count < 5 && loop.RunNextDueTimer()) { }
+
+        empty.Should().BeNull();
+        due.Should().Be(100);
+        (first, second).Should().Be((true, true));
+        clock.Should().Be(100);
+        log.Should().Equal("again", "again", "again", "later", "again");
     }
 }
