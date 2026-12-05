@@ -12,13 +12,16 @@ public enum SurfacePlacement
     Instance,         // a member of a [Global] interface or a [LegacyUnforgeable] member: each instance
 }
 
-public sealed record SurfaceMember(string Name, SurfacePlacement Placement);
+// SecureContext is true when the definition that adds the member, or the member
+// itself, has [SecureContext]. The mark of the interface is on its SurfaceObject.
+public sealed record SurfaceMember(string Name, SurfacePlacement Placement, bool SecureContext);
 
 // One interface or namespace that Web IDL exposes on Window, with the named
 // members script can look up: attributes, operations and constants. Overloads
 // count once. Constructors, special operations and iterable declarations have
 // no property name of their own and are not listed.
-public sealed record SurfaceObject(string Name, bool IsNamespace, IReadOnlyList<SurfaceMember> Members);
+// SecureContext is true when Web IDL exposes the object only in a secure context.
+public sealed record SurfaceObject(string Name, bool IsNamespace, bool SecureContext, IReadOnlyList<SurfaceMember> Members);
 
 // The surface a browser exposes on Window for a set of IDL documents. It reads
 // the documents before merging, because [Exposed] on a partial definition or on
@@ -51,20 +54,20 @@ public static class WindowSurface
 
             bool global = main.ExtendedAttributes.Any(a => a.Name == "Global");
             var members = new MemberList(global, globals);
-            members.Add(main.Members, exposedByDefault: true);
+            members.Add(main.Members, exposedByDefault: true, secureByDefault: false);
             // Every other definition adds members, as in IdlMerger: a partial, or a
             // second full definition when two levels of a spec both define the interface.
             foreach (var part in parts.Where(i => !ReferenceEquals(i, main)))
             {
-                members.Add(part.Members, ExposedIn(part.ExtendedAttributes, globals) ?? true);
+                members.Add(part.Members, ExposedIn(part.ExtendedAttributes, globals) ?? true, SecureOnly(part.ExtendedAttributes));
             }
 
             foreach (var mixin in includes[parts.Key].SelectMany(inc => mixins[inc.Mixin]))
             {
-                members.Add(mixin.Members, ExposedIn(mixin.ExtendedAttributes, globals) ?? true);
+                members.Add(mixin.Members, ExposedIn(mixin.ExtendedAttributes, globals) ?? true, SecureOnly(mixin.ExtendedAttributes));
             }
 
-            result.Add(new SurfaceObject(parts.Key, IsNamespace: false, members.Items));
+            result.Add(new SurfaceObject(parts.Key, IsNamespace: false, SecureOnly(main.ExtendedAttributes), members.Items));
         }
 
         foreach (var parts in defs.OfType<IdlNamespace>().GroupBy(n => n.Name, StringComparer.Ordinal))
@@ -79,15 +82,17 @@ public static class WindowSurface
             var members = new MemberList(global: false, globals, SurfacePlacement.InterfaceObject);
             foreach (var part in parts)
             {
-                members.Add(part.Members, exposedByDefault: true);
+                members.Add(part.Members, exposedByDefault: true, secureByDefault: part.Partial && SecureOnly(part.ExtendedAttributes));
             }
 
-            result.Add(new SurfaceObject(parts.Key, IsNamespace: true, members.Items));
+            result.Add(new SurfaceObject(parts.Key, IsNamespace: true, SecureOnly(main.ExtendedAttributes), members.Items));
         }
 
         result.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         return result;
     }
+
+    private static bool SecureOnly(IReadOnlyList<IdlExtendedAttribute> attributes) => attributes.Any(a => a.Name == "SecureContext");
 
     // Null when the list has no [Exposed], so the caller applies its default.
     private static bool? ExposedIn(IReadOnlyList<IdlExtendedAttribute> attributes, IReadOnlySet<string> globals)
@@ -111,11 +116,12 @@ public static class WindowSurface
 
     private sealed class MemberList(bool global, IReadOnlySet<string> globals, SurfacePlacement? fixedPlacement = null)
     {
-        private readonly HashSet<(string Name, SurfacePlacement Placement)> _seen = [];
+        private readonly Dictionary<(string Name, SurfacePlacement Placement), int> _seen = [];
 
         public List<SurfaceMember> Items { get; } = [];
 
-        public void Add(IEnumerable<IdlMember> members, bool exposedByDefault)
+        // A member defined twice is secure-only when every definition is.
+        public void Add(IEnumerable<IdlMember> members, bool exposedByDefault, bool secureByDefault)
         {
             foreach (var m in members)
             {
@@ -140,10 +146,15 @@ public static class WindowSurface
                     ?? (onInterfaceObject ? SurfacePlacement.InterfaceObject
                         : global || m.ExtendedAttributes.Any(a => a.Name == "LegacyUnforgeable") ? SurfacePlacement.Instance
                         : SurfacePlacement.Prototype);
-                if (_seen.Add((name, placement)))
+                bool secure = secureByDefault || SecureOnly(m.ExtendedAttributes);
+                if (_seen.TryGetValue((name, placement), out int index))
                 {
-                    Items.Add(new SurfaceMember(name, placement));
+                    Items[index] = Items[index] with { SecureContext = Items[index].SecureContext && secure };
+                    continue;
                 }
+
+                _seen.Add((name, placement), Items.Count);
+                Items.Add(new SurfaceMember(name, placement, secure));
             }
         }
     }
