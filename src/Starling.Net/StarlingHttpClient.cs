@@ -32,7 +32,7 @@ internal static partial class StarlingHttpClientLog
 ///   response for the shell lock UI.</item>
 /// </list>
 /// </summary>
-public sealed class StarlingHttpClient : IDisposable
+public sealed partial class StarlingHttpClient : IDisposable
 {
     private readonly StarlingHttpClientOptions _options;
     private readonly System.Net.Http.HttpClient _http;
@@ -305,6 +305,7 @@ public sealed class StarlingHttpClient : IDisposable
         }
 
         _disposed = true;
+        AbortWebSockets();
         _http.Dispose();
     }
 }

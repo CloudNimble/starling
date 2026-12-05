@@ -235,6 +235,26 @@ internal static class MessagingBinding
         return false;
     }
 
+    /// <summary>Fire a trusted <c>MessageEvent</c> that carries no ports at
+    /// <paramref name="target"/>.</summary>
+    public static void DispatchMessage(JsRealm realm, EventTarget target, string type, JsValue data, string origin, string lastEventId)
+    {
+        if (!States.TryGetValue(realm, out var state))
+        {
+            return;
+        }
+
+        var ev = new MessageEventHost(type, default, FrozenArray(realm, []))
+        {
+            Data = data,
+            Origin = origin,
+            LastEventId = lastEventId,
+            IsTrusted = true,
+        };
+        EventTargetBinding.Track(new JsEventWrapper(state.MessageEventPrototype, ev));
+        target.DispatchEvent(ev);
+    }
+
     public static bool HasPendingTasks(JsRealm realm) =>
         States.TryGetValue(realm, out var state) && state.Tasks is { Count: > 0 };
 

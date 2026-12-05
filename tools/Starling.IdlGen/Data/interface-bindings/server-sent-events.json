@@ -1,0 +1,10 @@
+{
+  "name": "ServerSentEvents",
+  "interfaces": [
+    { "name": "EventSource", "implementation": "Starling.Net.ServerSentEvents.ScriptEventSource", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["EventSource.constructor"],
+  "notImplemented": ["EventSource.onopen", "EventSource.onmessage", "EventSource.onerror"]
+}

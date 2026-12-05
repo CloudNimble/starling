@@ -1,0 +1,12 @@
+{
+  "name": "WebSockets",
+  "namespaces": ["Starling.Net.WebSockets"],
+  "interfaces": [
+    { "name": "CloseEvent", "implementation": "CloseEvent" },
+    { "name": "WebSocket", "implementation": "Starling.Net.WebSockets.ScriptWebSocket", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["CloseEvent.constructor", "WebSocket.constructor", "WebSocket.send", "WebSocket.close"],
+  "notImplemented": ["WebSocket.onopen", "WebSocket.onerror", "WebSocket.onclose", "WebSocket.onmessage"]
+}
