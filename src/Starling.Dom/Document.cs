@@ -161,11 +161,22 @@ public sealed class Document : Node
     internal void NoteFormStateChange(Element element) => NoteStyleChange(element, change: null);
 
     internal void NoteChildInserted(Node parent, Node child)
-        => NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
+    {
+        NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
+        if (_namedElements is { } named && IsInDocumentTree(parent))
+        {
+            named.AddSubtree(child);
+        }
+    }
 
     internal void NoteChildRemoved(Node parent, Node child)
     {
         NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildRemovedChange(parent, child));
+        if (_namedElements is { } named && IsInDocumentTree(parent))
+        {
+            named.RemoveSubtree(child);
+        }
+
         if (_styleLogRecording && _styleLogComplete && parent.IsConnectedToDocument)
         {
             _removedSubtrees[child] = parent;
@@ -719,6 +730,35 @@ public sealed class Document : Node
 
             return null;
         }
+    }
+
+    private DocumentNamedElements? _namedElements;
+
+    /// <summary>False when no element of the document tree has
+    /// <paramref name="name"/> as its ID, or as the name of an element kind
+    /// that named-property lookups match; such a lookup then matches nothing.
+    /// True means a match is possible, not certain. The first call indexes the
+    /// tree; later tree and attribute changes keep the index current.</summary>
+    internal bool MayHaveNamedElement(string name) => (_namedElements ??= DocumentNamedElements.Build(this)).MayContain(name);
+
+    internal void NoteNamedAttributeChange(Element element, string localName, string? oldValue, string? newValue)
+    {
+        if (_namedElements is { } named && IsInDocumentTree(element))
+        {
+            named.AttributeChanged(element, localName, oldValue, newValue);
+        }
+    }
+
+    // The document tree excludes shadow trees, so the walk stops at a shadow root.
+    private bool IsInDocumentTree(Node node)
+    {
+        var current = node;
+        while (current.ParentNode is { } parent)
+        {
+            current = parent;
+        }
+
+        return ReferenceEquals(current, this);
     }
 
     public Element? GetElementById(string id)
