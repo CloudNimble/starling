@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
+using Starling.Js.Runtime;
 namespace Starling.Js.Tests;
 
 /// <summary>
@@ -46,7 +47,7 @@ public class GithubCorpusTests
             try
             {
                 var program = new JsParser(source).ParseProgram();
-                JsCompiler.Compile(program, name);
+                CompileNestedFunctions(JsCompiler.Compile(program, name));
             }
             catch (Exception ex)
             {
@@ -61,5 +62,41 @@ public class GithubCorpusTests
         File.WriteAllText(Path.Combine(Path.GetTempPath(), "github_corpus_report.txt"), report);
 
         failures.Should().BeEmpty(report);
+    }
+
+    // A function body compiles at its first call, so the test asks for every
+    // nested body to keep the whole bundle in scope.
+    private static void CompileNestedFunctions(Chunk chunk)
+    {
+        foreach (var constant in chunk.Constants)
+        {
+            switch (constant)
+            {
+                case JsFunction function:
+                    CompileNestedFunctions(function.Code.Chunk);
+                    break;
+                case ClassTemplate template:
+                    CompileNestedFunctions(template.ConstructorTemplate.Code.Chunk);
+                    foreach (var method in template.Methods)
+                    {
+                        CompileNestedFunctions(method.Template.Code.Chunk);
+                    }
+
+                    foreach (var field in template.Fields)
+                    {
+                        if (field.InitializerTemplate is { } initializer)
+                        {
+                            CompileNestedFunctions(initializer.Code.Chunk);
+                        }
+                    }
+
+                    foreach (var block in template.StaticBlocks)
+                    {
+                        CompileNestedFunctions(block.Template.Code.Chunk);
+                    }
+
+                    break;
+            }
+        }
     }
 }

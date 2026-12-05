@@ -22,19 +22,47 @@ namespace Starling.Js.Bytecode;
 /// compiler then consults the set at declaration sites (params + var/let
 /// decls + function-decl hoists) and either marks the slot as a cell or
 /// leaves it as a plain slot. Non-captured locals stay fast — no boxing.
-/// One instance serves every compiler of a script or module, so the free
-/// names of each nested function are computed once.
+/// One instance serves every compiler that runs in one pass over a script,
+/// a module or a function compiled at its first call, so the free names of
+/// each nested function are computed once per pass.
 /// </para>
 /// </remarks>
 internal sealed class CaptureAnalysis
 {
     /// <summary>The free names of each nested function, keyed by the identity
     /// of its parameter list and body. A function's free names depend only on
-    /// that source, so one instance shared by every compiler of a script or
-    /// module walks each function body once instead of once per enclosing
-    /// function.</summary>
-    private readonly Dictionary<(object Params, object Body), HashSet<string>> _freeNames =
+    /// that source, so the compilers that share this instance walk each
+    /// function body once instead of once per enclosing function.</summary>
+    private readonly Dictionary<(object Params, object Body), FunctionFacts> _freeNames =
         new(FunctionKeyComparer.Instance);
+
+    /// <summary>What a nested function needs from the scopes around it.</summary>
+    /// <param name="FreeNames">The names the function references that its own
+    /// parameters and declarations do not bind, nested functions included.
+    /// Callers must not change the set.</param>
+    /// <param name="CallsEval">The function, or a function nested in it, has a
+    /// call whose callee is the identifier <c>eval</c>. Such a call may be a
+    /// direct eval, which can read any enclosing binding.</param>
+    internal readonly record struct FunctionFacts(HashSet<string> FreeNames, bool CallsEval);
+
+    /// <summary>Set while <see cref="FreeNames"/> walks a function that has a
+    /// call to the identifier <c>eval</c>.</summary>
+    private bool _sawEvalCall;
+
+    internal FunctionFacts Describe(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
+    {
+        FreeNames(parameters, body);
+        return _freeNames[(parameters, BodyKey(body))];
+    }
+
+    // An expression-bodied arrow or a field initializer gets a new wrapper
+    // statement on every walk, so key it by the wrapped expression.
+    private static object BodyKey(IReadOnlyList<Statement> body) => body switch
+    {
+        [ReturnStatement { Argument: { } argument }] => argument,
+        [ExpressionStatement { Expression: var expression }] => expression,
+        _ => body,
+    };
 
     /// <summary>Given the parameters and statements of one function body
     /// (or the top-level script), return the set of identifier names that
@@ -1264,6 +1292,7 @@ internal sealed class CaptureAnalysis
                     // The catch-binding shadows for the catch body — but we're
                     // not in a nested function, so we don't need to remove it
                     // from the outer's captured set. Just walk the body.
+                    WalkExpressionInOuter(tr.Handler.Param, captured);
                     foreach (var s2 in tr.Handler.Body.Body)
                     {
                         WalkStatementInOuter(s2, captured);
@@ -1283,6 +1312,8 @@ internal sealed class CaptureAnalysis
             case VariableDeclaration vd:
                 foreach (var d in vd.Declarations)
                 {
+                    // A pattern's defaults and computed keys are expressions.
+                    WalkExpressionInOuter(d.Id, captured);
                     if (d.Init is not null)
                     {
                         WalkExpressionInOuter(d.Init, captured);
@@ -1471,6 +1502,10 @@ internal sealed class CaptureAnalysis
                 }
 
                 return;
+            case ImportCallExpression imp:
+                WalkExpressionInOuter(imp.Specifier, captured);
+                WalkExpressionInOuter(imp.Options, captured);
+                return;
         }
     }
 
@@ -1492,18 +1527,15 @@ internal sealed class CaptureAnalysis
     /// cached; callers must not change the returned set.</summary>
     private HashSet<string> FreeNames(IReadOnlyList<Expression> parameters, IReadOnlyList<Statement> body)
     {
-        // An expression-bodied arrow or a field initializer gets a new wrapper
-        // statement on every walk, so key it by the wrapped expression.
-        object bodyKey = body switch
-        {
-            [ReturnStatement { Argument: { } argument }] => argument,
-            [ExpressionStatement { Expression: var expression }] => expression,
-            _ => body,
-        };
+        var bodyKey = BodyKey(body);
         if (_freeNames.TryGetValue((parameters, bodyKey), out var cached))
         {
-            return cached;
+            _sawEvalCall |= cached.CallsEval;
+            return cached.FreeNames;
         }
+
+        var enclosingSawEvalCall = _sawEvalCall;
+        _sawEvalCall = false;
 
         var free = new HashSet<string>(StringComparer.Ordinal);
         var scopes = new Stack<HashSet<string>>();
@@ -1542,7 +1574,8 @@ internal sealed class CaptureAnalysis
             InnerExpression(p, scopes, free);
         }
 
-        _freeNames.Add((parameters, bodyKey), free);
+        _freeNames.Add((parameters, bodyKey), new FunctionFacts(free, _sawEvalCall));
+        _sawEvalCall |= enclosingSawEvalCall;
         return free;
     }
 
@@ -1909,6 +1942,7 @@ internal sealed class CaptureAnalysis
 
                     foreach (var d in fvd.Declarations)
                     {
+                        InnerPatternExpressions(d.Id, scopes, outerCaptured);
                         if (d.Init is not null)
                         {
                             InnerExpression(d.Init, scopes, outerCaptured);
@@ -1945,6 +1979,7 @@ internal sealed class CaptureAnalysis
                     foreach (var d in vdfi.Declarations)
                     {
                         AddBindingNames(d.Id, scopes.Peek());
+                        InnerPatternExpressions(d.Id, scopes, outerCaptured);
                     }
                 }
                 else if (fi.Left is Expression leftE)
@@ -1963,6 +1998,7 @@ internal sealed class CaptureAnalysis
                     foreach (var d in vdfo.Declarations)
                     {
                         AddBindingNames(d.Id, scopes.Peek());
+                        InnerPatternExpressions(d.Id, scopes, outerCaptured);
                     }
                 }
                 else if (fo.Left is Expression leftE2)
@@ -1976,6 +2012,9 @@ internal sealed class CaptureAnalysis
                 return;
             case SwitchStatement sw:
                 InnerExpression(sw.Discriminant, scopes, outerCaptured);
+                // §14.12.4 — the case block is one scope. Without a frame, a
+                // declaration in a case would stay bound after the switch.
+                scopes.Push(new HashSet<string>(StringComparer.Ordinal));
                 foreach (var c in sw.Cases)
                 {
                     if (c.Test is not null)
@@ -1988,6 +2027,8 @@ internal sealed class CaptureAnalysis
                         InnerStatement(s2, scopes, outerCaptured);
                     }
                 }
+
+                scopes.Pop();
                 return;
             case TryStatement tr:
                 InnerStatement(tr.Block, scopes, outerCaptured);
@@ -1997,6 +2038,7 @@ internal sealed class CaptureAnalysis
                     if (tr.Handler.Param is not null)
                     {
                         AddBindingNames(tr.Handler.Param, scopes.Peek());
+                        InnerPatternExpressions(tr.Handler.Param, scopes, outerCaptured);
                     }
 
                     foreach (var s2 in tr.Handler.Body.Body)
@@ -2024,6 +2066,7 @@ internal sealed class CaptureAnalysis
                 foreach (var d in vd.Declarations)
                 {
                     AddBindingNames(d.Id, scopes.Peek());
+                    InnerPatternExpressions(d.Id, scopes, outerCaptured);
                     if (d.Init is not null)
                     {
                         InnerExpression(d.Init, scopes, outerCaptured);
@@ -2096,6 +2139,7 @@ internal sealed class CaptureAnalysis
                 return;
             case MemberExpression m: InnerExpression(m.Object, scopes, outerCaptured); if (m.Computed) { InnerExpression(m.Property, scopes, outerCaptured); } return;
             case CallExpression call:
+                _sawEvalCall |= call.Callee is Identifier { Name: "eval" };
                 InnerExpression(call.Callee, scopes, outerCaptured);
                 foreach (var arg in call.Arguments)
                 {
@@ -2231,6 +2275,21 @@ internal sealed class CaptureAnalysis
                 }
 
                 return;
+            case ImportCallExpression imp:
+                InnerExpression(imp.Specifier, scopes, outerCaptured);
+                InnerExpression(imp.Options, scopes, outerCaptured);
+                return;
+        }
+    }
+
+    /// <summary>The defaults and computed keys of a declaration's binding
+    /// pattern. The caller has bound the pattern's names, so the walk adds
+    /// only what those expressions reference.</summary>
+    private void InnerPatternExpressions(Expression pattern, Stack<HashSet<string>> scopes, HashSet<string> outerCaptured)
+    {
+        if (pattern is not Identifier)
+        {
+            InnerExpression(pattern, scopes, outerCaptured);
         }
     }
 

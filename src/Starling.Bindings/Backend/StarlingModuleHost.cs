@@ -15,18 +15,17 @@ namespace Starling.Bindings.Backend;
 /// references the module loader directly.
 /// </summary>
 /// <remarks>
-/// The <see cref="ModuleLoader"/> contract is synchronous; HTTP(S) fetches block
-/// on the async delegate. Inline <c>&lt;script type="module"&gt;</c> bodies have
-/// no URL of their own, so they register under a synthetic <c>about:inline-N</c>
-/// key whose import base is the document URL. The entry module's source is
-/// primed (so the loader does not re-fetch it).
+/// Inline <c>&lt;script type="module"&gt;</c> bodies have no URL of their own,
+/// so they register under a synthetic <c>about:inline-N</c> key whose import
+/// base is the document URL. The entry module's source is primed (so the
+/// loader does not re-fetch it). Inline and primed sources complete at once;
+/// every other fetch runs on the session's fetch delegate or HTTP client.
 /// </remarks>
 internal sealed class StarlingModuleHost : IModuleHost
 {
     private readonly StarlingUrl _documentUrl;
     private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
     private readonly StarlingHttpClient _http;
-    private readonly CancellationToken _ct;
 
     private readonly Dictionary<string, string> _inlineSources = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StarlingUrl> _inlineBases = new(StringComparer.Ordinal);
@@ -37,13 +36,11 @@ internal sealed class StarlingModuleHost : IModuleHost
     public StarlingModuleHost(
         StarlingUrl documentUrl,
         Func<StarlingUrl, CancellationToken, Task<string?>> fetch,
-        StarlingHttpClient http,
-        CancellationToken ct)
+        StarlingHttpClient http)
     {
         _documentUrl = documentUrl;
         _fetch = fetch;
         _http = http;
-        _ct = ct;
     }
 
     /// <summary>Register an inline module body, returning its synthetic key.</summary>
@@ -97,31 +94,26 @@ internal sealed class StarlingModuleHost : IModuleHost
         return _importMap.Resolve(specifier, baseUrl)?.ToString();
     }
 
-    public string? FetchSource(string resolvedUrl)
+    public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken)
     {
         if (_inlineSources.TryGetValue(resolvedUrl, out var inline))
         {
-            return inline;
+            return Task.FromResult<string?>(inline);
         }
 
         if (_primed.TryGetValue(resolvedUrl, out var primed))
         {
-            return primed;
+            return Task.FromResult<string?>(primed);
         }
 
         var parsed = UrlParser.Parse(resolvedUrl);
-        if (parsed.IsErr)
-        {
-            return null;
-        }
-
-        return _fetch(parsed.Value, _ct).GetAwaiter().GetResult();
+        return parsed.IsErr ? Task.FromResult<string?>(null) : _fetch(parsed.Value, cancellationToken);
     }
 
     /// <summary>Reads the module's bytes over the same schemes as
-    /// <see cref="FetchSource"/> without decoding them, because the text
+    /// <see cref="FetchSourceAsync"/> without decoding them, because the text
     /// fetch delegate cannot return bytes that are not valid text.</summary>
-    public byte[]? FetchBytes(string resolvedUrl)
+    public async Task<byte[]?> FetchBytesAsync(string resolvedUrl, CancellationToken cancellationToken)
     {
         var parsed = UrlParser.Parse(resolvedUrl);
         if (parsed.IsErr)
@@ -145,7 +137,7 @@ internal sealed class StarlingModuleHost : IModuleHost
 
             try
             {
-                return File.ReadAllBytesAsync(path, _ct).GetAwaiter().GetResult();
+                return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
             }
             catch (IOException)
             {
@@ -155,7 +147,7 @@ internal sealed class StarlingModuleHost : IModuleHost
 
         if (url.IsHttp || url.IsHttps || url.IsBlob)
         {
-            var response = _http.GetAsync(url, _ct).GetAwaiter().GetResult();
+            var response = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
             return response.IsOk && response.Value.StatusCode is >= 200 and < 400
                 ? response.Value.Body.ToArray()
                 : null;

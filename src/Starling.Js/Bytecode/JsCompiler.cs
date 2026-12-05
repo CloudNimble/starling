@@ -120,10 +120,9 @@ public sealed partial class JsCompiler
     /// classes shadow correctly.</summary>
     private readonly Stack<Dictionary<string, string>> _privateScopes = new();
 
-    /// <summary>Enclosing compiler — null for the script-top compiler. Used
-    /// by lazy upvalue resolution to walk lexically-enclosing scopes when
-    /// a free identifier inside a nested function isn't local here.</summary>
-    private readonly JsCompiler? _parent;
+    /// <summary>The code around the function this compiler emits; null for
+    /// script, module-root and eval code, which nothing encloses.</summary>
+    private readonly Enclosure? _enclosure;
 
     /// <summary>
     /// Description of a captured name as recorded in this function's
@@ -345,7 +344,8 @@ public sealed partial class JsCompiler
 
     private JsCompiler(JsCompiler? parent)
     {
-        _parent = parent;
+        _enclosure = parent is null ? null : new LiveEnclosure(parent);
+        _earlyErrorsChecked = parent is not null && parent._earlyErrorsChecked;
         _captureAnalysis = parent?._captureAnalysis ?? new();
         _b.FunctionDepth = parent is null ? 0 : parent._b.FunctionDepth + 1;
         // A limit reached before the body's first statement, such as too many
@@ -434,7 +434,7 @@ public sealed partial class JsCompiler
     private bool IsNameCaptured(string name)
         => _capturedNames.Contains(name)
             || (_scopes.Count > 1 && _scriptGlobalCapturedNames is { } g && g.Contains(name))
-            || (_nestedEvalSeesAll && (_parent is not null || _scopes.Count > 1));
+            || (_nestedEvalSeesAll && (_enclosure is not null || _scopes.Count > 1));
 
     /// <summary>§19.2.1.1 — a nested function names <c>eval</c>, so a direct
     /// eval there may read any binding of this function. Every local then
@@ -505,7 +505,7 @@ public sealed partial class JsCompiler
         // Not a local: a nested closure writing the enclosing function
         // expression's self-name reaches it as an UPVALUE — same immutable
         // binding, resolved through the parent chain.
-        return _parent is not null && !_fnSelfNames.Contains(name) && _parent.IsFnSelfNameResolved(name);
+        return !_fnSelfNames.Contains(name) && EnclosingBindsFnSelfName(name);
     }
 
     /// <summary>Parent-chain half of <see cref="IsFnSelfName"/>: does
@@ -522,7 +522,7 @@ public sealed partial class JsCompiler
             }
         }
 
-        return _parent is not null && _parent.IsFnSelfNameResolved(name);
+        return EnclosingBindsFnSelfName(name);
     }
 
     /// <summary>§13.15.2 — is <paramref name="name"/> a <c>const</c> binding in
@@ -599,15 +599,20 @@ public sealed partial class JsCompiler
             return _moduleLexicalBindings is not null && _moduleLexicalBindings.Contains(moduleName);
         }
 
-        if (upIdx < 0 || upIdx >= _upvalues.Count || _parent is null)
+        if (upIdx < 0 || upIdx >= _upvalues.Count)
         {
             return false;
         }
 
         var upvalue = _upvalues[upIdx];
-        return upvalue.IsLocalCapture
-            ? _parent.IsLexicalLocalSlot(upvalue.Index)
-            : _parent.IsLexicalUpvalue(upvalue.Index);
+        return _enclosure switch
+        {
+            LiveEnclosure live => upvalue.IsLocalCapture
+                ? live.Parent.IsLexicalLocalSlot(upvalue.Index)
+                : live.Parent.IsLexicalUpvalue(upvalue.Index),
+            RecordedEnclosure recorded => recorded.Scope.Captures[upIdx].IsLexical,
+            _ => false,
+        };
     }
 
     /// <summary>§13.15.2 / §16.2.1.6.2 — is this resolved upvalue immutable
@@ -622,15 +627,20 @@ public sealed partial class JsCompiler
             return _moduleImmutableBindings is not null && _moduleImmutableBindings.Contains(moduleName);
         }
 
-        if (upIdx < 0 || upIdx >= _upvalues.Count || _parent is null)
+        if (upIdx < 0 || upIdx >= _upvalues.Count)
         {
             return false;
         }
 
         var upvalue = _upvalues[upIdx];
-        return upvalue.IsLocalCapture
-            ? _parent.IsConstLocalSlot(upvalue.Index)
-            : _parent.IsImmutableUpvalue(upvalue.Index);
+        return _enclosure switch
+        {
+            LiveEnclosure live => upvalue.IsLocalCapture
+                ? live.Parent.IsConstLocalSlot(upvalue.Index)
+                : live.Parent.IsImmutableUpvalue(upvalue.Index),
+            RecordedEnclosure recorded => recorded.Scope.Captures[upIdx].IsImmutable,
+            _ => false,
+        };
     }
 
     /// <summary>gap:script-top-var-not-global — true when this compiler is
@@ -640,7 +650,7 @@ public sealed partial class JsCompiler
     /// ScriptEvaluation, so they're addressed by name (LoadGlobal /
     /// StoreGlobal / DeclareGlobalVar) rather than allocated to local
     /// slots.</summary>
-    private bool IsScriptTop => _parent is null;
+    private bool IsScriptTop => _enclosure is null;
 
     /// <summary>True only in the OUTERMOST script lexical scope, where a
     /// top-level <c>let</c>/<c>const</c>/<c>class</c> binds in the realm's
@@ -806,7 +816,12 @@ public sealed partial class JsCompiler
     {
         _capturedNames = _captureAnalysis.Compute(parameters, body);
         _nestedEvalSeesAll = _capturedNames.Contains("eval");
-        _evalVarsMayShadow = (_parent is not null && _parent._evalVarsMayShadow)
+        _evalVarsMayShadow = _enclosure switch
+        {
+            LiveEnclosure live => live.Parent._evalVarsMayShadow,
+            RecordedEnclosure recorded => recorded.Scope.EvalVarsMayShadow,
+            _ => false,
+        }
             || (!_b.IsStrict && CaptureAnalysis.ReferencesFreeName("eval", parameters, body));
         // §10.2.1.1 — a nested arrow that reads `this` captures this function's
         // `this` binding. Seed the synthetic name so the prologue boxes it.
@@ -1395,24 +1410,10 @@ public sealed partial class JsCompiler
         // backward) resolve to the right slot/upvalue.
         foreach (var (fd, slot) in hoisted)
         {
-            // Compile the body in a fresh sub-compiler parented to this one so
-            // the body can resolve free identifiers as upvalues captured here.
-            _b.SourcePosition = fd.Start;
-            var sub = new JsCompiler(parent: this);
-            sub._b.IsStrict = fd.Strict;
-            // §14.11 / §10.2.1 — a function declared lexically inside a `with`
-            // inherits the enclosing object Environment Records.
-            sub.ConfigureWithCapture(_withDepth);
-            sub.RunCaptureAnalysisForFunction(fd.Params, fd.Body.Body);
-            sub.EmitFunctionBody(fd);
-            var chunk = sub._b.Build(fd.Name.Name);
-
             // Push the function value (LoadFunction or upvalues + MakeClosure),
             // then store under the function's name (global at script top, else
             // the reserved local slot).
-            EmitFunctionConstructor(fd.Name.Name, chunk,
-                CountSimpleParams(fd.Params), sub._upvalues,
-                ResolveFunctionKind(fd.Async, fd.Generator), fd.SourceText);
+            EmitFunctionDeclarationValue(fd);
             if (isScriptTop && _evalInjectVars)
             {
                 // wp:M3-73 — §19.2.1.3 (non-global branch). The function object is
@@ -1576,14 +1577,10 @@ public sealed partial class JsCompiler
     /// snapshot, then emit <see cref="Opcode.MakeClosure"/>. Leaves the
     /// resulting function value on the top of the stack.</summary>
     private void EmitFunctionConstructor(
-        string name, Chunk body, int arity, IReadOnlyList<UpvalueRef> upvalues)
-        => EmitFunctionConstructor(name, body, arity, upvalues, Runtime.JsFunctionKind.Normal);
-
-    private void EmitFunctionConstructor(
-        string name, Chunk body, int arity, IReadOnlyList<UpvalueRef> upvalues,
-        Runtime.JsFunctionKind kind, string? sourceText = null, bool isMethod = false)
+        string name, FunctionCode body, int arity, IReadOnlyList<UpvalueRef> upvalues,
+        Runtime.JsFunctionKind kind, string? sourceText, bool isMethod)
     {
-        var fn = new Runtime.JsFunction(name, body, arity)
+        var fn = new Runtime.JsFunction(name, body, arity, Array.Empty<JsValue>())
         {
             Kind = kind,
             SourceText = sourceText,
@@ -4550,24 +4547,14 @@ public sealed partial class JsCompiler
     /// upvalue <paramref name="name"/>. A name that only the eval caller binds
     /// counts at the depth of the outermost compiler, which runs at the eval
     /// caller's depth.</summary>
-    private int DeclaringFunctionDepth(string name)
+    private int DeclaringFunctionDepth(string name) => _enclosure switch
     {
-        var c = _parent;
-        for (; c is not null; c = c._parent)
-        {
-            if (c.TryResolveLocal(name, out _))
-            {
-                return c._b.FunctionDepth;
-            }
-
-            if (c._parent is null)
-            {
-                break;
-            }
-        }
-
-        return c?._b.FunctionDepth ?? _b.FunctionDepth;
-    }
+        LiveEnclosure live => live.Parent.DeclaringDepthFromHere(name),
+        RecordedEnclosure recorded => _upvalueByName.TryGetValue(name, out var index)
+            ? recorded.Scope.Captures[index].DeclaringDepth
+            : recorded.Scope.RootFunctionDepth,
+        _ => _b.FunctionDepth,
+    };
 
     private void EmitEvalVarOrCellStore(int cellSlot, bool isChecked)
     {
@@ -4880,36 +4867,35 @@ public sealed partial class JsCompiler
     }
 
     /// <summary>
-    /// Lazy upvalue resolution per §10.2.1.2. Walks the enclosing
-    /// compiler chain: if a parent has <paramref name="name"/> as a
-    /// local, record the capture as <c>IsLocalCapture=true</c> with the
-    /// parent's slot index; if the parent has it transitively (i.e. it
-    /// also captured the name), record <c>IsLocalCapture=false</c>
-    /// pointing at the parent's upvalue index. Returns the index in
-    /// this compiler's <see cref="_upvalues"/> table.
+    /// Upvalue resolution per §10.2.1.2. A name already in this function's
+    /// upvalue table keeps its index. Otherwise a live parent is asked: if it
+    /// has <paramref name="name"/> as a local, record the capture as
+    /// <c>IsLocalCapture=true</c> with the parent's slot index; if it has the
+    /// name transitively (it also captured the name), record
+    /// <c>IsLocalCapture=false</c> pointing at the parent's upvalue index.
+    /// A function compiled from a record has its whole table from the start,
+    /// so a name that is not in it is not an enclosing binding.
     /// </summary>
     private bool TryResolveUpvalue(string name, out int upIdx)
     {
         Parse.NestingGuard.Ensure();
-        upIdx = -1;
-        if (_parent is null)
-        {
-            return false;
-        }
-
-        // Already captured by this function — reuse the same slot so
-        // multiple reads of the same name share one upvalue.
         if (_upvalueByName.TryGetValue(name, out upIdx))
         {
             return true;
         }
 
-        if (_parent.TryResolveLocal(name, out var parentSlot))
+        upIdx = -1;
+        if (LiveParent is not { } parent)
+        {
+            return false;
+        }
+
+        if (parent.TryResolveLocal(name, out var parentSlot))
         {
             upIdx = AddUpvalue(name, new UpvalueRef(IsLocalCapture: true, Index: parentSlot));
             return true;
         }
-        if (_parent.TryResolveUpvalue(name, out var parentUp))
+        if (parent.TryResolveUpvalue(name, out var parentUp))
         {
             upIdx = AddUpvalue(name, new UpvalueRef(IsLocalCapture: false, Index: parentUp));
             return true;
@@ -6322,7 +6308,7 @@ public sealed partial class JsCompiler
     private void CaptureEnclosingBindingsForEval()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var c = _parent; c is not null; c = c._parent)
+        for (var c = LiveParent; c is not null; c = c.LiveParent)
         {
             for (var i = c._scopes.Count - 1; i >= 0; i--)
             {
@@ -6411,23 +6397,17 @@ public sealed partial class JsCompiler
                 kv.Key, EvalScopeDescriptor.Kind.Upvalue, kv.Value,
                 IsLexicalUpvalue(kv.Value), IsImmutableUpvalue(kv.Value))
             {
-                IsFnSelfName = _parent is not null && _parent.IsFnSelfNameResolved(kv.Key),
+                IsFnSelfName = EnclosingBindsFnSelfName(kv.Key),
                 FunctionDepth = DeclaringFunctionDepth(kv.Key),
                 InCallerBlockScope = false,
             });
         }
-        var code = this;
-        while (code._b.IsArrow && code._parent is not null)
-        {
-            code = code._parent;
-        }
-
         // A root compiler is script or module code, unless it compiles direct
         // eval code, which runs in its caller's context.
         return new EvalScopeDescriptor(bindings)
         {
-            InFunctionCode = code._parent is not null || code._callerScopeNames is not null,
-            IsEvalCode = _parent is null && _callerScopeNames is not null,
+            InFunctionCode = IsInFunctionCode(),
+            IsEvalCode = _enclosure is null && _callerScopeNames is not null,
             PrivateNameScope = FlattenPrivateScopes(),
         };
     }
@@ -6467,54 +6447,56 @@ public sealed partial class JsCompiler
 
     private void EmitFunctionExpression(FunctionExpression fe, bool isArrow = false)
     {
-        // Compile the body in a sub-compiler parented to this one so
-        // free identifiers can be lazily resolved as upvalues captured
-        // from this scope.
-        var sub = new JsCompiler(parent: this);
-        sub._b.IsStrict = fe.Strict;
-        // wp:M3-64 — an arrow body inherits super/[[HomeObject]] lexically; mark
-        // the chunk so the VM stamps the enclosing frame's home object onto the
-        // arrow closure at creation time.
-        sub._b.IsArrow = isArrow;
-        // §14.11 / §10.2.1 — a function created lexically inside a `with` carries
-        // the enclosing object Environment Records on its scope chain, so its
-        // body resolves free identifiers with the with-objects consulted first.
-        sub.ConfigureWithCapture(_withDepth);
-        sub.RunCaptureAnalysisForFunction(fe.Params, fe.Body.Body);
+        var scope = DescribeScopeFor(fe.Params, fe.Body.Body, isArrow);
+        var code = CodeFor(new DeferredExpression(scope, fe, isArrow), fe, fe.Params, fe.Body.Body);
+        // Per ES2024 §15.2 NamedEvaluation, anonymous FunctionExpression
+        // produces `name === ""` (not "<anonymous>"); B2-2's Function intrinsic
+        // surfaces this through the new-instance `name` slot.
+        EmitFunctionConstructor(fe.Name?.Name ?? "", code, CountSimpleParams(fe.Params), SourcesOf(scope),
+            ResolveFunctionKind(fe.Async, fe.Generator), fe.SourceText, isMethod: fe.IsMethod || isArrow);
+    }
+
+    /// <summary>Emit the parameters and body of a function expression or arrow
+    /// into this compiler, which compiles nothing else. The caller has set
+    /// strictness, <see cref="ChunkBuilder.IsArrow"/> and the enclosing
+    /// <c>with</c> depth.</summary>
+    private void EmitFunctionExpressionBody(FunctionExpression fe, bool isArrow)
+    {
+        RunCaptureAnalysisForFunction(fe.Params, fe.Body.Body);
         // §15.2.5 — only a named function *expression* has a self-name binding;
         // a method definition (§15.4.4 DefineMethod) and an arrow have none.
         var selfName = !isArrow && !fe.IsMethod ? fe.Name?.Name : null;
         // wp:M3-81 — only a NON-arrow function's parameter default region is an
         // initializer context for the eval ContainsArguments rule; an arrow's own
         // parameter list is not (arrows have no own `arguments` binding).
-        sub.BindFunctionParameters(fe.Params, markInitializer: !isArrow,
+        BindFunctionParameters(fe.Params, markInitializer: !isArrow,
             selfName: selfName is not null && !IsSelfNameRedeclared(selfName, fe.Params, fe.Body.Body)
                 ? selfName : null, derivedConstructor: false);
-        sub.SeparateBodyVarsFromParameters(fe.Params, fe.Body.Body);
+        SeparateBodyVarsFromParameters(fe.Params, fe.Body.Body);
         // Pre-allocate captured vars as cell slots
         // BEFORE hoisting, so a hoisted inner function that writes an outer var
         // resolves it to the parent's cell slot rather than LoadGlobal/Store-
         // Global. Mirrors EmitProgram and the class-method body paths.
-        sub.PreallocateCapturedVarBindings(fe.Body.Body);
-        sub.HoistVarDeclarations(fe.Body.Body);
+        PreallocateCapturedVarBindings(fe.Body.Body);
+        HoistVarDeclarations(fe.Body.Body);
         // TDZ — instantiate top-level let/const of the body before compiling
         // hoisted function bodies, so those bodies capture same-scope class and
         // let/const names instead of resolving outer/global bindings.
-        sub.HoistLexicalDeclarations(fe.Body.Body);
+        HoistLexicalDeclarations(fe.Body.Body);
         // Function declarations nested in a function *expression* / arrow body
         // are function-scoped and hoisted to the top of the body (§14.1.18),
         // exactly as in EmitFunctionBody for function declarations. Without this
         // an inner `function f(){…}` inside an IIFE/expression is never bound, so
         // references to it compile to (undefined) globals — breaking all
         // IIFE/webpack/bundler code.
-        sub.HoistFunctionDeclarations(fe.Body.Body);
+        HoistFunctionDeclarations(fe.Body.Body);
         // Annex B §B.3.3.1 — sloppy bodies var-hoist block-level function names.
-        sub.HoistAnnexBBlockFunctions(fe.Body.Body, fe.Params);
+        HoistAnnexBBlockFunctions(fe.Body.Body, fe.Params);
         // wp:M3-20 — arrows have no own `arguments` (they inherit lexically),
         // so only ordinary function expressions synthesize one.
         if (!isArrow)
         {
-            sub.MaybeBindArguments(fe.Params, fe.Body.Body);
+            MaybeBindArguments(fe.Params, fe.Body.Body);
         }
         // wp:M3-21 — §15.2.5. A NON-arrow named function *expression* binds its
         // own name inside the body to the function instance (for recursion /
@@ -6525,33 +6507,25 @@ public sealed partial class JsCompiler
         // shadows it (§10.2.11) and this call does nothing.
         if (selfName is not null)
         {
-            sub.MaybeBindSelfName(selfName);
+            MaybeBindSelfName(selfName);
         }
         // §10.2.1.1 — arrows have no own `this` binding; only an ordinary
         // function expression boxes `this` for a nested arrow that reads it.
         if (!isArrow)
         {
-            sub.MaybeBindLexicalThis();
+            MaybeBindLexicalThis();
         }
         // §10.2.1.3 — synchronous parameter-binding prologue boundary for
         // generator / async (incl. async-arrow) bodies; see EmitFunctionBody.
-        sub.EmitPrologueEndIfSuspendable(fe.Async, fe.Generator);
-        sub._currentIsAsyncGenerator = fe.Async && fe.Generator;
-        sub._tailCallsAllowed = !fe.Async && !fe.Generator;
+        EmitPrologueEndIfSuspendable(fe.Async, fe.Generator);
+        _currentIsAsyncGenerator = fe.Async && fe.Generator;
+        _tailCallsAllowed = !fe.Async && !fe.Generator;
         foreach (var s in fe.Body.Body)
         {
-            sub.EmitStatement(s);
+            EmitStatement(s);
         }
 
-        sub._b.Emit(Opcode.ReturnUndefined);
-        // Per ES2024 §15.2 NamedEvaluation, anonymous FunctionExpression
-        // produces `name === ""` (not "<anonymous>"); B2-2's Function intrinsic
-        // surfaces this through the new-instance `name` slot.
-        var name = fe.Name?.Name ?? "";
-        var chunk = sub._b.Build(name);
-        var kind = ResolveFunctionKind(fe.Async, fe.Generator);
-        EmitFunctionConstructor(name, chunk, CountSimpleParams(fe.Params), sub._upvalues, kind, fe.SourceText,
-            isMethod: fe.IsMethod || isArrow);
+        _b.Emit(Opcode.ReturnUndefined);
     }
 
     /// <summary>§15.10.2 HasCallInTailPosition — record the calls whose value

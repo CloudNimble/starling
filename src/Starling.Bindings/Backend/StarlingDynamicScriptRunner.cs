@@ -137,7 +137,7 @@ internal sealed class StarlingDynamicScriptRunner
                     document.CurrentScript = script;
                 }
 
-                var program = new JsParser(source).ParseProgram();
+                var program = ParsedSourceCache.Shared.ParseScript(source);
                 var chunk = JsCompiler.Compile(program);
                 new JsVm(_runtime).Run(chunk);
                 StarlingTelemetry.Counter("engine.script.dynamic.ok", 1);

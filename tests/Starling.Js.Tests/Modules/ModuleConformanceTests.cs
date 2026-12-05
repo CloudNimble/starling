@@ -23,8 +23,8 @@ public class ModuleConformanceTests
         public string? Resolve(string specifier, string? referrer) =>
             modules.ContainsKey(specifier) ? specifier : null;
 
-        public string? FetchSource(string resolvedUrl) =>
-            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var src) ? src : null);
     }
 
     /// <summary>A host that resolves <c>./name</c> only against a referrer in a directory.</summary>
@@ -42,8 +42,8 @@ public class ModuleConformanceTests
             return modules.ContainsKey(url) ? url : null;
         }
 
-        public string? FetchSource(string resolvedUrl) =>
-            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var src) ? src : null);
     }
 
     /// <summary>A host that also serves raw bytes, for <c>bytes</c> modules.</summary>
@@ -52,11 +52,11 @@ public class ModuleConformanceTests
         public string? Resolve(string specifier, string? referrer) =>
             modules.ContainsKey(specifier) || bytes.ContainsKey(specifier) ? specifier : null;
 
-        public string? FetchSource(string resolvedUrl) =>
-            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var src) ? src : null);
 
-        public byte[]? FetchBytes(string resolvedUrl) =>
-            bytes.TryGetValue(resolvedUrl, out var data) ? data : null;
+        public Task<byte[]?> FetchBytesAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<byte[]?>(bytes.TryGetValue(resolvedUrl, out var data) ? data : null);
     }
 
     /// <summary>Evaluate the entry module and return the single value passed to

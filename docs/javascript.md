@@ -11,7 +11,7 @@ Conformance is measured with the official Test262 suite. [The Test262 runner](..
 | Temporal | `Instant`, `ZonedDateTime`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `Duration` and `Temporal.Now`. Calendars: `iso8601`, `gregory`, `japanese`, `buddhist`, `roc`, `coptic`, `ethiopic`, `ethioaa`, `indian`, `persian`, `islamic-civil`, `islamic-tbla`, `islamic-umalqura`, `hebrew`, `chinese` and `dangi`. Time zones: `UTC`, fixed offsets and IANA zones. `Intl.DateTimeFormat`, `Intl.DurationFormat` and `toLocaleString` format Temporal values. | IANA zones come from the host through `TimeZoneInfo`. On Linux and macOS, offsets with seconds come from the TZif files in `/usr/share/zoneinfo`, or in `$TZDIR` when it is set. `Temporal.Now` uses the system clock and `TimeZoneInfo.Local`. `chinese` and `dangi` use ICU4X's tables for related ISO years 1900 to 2102. Outside that range they use a mean new moon and mean solar term rule, which approximates the astronomical calendar, so those dates can differ from other implementations. |
 | ShadowRealm | `ShadowRealm.prototype.evaluate` and `importValue`. Each realm has its own global object and intrinsics. Values cross the boundary only as primitives or wrapped callables. | `importValue` loads modules through the module host of the realm that created the ShadowRealm. |
 | Explicit resource management | `using` and `await using` declarations, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`, `Symbol.dispose` and `Symbol.asyncDispose`. | None known. |
-| Module types | Import attributes with `type: "json"`, `"text"` or `"bytes"`. A bytes module exports an immutable `Uint8Array`. Another attribute key is a `SyntaxError`, and another type is a `TypeError`. | Bytes modules need `IModuleHost.FetchBytes`. Page sessions read the raw bytes of `file:`, `data:` and HTTP(S) module URLs. |
+| Module types | Import attributes with `type: "json"`, `"text"` or `"bytes"`. A bytes module exports an immutable `Uint8Array`. Another attribute key is a `SyntaxError`, and another type is a `TypeError`. | Bytes modules need `IModuleHost.FetchBytesAsync`. Page sessions read the raw bytes of `file:`, `data:` and HTTP(S) module URLs. |
 | Deferred and source-phase imports | `import defer * as ns from "m"` and `import.defer()` load the module graph and evaluate the deferred module when its namespace is first used. `import source` and `import.source()` parse. | No module type has a source-phase form yet, so a source-phase import throws a `SyntaxError`. |
 | Proper tail calls | In strict functions, a call in a `return` statement replaces the caller's frame (ECMAScript §15.10) when the callee is an ordinary, non-class bytecode function of the same realm. | The caller's frame stays for async functions and generators, for bound, native, Proxy and cross-realm callees, and while a `catch` or `finally` of the caller is still pending. |
 | Set methods | `Set.prototype` `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf` and `isDisjointFrom`. | None known. |
@@ -22,6 +22,28 @@ Conformance is measured with the official Test262 suite. [The Test262 runner](..
 | Decorators | Class, method, getter, setter, field and `accessor` decorators run. They apply in the proposal's order: static methods, instance methods, static fields, instance fields, then the class. Each decorator receives the decorated value (`undefined` for a field) and a context. A class decorator's context has `kind` and `name`; an element decorator's context also has `static` and `private`. All decorator expressions are evaluated in source order. Class decorator expressions are evaluated outside the class's private environment, and element decorator expressions inside it. A member decorator such as `@obj.dec`, `@(obj?.dec)` or `@(super.dec)` is called with its base as `this`. | A decorator that returns a value other than `undefined`, and a call to `context.addInitializer`, throw a `TypeError` ([#138](https://github.com/voltern-org/starling/issues/138)). The context has no `access` or `metadata`. Known order gaps: [#304](https://github.com/voltern-org/starling/issues/304) and [#305](https://github.com/voltern-org/starling/issues/305). |
 
 Other recent library additions are present: `Array.fromAsync`, the iterator helpers with `Iterator.concat` and `Iterator.zip`, `Math.sumPrecise`, `JSON.rawJSON`, `Error.isError`, `Promise.try`, `Map` and `WeakMap` `getOrInsert`, and `ArrayBuffer` `transfer`, `resize` and `sliceToImmutable`.
+
+## Function compilation
+
+The compiler emits a script or module without compiling most nested function bodies. A function body compiles to bytecode at the function's first call. A function that never runs is never compiled.
+
+- **Early errors stay early.** Compiling a script or module reports every early error in it, including one inside a function that never runs. The parser reports most of them. A scan of each nested function covers the errors that only the compiler detects, such as a `break` with no target.
+- **Some functions compile with their enclosing code.** These are a function whose source is 16,384 characters or longer, a function that the scan cannot clear, a class constructor, a class field initializer and a class static block.
+- **A function that has not run keeps its syntax tree.** It holds its own syntax tree node and a record of the enclosing bindings it captures. The first call replaces both with bytecode. The enclosing code keeps no syntax tree once it has compiled, but the [parsed-source cache](#parsed-source-cache) can.
+- **A first call needs native stack.** A first call that arrives with too little native stack left throws a `RangeError`, as a call that is nested too deeply does.
+- **One body compiles once.** When two threads make the first call of the same code together, one compiles and the other waits.
+
+## Parsed-source cache
+
+Page sessions and the module loader parse through `ParsedSourceCache.Shared`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.
+
+- **Key:** the whole source text and the goal, script or module. The URL and the source name are not part of the key, because a syntax tree holds neither.
+- **Scope:** one cache for the process. A syntax tree is immutable and holds no realm object, so pages and threads share it safely.
+- **Bound:** 1,048,576 source characters in total. The trees unused for longest leave first. A source shorter than 1,024 characters, or longer than the bound, is parsed on every load.
+- **Not cached:** bytecode, direct and indirect `eval` code, `Function` constructor bodies, and sources that fail to parse.
+- **Memory:** a cached tree stays alive until it is evicted, including the nodes of functions that have already compiled. The tree of the minified `linq-js.js` benchmark script takes 31 to 34 bytes for each source character.
+
+Bytecode is not shared between loads. A `Chunk` holds inline caches that point at one realm's objects and are written without synchronization, and its constant pool holds function templates that are JavaScript objects.
 
 ## RegExp backends
 
@@ -37,12 +59,16 @@ The JIT needs dynamic code, so NativeAOT builds such as `Starling.Native` only i
 
 ## Host responsibilities
 
-- Implement `IModuleHost` to resolve and fetch modules. Implement `FetchBytes` to allow bytes modules.
+- Implement `IModuleHost` to resolve and fetch modules. Implement `FetchBytesAsync` to allow bytes modules.
+- Return a task from `FetchSourceAsync` and `FetchBytesAsync` that completes without the runtime's thread. The loader starts the fetch of each statically imported module as soon as it has parsed the importer, so the fetches of a graph overlap. It then blocks the runtime's thread until every fetch of the graph has finished. A dynamic `import()` loads its graph the same way before it returns its promise. Parsing, linking and evaluation stay on the runtime's thread.
+- A null fetch result is a `TypeError` for that import. The loader reports the first failed import in source order, and it does not remember a failed fetch. When one import fails, the loader may already have fetched other modules of the graph. It keeps those that loaded, and a later import uses them without a second fetch.
+- Honor the fetch `CancellationToken`. It fires when `JsRuntime.AbortToken` does, and the load then throws `OperationCanceledException`.
 - Apply specifier rules in `IModuleHost.Resolve`; the engine has none of its own. A null result is a `TypeError`. Page sessions resolve through the document's import maps, which inline `<script type="importmap">` elements supply. There, a bare specifier that no rule maps is a `TypeError` and is not fetched. `import.meta.resolve` is not implemented.
 - Use each `JsRuntime` on one thread at a time. Separate runtimes can run on separate threads, as page workers do. Cancel `AbortToken` from any thread to stop running script.
 - Set `CanBlock` only for an agent that may block its thread, such as a worker. A page's main agent must not block. Page workers leave it unset, so `Atomics.wait` throws there too.
 - Set `EnqueueTimeoutJob` to run positive finite `Atomics.waitAsync` timeouts on the host's event loop.
 - Supply the IANA time zone data that `TimeZoneInfo` reads. Temporal sees only the zones that the host has.
+- Call `DisableInlineCache` in the constructor of a `JsObject` subclass that overrides string-keyed property lookup (`GetOwnPropertyDescriptor`, `Get` or `HasOwn`). Named reads otherwise use the object's stored properties and skip the override. A subclass whose override only adds names, and never a name that a stored or inherited property has, can call `ExposeOnlyUnshadowedNames` instead and keep cached reads.
 
 ## Next work
 

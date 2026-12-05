@@ -315,9 +315,10 @@ public sealed partial class JsVm
 
     internal bool JitAbortRequested() => _runtime.AbortToken.IsCancellationRequested;
 
-    // ----- Property access: the Dispatch arms' inline-cache paths -----
-    // Keep these in step with the LoadProperty, StoreProperty, LoadComputed and
-    // StoreComputed arms of Dispatch, which hold the same logic inline.
+    // ----- Property access -----
+    // The cache hits repeat the checks of the LoadProperty and StoreProperty arms
+    // of Dispatch and must stay in step with them. Misses share the arms'
+    // out-of-line methods.
 
     internal JsValue JitLoadProperty(CallFrame frame, JsValue obj, int nameIdx, int cacheId)
     {
@@ -327,42 +328,35 @@ public sealed partial class JsVm
         if (obj.IsObject)
         {
             var o = obj.AsObject;
-            var sh = o.Shape;
             if (cacheId == 0xFFFF)
             {
                 return AbstractOperations.Get(this, o, name);
             }
 
-            var ic = chunk.Caches[cacheId];
+            var sh = o.Shape;
+            ref readonly var ic = ref chunk.Caches[cacheId];
             if (sh is not null && ReferenceEquals(sh, ic.Shape) && o.SupportsInlineCache)
             {
-                if (ic.Holder is null)
+                if (ic.Kind == InlineCacheKind.OwnSlot)
                 {
                     return o.ReadSlot(ic.Slot);
                 }
 
-                if (ReferenceEquals(o.Prototype, ic.Holder) && ic.Epoch == JsObject.ProtoEpoch)
+                if (ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch)
                 {
-                    return ic.Holder.ReadSlot(ic.Slot);
+                    if (ic.Kind == InlineCacheKind.ProtoSlot)
+                    {
+                        return ic.Target!.ReadSlot(ic.Slot);
+                    }
+
+                    if (ic.Kind == InlineCacheKind.ProtoGetter)
+                    {
+                        return AbstractOperations.Call(this, JsValue.Object(ic.Target!), obj, Array.Empty<JsValue>());
+                    }
                 }
             }
 
-            var result = AbstractOperations.Get(this, o, name);
-            if (sh is not null && o.SupportsInlineCache)
-            {
-                if (sh.TryGet(name, out var ownHit))
-                {
-                    chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = ownHit.Slot };
-                }
-                else if (o.Prototype is { Shape: { } dsh } dp && dp.SupportsInlineCache
-                    && dsh.TryGet(name, out var pp))
-                {
-                    chunk.Caches[cacheId] = new InlineCache
-                    { Shape = sh, Slot = pp.Slot, Holder = dp, Epoch = JsObject.ProtoEpoch };
-                }
-            }
-
-            return result;
+            return LoadPropertyOutOfLine(chunk, cacheId, o, name);
         }
 
         if (obj.IsNullish)
@@ -397,47 +391,25 @@ public sealed partial class JsVm
             var sh = o.Shape;
             if (cacheId != 0xFFFF && sh is not null && o.SupportsInlineCache)
             {
-                var ic = chunk.Caches[cacheId];
+                ref readonly var ic = ref chunk.Caches[cacheId];
                 if (ReferenceEquals(sh, ic.Shape))
                 {
-                    if (ic.NextShape is null)
+                    if (ic.Kind == InlineCacheKind.StoreSlot)
                     {
                         o.WriteSlot(ic.Slot, value);
                         return;
                     }
 
-                    if (ReferenceEquals(o.Prototype, ic.Holder) && ic.Epoch == JsObject.ProtoEpoch)
+                    if (ic.Kind == InlineCacheKind.StoreAdd
+                        && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
+                        && !o.HasUnshadowedNames)
                     {
-                        o.FastAdd(ic.NextShape, ic.Slot, value);
+                        o.FastAdd(ic.NextShape!, ic.Slot, value);
                         return;
                     }
                 }
 
-                if (!AbstractOperations.Set(this, o, name, value))
-                {
-                    if (frame.FrameStrict)
-                    {
-                        throw new JsThrow(_runtime.Realm.NewTypeError(
-                            "Cannot assign to read-only property '" + name + "'"));
-                    }
-
-                    return;
-                }
-
-                var after = o.Shape;
-                if (after is not null && o.SupportsInlineCache
-                    && after.TryGet(name, out var p) && p.Writable)
-                {
-                    if (ReferenceEquals(after, sh))
-                    {
-                        chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot };
-                    }
-                    else if (ChainSupportsInlineCache(o.Prototype))
-                    {
-                        chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot, NextShape = after, Holder = o.Prototype, Epoch = JsObject.ProtoEpoch };
-                    }
-                }
-
+                StorePropertyOutOfLine(chunk, cacheId, o, sh, name, value, frame.FrameStrict);
                 return;
             }
 
