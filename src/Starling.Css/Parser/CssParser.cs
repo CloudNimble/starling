@@ -49,6 +49,11 @@ public sealed class CssParser
     public IReadOnlyList<CssDeclaration> ParseDeclarationList()
         => ParseDeclarationsAndNested(allowNesting: false).Declarations;
 
+    /// <summary>CSS Syntax 3 §5.3.10 "parse a list of component values". Whitespace
+    /// tokens are kept. A stray closing token stays a token of its own.</summary>
+    public IReadOnlyList<CssComponentValue> ParseComponentValueList()
+        => ConsumeComponentValuesUntil(preserveWhitespace: true, CssTokenType.Eof);
+
     private (IReadOnlyList<CssDeclaration> Declarations, IReadOnlyList<CssRule> NestedRules) ParseDeclarationsAndNested(bool allowNesting)
     {
         var declarations = new List<CssDeclaration>();

@@ -359,7 +359,7 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "querySelectorAll");
             IdlMarshal.RequireArguments(realm, args, 1, null, "querySelectorAll");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "querySelectorAll", 1);
-            return IdlMarshal.WrapNodeArray(realm, self.QuerySelectorAll(arg0));
+            return IdlMarshal.WrapStaticNodeList(realm, self.QuerySelectorAll(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "before", 0, (thisValue, args) =>
         {
@@ -501,7 +501,7 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "querySelectorAll");
             IdlMarshal.RequireArguments(realm, args, 1, null, "querySelectorAll");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "querySelectorAll", 1);
-            return IdlMarshal.WrapNodeArray(realm, self.QuerySelectorAll(arg0));
+            return IdlMarshal.WrapStaticNodeList(realm, self.QuerySelectorAll(arg0));
         });
     }
 
@@ -657,7 +657,7 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "querySelectorAll");
             IdlMarshal.RequireArguments(realm, args, 1, null, "querySelectorAll");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "querySelectorAll", 1);
-            return IdlMarshal.WrapNodeArray(realm, self.QuerySelectorAll(arg0));
+            return IdlMarshal.WrapStaticNodeList(realm, self.QuerySelectorAll(arg0));
         });
     }
 

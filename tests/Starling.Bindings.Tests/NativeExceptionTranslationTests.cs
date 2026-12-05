@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
@@ -70,6 +71,40 @@ public sealed class NativeExceptionTranslationTests
             parent.appendChild(child);
             child.appendChild(parent);
         """).Should().StartWith("DOMException|HierarchyRequestError");
+    }
+
+    [TestMethod]
+    [Spec("dom", "https://dom.spec.whatwg.org/#scope-match-a-selectors-string")]
+    public void Invalid_selector_throws_a_syntax_error_from_every_query_method()
+    {
+        var (runtime, _) = BuildEnv();
+        Catch(runtime, "document.querySelector('div,');").Should().StartWith("DOMException|SyntaxError");
+        Catch(runtime, "document.body.querySelectorAll('>*');").Should().StartWith("DOMException|SyntaxError");
+        Catch(runtime, "document.createDocumentFragment().querySelectorAll(':example');").Should().StartWith("DOMException|SyntaxError");
+        Catch(runtime, "document.body.matches('ns|div');").Should().StartWith("DOMException|SyntaxError");
+        Catch(runtime, "document.body.closest('div ++ p');").Should().StartWith("DOMException|SyntaxError");
+    }
+
+    [TestMethod]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#realm-of-an-operation")]
+    public void Dom_exception_from_an_iframe_node_comes_from_the_iframe_realm()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            var inner = frame.contentWindow;
+            var doc = frame.contentDocument;
+            function realmOf(fn) {
+                try { fn(); return 'no-throw'; }
+                catch (e) { return e instanceof inner.DOMException ? 'iframe' : e instanceof DOMException ? 'parent' : 'other'; }
+            }
+            result = [
+                realmOf(function () { doc.querySelector('div,'); }),
+                realmOf(function () { doc.createElement('div').matches(':example'); }),
+                realmOf(function () { document.querySelector('div,'); })
+            ].join();
+        """).AsString.Should().Be("iframe,iframe,parent");
     }
 
     private static (JsRuntime, Document) BuildEnv()

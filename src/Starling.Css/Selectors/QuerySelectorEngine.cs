@@ -11,18 +11,11 @@ public static class QuerySelectorEngine
     {
         public Element? QuerySelector(string selector) => root.QuerySelectorAll(selector).FirstOrDefault();
 
+        /// <summary>Matching descendants in tree order. The selector is parsed
+        /// before this returns, so an invalid one throws here rather than on
+        /// enumeration.</summary>
         public IEnumerable<Element> QuerySelectorAll(string selector)
-        {
-            var list = Parse(selector);
-            var ctx = ContextFor(root);
-            foreach (var e in root.DescendantElements())
-            {
-                if (SelectorMatcher.Matches(list, e, ctx))
-                {
-                    yield return e;
-                }
-            }
-        }
+            => MatchingDescendants(root, Parse(selector), ContextFor(root));
     }
 
     extension(Element element)
@@ -50,6 +43,17 @@ public static class QuerySelectorEngine
         }
     }
 
+    private static IEnumerable<Element> MatchingDescendants(Node root, SelectorList list, SelectorMatchContext ctx)
+    {
+        foreach (var e in root.DescendantElements())
+        {
+            if (SelectorMatcher.Matches(list, e, ctx))
+            {
+                yield return e;
+            }
+        }
+    }
+
     private static SelectorMatchContext ContextFor(Node root)
         => root is Element scope
             ? new SelectorMatchContext { ScopeElement = scope }
@@ -57,26 +61,13 @@ public static class QuerySelectorEngine
 
     private static SelectorList Parse(string raw)
     {
-        if (string.IsNullOrEmpty(raw))
-        {
-            throw DomException.Create("SyntaxError", "The selector is empty.");
-        }
-
-        SelectorList list;
         try
         {
-            list = SelectorParser.ParseSelectorList(raw);
+            return SelectorParser.ParseDomSelectorList(raw);
         }
         catch (FormatException ex)
         {
             throw DomException.Create("SyntaxError", $"'{raw}' is not a valid selector: {ex.Message}");
         }
-
-        if (list.Selectors.Count == 0)
-        {
-            throw DomException.Create("SyntaxError", $"'{raw}' is not a valid selector.");
-        }
-
-        return list;
     }
 }

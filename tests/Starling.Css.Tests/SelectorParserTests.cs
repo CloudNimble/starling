@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.Selectors;
+using Starling.Dom;
 using Starling.Spec;
 
 namespace Starling.Css.Tests;
@@ -80,5 +81,91 @@ public sealed class SelectorParserTests
     {
         Action act = () => SelectorParser.ParseSelectorList("::before.foo");
         act.Should().Throw<FormatException>();
+    }
+    [TestMethod]
+    [Spec("dom", "https://dom.spec.whatwg.org/#scope-match-a-selectors-string")]
+    [DataRow("")]
+    [DataRow("[")]
+    [DataRow("]")]
+    [DataRow("(")]
+    [DataRow(")")]
+    [DataRow("{")]
+    [DataRow("}")]
+    [DataRow("<")]
+    [DataRow(">")]
+    [DataRow("#")]
+    [DataRow("#5cm")]
+    [DataRow("div,")]
+    [DataRow(",div")]
+    [DataRow("div,,p")]
+    [DataRow(".")]
+    [DataRow(".5cm")]
+    [DataRow("..test")]
+    [DataRow(".foo..quux")]
+    [DataRow(".bar.")]
+    [DataRow("div % address, p")]
+    [DataRow("div ++ address, p")]
+    [DataRow("div ~~ address, p")]
+    [DataRow("div >")]
+    [DataRow("[*=test]")]
+    [DataRow("[*|*=test]")]
+    [DataRow("[class= space unquoted ]")]
+    [DataRow("[class=a b]")]
+    [DataRow("div:example")]
+    [DataRow(":example")]
+    [DataRow("div:linkexample")]
+    [DataRow("div::example")]
+    [DataRow("::example")]
+    [DataRow(":::before")]
+    [DataRow(":: before")]
+    [DataRow("ns|div")]
+    [DataRow(":not(ns|div)")]
+    [DataRow(":not(div,)")]
+    [DataRow("[ns|title]")]
+    [DataRow("^|div")]
+    [DataRow("$|div")]
+    [DataRow(">*")]
+    [DataRow("div:nth-child(foo)")]
+    public void Dom_query_rejects_an_invalid_selector_with_a_SyntaxError(string selector)
+    {
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        doc.AppendChild(div);
+
+        var matches = () => div.Matches(selector);
+        var query = () => doc.QuerySelectorAll(selector).ToList();
+
+        matches.Should().Throw<DomException>().Which.Name.Should().Be("SyntaxError");
+        query.Should().Throw<DomException>().Which.Name.Should().Be("SyntaxError");
+    }
+
+    [TestMethod]
+    [Spec("dom", "https://dom.spec.whatwg.org/#scope-match-a-selectors-string")]
+    [DataRow("div", true)]
+    [DataRow("DIV, p", true)]
+    [DataRow("*|div", true)]
+    [DataRow("*|*", true)]
+    [DataRow("[*|title]", true)]
+    [DataRow("[|title]", true)]
+    [DataRow("[title|=\"x\"]", false)]
+    [DataRow("div:not(p)", true)]
+    [DataRow(":is(div, :example)", true)]
+    [DataRow(":where(:example)", false)]
+    [DataRow("div:first-child:hover", false)]
+    [DataRow("div::before", false)]
+    [DataRow("div:before", false)]
+    [DataRow(":nth-child(2n + 1)", true)]
+    [DataRow(":nth-child(odd of div)", true)]
+    [DataRow("div > *", false)]
+    [DataRow(":root", true)]
+    [DataRow(":not(:empty)", false)]
+    public void Dom_query_accepts_a_valid_selector(string selector, bool matchesDiv)
+    {
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        div.SetAttribute("title", "t");
+        doc.AppendChild(div);
+
+        div.Matches(selector).Should().Be(matchesDiv);
     }
 }

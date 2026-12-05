@@ -399,9 +399,6 @@ public sealed class WindowDocumentTests
             .AsString.Should().Be("P");
         Eval(runtime, "result = document.querySelectorAll('p').length;")
             .AsNumber.Should().Be(1);
-        // B5-1-followup: querySelectorAll returns a real JsArray.
-        Eval(runtime, "result = Array.isArray(document.querySelectorAll('p'));")
-            .AsBool.Should().BeTrue();
     }
 
     [TestMethod]

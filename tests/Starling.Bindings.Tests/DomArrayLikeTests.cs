@@ -4,13 +4,13 @@ using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Spec;
 namespace Starling.Bindings.Tests;
 
 /// <summary>
 /// B5-1-followup: the DOM result lists (<c>children</c>, <c>childNodes</c>,
 /// <c>querySelectorAll</c>, <c>getElementsByTagName</c>,
-/// <c>getElementsByClassName</c>) are now real <c>JsArray</c> instances, so
-/// <c>Array.isArray</c> + the full <c>Array.prototype</c> surface works on them.
+/// <c>getElementsByClassName</c>) are iterable.
 /// Headers iterators support for-of, spread and destructuring.
 /// </summary>
 [TestClass]
@@ -19,32 +19,27 @@ public sealed class DomArrayLikeTests
     // -------------------- DOM array-like surfaces --------------------------
 
     [TestMethod]
-    public void QuerySelectorAll_returns_real_array()
-    {
-        var (runtime, _) = BuildEnv();
-        SeedThreeDivs(runtime);
-        Eval(runtime, "result = Array.isArray(document.querySelectorAll('*'));")
-            .AsBool.Should().BeTrue();
-    }
-
-    [TestMethod]
-    public void QuerySelectorAll_map_returns_ids()
-    {
-        var (runtime, _) = BuildEnv();
-        SeedThreeDivs(runtime);
-        Eval(runtime, "result = document.querySelectorAll('div').map(function (d) { return d.id; }).join(',');")
-            .AsString.Should().Be("a,b,c");
-    }
-
-    [TestMethod]
-    public void QuerySelectorAll_filter_narrows_result()
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall")]
+    public void QuerySelectorAll_returns_a_static_node_list()
     {
         var (runtime, _) = BuildEnv();
         SeedThreeDivs(runtime);
         Eval(runtime, """
-            var hits = document.querySelectorAll('div').filter(function (d) { return d.id === 'b'; });
-            result = hits.length === 1 && hits[0].id === 'b';
-        """).AsBool.Should().BeTrue();
+            var list = document.querySelectorAll('div');
+            document.body.appendChild(document.createElement('div'));
+            var ids = [];
+            list.forEach(function (d) { ids.push(d.id); });
+            result = [list instanceof NodeList, Array.isArray(list), list.length, list.item(1).id, list[2].id, ids.join('')].join();
+        """).AsString.Should().Be("true,false,3,b,c,abc");
+    }
+
+    [TestMethod]
+    public void QuerySelectorAll_result_spreads_into_an_array()
+    {
+        var (runtime, _) = BuildEnv();
+        SeedThreeDivs(runtime);
+        Eval(runtime, "result = [...document.querySelectorAll('div')].map(function (d) { return d.id; }).join(',');")
+            .AsString.Should().Be("a,b,c");
     }
 
     [TestMethod]

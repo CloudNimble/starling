@@ -100,7 +100,7 @@ public static class SelectorSerializer
             _ => "=",
         };
         var sb = new StringBuilder();
-        sb.Append('[').Append(SerializeIdent(a.Name));
+        sb.Append('[').Append(a.AnyNamespace ? "*|" : string.Empty).Append(SerializeIdent(a.Name));
         if (op is not null)
         {
             sb.Append(op).Append(SerializeString(a.Value ?? string.Empty));

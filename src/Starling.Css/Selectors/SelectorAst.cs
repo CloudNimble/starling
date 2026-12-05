@@ -66,7 +66,15 @@ public sealed record AttributeSelector(
     string Name,
     AttributeOperator Operator,
     string? Value,
-    bool CaseInsensitive) : SimpleSelector;
+    bool CaseInsensitive) : SimpleSelector
+{
+    /// <summary>The name as the selector wrote it; <see cref="Name"/> is lower-cased. Attributes of elements outside
+    /// the HTML namespace, or in a non-HTML document, match it case-sensitively.</summary>
+    public required string WrittenName { get; init; }
+
+    /// <summary>True for <c>[*|name]</c>. Otherwise only attributes in no namespace match.</summary>
+    public required bool AnyNamespace { get; init; }
+}
 
 public enum AttributeOperator
 {

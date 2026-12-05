@@ -349,18 +349,41 @@ public static class SelectorMatcher
 
     private static bool MatchesAttribute(AttributeSelector selector, Element element)
     {
-        var actual = element.GetAttribute(selector.Name);
-        if (actual is null)
+        // Selectors 4 §6.1: the name is ASCII case-insensitive only for an HTML
+        // element in an HTML document.
+        var name = element.Namespace == Element.HtmlNamespace && (element.OwnerDocument?.IsHtml ?? true)
+            ? selector.Name
+            : selector.WrittenName;
+        var attributes = element.Attributes;
+        for (var i = 0; i < attributes.Count; i++)
         {
-            return false;
+            var attribute = attributes[i];
+            if ((selector.AnyNamespace || attribute.Namespace is null) &&
+                attribute.LocalName.Equals(name, StringComparison.Ordinal) &&
+                MatchesAttributeValue(selector, attribute.Value))
+            {
+                return true;
+            }
         }
 
+        return false;
+    }
+
+    private static bool MatchesAttributeValue(AttributeSelector selector, string actual)
+    {
         if (selector.Operator == AttributeOperator.Exists)
         {
             return true;
         }
 
         var expected = selector.Value ?? string.Empty;
+
+        // Selectors 4 §6.2: an empty value makes ^=, $= and *= match nothing.
+        if (expected.Length == 0 && selector.Operator is AttributeOperator.Prefix or AttributeOperator.Suffix or AttributeOperator.Substring)
+        {
+            return false;
+        }
+
         var comparison = selector.CaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return selector.Operator switch
         {

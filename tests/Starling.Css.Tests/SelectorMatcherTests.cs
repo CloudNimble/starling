@@ -61,4 +61,53 @@ public sealed class SelectorMatcherTests
         SelectorMatcher.Matches(SelectorParser.ParseSelectorList(":is(p, a).intro:not(.hidden):lang(en)"), child)
             .Should().BeTrue();
     }
+    [TestMethod]
+    [Spec("selectors-4", "https://drafts.csswg.org/selectors-4/#attribute-substrings")]
+    [DataRow("[class^=\"\"]")]
+    [DataRow("[class$=\"\"]")]
+    [DataRow("[class*=\"\"]")]
+    public void Substring_attribute_selector_with_an_empty_value_matches_nothing(string selector)
+    {
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        div.SetAttribute("class", "");
+        doc.AppendChild(div);
+
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList(selector), div).Should().BeFalse();
+    }
+
+    [TestMethod]
+    [Spec("selectors-4", "https://drafts.csswg.org/selectors-4/#attrnmsp")]
+    public void Attribute_namespace_prefix_selects_by_attribute_namespace()
+    {
+        const string xlink = "http://www.w3.org/1999/xlink";
+        var doc = new Document();
+        var svg = doc.CreateElementNS("http://www.w3.org/2000/svg", "svg");
+        var use = doc.CreateElementNS("http://www.w3.org/2000/svg", "use");
+        use.SetAttributeNS(xlink, "xlink:href", "#a");
+        doc.AppendChild(svg);
+        svg.AppendChild(use);
+
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("[*|href]"), use).Should().BeTrue();
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("[|href]"), use).Should().BeFalse();
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("[href]"), use).Should().BeFalse();
+    }
+
+    [TestMethod]
+    [Spec("selectors-4", "https://drafts.csswg.org/selectors-4/#attribute-selectors")]
+    public void Attribute_name_case_is_ignored_only_for_html_elements_in_an_html_document()
+    {
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        div.SetAttribute("title", "t");
+        var svg = doc.CreateElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.SetAttributeNS(null, "viewBox", "0 0 1 1");
+        doc.AppendChild(div);
+        div.AppendChild(svg);
+
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("[*|TiTlE]"), div).Should().BeTrue();
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("[TITLE]"), div).Should().BeTrue();
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("[viewBox]"), svg).Should().BeTrue();
+        SelectorMatcher.Matches(SelectorParser.ParseSelectorList("[viewbox]"), svg).Should().BeFalse();
+    }
 }

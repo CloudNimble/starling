@@ -2446,7 +2446,7 @@ public sealed class StyleEngine
                 case IdSelector i: sb.Append('#').Append(i.Id); break;
                 case ClassSelector c: sb.Append('.').Append(c.ClassName); break;
                 case AttributeSelector a:
-                    sb.Append('[').Append(a.Name);
+                    sb.Append('[').Append(a.AnyNamespace ? "*|" : string.Empty).Append(a.WrittenName);
                     if (a.Operator != AttributeOperator.Exists)
                     {
                         sb.Append(a.Operator switch

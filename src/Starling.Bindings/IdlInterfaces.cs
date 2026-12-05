@@ -258,8 +258,9 @@ internal static class IdlInterfaces
         where T : class =>
         value.IsObject && value.AsObject is PlatformObject wrapper ? wrapper.Implementation as T : null;
 
-    // An implementation reports a DOM error as a .NET exception. Script must
-    // get a DOMException of its own realm.
+    // An implementation reports a DOM error as a .NET exception. Web IDL creates
+    // the DOMException in the relevant realm of the receiver, so a method called
+    // on an iframe's node throws the iframe's DOMException.
     private static Func<JsValue, JsValue[], JsValue> Translating(JsRealm realm, Func<JsValue, JsValue[], JsValue> body) =>
         (thisValue, args) =>
         {
@@ -269,11 +270,11 @@ internal static class IdlInterfaces
             }
             catch (DomException ex)
             {
-                throw DomExceptionBinding.Throw(realm, ex.Name, ex.Message);
+                throw DomExceptionBinding.Throw(RelevantRealm(realm, thisValue), ex.Name, ex.Message);
             }
             catch (DomRangeException ex)
             {
-                throw DomExceptionBinding.Throw(realm, ex.DomName, ex.Message);
+                throw DomExceptionBinding.Throw(RelevantRealm(realm, thisValue), ex.DomName, ex.Message);
             }
             catch (Net.Http.InvalidHeaderException ex)
             {
@@ -292,4 +293,18 @@ internal static class IdlInterfaces
                 throw new JsThrow(realm.NewTypeError(ex.Message));
             }
         };
+
+    // Node wrappers live in the calling realm, so the receiver's document names
+    // the realm instead: an iframe's content document maps to the iframe's realm.
+    private static JsRealm RelevantRealm(JsRealm realm, JsValue thisValue)
+    {
+        if (DomWrappers.UnwrapNode(thisValue) is not { } node || (node as Document ?? node.OwnerDocument) is not { } document)
+        {
+            return realm;
+        }
+
+        return WindowBinding.IsAssociatedDocument(realm, document)
+            ? realm
+            : IFrameBinding.RealmForDocument(realm, document) ?? realm;
+    }
 }

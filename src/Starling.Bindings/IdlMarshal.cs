@@ -293,6 +293,15 @@ internal static class IdlMarshal
         return NodeBindings.MakeArray(realm, items);
     }
 
+    /// <summary>Web IDL static <c>NodeList</c>: a snapshot taken now, which later
+    /// tree changes do not alter.</summary>
+    public static JsValue WrapStaticNodeList<T>(JsRealm realm, IEnumerable<T> nodes)
+        where T : Node
+    {
+        IReadOnlyList<Node> snapshot = nodes.ToList<Node>();
+        return NodeBindings.BuildNodeList(realm, () => snapshot);
+    }
+
     /// <summary>Wrap a live element source as an HTMLCollection (re-evaluated on
     /// access).</summary>
     public static JsValue WrapHtmlCollection(JsRealm realm, System.Func<IEnumerable<Element>> source) =>

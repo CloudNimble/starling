@@ -527,7 +527,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         var conversion = ConvertArguments(ifaceName, name, operation.Arguments);
         string call = conversion is null ? "" : $"self.{MemberName(ifaceName, name)}({string.Join(", ", conversion.Names)})";
         bool undefined = resultType.Name == "undefined";
-        string? result = undefined ? "JsValue.Undefined" : Wrap(resultType, call);
+        // An operation's NodeList, as from querySelectorAll, is a static snapshot.
+        string? result = undefined ? "JsValue.Undefined"
+            : resultType is { Name: "NodeList", Nullable: false } ? $"IdlMarshal.WrapStaticNodeList(realm, {call})"
+            : Wrap(resultType, call);
         if (conversion is null || result is null)
         {
             throw new InvalidOperationException($"{ifaceName}.{name}: the generator has no conversion for this operation. List it under escapeHatches or notImplemented.");

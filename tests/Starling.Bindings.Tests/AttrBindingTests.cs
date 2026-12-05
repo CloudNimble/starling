@@ -499,6 +499,24 @@ public sealed class AttrBindingTests
     }
 
     [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-element-setattribute", "setAttribute")]
+    public void SetAttribute_lowercases_the_name_only_for_html_elements()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var div = document.createElement('div');
+            var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            div.setAttribute('TiTlE', 'a');
+            svg.setAttribute('viewBox', '0 0 1 1');
+            svg.setAttribute('viewBox', '0 0 2 2');
+            result = [div.getAttributeNames().join(), svg.getAttributeNames().join(), svg.getAttribute('viewBox'),
+                document.querySelectorAll('[viewBox]').length].join('|');
+            document.body.append(div, svg);
+            result += '|' + document.querySelectorAll('[viewBox]').length + '|' + document.querySelectorAll('[viewbox]').length;
+        """).AsString.Should().Be("title|viewBox|0 0 2 2|0|1|0");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#dom-element-getattributenames", "getAttributeNames")]
     public void GetAttributeNames_empty_when_no_attrs()
     {

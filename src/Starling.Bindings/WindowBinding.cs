@@ -471,6 +471,9 @@ public static class WindowBinding
             ? document
             : throw new InvalidOperationException("WindowBinding.Install has not run for this realm.");
 
+    internal static bool IsAssociatedDocument(JsRealm realm, Document doc) =>
+        RealmToDocument.TryGetValue(realm, out var document) && ReferenceEquals(document, doc);
+
     internal static JsRealm? ActiveRealm(JsRealm realm, Document doc) =>
         ActiveRealms.TryGetValue(doc, out var active) ? active : IFrameBinding.RealmForDocument(realm, doc);
 
