@@ -402,67 +402,137 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         }
 
         EventTargetBinding.DefineAccessor(realm, _target, name,
-            (thisV, _) =>
-            {
-                var e = Receiver(thisV, name);
-                var cache = WrapperCache.GetValue(thisV.AsObject, static _ => new(StringComparer.Ordinal));
-                if (ReflectedAttributes.GetElements(e, attr) is not { } elements)
-                {
-                    cache.Remove(name);
-                    return JsValue.Null;
-                }
-
-                var items = new List<JsValue>(elements.Count);
-                foreach (var element in elements)
-                {
-                    items.Add(JsValue.Object(DomWrappers.Wrap(realm, element)));
-                }
-
-                // The getter returns the same array until the elements change.
-                if (cache.TryGetValue(name, out var previous) && SameItems(previous.AsObject, items))
-                {
-                    return previous;
-                }
-
-                var array = new JsArray(realm, items);
-                for (int i = 0; i < items.Count; i++)
-                {
-                    array.DefineOwnProperty(i.ToString(CultureInfo.InvariantCulture),
-                        PropertyDescriptor.Data(items[i], writable: false, enumerable: true, configurable: false));
-                }
-
-                array.PreventExtensions();
-                var result = JsValue.Object(array);
-                cache[name] = result;
-                return result;
-            },
+            (thisV, _) => FrozenElements(thisV.AsObject, name, ReflectedAttributes.GetElements(Receiver(thisV, name), attr)),
             (thisV, args) =>
             {
                 var e = Receiver(thisV, name);
-                var v = args.Length > 0 ? args[0] : JsValue.Undefined;
-                if (v.IsNullish)
-                {
-                    ReflectedAttributes.SetElements(e, attr, null);
-                    return JsValue.Undefined;
-                }
-
-                if (!v.IsObject)
-                {
-                    throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': the value is not iterable."));
-                }
-
-                var source = v.AsObject;
-                double length = JsValue.ToNumber(source.Get("length"));
-                var elements = new List<Element>();
-                for (int i = 0; i < length; i++)
-                {
-                    elements.Add(DomWrappers.UnwrapElement(source.Get(i.ToString(CultureInfo.InvariantCulture)))
-                        ?? throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': an item is not an Element.")));
-                }
-
-                ReflectedAttributes.SetElements(e, attr, elements);
+                ReflectedAttributes.SetElements(e, attr, ToElements(name, args.Length > 0 ? args[0] : JsValue.Undefined));
                 return JsValue.Undefined;
             });
+    }
+
+    // ---- ElementInternals ARIA storage --------------------------------------------
+
+    public void InternalsAriaString(string name)
+    {
+        if (!Free(name))
+        {
+            return;
+        }
+
+        EventTargetBinding.DefineAccessor(realm, _target, name,
+            (thisV, _) => InternalsReceiver(thisV, name).GetAriaString(name) is { } value ? JsValue.String(value) : JsValue.Null,
+            (thisV, args) =>
+            {
+                var internals = InternalsReceiver(thisV, name);
+                var v = args.Length > 0 ? args[0] : JsValue.Undefined;
+                internals.SetAriaString(name, v.IsNull ? null : ToDomString(v));
+                return JsValue.Undefined;
+            });
+    }
+
+    public void InternalsAriaElement(string name)
+    {
+        if (!Free(name))
+        {
+            return;
+        }
+
+        EventTargetBinding.DefineAccessor(realm, _target, name,
+            (thisV, _) => InternalsReceiver(thisV, name).GetAriaElement(name) is { } element
+                ? JsValue.Object(DomWrappers.Wrap(realm, element))
+                : JsValue.Null,
+            (thisV, args) =>
+            {
+                var internals = InternalsReceiver(thisV, name);
+                var v = args.Length > 0 ? args[0] : JsValue.Undefined;
+                internals.SetAriaElement(name, v.IsNullish
+                    ? null
+                    : DomWrappers.UnwrapElement(v) ?? throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': the value is not an Element.")));
+                return JsValue.Undefined;
+            });
+    }
+
+    public void InternalsAriaElements(string name)
+    {
+        if (!Free(name))
+        {
+            return;
+        }
+
+        EventTargetBinding.DefineAccessor(realm, _target, name,
+            (thisV, _) => FrozenElements(thisV.AsObject, name, InternalsReceiver(thisV, name).GetAriaElements(name)),
+            (thisV, args) =>
+            {
+                var internals = InternalsReceiver(thisV, name);
+                internals.SetAriaElements(name, ToElements(name, args.Length > 0 ? args[0] : JsValue.Undefined));
+                return JsValue.Undefined;
+            });
+    }
+
+    private ElementInternals InternalsReceiver(JsValue thisV, string name) =>
+        IdlInterfaces.Unwrap<ElementInternals>(thisV)
+        ?? throw new JsThrow(realm.NewTypeError($"Failed to access '{name}': Illegal invocation"));
+
+    // A FrozenArray<Element>? getter returns the same array until the elements change.
+    private JsValue FrozenElements(JsObject wrapper, string name, IReadOnlyList<Element>? elements)
+    {
+        var cache = WrapperCache.GetValue(wrapper, static _ => new(StringComparer.Ordinal));
+        if (elements is null)
+        {
+            cache.Remove(name);
+            return JsValue.Null;
+        }
+
+        var items = new List<JsValue>(elements.Count);
+        foreach (var element in elements)
+        {
+            items.Add(JsValue.Object(DomWrappers.Wrap(realm, element)));
+        }
+
+        if (cache.TryGetValue(name, out var previous) && SameItems(previous.AsObject, items))
+        {
+            return previous;
+        }
+
+        var array = new JsArray(realm, items);
+        for (int i = 0; i < items.Count; i++)
+        {
+            array.DefineOwnProperty(i.ToString(CultureInfo.InvariantCulture),
+                PropertyDescriptor.Data(items[i], writable: false, enumerable: true, configurable: false));
+        }
+
+        // Web IDL FrozenArray: the array is frozen, length included.
+        array.DefineOwnProperty("length",
+            PropertyDescriptor.Data(JsValue.Number(items.Count), writable: false, enumerable: false, configurable: false));
+        array.PreventExtensions();
+        var result = JsValue.Object(array);
+        cache[name] = result;
+        return result;
+    }
+
+    private List<Element>? ToElements(string name, JsValue v)
+    {
+        if (v.IsNullish)
+        {
+            return null;
+        }
+
+        if (!v.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': the value is not iterable."));
+        }
+
+        var source = v.AsObject;
+        double length = JsValue.ToNumber(source.Get("length"));
+        var elements = new List<Element>();
+        for (int i = 0; i < length; i++)
+        {
+            elements.Add(DomWrappers.UnwrapElement(source.Get(i.ToString(CultureInfo.InvariantCulture)))
+                ?? throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': an item is not an Element.")));
+        }
+
+        return elements;
     }
 
     // ---- plumbing ----------------------------------------------------------------

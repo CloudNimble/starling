@@ -446,8 +446,8 @@ public static class SelectorMatcher
                 "option" => HtmlFormControls.OptionSelected(element),
                 _ => false,
             },
-            "disabled" => element.HasAttribute("disabled"),
-            "enabled" => !element.HasAttribute("disabled") && IsFormElement(element),
+            "disabled" => element.IsFormAssociatedCustomElement ? HtmlFormControls.IsActuallyDisabled(element) : element.HasAttribute("disabled"),
+            "enabled" => element.IsFormAssociatedCustomElement ? !HtmlFormControls.IsActuallyDisabled(element) : !element.HasAttribute("disabled") && IsFormElement(element),
             "required" => element.HasAttribute("required"),
             "optional" => !element.HasAttribute("required") && IsFormElement(element),
             "placeholder-shown" => element.HasAttribute("placeholder") &&
@@ -457,6 +457,7 @@ public static class SelectorMatcher
             "indeterminate" => HtmlFormControls.MatchesIndeterminate(element),
             "default" => HtmlFormControls.IsDefault(element),
             "defined" => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,
+            "state" => selector.Argument is string state && element.CustomStates?.Contains(state) == true,
             // CSS Shadow 1 §3.2.3. The functional form :host(<compound>) is not
             // matched yet; its argument is stored as text.
             "host" => selector.Argument is null && ReferenceEquals(context.ShadowHost, element),

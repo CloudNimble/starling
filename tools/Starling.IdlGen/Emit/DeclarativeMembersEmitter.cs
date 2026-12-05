@@ -303,10 +303,13 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             return (Code, detail + ": the getter needs code", null);
         }
 
-        // ElementInternals includes ARIAMixin, but it has no content attributes.
+        // HTML §4.13.7.7: ElementInternals includes ARIAMixin to store the
+        // element's default ARIA semantics. It has no content attributes.
         if (!isElement)
         {
-            return (Code, detail + ": not on an Element", null);
+            return iface == "ElementInternals" && FromMixin("ARIAMixin", attr) && InternalsAriaCall(attr) is { } storage
+                ? (DeclarativeKind.Reflected, detail + ": ElementInternals ARIA storage", storage)
+                : (Code, detail + ": not on an Element", null);
         }
 
         string? named = ext.TryGetValue("Reflect", out var rx) && rx.Kind == IdlExtAttrKind.Literal ? rx.Identifier
@@ -406,6 +409,18 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
 
     private bool FromMixin(string mixin, IdlAttribute attr) =>
         model.Mixins.TryGetValue(mixin, out var m) && m.Members.Any(x => ReferenceEquals(x, attr));
+
+    private string? InternalsAriaCall(IdlAttribute attr)
+    {
+        var type = model.ResolveTypedef(attr.Type);
+        return (type.Name, type.Nullable) switch
+        {
+            ("DOMString", true) => $"m.InternalsAriaString(\"{attr.Name}\");",
+            ("Element", true) => $"m.InternalsAriaElement(\"{attr.Name}\");",
+            ("FrozenArray", true) when type.TypeArgs is [{ Name: "Element" }] => $"m.InternalsAriaElements(\"{attr.Name}\");",
+            _ => null,
+        };
+    }
 
     // The interfaces that inherit from HTMLElement, parents first, then by name.
     public List<IdlInterface> HtmlInterfaces()

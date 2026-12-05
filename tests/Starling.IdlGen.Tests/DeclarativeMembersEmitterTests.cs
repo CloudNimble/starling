@@ -143,8 +143,9 @@ public class DeclarativeMembersEmitterTests
         Kind("HTMLInputElement", "value").Should().Be(DeclarativeKind.NeedsCode);
         Kind("HTMLInputElement", "select").Should().Be(DeclarativeKind.NeedsCode);
         Kind("HTMLInputElement", "maxLength").Should().Be(DeclarativeKind.Reflected);
-        // ElementInternals includes ARIAMixin but is not an Element.
-        Kind("ElementInternals", "ariaLabel").Should().Be(DeclarativeKind.NeedsCode);
+        // ElementInternals includes ARIAMixin as storage, without content attributes.
+        Kind("ElementInternals", "ariaLabel").Should().Be(DeclarativeKind.Reflected);
+        code.Should().Contain("m.InternalsAriaString(\"ariaLabel\");");
         Kind("Element", "ariaLabel").Should().Be(DeclarativeKind.Reflected);
         // A body handler from WindowEventHandlers forwards to the Window.
         Kind("HTMLBodyElement", "onhashchange").Should().Be(DeclarativeKind.EventHandler);

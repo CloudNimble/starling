@@ -33,23 +33,25 @@ public static partial class HtmlFormControls
     };
 
     /// <summary>A listed element (HTML §4.10.2).</summary>
-    public static bool IsFormControl(Element element) => element.Namespace == Element.HtmlNamespace && element.LocalName switch
-    {
-        "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea" => true,
-        _ => false,
-    };
+    public static bool IsFormControl(Element element) => element.IsFormAssociatedCustomElement
+        || (element.Namespace == Element.HtmlNamespace && element.LocalName switch
+        {
+            "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea" => true,
+            _ => false,
+        });
 
     /// <summary>A submittable element (HTML §4.10.2).</summary>
-    public static bool IsSubmittable(Element element) => element.Namespace == Element.HtmlNamespace
-        && element.LocalName is "button" or "input" or "select" or "textarea";
+    public static bool IsSubmittable(Element element) => element.IsFormAssociatedCustomElement
+        || (element.Namespace == Element.HtmlNamespace && element.LocalName is "button" or "input" or "select" or "textarea");
 
     /// <summary>A labelable element (HTML §4.10.2).</summary>
-    public static bool IsLabelable(Element element) => element.Namespace == Element.HtmlNamespace && element.LocalName switch
-    {
-        "input" => InputType(element) != "hidden",
-        "button" or "meter" or "output" or "progress" or "select" or "textarea" => true,
-        _ => false,
-    };
+    public static bool IsLabelable(Element element) => element.IsFormAssociatedCustomElement
+        || (element.Namespace == Element.HtmlNamespace && element.LocalName switch
+        {
+            "input" => InputType(element) != "hidden",
+            "button" or "meter" or "output" or "progress" or "select" or "textarea" => true,
+            _ => false,
+        });
 
     /// <summary>A control whose text the user edits.</summary>
     public static bool IsTextControl(Element element)
@@ -633,14 +635,36 @@ public static partial class HtmlFormControls
 
     // ---- entry list and reset -----------------------------------------------------------
 
+    /// <summary>The entry list of <paramref name="form"/> with string values. A
+    /// file value becomes its file name, as the URL-encoded and plain text
+    /// encodings send it.</summary>
     public static IReadOnlyList<FormEntry> ConstructEntryList(Element form, Element? submitter = null)
+    {
+        var entries = ConstructFormDataEntries(form, submitter);
+        var result = new List<FormEntry>(entries.Count);
+        foreach (var entry in entries)
+        {
+            result.Add(entry switch
+            {
+                FormDataEntry.Text text => new FormEntry(text.Name, text.Value),
+                FormDataEntry.File file => new FormEntry(file.Name, file.Value.Name),
+                _ => throw new InvalidOperationException("Unknown form entry."),
+            });
+        }
+
+        return result;
+    }
+
+    /// <summary>HTML §4.10.21.6 constructing the entry list, without the
+    /// formdata event.</summary>
+    public static IReadOnlyList<FormDataEntry> ConstructFormDataEntries(Element form, Element? submitter = null)
     {
         if (form.LocalName != "form")
         {
-            return Array.Empty<FormEntry>();
+            return Array.Empty<FormDataEntry>();
         }
 
-        var entries = new List<FormEntry>();
+        var entries = new List<FormDataEntry>();
         foreach (var control in FormControls(form))
         {
             AppendEntries(entries, control, submitter);
@@ -665,6 +689,7 @@ public static partial class HtmlFormControls
     /// <summary>The reset algorithm of a form (HTML §4.10.21.4), without the reset event.</summary>
     public static void ResetControls(Element form)
     {
+        using var reactions = new CustomElementReactionScope(form);
         foreach (var control in FormControls(form))
         {
             ResetControl(control);
@@ -673,6 +698,12 @@ public static partial class HtmlFormControls
 
     private static void ResetControl(Element control)
     {
+        if (control.IsFormAssociatedCustomElement)
+        {
+            control.OwnerDocument?.CustomElementHost?.FormReset(control);
+            return;
+        }
+
         switch (control.LocalName)
         {
             case "input":
@@ -774,10 +805,16 @@ public static partial class HtmlFormControls
         }
     }
 
-    private static void AppendEntries(List<FormEntry> entries, Element control, Element? submitter)
+    private static void AppendEntries(List<FormDataEntry> entries, Element control, Element? submitter)
     {
         if (IsActuallyDisabled(control) || HasDatalistAncestor(control))
         {
+            return;
+        }
+
+        if (control.FormAssociated is { } face)
+        {
+            AppendFormAssociatedEntries(entries, control, face.SubmissionValue);
             return;
         }
 
@@ -808,20 +845,20 @@ public static partial class HtmlFormControls
                         return;
                     }
 
-                    entries.Add(new FormEntry(name, control.GetAttribute("value") ?? "on"));
+                    entries.Add(new FormDataEntry.Text(name, control.GetAttribute("value") ?? "on"));
                     return;
                 }
-                entries.Add(new FormEntry(name, Value(control)));
+                entries.Add(new FormDataEntry.Text(name, Value(control)));
                 return;
             case "textarea":
-                entries.Add(new FormEntry(name, Value(control)));
+                entries.Add(new FormDataEntry.Text(name, Value(control)));
                 return;
             case "select":
                 foreach (var option in SelectedOptions(control))
                 {
                     if (!IsOptionDisabled(option))
                     {
-                        entries.Add(new FormEntry(name, OptionValue(option)));
+                        entries.Add(new FormDataEntry.Text(name, OptionValue(option)));
                     }
                 }
 
@@ -829,11 +866,33 @@ public static partial class HtmlFormControls
             case "button":
                 if (InputType(control) == "submit" && ReferenceEquals(control, submitter))
                 {
-                    entries.Add(new FormEntry(name, control.GetAttribute("value") ?? ""));
+                    entries.Add(new FormDataEntry.Text(name, control.GetAttribute("value") ?? ""));
                 }
 
                 return;
         }
+    }
+
+    // HTML §4.13.7.4 the entry construction algorithm of a form-associated custom element.
+    private static void AppendFormAssociatedEntries(List<FormDataEntry> entries, Element control, FormValue? value)
+    {
+        if (value is FormValue.Entries list)
+        {
+            entries.AddRange(list.List);
+            return;
+        }
+
+        if (value is null || control.GetAttribute("name") is not { Length: > 0 } name)
+        {
+            return;
+        }
+
+        entries.Add(value switch
+        {
+            FormValue.Text text => new FormDataEntry.Text(name, text.Value),
+            FormValue.File file => new FormDataEntry.File(name, file.Value),
+            _ => throw new InvalidOperationException("Unknown form value."),
+        });
     }
 
     private static bool AllowsAutocomplete(Element element)
@@ -863,13 +922,14 @@ public static partial class HtmlFormControls
     /// but not inside that fieldset's first legend.</summary>
     public static bool IsActuallyDisabled(Element element)
     {
-        if (element.LocalName is "button" or "input" or "select" or "textarea" or "fieldset" or "optgroup" or "option"
+        var formAssociated = element.IsFormAssociatedCustomElement;
+        if ((formAssociated || element.LocalName is "button" or "input" or "select" or "textarea" or "fieldset" or "optgroup" or "option")
             && element.HasAttribute("disabled"))
         {
             return true;
         }
 
-        if (element.LocalName is not ("button" or "input" or "select" or "textarea" or "fieldset" or "object" or "output"))
+        if (!formAssociated && element.LocalName is not ("button" or "input" or "select" or "textarea" or "fieldset" or "object" or "output"))
         {
             return element.LocalName == "option" && IsOptionDisabled(element);
         }

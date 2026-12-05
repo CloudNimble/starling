@@ -475,6 +475,62 @@ internal static class DeclarativeMembersGenerated
             m.NullableStr("ariaValueText", "aria-valuetext");
         }
 
+        if (m.Interface("ElementInternals"))
+        {
+            m.InternalsAriaString("role");
+            m.InternalsAriaElement("ariaActiveDescendantElement");
+            m.InternalsAriaString("ariaAtomic");
+            m.InternalsAriaString("ariaAutoComplete");
+            m.InternalsAriaString("ariaBrailleLabel");
+            m.InternalsAriaString("ariaBrailleRoleDescription");
+            m.InternalsAriaString("ariaBusy");
+            m.InternalsAriaString("ariaChecked");
+            m.InternalsAriaString("ariaColCount");
+            m.InternalsAriaString("ariaColIndex");
+            m.InternalsAriaString("ariaColIndexText");
+            m.InternalsAriaString("ariaColSpan");
+            m.InternalsAriaElements("ariaControlsElements");
+            m.InternalsAriaString("ariaCurrent");
+            m.InternalsAriaElements("ariaDescribedByElements");
+            m.InternalsAriaString("ariaDescription");
+            m.InternalsAriaElements("ariaDetailsElements");
+            m.InternalsAriaString("ariaDisabled");
+            m.InternalsAriaElements("ariaErrorMessageElements");
+            m.InternalsAriaString("ariaExpanded");
+            m.InternalsAriaElements("ariaFlowToElements");
+            m.InternalsAriaString("ariaHasPopup");
+            m.InternalsAriaString("ariaHidden");
+            m.InternalsAriaString("ariaInvalid");
+            m.InternalsAriaString("ariaKeyShortcuts");
+            m.InternalsAriaString("ariaLabel");
+            m.InternalsAriaElements("ariaLabelledByElements");
+            m.InternalsAriaString("ariaLevel");
+            m.InternalsAriaString("ariaLive");
+            m.InternalsAriaString("ariaModal");
+            m.InternalsAriaString("ariaMultiLine");
+            m.InternalsAriaString("ariaMultiSelectable");
+            m.InternalsAriaString("ariaOrientation");
+            m.InternalsAriaElements("ariaOwnsElements");
+            m.InternalsAriaString("ariaPlaceholder");
+            m.InternalsAriaString("ariaPosInSet");
+            m.InternalsAriaString("ariaPressed");
+            m.InternalsAriaString("ariaReadOnly");
+            m.InternalsAriaString("ariaRelevant");
+            m.InternalsAriaString("ariaRequired");
+            m.InternalsAriaString("ariaRoleDescription");
+            m.InternalsAriaString("ariaRowCount");
+            m.InternalsAriaString("ariaRowIndex");
+            m.InternalsAriaString("ariaRowIndexText");
+            m.InternalsAriaString("ariaRowSpan");
+            m.InternalsAriaString("ariaSelected");
+            m.InternalsAriaString("ariaSetSize");
+            m.InternalsAriaString("ariaSort");
+            m.InternalsAriaString("ariaValueMax");
+            m.InternalsAriaString("ariaValueMin");
+            m.InternalsAriaString("ariaValueNow");
+            m.InternalsAriaString("ariaValueText");
+        }
+
         if (m.Interface("Event"))
         {
             m.Constant("NONE", 0);

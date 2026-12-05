@@ -98,6 +98,54 @@ public class Element : Node
         }
     }
 
+    /// <summary>The form-associated custom element state, non-null once the
+    /// element was created or upgraded with a form-associated definition.</summary>
+    internal FormAssociatedState? FormAssociated { get; private set; }
+
+    /// <summary>HTML §4.13.7 form-associated custom element.</summary>
+    public bool IsFormAssociatedCustomElement => FormAssociated is not null;
+
+    /// <summary>The element's attached internals, or null before
+    /// <c>attachInternals()</c>.</summary>
+    public ElementInternals? AttachedInternals { get; private set; }
+
+    /// <summary>The custom states that <c>:state()</c> matches, or null for an
+    /// element without internals.</summary>
+    public CustomStateSet? CustomStates => AttachedInternals?.States;
+
+    internal void MakeFormAssociated() => FormAssociated ??= new FormAssociatedState();
+
+    /// <summary>A failed upgrade drops the definition, so the element is no
+    /// longer form-associated.</summary>
+    internal void ClearFormAssociated() => FormAssociated = null;
+
+    /// <summary>Sets the attached internals. The host checks the definition
+    /// first.</summary>
+    /// <exception cref="DomException">NotSupportedError when internals are already attached.</exception>
+    internal ElementInternals AttachInternals()
+    {
+        if (AttachedInternals is not null)
+        {
+            throw DomException.Create("NotSupportedError", "ElementInternals was already attached to this element.");
+        }
+
+        AttachedInternals = new ElementInternals(this);
+        return AttachedInternals;
+    }
+
+    /// <summary>Restyles after a change to state that <paramref name="pseudoClass"/> reads.</summary>
+    internal void NoteStatePseudoClassChange(ElementStatePseudoClass pseudoClass)
+    {
+        OnTreeMutated();
+        if (OwnerDocument is { } document)
+        {
+            document.NoteStatePseudoClassChange(this, pseudoClass);
+            document.BumpLayoutInvalidationVersion();
+            document.BumpRenderInvalidationVersion();
+            document.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+        }
+    }
+
     /// <summary>The shadow root this element hosts, whatever its mode, or
     /// null. Not a child: child and descendant walks do not enter it.</summary>
     public ShadowRoot? ShadowRoot { get; private set; }
@@ -107,8 +155,8 @@ public class Element : Node
     public ShadowRoot? OpenShadowRoot => ShadowRoot is { Mode: ShadowRootMode.Open } shadow ? shadow : null;
 
     /// <summary>DOM §4.9 "attach a shadow root". Throws "NotSupportedError"
-    /// for an element that cannot be a host or already is one. The
-    /// definition's "disable shadow" check is not made.</summary>
+    /// for an element that cannot be a host or already is one, and for a
+    /// custom element whose definition disables shadow roots.</summary>
     public ShadowRoot AttachShadow(ShadowRootInit init)
     {
         ArgumentNullException.ThrowIfNull(init);
@@ -117,12 +165,20 @@ public class Element : Node
             throw DomException.Create("NotSupportedError", $"A '{LocalName}' element cannot host a shadow root.");
         }
 
+        if (OwnerDocument?.CustomElementHost?.DisablesShadow(this) == true)
+        {
+            throw DomException.Create("NotSupportedError", "The custom element definition disables shadow roots.");
+        }
+
         if (ShadowRoot is not null)
         {
             throw DomException.Create("NotSupportedError", "The element already hosts a shadow root.");
         }
 
-        var shadow = new ShadowRoot(this, init);
+        var shadow = new ShadowRoot(this, init)
+        {
+            AvailableToElementInternals = CustomElementState is CustomElementState.Precustomized or CustomElementState.Custom,
+        };
         ShadowRoot = shadow;
 
         // The host now renders its shadow tree instead of its children.
@@ -488,10 +544,27 @@ public class Element : Node
                 {
                     host.AttributeChanged(this, attribute, oldValue,
                         ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+                    if (attribute.Namespace is null)
+                    {
+                        HtmlFormControls.FormAssociatedAttributeChanged(this, attribute.LocalName);
+                    }
                 }
                 finally
                 {
                     host.LeaveReactionScope();
+                }
+            }
+            else if (attribute.Namespace is null && attribute.LocalName == "disabled" && LocalName == "fieldset"
+                && d.CustomElementHost is { HasDefinitions: true } fieldsetHost)
+            {
+                fieldsetHost.EnterReactionScope();
+                try
+                {
+                    HtmlFormControls.FormAssociatedAttributeChanged(this, attribute.LocalName);
+                }
+                finally
+                {
+                    fieldsetHost.LeaveReactionScope();
                 }
             }
             return;

@@ -83,6 +83,35 @@ public sealed class EnginePrelayoutLazinessTests
     }
 
     [TestMethod]
+    [DataRow("x-s:state(on) + .k { width: 50px; }", "<x-s id=s></x-s><div id=k class=k></div>", DisplayName = "sibling of the element")]
+    [DataRow(".p:has(x-s:state(on)) .k { width: 50px; }", "<div class=p><div><x-s id=s></x-s></div><div id=k class=k></div></div>", DisplayName = "descendant of a :has() anchor")]
+    [DataRow("x-s:state(on) .k { width: 50px; }", "<x-s id=s><div id=k class=k></div></x-s>", DisplayName = "descendant of the element")]
+    public async Task Geometry_read_after_a_custom_state_change_matches_state_rules(string rule, string body)
+    {
+        var html = $$"""
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } {{rule}}</style></head>
+            <body>{{body}}<p id='out'>?</p>
+            <script>
+                customElements.define('x-s', class extends HTMLElement { constructor() { super(); this.i = this.attachInternals(); } });
+                var s = document.getElementById('s');
+                var k = document.getElementById('k');
+                var widths = [k.getBoundingClientRect().width];
+                s.i.states.add('on');
+                widths.push(k.getBoundingClientRect().width);
+                s.i.states.delete('on');
+                widths.push(k.getBoundingClientRect().width);
+                document.getElementById('out').textContent = 'w=' + widths.join(',');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain("w=10,50,10");
+    }
+
+    [TestMethod]
     [DataRow("", "var s = document.createElement('style'); s.textContent = '.k { width: 50px; }'; document.head.appendChild(s);", 50, DisplayName = "style element inserted")]
     [DataRow("", "document.styleSheets[0].insertRule('.k { width: 50px; }', 1);", 50, DisplayName = "rule inserted")]
     [DataRow("<style id=extra>.k { width: 50px; }</style>", "document.getElementById('extra').remove();", 10, DisplayName = "style element removed")]

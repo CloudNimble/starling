@@ -132,6 +132,16 @@ public sealed class StyleEngine
     /// stops matching <c>:defined</c>.</summary>
     public StyleChangeReach DefinedChangeReach() => Dependencies.PseudoClassChangeReach("defined");
 
+    /// <summary>The elements whose style can change when an element starts or
+    /// stops matching <paramref name="pseudoClass"/>.</summary>
+    public StyleChangeReach StatePseudoClassChangeReach(ElementStatePseudoClass pseudoClass) => pseudoClass switch
+    {
+        ElementStatePseudoClass.State => Dependencies.PseudoClassChangeReach("state"),
+        ElementStatePseudoClass.PopoverOpen => Dependencies.PseudoClassChangeReach("popover-open"),
+        ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
+        _ => StyleChangeReach.Unknown,
+    };
+
     /// <summary>Whether any selector uses <c>:empty</c>.</summary>
     public bool UsesEmpty => Dependencies.UsesEmpty;
 

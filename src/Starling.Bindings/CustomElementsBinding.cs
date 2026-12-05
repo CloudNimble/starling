@@ -8,10 +8,9 @@ namespace Starling.Bindings;
 
 /// <summary>
 /// HTML §4.13 custom elements: <c>window.customElements</c>, the HTML element
-/// constructor steps, upgrades and the custom element reactions. Customized
-/// built-in elements, form-associated custom elements and scoped registries
-/// are not supported: <c>define</c> with <c>extends</c> throws
-/// "NotSupportedError".
+/// constructor steps, upgrades, form-associated custom elements and the custom
+/// element reactions. Customized built-in elements and scoped registries are
+/// not supported: <c>define</c> with <c>extends</c> throws "NotSupportedError".
 /// </summary>
 internal static class CustomElementsBinding
 {
@@ -28,6 +27,7 @@ internal static class CustomElementsBinding
 
         var registry = new CustomElementRegistry(runtime, document);
         Registries.Add(realm, registry);
+        ElementInternalsBindings.Install(realm);
 
         var proto = new JsObject(realm.ObjectPrototype);
         var ctor = new JsNativeFunction(realm, "CustomElementRegistry", 0, (_, _) =>
@@ -110,6 +110,18 @@ internal static class CustomElementsBinding
         return registry.CreateSynchronously(definition, document, created);
     }
 
+    /// <summary>HTML §4.13.7.1 <c>attachInternals()</c>, checked against the
+    /// registry of the element's document.</summary>
+    internal static ElementInternals AttachInternals(JsRealm realm, Element element)
+    {
+        if (element.OwnerDocument?.CustomElementHost is not CustomElementRegistry registry)
+        {
+            throw DomExceptionBinding.Throw(realm, "NotSupportedError", "attachInternals() is only for autonomous custom elements.");
+        }
+
+        return registry.AttachInternals(element);
+    }
+
     /// <summary>Runs <paramref name="action"/> with an empty custom element
     /// reactions stack, as a script that runs inside a DOM operation would:
     /// its own DOM calls run their reactions when they return.</summary>
@@ -142,6 +154,22 @@ internal sealed class CustomElementDefinition(string name, JsObject constructor)
     public JsValue AdoptedCallback { get; set; } = JsValue.Undefined;
 
     public JsValue AttributeChangedCallback { get; set; } = JsValue.Undefined;
+
+    public JsValue ConnectedMoveCallback { get; set; } = JsValue.Undefined;
+
+    public bool FormAssociated { get; set; }
+
+    public bool DisableInternals { get; set; }
+
+    public bool DisableShadow { get; set; }
+
+    public JsValue FormAssociatedCallback { get; set; } = JsValue.Undefined;
+
+    public JsValue FormResetCallback { get; set; } = JsValue.Undefined;
+
+    public JsValue FormDisabledCallback { get; set; } = JsValue.Undefined;
+
+    public JsValue FormStateRestoreCallback { get; set; } = JsValue.Undefined;
 
     /// <summary>Elements being upgraded, innermost last. A null entry is the
     /// "already constructed" marker.</summary>
@@ -243,17 +271,37 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             definition.ConnectedCallback = LifecycleCallback(vm, prototype.AsObject, "connectedCallback");
             definition.DisconnectedCallback = LifecycleCallback(vm, prototype.AsObject, "disconnectedCallback");
             definition.AdoptedCallback = LifecycleCallback(vm, prototype.AsObject, "adoptedCallback");
+            definition.ConnectedMoveCallback = LifecycleCallback(vm, prototype.AsObject, "connectedMoveCallback");
             definition.AttributeChangedCallback = LifecycleCallback(vm, prototype.AsObject, "attributeChangedCallback");
             if (!definition.AttributeChangedCallback.IsUndefined)
             {
                 var observed = AbstractOperations.Get(vm, ctor, "observedAttributes");
                 if (!observed.IsUndefined)
                 {
-                    foreach (var attribute in StringSequence(vm, observed))
+                    foreach (var attribute in StringSequence(vm, observed, "observedAttributes"))
                     {
                         definition.ObservedAttributes.Add(attribute);
                     }
                 }
+            }
+
+            var disabledFeatures = AbstractOperations.Get(vm, ctor, "disabledFeatures");
+            if (!disabledFeatures.IsUndefined)
+            {
+                foreach (var feature in StringSequence(vm, disabledFeatures, "disabledFeatures"))
+                {
+                    definition.DisableInternals |= feature == "internals";
+                    definition.DisableShadow |= feature == "shadow";
+                }
+            }
+
+            definition.FormAssociated = JsValue.ToBoolean(AbstractOperations.Get(vm, ctor, "formAssociated"));
+            if (definition.FormAssociated)
+            {
+                definition.FormAssociatedCallback = LifecycleCallback(vm, prototype.AsObject, "formAssociatedCallback");
+                definition.FormResetCallback = LifecycleCallback(vm, prototype.AsObject, "formResetCallback");
+                definition.FormDisabledCallback = LifecycleCallback(vm, prototype.AsObject, "formDisabledCallback");
+                definition.FormStateRestoreCallback = LifecycleCallback(vm, prototype.AsObject, "formStateRestoreCallback");
             }
         }
         finally
@@ -353,11 +401,11 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     }
 
     // Web IDL conversion to sequence<DOMString>.
-    private List<string> StringSequence(JsVm vm, JsValue iterable)
+    private List<string> StringSequence(JsVm vm, JsValue iterable, string name)
     {
         if (!iterable.IsObject)
         {
-            throw new JsThrow(_realm.NewTypeError("observedAttributes is not iterable."));
+            throw new JsThrow(_realm.NewTypeError($"{name} is not iterable."));
         }
 
         var result = new List<string>();
@@ -386,6 +434,11 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             var created = _document.CreateElement(definition.LocalName);
             created.CustomElementState = CustomElementState.Custom;
             _reactions.GetOrCreateValue(created).Definition = definition;
+            if (definition.FormAssociated)
+            {
+                created.MakeFormAssociated();
+            }
+
             return JsValue.Object(DomWrappers.WrapWithProto(_realm, created, prototype));
         }
 
@@ -461,9 +514,21 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             EnqueueCallback(element, definition.ConnectedCallback);
         }
 
+        if (definition.FormAssociated)
+        {
+            element.MakeFormAssociated();
+            HtmlFormControls.UpdateFormAssociatedState(element);
+        }
+
         definition.ConstructionStack.Add(element);
         try
         {
+            if (definition.DisableShadow && element.ShadowRoot is not null)
+            {
+                throw DomExceptionBinding.Throw(_realm, "NotSupportedError",
+                    "The custom element definition disables shadow roots, but the element has one.");
+            }
+
             element.CustomElementState = CustomElementState.Precustomized;
             var result = AbstractOperations.Construct(Vm, JsValue.Object(definition.Constructor), []);
             if (!result.IsObject || !ReferenceEquals(result.AsObject, DomWrappers.Wrap(_realm, element)))
@@ -474,6 +539,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         catch
         {
             element.CustomElementState = CustomElementState.Failed;
+            element.ClearFormAssociated();
             data.Definition = null;
             data.Queue.Clear();
             throw;
@@ -517,6 +583,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
 
     public void Connected(Element element)
     {
+        HtmlFormControls.UpdateFormAssociatedState(element);
         if (element.CustomElementState == CustomElementState.Custom)
         {
             EnqueueCallback(element, DefinitionOf(element)?.ConnectedCallback ?? JsValue.Undefined);
@@ -527,8 +594,11 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         }
     }
 
-    public void Disconnected(Element element) =>
+    public void Disconnected(Element element)
+    {
+        HtmlFormControls.UpdateFormAssociatedState(element);
         EnqueueCallback(element, DefinitionOf(element)?.DisconnectedCallback ?? JsValue.Undefined);
+    }
 
     public void Adopted(Element element, Document oldDocument, Document newDocument) =>
         EnqueueCallback(element, DefinitionOf(element)?.AdoptedCallback ?? JsValue.Undefined,
@@ -546,6 +616,48 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     }
 
     public void Cloned(Element clone) => TryToUpgrade(clone);
+
+    public bool DisablesShadow(Element element) =>
+        (DefinitionOf(element) ?? Lookup(element.Namespace, element.LocalName)) is { DisableShadow: true };
+
+    public void FormAssociated(Element element, Element? form) =>
+        EnqueueCallback(element, DefinitionOf(element)?.FormAssociatedCallback ?? JsValue.Undefined,
+            form is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(_realm, form)));
+
+    public void FormDisabled(Element element, bool disabled) =>
+        EnqueueCallback(element, DefinitionOf(element)?.FormDisabledCallback ?? JsValue.Undefined, JsValue.Boolean(disabled));
+
+    public void FormReset(Element element) =>
+        EnqueueCallback(element, DefinitionOf(element)?.FormResetCallback ?? JsValue.Undefined);
+
+    /// <summary>HTML §4.13.7.1 <c>attachInternals()</c>.</summary>
+    public ElementInternals AttachInternals(Element element)
+    {
+        if (Lookup(element.Namespace, element.LocalName) is not { } definition)
+        {
+            throw DomExceptionBinding.Throw(_realm, "NotSupportedError",
+                "attachInternals() is only for autonomous custom elements.");
+        }
+
+        if (definition.DisableInternals)
+        {
+            throw DomExceptionBinding.Throw(_realm, "NotSupportedError",
+                "The custom element definition disables ElementInternals.");
+        }
+
+        if (element.AttachedInternals is not null)
+        {
+            throw DomExceptionBinding.Throw(_realm, "NotSupportedError", "ElementInternals was already attached to this element.");
+        }
+
+        if (element.CustomElementState is not (CustomElementState.Precustomized or CustomElementState.Custom))
+        {
+            throw DomExceptionBinding.Throw(_realm, "NotSupportedError",
+                "attachInternals() needs a custom element that is being constructed or is defined.");
+        }
+
+        return element.AttachInternals();
+    }
 
     private CustomElementDefinition? DefinitionOf(Element element) =>
         _reactions.TryGetValue(element, out var data) ? data.Definition : null;
