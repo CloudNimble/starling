@@ -143,6 +143,83 @@ public sealed class PageSessionWebAnimationsTests
         finished.GetPixel(5, 5).Should().Be(Blue);
     }
 
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#updating-the-finished-state", "4.4.14")]
+    [SpecFact]
+    public async Task Promises_settle_before_playback_events_on_a_live_page()
+    {
+        using var files = new Pages();
+        var url = files.Write("callbacks.html", Steps + """
+            <div id=box style="width:20px;height:20px;background:red"></div>
+            <script>
+            var box = document.getElementById('box'), events = [], a, b;
+            function note(text) { events.push(text); document.title = events.join(','); }
+            var steps = [
+              () => {
+                a = box.animate({ opacity: [0, 1] }, 100);
+                a.ready.then(() => note('ready'));
+                a.finished.then(() => note('finished'));
+                a.onfinish = () => note('finish');
+                b = box.animate({ opacity: [1, 0] }, 1000);
+                b.finished.catch(e => note(e.name));
+                b.oncancel = () => note('cancel');
+              },
+              () => { b.cancel(); },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(300);
+        var afterFinish = (await session.GetStateAsync()).Title;
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(400);
+        var afterCancel = (await session.GetStateAsync()).Title;
+
+        afterFinish.Should().Be("ready,finished,finish");
+        afterCancel.Should().Be("ready,finished,finish,AbortError,cancel");
+    }
+
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#commit-computed-styles", "6.4")]
+    [SpecFact]
+    public async Task CommitStyles_writes_the_stack_value_up_to_the_animation_into_inline_style()
+    {
+        using var files = new Pages();
+        var url = files.Write("commit.html", Steps + """
+            <div id=box style="width:20px;height:20px;opacity:0.5"></div><div id=hidden style="display:none"></div>
+            <script>
+            var box = document.getElementById('box'), hidden = document.getElementById('hidden'), a, b;
+            function errorName(fn) { try { fn(); return 'none'; } catch (e) { return e.name; } }
+            var steps = [
+              () => {
+                a = box.animate({ opacity: [0.2, 0.2] }, { duration: 1000, fill: 'forwards' });
+                b = box.animate({ opacity: [0.1, 0.1] }, { duration: 1000, composite: 'add' });
+              },
+              () => {
+                a.commitStyles();
+                var committed = box.style.opacity;
+                a.cancel(); b.cancel();
+                var pseudo = box.animate({ opacity: [0, 1] }, { duration: 1000, pseudoElement: '::before' });
+                var unrendered = hidden.animate({ opacity: [0, 1] }, 1000);
+                return [committed, getComputedStyle(box).opacity, errorName(() => pseudo.commitStyles()), errorName(() => unrendered.commitStyles())].join(',');
+              },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(100);
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be(
+            "0.2,0.2,NoModificationAllowedError,InvalidStateError",
+            "the commit takes the stack up to the first animation, without the later additive one");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-web-animations-" + Guid.NewGuid());
