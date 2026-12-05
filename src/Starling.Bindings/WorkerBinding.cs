@@ -35,7 +35,7 @@ internal sealed class DedicatedWorkerHandle
             var (scope, steps) = DedicatedWorkerScope.Create(thread, this, start);
             _scope = scope;
             return steps;
-        }, Faulted, pageLifetime);
+        }, Faulted, () => _scope?.Exit(), pageLifetime);
     }
 
     public StarlingHttpClient Http { get; }
@@ -223,7 +223,10 @@ public static class WorkerBinding
         var client = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document));
         var clientUrl = client.IsOk ? client.Value : parsed.Value;
         var navigator = new WorkerNavigator(WindowBinding.NavigatorFor(realm) ?? throw new InvalidOperationException("Worker needs a window."));
-        var start = new WorkerStart(parsed.Value, clientUrl, name, isModule, navigator);
+        var start = new WorkerStart(parsed.Value, clientUrl, name, isModule, navigator)
+        {
+            ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,
+        };
         return () =>
         {
             lock (page.Workers)

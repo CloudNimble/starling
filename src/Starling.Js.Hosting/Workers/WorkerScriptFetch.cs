@@ -54,10 +54,12 @@ public static class WorkerScriptFetch
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Fetch <paramref name="url"/> for a client whose URL is
-    /// <paramref name="clientUrl"/>. Cancellation throws
+    /// <paramref name="clientUrl"/>. For a <c>blob:</c> URL,
+    /// <paramref name="blob"/> is the entry it resolved to when it was
+    /// parsed, or null when it resolved to none. Cancellation throws
     /// <see cref="OperationCanceledException"/>.</summary>
     public static async Task<Result<WorkerScript, string>> FetchAsync(
-        StarlingHttpClient http, StarlingUrl url, StarlingUrl clientUrl, WorkerScriptKind kind, CancellationToken ct)
+        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, WorkerScriptKind kind, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
@@ -72,6 +74,11 @@ public static class WorkerScriptFetch
             return DataUrl.TryDecode(url, out var payload)
                 ? Checked(url, payload.MediaType, payload.Bytes, kind, httpResponse: false)
                 : Fail($"Invalid data URL: {url}");
+        }
+
+        if (url.IsBlob)
+        {
+            return FromBlob(url, blob, UrlComponents.Origin(clientUrl), kind);
         }
 
         if (url.IsFile)
@@ -142,6 +149,23 @@ public static class WorkerScriptFetch
         var semicolon = contentType.IndexOf(';', StringComparison.Ordinal);
         var essence = (semicolon < 0 ? contentType : contentType[..semicolon]).Trim(' ', '\t', '\r', '\n');
         return JavaScriptEssences.Contains(essence);
+    }
+
+    // Fetch §4.3 "scheme fetch" reads a blob URL from its entry. Only a
+    // no-cors request, as importScripts() makes, may read another origin's blob.
+    private static Result<WorkerScript, string> FromBlob(StarlingUrl url, BlobUrlEntry? blob, string clientOrigin, WorkerScriptKind kind)
+    {
+        if (blob is null)
+        {
+            return Fail($"{url} names no blob");
+        }
+
+        if (kind != WorkerScriptKind.ImportedScript && (clientOrigin == "null" || blob.Origin != clientOrigin))
+        {
+            return Fail($"{url} is not same-origin with {clientOrigin}");
+        }
+
+        return Checked(url, blob.Blob.Type, blob.Blob.Bytes.ToArray(), kind, httpResponse: false);
     }
 
     private static async Task<Result<WorkerScript, string>> FetchFileAsync(StarlingUrl url, WorkerScriptKind kind, CancellationToken ct)

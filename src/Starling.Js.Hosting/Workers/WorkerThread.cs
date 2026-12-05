@@ -36,6 +36,7 @@ public sealed class WorkerThread : IDisposable
     private readonly Thread _thread;
     private readonly Func<WorkerThread, WorkerThreadSteps> _setup;
     private readonly Action<Exception> _faulted;
+    private readonly Action _exited;
     private bool _closing;
 
     /// <summary>Create the thread. <see cref="Start"/> starts it.</summary>
@@ -43,13 +44,17 @@ public sealed class WorkerThread : IDisposable
     /// engine and returns its steps.</param>
     /// <param name="faulted">Receives an unexpected exception that ended the
     /// thread, on the worker thread.</param>
+    /// <param name="exited">Runs last, on the worker thread, after the
+    /// worker has stopped running script.</param>
     /// <param name="lifetime">Terminates the worker when canceled.</param>
-    public WorkerThread(Func<WorkerThread, WorkerThreadSteps> setup, Action<Exception> faulted, CancellationToken lifetime)
+    public WorkerThread(Func<WorkerThread, WorkerThreadSteps> setup, Action<Exception> faulted, Action exited, CancellationToken lifetime)
     {
         ArgumentNullException.ThrowIfNull(setup);
         ArgumentNullException.ThrowIfNull(faulted);
+        ArgumentNullException.ThrowIfNull(exited);
         _setup = setup;
         _faulted = faulted;
+        _exited = exited;
         _lifetime = lifetime;
         Loop = new WebEventLoop(() => (long)NowMilliseconds);
         _thread = new Thread(Run, StackSize) { IsBackground = true, Name = "starling-worker" };
@@ -220,6 +225,15 @@ public sealed class WorkerThread : IDisposable
             }
 
             DiscardTasks();
+            try
+            {
+                _exited();
+            }
+            catch (Exception ex)
+            {
+                _faulted(ex);
+            }
+
             _lifetimeRegistration.Dispose();
             Interlocked.Decrement(ref s_running);
         }

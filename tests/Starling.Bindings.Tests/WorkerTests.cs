@@ -194,6 +194,58 @@ public sealed class WorkerTests
     }
 
     [SpecFact]
+    [Spec("fileapi", "https://w3c.github.io/FileAPI/#lifeTime", "8.3.3 Lifetime of blob URLs")]
+    public async Task A_blob_worker_starts_even_when_its_url_is_revoked_at_once()
+    {
+        using var page = new LoopbackPage(PageUrl);
+        page.Run("""
+            var url = URL.createObjectURL(new Blob(["postMessage('blob:' + location.protocol + ':' + location.origin);"], { type: 'text/javascript' }));
+            var worker = new Worker(url);
+            URL.revokeObjectURL(url);
+            worker.onmessage = function (e) { log(e.data); };
+            var late = new Worker(url);
+            late.onerror = function (e) { log('revoked:' + e.type); };
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().BeEquivalentTo("blob:blob::https://example.test", "revoked:error");
+    }
+
+    [SpecFact]
+    [Spec("html", ImportUrl, ImportSection)]
+    public async Task Blob_urls_work_for_importScripts_and_module_imports()
+    {
+        var classic = DataWorker("""
+            onmessage = function (e) {
+                importScripts(e.data);
+                var own = URL.createObjectURL(new Blob(["fromWorker = 'worker';"], { type: 'text/javascript' }));
+                importScripts(own);
+                var plain = URL.createObjectURL(new Blob(['x = 1;'], { type: 'text/plain' }));
+                var failure;
+                try { importScripts(plain); } catch (err) { failure = err.name; }
+                postMessage([fromPage, fromWorker, failure].join('|'));
+            };
+            """);
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var library = URL.createObjectURL(new Blob(["fromPage = 'page';"], { type: 'text/javascript' }));
+            var dependency = URL.createObjectURL(new Blob(['export const value = 7;'], { type: 'text/javascript' }));
+            var module = URL.createObjectURL(new Blob(["import { value } from '" + dependency + "'; postMessage('module:' + value);"], { type: 'text/javascript' }));
+            var classic = new Worker({{classic}});
+            classic.onmessage = function (e) { log(e.data); };
+            classic.postMessage(library);
+            var modular = new Worker(module, { type: 'module' });
+            modular.onmessage = function (e) { log(e.data); };
+            modular.onerror = function (e) { log('error:' + e.message); };
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().BeEquivalentTo("page|worker|NetworkError", "module:7");
+    }
+
+    [SpecFact]
     [Spec("html", DedicatedScopeUrl, DedicatedScopeSection)]
     public async Task Worker_global_scope_has_worker_members_and_no_dom()
     {
