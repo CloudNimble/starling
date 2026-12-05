@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>
+/// Web Animations on a live page: script animations change computed style at
+/// the document clock's time, and script control of CSS animations and
+/// transitions changes what paints.
+/// </summary>
+[TestClass]
+[Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/", "5")]
+public sealed class PageSessionWebAnimationsTests
+{
+    private static readonly (byte, byte, byte, byte) Red = (255, 0, 0, 255);
+    private static readonly (byte, byte, byte, byte) Blue = (0, 0, 255, 255);
+
+    // Each click runs the next step and writes its result to the title.
+    private const string Steps = """
+        <script>
+        var step = 0;
+        document.addEventListener('click', function () {
+          var result = steps[step++]();
+          if (result !== undefined) { document.title = String(result); }
+        });
+        </script>
+        """;
+
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#the-effect-value-of-a-keyframe-animation-effect", "5.3")]
+    [SpecFact]
+    public async Task Script_animation_sets_computed_style_at_the_document_time()
+    {
+        using var files = new Pages();
+        var url = files.Write("computed.html", Steps + """
+            <div id=box style="width:20px;height:20px;opacity:0.5"></div>
+            <script>
+            var box = document.getElementById('box'), a;
+            var steps = [
+              () => { a = box.animate({ opacity: [0, 1] }, { duration: 1000, delay: 100 }); },
+              () => document.timeline.currentTime + ':' + a.currentTime + ':' + getComputedStyle(box).opacity,
+              () => { a.pause(); a.currentTime = 900; return getComputedStyle(box).opacity; },
+              () => { a.cancel(); return getComputedStyle(box).opacity; },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(100);
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(200);
+        await session.AdvanceAsync(600);
+
+        await session.ClickAsync(5, 5);
+        var running = (await session.GetStateAsync()).Title;
+        await session.ClickAsync(5, 5);
+        var paused = (await session.GetStateAsync()).Title;
+        await session.ClickAsync(5, 5);
+        var canceled = (await session.GetStateAsync()).Title;
+
+        running.Should().Be("600:500:0.4", "the play task ran at the 100 ms frame after the click and the 100 ms delay has passed");
+        paused.Should().Be("0.8");
+        canceled.Should().Be("0.5", "a canceled animation no longer applies");
+    }
+
+    [Spec("css-animations-2", "https://drafts.csswg.org/css-animations-2/#the-CSSAnimation-interface", "4.1")]
+    [SpecFact]
+    public async Task Pausing_and_canceling_a_CSSAnimation_changes_the_painted_frame()
+    {
+        using var files = new Pages();
+        var url = files.Write("css-animation.html", Steps + """
+            <style>
+            body{margin:0}
+            @keyframes hold{from{background-color:rgb(255,0,0)}to{background-color:rgb(255,0,0)}}
+            div{width:20px;height:20px;background-color:rgb(0,0,255);animation:hold 300ms linear}
+            </style>
+            <div></div>
+            <script>
+            var steps = [
+              () => { var a = document.getAnimations()[0]; a.pause(); return (a instanceof CSSAnimation) + ':' + a.animationName; },
+              () => { document.getAnimations()[0].cancel(); },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(5, 5);
+        var described = (await session.GetStateAsync()).Title;
+
+        await session.AdvanceAsync(1_000);
+        using (var paused = await session.RenderAsync())
+        {
+            paused.GetPixel(5, 5).Should().Be(Red, "the paused animation still applies after its 300 ms duration");
+        }
+
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(1_050);
+        using var canceled = await session.RenderAsync();
+
+        described.Should().Be("true:hold");
+        canceled.GetPixel(5, 5).Should().Be(Blue);
+    }
+
+    [Spec("css-transitions-2", "https://drafts.csswg.org/css-transitions-2/#the-CSSTransition-interface", "6.1")]
+    [SpecFact]
+    public async Task Finishing_a_CSSTransition_paints_its_end_value()
+    {
+        using var files = new Pages();
+        var url = files.Write("css-transition.html", Steps + """
+            <style>
+            body{margin:0}
+            div{width:20px;height:20px;background-color:rgb(255,0,0);transition:background-color 10s steps(1, end)}
+            div.on{background-color:rgb(0,0,255)}
+            </style>
+            <div></div>
+            <script>
+            var div = document.querySelector('div');
+            var steps = [
+              () => { div.className = 'on'; },
+              () => { var t = div.getAnimations()[0]; return (t instanceof CSSTransition) + ':' + t.transitionProperty; },
+              () => { div.getAnimations()[0].finish(); },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(100);
+        await session.ClickAsync(5, 5);
+        var described = (await session.GetStateAsync()).Title;
+        using (var running = await session.RenderAsync())
+        {
+            running.GetPixel(5, 5).Should().Be(Red, "the stepped transition holds its start value for 10 s");
+        }
+
+        await session.ClickAsync(5, 5);
+        await session.AdvanceAsync(150);
+        using var finished = await session.RenderAsync();
+
+        described.Should().Be("true:background-color");
+        finished.GetPixel(5, 5).Should().Be(Blue);
+    }
+
+    private sealed class Pages : IDisposable
+    {
+        public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-web-animations-" + Guid.NewGuid());
+
+        public Pages() => System.IO.Directory.CreateDirectory(Directory);
+
+        public string Write(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html><html><head><title>t</title></head><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+    }
+}
