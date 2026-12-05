@@ -117,22 +117,5 @@ internal static partial class WindowServicesBindings
         });
     }
 
-    internal static void InstallCrypto(JsRealm realm, JsObject prototype, WindowCrypto implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "getRandomValues", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "Crypto", "getRandomValues");
-            return CryptoGetRandomValues(realm, self, prototype, args);
-        });
-        IdlInterfaces.Operation(realm, prototype, "randomUUID", 0, (thisValue, args) =>
-        {
-            var self = implementation;
-            return IdlMarshal.WrapString(self.RandomUUID());
-        });
-    }
-
     private static partial JsValue NavigatorLanguages(JsRealm realm, WindowNavigator self, JsObject wrapper);
-
-    private static partial JsValue CryptoGetRandomValues(JsRealm realm, WindowCrypto self, JsObject wrapper, JsValue[] args);
 }

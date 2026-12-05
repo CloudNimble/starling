@@ -7,8 +7,8 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings.Tests;
 
 /// <summary>
-/// M3-31 — Tests for the Web Crypto minimal surface:
-/// <c>crypto.getRandomValues</c> and <c>crypto.randomUUID</c>.
+/// Tests for the Web Crypto <c>Crypto</c> interface:
+/// <c>getRandomValues</c>, <c>randomUUID</c> and <c>subtle</c>.
 /// </summary>
 [TestClass]
 public sealed class CryptoBindingTests
@@ -107,25 +107,25 @@ public sealed class CryptoBindingTests
     // ------------------------------------------------------------------ //
 
     [TestMethod]
-    public void GetRandomValues_throws_for_Float32Array()
+    public void GetRandomValues_throws_TypeMismatchError_for_Float32Array()
     {
         var runtime = BuildEnv();
         Eval(runtime, """
             var threw = false;
             try { crypto.getRandomValues(new Float32Array(4)); }
-            catch (e) { threw = (e instanceof TypeError); }
+            catch (e) { threw = (e instanceof DOMException && e.name === 'TypeMismatchError'); }
             result = threw;
         """).AsBool.Should().BeTrue();
     }
 
     [TestMethod]
-    public void GetRandomValues_throws_for_Float64Array()
+    public void GetRandomValues_throws_TypeMismatchError_for_Float64Array()
     {
         var runtime = BuildEnv();
         Eval(runtime, """
             var threw = false;
             try { crypto.getRandomValues(new Float64Array(4)); }
-            catch (e) { threw = (e instanceof TypeError); }
+            catch (e) { threw = (e instanceof DOMException && e.name === 'TypeMismatchError'); }
             result = threw;
         """).AsBool.Should().BeTrue();
     }
@@ -151,13 +151,13 @@ public sealed class CryptoBindingTests
     // ------------------------------------------------------------------ //
 
     [TestMethod]
-    public void GetRandomValues_throws_for_oversized_buffer()
+    public void GetRandomValues_throws_QuotaExceededError_for_oversized_buffer()
     {
         var runtime = BuildEnv();
         Eval(runtime, """
             var threw = false;
             try { crypto.getRandomValues(new Uint8Array(65537)); }
-            catch (e) { threw = true; }
+            catch (e) { threw = (e instanceof DOMException && e.name === 'QuotaExceededError'); }
             result = threw;
         """).AsBool.Should().BeTrue();
     }
@@ -205,16 +205,47 @@ public sealed class CryptoBindingTests
         """).AsBool.Should().BeTrue();
     }
 
-    // ------------------------------------------------------------------ //
-    // subtle is undefined (not implemented)
-    // ------------------------------------------------------------------ //
-
     [TestMethod]
-    public void Crypto_subtle_is_undefined()
+    public void GetRandomValues_throws_TypeMismatchError_for_DataView()
     {
         var runtime = BuildEnv();
-        Eval(runtime, "result = typeof crypto.subtle;")
-            .AsString.Should().Be("undefined");
+        Eval(runtime, """
+            var name = null;
+            try { crypto.getRandomValues(new DataView(new ArrayBuffer(4))); }
+            catch (e) { name = e instanceof DOMException ? e.name : 'other'; }
+            result = name;
+        """).AsString.Should().Be("TypeMismatchError");
+    }
+
+    [TestMethod]
+    public void Crypto_is_an_interface_with_prototype_members()
+    {
+        var runtime = BuildEnv();
+        Eval(runtime, """
+            result = [
+                crypto instanceof Crypto,
+                crypto.subtle instanceof SubtleCrypto,
+                crypto.subtle === crypto.subtle,
+                Object.getOwnPropertyNames(crypto).length,
+                typeof Object.getOwnPropertyDescriptor(Crypto.prototype, 'subtle').get,
+                typeof Crypto.prototype.getRandomValues,
+                typeof Crypto.prototype.randomUUID,
+                typeof CryptoKey,
+            ].join();
+        """).AsString.Should().Be("true,true,true,0,function,function,function,function");
+    }
+
+    [TestMethod]
+    public void Crypto_and_SubtleCrypto_are_not_constructible()
+    {
+        var runtime = BuildEnv();
+        Eval(runtime, """
+            var names = [];
+            for (var C of [Crypto, SubtleCrypto, CryptoKey]) {
+                try { new C(); names.push('constructed'); } catch (e) { names.push(e.constructor.name); }
+            }
+            result = names.join();
+        """).AsString.Should().Be("TypeError,TypeError,TypeError");
     }
 
     // ------------------------------------------------------------------ //

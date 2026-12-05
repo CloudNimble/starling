@@ -11,11 +11,10 @@
     { "interface": "Location", "implementation": "WindowLocation",
       "members": ["protocol", "host", "hostname", "port", "pathname", "search"],
       "getterOnly": ["protocol", "host", "hostname", "port", "pathname", "search"] },
-    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] },
-    { "interface": "Crypto", "implementation": "WindowCrypto", "members": ["getRandomValues", "randomUUID"] }
+    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] }
   ],
   "implementedAs": { "Window.pageXOffset": "ScrollX", "Window.pageYOffset": "ScrollY" },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["Navigator.languages", "Crypto.getRandomValues"],
+  "escapeHatches": ["Navigator.languages"],
   "notImplemented": []
 }
