@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Css.Parser;
 using Starling.Css.FontFace;
+using Starling.Css.Media;
 
 namespace Starling.Css.Spec.Tests.CssFonts;
 
@@ -25,7 +26,7 @@ public sealed class AtRuleTests
                 src: url("OpenSans.ttf") format("truetype");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
         rule.Bold.Should().BeFalse();
         rule.Italic.Should().BeFalse();

@@ -5,11 +5,13 @@ using Starling.Common.Diagnostics;
 
 using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
+using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Net;
 using Starling.Paint;
 using Starling.Url;
+using CssFontFace = Starling.Css.FontLoading.FontFace;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
@@ -66,10 +68,12 @@ internal sealed class FontFaceFetcher : IDisposable
     /// <returns>Each rule with whether one of its sources loaded, in document order.</returns>
     public async Task<IReadOnlyList<(FontFaceRule Rule, bool Loaded)>> FetchAllAsync(
         IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> sheets,
+        MediaContext media,
         FontFaceRegistry registry,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sheets);
+        ArgumentNullException.ThrowIfNull(media);
         ArgumentNullException.ThrowIfNull(registry);
 
         // Flatten every @font-face rule with the base URL of the sheet that
@@ -78,7 +82,7 @@ internal sealed class FontFaceFetcher : IDisposable
         var rules = new List<(FontFaceRule Rule, StarlingUrl? BaseUrl)>();
         foreach (var (sheet, baseUrl) in sheets)
         {
-            foreach (var rule in FontFaceParser.ParseAll(sheet))
+            foreach (var rule in FontFaceParser.ParseAll(sheet, media))
             {
                 rules.Add((rule, baseUrl));
             }
@@ -163,6 +167,67 @@ internal sealed class FontFaceFetcher : IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Loads the CSS-connected faces of <paramref name="document"/> that are
+    /// still unloaded and whose family text layout asked for (CSS Font Loading 3
+    /// §2.2: the user agent loads a face when it is needed to render content).
+    /// Each face tries its sources in order and settles as <c>loaded</c> only
+    /// when <paramref name="registry"/> decodes the data. Call between script
+    /// session pumps.
+    /// </summary>
+    /// <returns>True when at least one load ran.</returns>
+    public async Task<bool> LoadRequestedFacesAsync(Document document, FontFaceRegistry registry, StarlingUrl baseUrl, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(baseUrl);
+
+        var faces = new List<CssFontFace>();
+        foreach (var face in document.Fonts.Entries)
+        {
+            if (face.IsCssConnected && face.Status == FontFaceLoadStatus.Unloaded
+                && registry.WasRequested(face.FamilyName) && face.TryBeginLoad())
+            {
+                faces.Add(face);
+            }
+        }
+
+        foreach (var face in faces)
+        {
+            var sheetBase = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed ? parsed.Value : baseUrl;
+            if (!await LoadFaceAsync(face, sheetBase, registry, ct).ConfigureAwait(false))
+            {
+                face.FailLoad();
+            }
+        }
+
+        return faces.Count > 0;
+    }
+
+    private async Task<bool> LoadFaceAsync(CssFontFace face, StarlingUrl baseUrl, FontFaceRegistry registry, CancellationToken ct)
+    {
+        foreach (var source in face.Sources)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (source is LocalFontSource local
+                && registry.TryAddLocal(face.FamilyName, face.IsBold, face.IsItalic, local.Name, face.UnicodeRanges))
+            {
+                face.RecordUserAgentLoad(loaded: true);
+                return true;
+            }
+
+            if (source is UrlFontSource url && IsSupported(url)
+                && await FetchBytesAsync(url.Url, baseUrl, ct).ConfigureAwait(false) is { } bytes
+                && face.CompleteLoad(bytes, registry.CanDecode))
+            {
+                StarlingTelemetry.Counter("engine.fetch.font", 1);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private async Task<bool> RegisterAsync(

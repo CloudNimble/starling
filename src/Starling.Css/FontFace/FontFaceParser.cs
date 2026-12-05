@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using Starling.Css.Cascade;
+using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 
@@ -20,19 +22,68 @@ namespace Starling.Css.FontFace;
 /// </remarks>
 public static class FontFaceParser
 {
-    public static IEnumerable<FontFaceRule> ParseAll(StyleSheet sheet)
+    /// <summary>
+    /// The <c>@font-face</c> rules of <paramref name="sheet"/> in order,
+    /// including those inside <c>@media</c> and <c>@supports</c> rules whose
+    /// condition holds for <paramref name="media"/>, and inside <c>@layer</c>
+    /// blocks.
+    /// </summary>
+    public static IEnumerable<FontFaceRule> ParseAll(StyleSheet sheet, MediaContext media)
     {
         ArgumentNullException.ThrowIfNull(sheet);
-        foreach (var rule in sheet.Rules)
+        ArgumentNullException.ThrowIfNull(media);
+
+        // An explicit stack: a sheet controls how deeply its rules nest.
+        var stack = new Stack<IEnumerator<CssRule>>();
+        stack.Push(sheet.Rules.GetEnumerator());
+        while (stack.Count > 0)
         {
-            if (rule is AtRule { Name: "font-face" } atRule)
+            var rules = stack.Peek();
+            if (!rules.MoveNext())
+            {
+                stack.Pop().Dispose();
+                continue;
+            }
+
+            if (rules.Current is not AtRule atRule)
+            {
+                continue;
+            }
+
+            if (string.Equals(atRule.Name, "font-face", StringComparison.OrdinalIgnoreCase))
             {
                 if (TryParse(atRule, out var fontFace))
                 {
                     yield return fontFace!;
                 }
             }
+            else if (AppliesFontFaces(atRule, media))
+            {
+                stack.Push(atRule.Rules.GetEnumerator());
+            }
         }
+    }
+
+    /// <summary>
+    /// True when the <c>@font-face</c> rules inside <paramref name="group"/>
+    /// define fonts: a <c>@media</c> rule matching <paramref name="media"/>,
+    /// a <c>@supports</c> rule whose condition holds, or a <c>@layer</c>
+    /// block. Other group rules do not hold font faces.
+    /// </summary>
+    internal static bool AppliesFontFaces(AtRule group, MediaContext media)
+    {
+        if (!group.HasBlock)
+        {
+            return false;
+        }
+
+        return group.Name.ToLowerInvariant() switch
+        {
+            "media" => MediaQueryEvaluator.Evaluate(MediaQueryParser.ParseList(group.Prelude), media),
+            "supports" => SupportsEvaluator.Evaluate(group.Prelude),
+            "layer" => true,
+            _ => false,
+        };
     }
 
     public static bool TryParse(AtRule rule, out FontFaceRule? fontFace)

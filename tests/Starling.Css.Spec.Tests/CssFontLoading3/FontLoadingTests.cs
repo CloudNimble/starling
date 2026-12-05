@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Css.FontFace;
 using Starling.Css.FontLoading;
+using Starling.Css.Media;
+using Starling.Css.Parser;
 using Starling.Dom;
 using CssFontFace = global::Starling.Css.FontLoading.FontFace;
 
@@ -19,6 +22,8 @@ public sealed class FontLoadingTests
     private const string Draft = "https://drafts.csswg.org/css-font-loading/";
 
     private static readonly byte[] FontBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fonts", "OpenSans-Regular.ttf"));
+
+    private static bool Accepts(byte[] data) => FontData.IsFont(data);
 
     private static CssFontFace Face(string family, FontFaceInit? init = null) =>
         CssFontFace.Create(family, "url(face.woff2)", init ?? new FontFaceInit(), "https://example.com/");
@@ -76,9 +81,9 @@ public sealed class FontLoadingTests
         face.TryBeginLoad().Should().BeTrue();
         face.TryBeginLoad().Should().BeFalse("a loading face does not start again");
         face.Status.Should().Be(FontFaceLoadStatus.Loading);
-        face.CompleteLoad("not a font"u8.ToArray()).Should().BeFalse();
+        face.CompleteLoad("not a font"u8.ToArray(), Accepts).Should().BeFalse();
         face.Status.Should().Be(FontFaceLoadStatus.Loading);
-        face.CompleteLoad(FontBytes).Should().BeTrue();
+        face.CompleteLoad(FontBytes, Accepts).Should().BeTrue();
         face.Status.Should().Be(FontFaceLoadStatus.Loaded);
         face.Data.Should().BeSameAs(FontBytes);
     }
@@ -106,12 +111,12 @@ public sealed class FontLoadingTests
         good.Status.Should().Be(FontFaceLoadStatus.Unloaded);
         good.BeginDataLoad();
         good.Status.Should().Be(FontFaceLoadStatus.Loading);
-        good.CompleteDataLoad();
+        good.CompleteDataLoad(Accepts);
         good.Status.Should().Be(FontFaceLoadStatus.Loaded);
         good.TryBeginLoad().Should().BeFalse("binary faces never fetch");
 
         bad.BeginDataLoad();
-        bad.CompleteDataLoad();
+        bad.CompleteDataLoad(Accepts);
         bad.Error.Should().Be(FontFaceLoadError.Syntax);
     }
 
@@ -186,6 +191,32 @@ public sealed class FontLoadingTests
         set.Entries.Select(f => f.Family).Should().Equal("Three");
     }
 
+    [Spec(Spec, Draft + "#document-font-face-set", section: "5.2")]
+    [SpecFact]
+    public void Document_set_and_rule_parser_agree_on_conditional_rules()
+    {
+        const string css = """
+            @font-face { font-family: A; src: url(a.ttf); }
+            @media (min-width: 500px) { @font-face { font-family: Wide; src: url(w.ttf); } }
+            @media (max-width: 499px) { @font-face { font-family: Narrow; src: url(n.ttf); } }
+            @supports (display: grid) { @font-face { font-family: Grid; src: url(g.ttf); } }
+            @supports (no-such-property: 1) { @font-face { font-family: Never; src: url(x.ttf); } }
+            @layer base { @media all { @font-face { font-family: Layered; src: url(l.ttf); } } }
+            @container (min-width: 1px) { @font-face { font-family: Contained; src: url(c.ttf); } }
+            """;
+        var (document, _) = NewDocument(css);
+        var narrow = MediaContext.Default with { ViewportWidthPx = 320 };
+
+        document.Fonts.Entries.Select(f => f.Family).Should().Equal("A", "Wide", "Grid", "Layered");
+        FontFaceParser.ParseAll(CssParser.ParseStyleSheet(css), MediaContext.Default).Select(r => r.FamilyName)
+            .Should().Equal("A", "Wide", "Grid", "Layered");
+
+        document.Fonts.Media = narrow;
+        document.Fonts.Entries.Select(f => f.Family).Should().Equal("A", "Narrow", "Grid", "Layered");
+        FontFaceParser.ParseAll(CssParser.ParseStyleSheet(css), narrow).Select(r => r.FamilyName)
+            .Should().Equal("A", "Narrow", "Grid", "Layered");
+    }
+
     [Spec(Spec, Draft + "#font-face-set-status", section: "3.1")]
     [SpecFact]
     public void Set_status_is_loading_while_a_member_loads_and_ready_cycles()
@@ -202,7 +233,7 @@ public sealed class FontLoadingTests
         set.Status.Should().Be(FontFaceSetLoadStatus.Loading);
         set.IsReady.Should().BeFalse();
         set.ReadyCycle.Should().Be(cycle + 1);
-        face.CompleteLoad(FontBytes);
+        face.CompleteLoad(FontBytes, Accepts);
 
         set.Status.Should().Be(FontFaceSetLoadStatus.Loaded);
         set.IsReady.Should().BeTrue();
@@ -220,7 +251,7 @@ public sealed class FontLoadingTests
         set.Check("16px Papyrus", " ").Should().BeTrue();
         set.Check("italic 16px 'Open Sans'", " ").Should().BeFalse();
         face.TryBeginLoad();
-        face.CompleteLoad(FontBytes);
+        face.CompleteLoad(FontBytes, Accepts);
         set.Check("italic 16px 'Open Sans'", " ").Should().BeTrue();
     }
 

@@ -64,13 +64,14 @@ public sealed partial class StarlingEngine
             using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             using var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
+            doc.Fonts.Media = Painter.CreateMediaContext(new LayoutSize(width, height), options.PreferredColorScheme, options.DeviceScaleFactor);
             using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
 
             async Task FetchSheetsThenFontsAsync()
             {
                 await stylesheets.FetchAllAsync(doc, baseUrl: baseUrl, ct).ConfigureAwait(false);
                 var fontOutcomes = await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, baseUrl, stylesheets), webFonts, ct)
+                    .FetchAllAsync(EnumerateAuthorSheets(doc, baseUrl, stylesheets), doc.Fonts.Media, webFonts, ct)
                     .ConfigureAwait(false);
                 FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }

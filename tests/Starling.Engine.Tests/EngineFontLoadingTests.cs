@@ -23,7 +23,9 @@ public sealed class EngineFontLoadingTests
     {
         _directory = Path.Combine(Path.GetTempPath(), $"starling-font-loading-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_directory);
-        File.WriteAllBytes(Path.Combine(_directory, "mono.ttf"), BundledFontBytes("GeistMono-Variable.ttf"));
+        var mono = BundledFontBytes("GeistMono-Variable.ttf");
+        File.WriteAllBytes(Path.Combine(_directory, "mono.ttf"), mono);
+        File.WriteAllBytes(Path.Combine(_directory, "bad.ttf"), WithClearedHeadTable(mono));
     }
 
     [TestCleanup]
@@ -98,6 +100,89 @@ public sealed class EngineFontLoadingTests
         var outcome = await RenderHtmlAsync(html);
 
         outcome.DisplayText.Should().Contain("settled loaded error fulfilled rejected:NetworkError");
+    }
+
+    [SpecFact]
+    [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-load", "2.2")]
+    public async Task Font_data_that_layout_cannot_decode_never_reports_loaded()
+    {
+        var html = """
+            <!doctype html><html><body>
+            <p id='out'>?</p>
+            <script>
+                var url = new FontFace('Url', 'url(bad.ttf)');
+                var url2 = url.load().catch(e => e.name + ':' + url.status);
+                var bin = fetch('bad.ttf').then(r => r.arrayBuffer()).then(b => {
+                    var face = new FontFace('Bin', b);
+                    return face.loaded.catch(e => e.name + ':' + face.status);
+                });
+                Promise.all([url2, bin]).then(r => { document.getElementById('out').textContent = 'results ' + r.join(' '); });
+            </script>
+            </body></html>
+            """;
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("results NetworkError:error SyntaxError:error");
+    }
+
+    [SpecFact]
+    [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-css-connection", "2.3")]
+    public async Task Rules_added_by_script_load_when_their_text_is_laid_out()
+    {
+        var html = """
+            <!doctype html><html><body style='margin:0'>
+            <p id='out'>?</p>
+            <span id='a' style='display:inline-block; font: 40px StyleRule, sans-serif'>iiiiiiiiii</span>
+            <span id='b' style='display:inline-block; font: 40px Inserted, sans-serif'>iiiiiiiiii</span>
+            <span id='c' style='display:inline-block; font: 40px Adopted, sans-serif'>iiiiiiiiii</span>
+            <style>p { color: black }</style>
+            <script>
+                var width = id => Math.round(document.getElementById(id).getBoundingClientRect().width);
+                var before = width('a');
+                var style = document.createElement('style');
+                style.textContent = "@font-face { font-family: StyleRule; src: url(mono.ttf) } @font-face { font-family: Unused; src: url(mono.ttf) }";
+                document.head.appendChild(style);
+                document.styleSheets[0].insertRule("@media all { @font-face { font-family: Inserted; src: url(mono.ttf) } }", 0);
+                var adopted = new CSSStyleSheet();
+                adopted.replaceSync("@layer fonts { @font-face { font-family: Adopted; src: url(mono.ttf) } }");
+                document.adoptedStyleSheets = [adopted];
+                var faces = [...document.fonts];
+                var initial = faces.map(f => f.family + '=' + f.status).join(',');
+                document.fonts.onloading = () => {
+                    document.fonts.ready.then(() => {
+                        document.getElementById('out').textContent = 'late ' + initial + ' | '
+                            + faces.map(f => f.family + '=' + f.status).join(',') + ' | '
+                            + [width('a') > before + 50, width('b') > before + 50, width('c') > before + 50].join(',');
+                    });
+                };
+            </script>
+            </body></html>
+            """;
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain(
+            "late Inserted=unloaded,StyleRule=unloaded,Unused=unloaded,Adopted=unloaded"
+            + " | Inserted=loaded,StyleRule=loaded,Unused=unloaded,Adopted=loaded | true,true,true");
+    }
+
+    private static byte[] WithClearedHeadTable(byte[] font)
+    {
+        var copy = (byte[])font.Clone();
+        int tables = System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(copy.AsSpan(4));
+        for (var i = 0; i < tables; i++)
+        {
+            var record = copy.AsSpan(12 + (16 * i), 16);
+            if (record[..4].SequenceEqual("head"u8))
+            {
+                var offset = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(record[8..]);
+                var length = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(record[12..]);
+                copy.AsSpan(offset, length).Clear();
+            }
+        }
+
+        return copy;
     }
 
     private async Task<RenderOutcome> RenderHtmlAsync(string html)

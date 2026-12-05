@@ -238,6 +238,8 @@ public sealed partial class StarlingEngine
 
         using var webFonts = new FontFaceRegistry();
         webFonts.Track(doc.Fonts);
+        doc.Fonts.Media = Painter.CreateMediaContext(
+            new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
 
         // Fonts are declared by @font-face in the author stylesheets, so the font
@@ -251,7 +253,7 @@ public sealed partial class StarlingEngine
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
                 var fontOutcomes = await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), webFonts, ct)
+                    .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
                     .ConfigureAwait(false);
                 FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
@@ -357,7 +359,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -705,6 +707,8 @@ public sealed partial class StarlingEngine
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
+            doc.Fonts.Media = Painter.CreateMediaContext(
+                new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
             // The page's shared scroll store:
             // every layout pass for this document measures scrollports +
             // scrollable overflow into it, and the LaidOutPage hands it to
@@ -752,7 +756,7 @@ public sealed partial class StarlingEngine
                     {
                         await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
                         var fontOutcomes = await fontFaceFetcher
-                            .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), webFonts, ct)
+                            .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
                     }
@@ -929,7 +933,7 @@ public sealed partial class StarlingEngine
                             // Deferred scripts settle here, after first paint.
                             using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
                             {
-                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, ct).ConfigureAwait(false);
+                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
                             }
 
                             // Keep the realm LIVE past load: instead of tearing the
@@ -987,7 +991,8 @@ public sealed partial class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                        var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1330,7 +1335,7 @@ public sealed partial class StarlingEngine
     /// </remarks>
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
-        ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
+        ILayoutHost? layoutHost, UsedFontFaceLoads fonts, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
         CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
@@ -1351,13 +1356,15 @@ public sealed partial class StarlingEngine
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
-            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, ct).ConfigureAwait(false);
+            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, fonts, ct).ConfigureAwait(false);
         }
         finally
         {
             EndScripts(session);
         }
     }
+
+    private const int MaxFontLoadRounds = 4;
 
     /// <summary>
     /// Holds the live JS state shared across the critical and deferred script
@@ -1520,6 +1527,7 @@ public sealed partial class StarlingEngine
         ScriptSession s,
         bool deferAsync,
         bool runParserDeferred,
+        UsedFontFaceLoads fonts,
         CancellationToken ct)
     {
         // DIAG (open-time investigation): time each sub-step of the deferred phase.
@@ -1552,6 +1560,15 @@ public sealed partial class StarlingEngine
         s.Session.FireLoad();
         var tFireLoad = sw.ElapsedMilliseconds;
         await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
+
+        // Faces of @font-face rules that script added load once text uses
+        // them; each load lets script settle its promises and may reveal text
+        // in further families. The rounds are bounded because each loads only
+        // faces that were still unloaded.
+        for (var round = 0; round < MaxFontLoadRounds && await fonts.LoadAsync(ct).ConfigureAwait(false); round++)
+        {
+            await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
+        }
 
         StarlingEngineLog.DeferredSummary(_log, tParserDeferred, tAsync - tParserDeferred,
             tPump1 - tAsync, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
