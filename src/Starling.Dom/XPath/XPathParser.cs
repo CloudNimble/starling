@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+
 namespace Starling.Dom.XPath;
 
 /// <summary>Recursive-descent parser for the XPath 1.0 grammar (§2 and §3). Namespace prefixes
@@ -35,8 +37,6 @@ internal sealed class XPathParser
 
     private XPathToken Current => _tokens[_index];
 
-    private XPathToken Peek(int offset) => _tokens[Math.Min(_index + offset, _tokens.Count - 1)];
-
     private XPathToken Advance() => _tokens[_index++];
 
     private bool Accept(XPathTokenKind kind)
@@ -60,43 +60,65 @@ internal sealed class XPathParser
 
     private DomException Invalid() => XPathLexer.Invalid(_text);
 
+    // Each nested Expr (parentheses, predicates and function arguments) recurses through here. A
+    // stack overflow cannot be caught and ends the host process, so deep nesting is a syntax error.
+    // The limit follows the remaining stack, as the Starling JS parser's NestingGuard does.
     private XPathExpr ParseOr()
     {
-        var left = ParseAnd();
-        while (Accept(XPathTokenKind.Or))
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            left = new XPathOr(left, ParseAnd());
+            throw DomException.Create("SyntaxError", "The XPath expression is nested too deeply.");
         }
 
-        return left;
+        var first = ParseAnd();
+        if (Current.Kind != XPathTokenKind.Or)
+        {
+            return first;
+        }
+
+        var operands = new List<XPathExpr> { first };
+        while (Accept(XPathTokenKind.Or))
+        {
+            operands.Add(ParseAnd());
+        }
+
+        return new XPathOr([.. operands]);
     }
 
     private XPathExpr ParseAnd()
     {
-        var left = ParseEquality();
-        while (Accept(XPathTokenKind.And))
+        var first = ParseEquality();
+        if (Current.Kind != XPathTokenKind.And)
         {
-            left = new XPathAnd(left, ParseEquality());
+            return first;
         }
 
-        return left;
+        var operands = new List<XPathExpr> { first };
+        while (Accept(XPathTokenKind.And))
+        {
+            operands.Add(ParseEquality());
+        }
+
+        return new XPathAnd([.. operands]);
     }
 
     private XPathExpr ParseEquality()
     {
-        var left = ParseRelational();
+        var first = ParseRelational();
+        List<XPathOperand<XPathComparison>>? rest = null;
         while (Current.Kind is XPathTokenKind.Equal or XPathTokenKind.NotEqual)
         {
             var op = Advance().Kind == XPathTokenKind.Equal ? XPathComparison.Equal : XPathComparison.NotEqual;
-            left = new XPathCompare(op, left, ParseRelational());
+            (rest ??= []).Add(new(op, ParseRelational()));
         }
 
-        return left;
+        return rest is null ? first : new XPathCompare(first, [.. rest]);
     }
 
     private XPathExpr ParseRelational()
     {
-        var left = ParseAdditive();
+        var first = ParseAdditive();
+        List<XPathOperand<XPathComparison>>? rest = null;
         while (Current.Kind is XPathTokenKind.Less or XPathTokenKind.LessOrEqual or XPathTokenKind.Greater or XPathTokenKind.GreaterOrEqual)
         {
             var op = Advance().Kind switch
@@ -106,27 +128,29 @@ internal sealed class XPathParser
                 XPathTokenKind.Greater => XPathComparison.Greater,
                 _ => XPathComparison.GreaterOrEqual,
             };
-            left = new XPathCompare(op, left, ParseAdditive());
+            (rest ??= []).Add(new(op, ParseAdditive()));
         }
 
-        return left;
+        return rest is null ? first : new XPathCompare(first, [.. rest]);
     }
 
     private XPathExpr ParseAdditive()
     {
-        var left = ParseMultiplicative();
+        var first = ParseMultiplicative();
+        List<XPathOperand<XPathArithmetic>>? rest = null;
         while (Current.Kind is XPathTokenKind.Plus or XPathTokenKind.Minus)
         {
             var op = Advance().Kind == XPathTokenKind.Plus ? XPathArithmetic.Add : XPathArithmetic.Subtract;
-            left = new XPathArithmeticExpr(op, left, ParseMultiplicative());
+            (rest ??= []).Add(new(op, ParseMultiplicative()));
         }
 
-        return left;
+        return rest is null ? first : new XPathArithmeticExpr(first, [.. rest]);
     }
 
     private XPathExpr ParseMultiplicative()
     {
-        var left = ParseUnary();
+        var first = ParseUnary();
+        List<XPathOperand<XPathArithmetic>>? rest = null;
         while (Current.Kind is XPathTokenKind.Multiply or XPathTokenKind.Div or XPathTokenKind.Mod)
         {
             var op = Advance().Kind switch
@@ -135,26 +159,35 @@ internal sealed class XPathParser
                 XPathTokenKind.Div => XPathArithmetic.Divide,
                 _ => XPathArithmetic.Modulo,
             };
-            left = new XPathArithmeticExpr(op, left, ParseUnary());
+            (rest ??= []).Add(new(op, ParseUnary()));
         }
 
-        return left;
+        return rest is null ? first : new XPathArithmeticExpr(first, [.. rest]);
     }
 
+    // UnaryExpr ::= UnionExpr | '-' UnaryExpr. A run of minus signs is counted, not recursed.
     private XPathExpr ParseUnary()
     {
-        if (Accept(XPathTokenKind.Minus))
+        int minus = 0;
+        while (Accept(XPathTokenKind.Minus))
         {
-            return new XPathNegate(ParseUnary());
+            minus++;
         }
 
-        var left = ParsePath();
-        while (Accept(XPathTokenKind.Pipe))
+        var first = ParsePath();
+        XPathExpr union = first;
+        if (Current.Kind == XPathTokenKind.Pipe)
         {
-            left = new XPathUnion(left, ParsePath());
+            var operands = new List<XPathExpr> { first };
+            while (Accept(XPathTokenKind.Pipe))
+            {
+                operands.Add(ParsePath());
+            }
+
+            union = new XPathUnion([.. operands]);
         }
 
-        return left;
+        return minus == 0 ? union : new XPathNegate(union, negate: minus % 2 == 1);
     }
 
     private XPathExpr ParsePath()

@@ -195,6 +195,17 @@ public sealed class XPathBindingTests
                 "TypeError:TypeError");
     }
 
+    [TestMethod]
+    public void Deeply_nested_page_expressions_throw_syntax_error_instead_of_ending_the_host()
+    {
+        Results("""
+            out(error(function () { document.evaluate('('.repeat(200000) + '1' + ')'.repeat(200000), document); }));
+            out(error(function () { document.evaluate('p['.repeat(200000) + '1' + ']'.repeat(200000), document); }));
+            out(document.evaluate(Array(200001).join('1+') + '1', document).numberValue);
+            out(document.evaluate('-'.repeat(200001) + '1', document).numberValue);
+            """).Should().Equal("DOMException:SyntaxError", "DOMException:SyntaxError", "200001", "-1");
+    }
+
     [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#interface-xpathexpression", "XPathExpression")]
     public void Compiled_expressions_evaluate_against_each_context_node()

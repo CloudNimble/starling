@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+
 namespace Starling.Dom.XPath;
 
 /// <summary>§1 expression context: the context node, position and size.</summary>
@@ -10,6 +12,18 @@ internal abstract class XPathExpr
 
     public IReadOnlyList<Node> EvaluateNodeSet(XPathContext context) =>
         Evaluate(context) is XPathNodeSet set ? set.Nodes : throw new XPathTypeException("The expression does not evaluate to a node-set.");
+
+    /// <summary>Stops evaluation of a nested expression before the native stack runs out. A stack
+    /// overflow cannot be caught and ends the host process. The parser runs the same probe, so
+    /// only an evaluation that starts with less stack than its parse had reaches this.</summary>
+    /// <exception cref="DomException">"SyntaxError" when too little stack is left.</exception>
+    public static void EnsureStack()
+    {
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            throw DomException.Create("SyntaxError", "The XPath expression is nested too deeply.");
+        }
+    }
 }
 
 internal sealed class XPathLiteral(XPathValue value) : XPathExpr
@@ -17,17 +31,47 @@ internal sealed class XPathLiteral(XPathValue value) : XPathExpr
     public override XPathValue Evaluate(XPathContext context) => value;
 }
 
-internal sealed class XPathOr(XPathExpr left, XPathExpr right) : XPathExpr
+// Operator chains hold their operands in one array, so a long chain evaluates in a loop instead of
+// recursing once per operator.
+
+/// <summary><c>a or b or ...</c>, evaluated left to right until one operand is true.</summary>
+internal sealed class XPathOr(XPathExpr[] operands) : XPathExpr
 {
-    public override XPathValue Evaluate(XPathContext context) =>
-        XPathBoolean.Of(left.Evaluate(context).ToBoolean() || right.Evaluate(context).ToBoolean());
+    public override XPathValue Evaluate(XPathContext context)
+    {
+        EnsureStack();
+        foreach (var operand in operands)
+        {
+            if (operand.Evaluate(context).ToBoolean())
+            {
+                return XPathBoolean.True;
+            }
+        }
+
+        return XPathBoolean.False;
+    }
 }
 
-internal sealed class XPathAnd(XPathExpr left, XPathExpr right) : XPathExpr
+/// <summary><c>a and b and ...</c>, evaluated left to right until one operand is false.</summary>
+internal sealed class XPathAnd(XPathExpr[] operands) : XPathExpr
 {
-    public override XPathValue Evaluate(XPathContext context) =>
-        XPathBoolean.Of(left.Evaluate(context).ToBoolean() && right.Evaluate(context).ToBoolean());
+    public override XPathValue Evaluate(XPathContext context)
+    {
+        EnsureStack();
+        foreach (var operand in operands)
+        {
+            if (!operand.Evaluate(context).ToBoolean())
+            {
+                return XPathBoolean.False;
+            }
+        }
+
+        return XPathBoolean.True;
+    }
 }
+
+/// <summary>One operator of a left-associative chain and the operand to its right.</summary>
+internal readonly record struct XPathOperand<TOperator>(TOperator Operator, XPathExpr Operand);
 
 internal enum XPathComparison
 {
@@ -40,11 +84,21 @@ internal enum XPathComparison
     GreaterOrEqual,
 }
 
-/// <summary>§3.4 equality and relational expressions.</summary>
-internal sealed class XPathCompare(XPathComparison op, XPathExpr left, XPathExpr right) : XPathExpr
+/// <summary>§3.4 equality and relational expressions. <c>a = b = c</c> compares the boolean result
+/// of <c>a = b</c> with <c>c</c>.</summary>
+internal sealed class XPathCompare(XPathExpr first, XPathOperand<XPathComparison>[] rest) : XPathExpr
 {
-    public override XPathValue Evaluate(XPathContext context) =>
-        XPathBoolean.Of(Compare(op, left.Evaluate(context), right.Evaluate(context)));
+    public override XPathValue Evaluate(XPathContext context)
+    {
+        EnsureStack();
+        var value = first.Evaluate(context);
+        foreach (var (op, operand) in rest)
+        {
+            value = XPathBoolean.Of(Compare(op, value, operand.Evaluate(context)));
+        }
+
+        return value;
+    }
 
     private static bool Compare(XPathComparison op, XPathValue a, XPathValue b)
     {
@@ -157,41 +211,62 @@ internal enum XPathArithmetic
 
 /// <summary>§3.5 numeric expressions: IEEE 754 arithmetic, with <c>mod</c> truncating like
 /// ECMAScript's <c>%</c>.</summary>
-internal sealed class XPathArithmeticExpr(XPathArithmetic op, XPathExpr left, XPathExpr right) : XPathExpr
+internal sealed class XPathArithmeticExpr(XPathExpr first, XPathOperand<XPathArithmetic>[] rest) : XPathExpr
 {
     public override XPathValue Evaluate(XPathContext context)
     {
-        double x = left.Evaluate(context).ToNumber();
-        double y = right.Evaluate(context).ToNumber();
-        return new XPathNumber(op switch
+        EnsureStack();
+        double x = first.Evaluate(context).ToNumber();
+        foreach (var (op, operand) in rest)
         {
-            XPathArithmetic.Add => x + y,
-            XPathArithmetic.Subtract => x - y,
-            XPathArithmetic.Multiply => x * y,
-            XPathArithmetic.Divide => x / y,
-            _ => x % y,
-        });
+            double y = operand.Evaluate(context).ToNumber();
+            x = op switch
+            {
+                XPathArithmetic.Add => x + y,
+                XPathArithmetic.Subtract => x - y,
+                XPathArithmetic.Multiply => x * y,
+                XPathArithmetic.Divide => x / y,
+                _ => x % y,
+            };
+        }
+
+        return new XPathNumber(x);
     }
 }
 
-internal sealed class XPathNegate(XPathExpr operand) : XPathExpr
-{
-    public override XPathValue Evaluate(XPathContext context) => new XPathNumber(-operand.Evaluate(context).ToNumber());
-}
-
-internal sealed class XPathUnion(XPathExpr left, XPathExpr right) : XPathExpr
+/// <summary>A run of unary minus signs. An even run still converts its operand to a number.</summary>
+internal sealed class XPathNegate(XPathExpr operand, bool negate) : XPathExpr
 {
     public override XPathValue Evaluate(XPathContext context)
     {
-        var nodes = new List<Node>(left.EvaluateNodeSet(context));
-        nodes.AddRange(right.EvaluateNodeSet(context));
+        EnsureStack();
+        double value = operand.Evaluate(context).ToNumber();
+        return new XPathNumber(negate ? -value : value);
+    }
+}
+
+internal sealed class XPathUnion(XPathExpr[] operands) : XPathExpr
+{
+    public override XPathValue Evaluate(XPathContext context)
+    {
+        EnsureStack();
+        var nodes = new List<Node>();
+        foreach (var operand in operands)
+        {
+            nodes.AddRange(operand.EvaluateNodeSet(context));
+        }
+
         return new XPathNodeSet(XPathTree.SortUnique(nodes));
     }
 }
 
 internal sealed class XPathFunctionCall(XPathFunction function, XPathExpr[] arguments) : XPathExpr
 {
-    public override XPathValue Evaluate(XPathContext context) => function.Invoke(context, arguments);
+    public override XPathValue Evaluate(XPathContext context)
+    {
+        EnsureStack();
+        return function.Invoke(context, arguments);
+    }
 }
 
 /// <summary>§3.3 FilterExpr: a primary expression filtered by predicates along the child axis.</summary>
@@ -199,6 +274,7 @@ internal sealed class XPathFilter(XPathExpr primary, XPathExpr[] predicates) : X
 {
     public override XPathValue Evaluate(XPathContext context)
     {
+        EnsureStack();
         var nodes = primary.EvaluateNodeSet(context);
         foreach (var predicate in predicates)
         {
@@ -286,6 +362,7 @@ internal sealed class XPathStep(XPathAxis axis, XPathNodeTest test, XPathExpr[] 
     // §2.4: a number selects the node at that proximity position. Anything else converts to boolean.
     public static List<Node> ApplyPredicate(IReadOnlyList<Node> nodes, XPathExpr predicate)
     {
+        XPathExpr.EnsureStack();
         var kept = new List<Node>();
         for (int i = 0; i < nodes.Count; i++)
         {
