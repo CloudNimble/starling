@@ -11,18 +11,17 @@ public sealed class BroadcastChannelHub
     private readonly List<BroadcastChannel> _channels = [];
 
     /// <summary>Opens a channel.</summary>
-    /// <param name="originKey">Channels match when these are equal. An opaque
-    /// origin passes an object of its own.</param>
-    /// <param name="origin">The serialized origin that messages report.</param>
+    /// <param name="origin">The document's origin. Channels match when their
+    /// origins are the same origin, so an opaque origin reaches only itself.</param>
     /// <param name="name">The channel name.</param>
     /// <param name="deliver">Queues the delivery of a message on the channel's
     /// own event loop. It may be called from another thread.</param>
-    public BroadcastChannel Open(object originKey, string origin, string name, Action<SerializedValue, string> deliver)
+    public BroadcastChannel Open(Url.Origin origin, string name, Action<SerializedValue, string> deliver)
     {
-        ArgumentNullException.ThrowIfNull(originKey);
+        ArgumentNullException.ThrowIfNull(origin);
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(deliver);
-        var channel = new BroadcastChannel(this, originKey, origin, name, deliver);
+        var channel = new BroadcastChannel(this, origin, name, deliver);
         lock (_lock)
         {
             _channels.Add(channel);
@@ -58,12 +57,12 @@ public sealed class BroadcastChannelHub
         BroadcastChannel[] destinations;
         lock (_lock)
         {
-            destinations = _channels.Where(c => !ReferenceEquals(c, source) && c.Name == source.Name && c.OriginKey.Equals(source.OriginKey)).ToArray();
+            destinations = _channels.Where(c => !ReferenceEquals(c, source) && c.Name == source.Name && c.Origin == source.Origin).ToArray();
         }
 
         foreach (var destination in destinations)
         {
-            destination.TryDeliver(message, source.Origin);
+            destination.TryDeliver(message, source.Origin.Serialize());
         }
     }
 }
@@ -82,10 +81,9 @@ public sealed class BroadcastChannel
     private volatile bool _closed;
     private volatile bool _eligible = true;
 
-    internal BroadcastChannel(BroadcastChannelHub hub, object originKey, string origin, string name, Action<SerializedValue, string> deliver)
+    internal BroadcastChannel(BroadcastChannelHub hub, Url.Origin origin, string name, Action<SerializedValue, string> deliver)
     {
         _hub = hub;
-        OriginKey = originKey;
         Origin = origin;
         Name = name;
         _deliver = deliver;
@@ -93,9 +91,7 @@ public sealed class BroadcastChannel
 
     public string Name { get; }
 
-    internal object OriginKey { get; }
-
-    internal string Origin { get; }
+    internal Url.Origin Origin { get; }
 
     /// <summary>True after <see cref="Close"/>. A closed channel neither sends
     /// nor receives.</summary>

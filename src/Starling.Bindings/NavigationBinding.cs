@@ -1502,11 +1502,8 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return true;
         }
 
-        var other = NavigationBindings.For(WindowBinding.AssociatedDocument(initiator));
-        return other is not null && Origin(History.Reload()) is { } origin && origin != "null" && origin == Origin(other.History.Reload());
+        return WindowProxies.SameOrigin(initiator, Realm);
     }
-
-    private static string? Origin(string url) => UrlParser.Parse(url) is { IsOk: true } parsed ? UrlComponents.Origin(parsed.Value) : null;
 
     // HTML "get an element's target" and "the rules for choosing a navigable". An empty target, _self, _top and
     // _parent all name this navigable in a top-level window. A frame window's _top and _parent name other

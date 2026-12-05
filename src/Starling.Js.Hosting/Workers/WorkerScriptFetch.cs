@@ -59,11 +59,12 @@ public static class WorkerScriptFetch
     /// parsed, or null when it resolved to none. Cancellation throws
     /// <see cref="OperationCanceledException"/>.</summary>
     public static async Task<Result<WorkerScript, string>> FetchAsync(
-        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, WorkerScriptKind kind, CancellationToken ct)
+        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, Origin clientOrigin, WorkerScriptKind kind, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(clientUrl);
+        ArgumentNullException.ThrowIfNull(clientOrigin);
         if (kind == WorkerScriptKind.Unknown)
         {
             throw new ArgumentOutOfRangeException(nameof(kind));
@@ -78,7 +79,7 @@ public static class WorkerScriptFetch
 
         if (url.IsBlob)
         {
-            return FromBlob(url, blob, UrlComponents.Origin(clientUrl), kind);
+            return FromBlob(url, blob, clientOrigin, kind);
         }
 
         if (url.IsFile)
@@ -91,12 +92,11 @@ public static class WorkerScriptFetch
             return Fail($"Unsupported URL scheme: {url.Scheme}");
         }
 
-        var clientOrigin = UrlComponents.Origin(clientUrl);
         var current = url;
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
             if (kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker
-                && UrlComponents.Origin(current) is var origin && (origin == "null" || origin != clientOrigin))
+                && Origin.Of(current) != clientOrigin)
             {
                 return Fail($"{current} is not same-origin with {clientOrigin}");
             }
@@ -126,7 +126,7 @@ public static class WorkerScriptFetch
                 return Fail($"HTTP {response.StatusCode} for {current}");
             }
 
-            if (kind == WorkerScriptKind.ImportedModule && !CorsAllows(response.Headers, UrlComponents.Origin(current), clientOrigin))
+            if (kind == WorkerScriptKind.ImportedModule && !CorsAllows(response.Headers, Origin.Of(current), clientOrigin))
             {
                 return Fail($"{current} is cross-origin and its response does not allow {clientOrigin}");
             }
@@ -153,14 +153,14 @@ public static class WorkerScriptFetch
 
     // Fetch §4.3 "scheme fetch" reads a blob URL from its entry. Only a
     // no-cors request, as importScripts() makes, may read another origin's blob.
-    private static Result<WorkerScript, string> FromBlob(StarlingUrl url, BlobUrlEntry? blob, string clientOrigin, WorkerScriptKind kind)
+    private static Result<WorkerScript, string> FromBlob(StarlingUrl url, BlobUrlEntry? blob, Origin clientOrigin, WorkerScriptKind kind)
     {
         if (blob is null)
         {
             return Fail($"{url} names no blob");
         }
 
-        if (kind != WorkerScriptKind.ImportedScript && (clientOrigin == "null" || blob.Origin != clientOrigin))
+        if (kind != WorkerScriptKind.ImportedScript && blob.Origin != clientOrigin)
         {
             return Fail($"{url} is not same-origin with {clientOrigin}");
         }
@@ -220,10 +220,11 @@ public static class WorkerScriptFetch
         return Encoding.UTF8.GetString(span);
     }
 
-    // Fetch §4.9 CORS check: the response allows the request origin.
-    private static bool CorsAllows(HttpHeaders headers, string responseOrigin, string clientOrigin) =>
-        responseOrigin == clientOrigin && clientOrigin != "null"
-        || headers.Get("access-control-allow-origin") is { } allowed && (allowed == "*" || allowed == clientOrigin);
+    // Fetch §4.9 CORS check: the response allows the request origin. The
+    // header names the origin by its serialization.
+    private static bool CorsAllows(HttpHeaders headers, Origin responseOrigin, Origin clientOrigin) =>
+        responseOrigin == clientOrigin
+        || headers.Get("access-control-allow-origin") is { } allowed && (allowed == "*" || allowed == clientOrigin.Serialize());
 
     private static Result<WorkerScript, string> Fail(string message) => Result<WorkerScript, string>.Err(message);
 }

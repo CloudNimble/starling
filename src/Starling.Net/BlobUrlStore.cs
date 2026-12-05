@@ -4,8 +4,8 @@ using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net;
 
-/// <summary>A blob URL entry: the blob and the serialized origin of the page that created it.</summary>
-public sealed record BlobUrlEntry(WebBlob Blob, string Origin);
+/// <summary>A blob URL entry: the blob and the origin of the environment that created it.</summary>
+public sealed record BlobUrlEntry(WebBlob Blob, Origin Origin);
 
 /// <summary>File API blob URL store (<see href="https://w3c.github.io/FileAPI/#BlobURLStore"/>)
 /// for one browsing session. Page scripts add and revoke entries on their
@@ -18,12 +18,12 @@ public sealed class BlobUrlStore
     /// <summary>"add an entry": returns a new <c>blob:</c> URL for
     /// <paramref name="blob"/>. <paramref name="owner"/> is the page
     /// environment that <see cref="RevokeAll"/> later clears.</summary>
-    public string Add(WebBlob blob, string origin, object owner)
+    public string Add(WebBlob blob, Origin origin, object owner)
     {
         ArgumentNullException.ThrowIfNull(blob);
         ArgumentNullException.ThrowIfNull(origin);
         ArgumentNullException.ThrowIfNull(owner);
-        string url = $"blob:{origin}/{Guid.NewGuid():D}";
+        string url = $"blob:{origin.Serialize()}/{Guid.NewGuid():D}";
         lock (_lock)
         {
             _entries.Add(url, (new BlobUrlEntry(blob, origin), owner));
@@ -52,7 +52,7 @@ public sealed class BlobUrlStore
     /// <summary><c>URL.revokeObjectURL</c>: removes the entry when the URL
     /// names one that a page of <paramref name="origin"/> created. Other
     /// input is ignored.</summary>
-    public void Revoke(string url, string origin)
+    public void Revoke(string url, Origin origin)
     {
         ArgumentNullException.ThrowIfNull(url);
         if (UrlParser.Parse(url) is not { IsOk: true } parsed || Resolve(parsed.Value) is not { } entry || entry.Origin != origin)

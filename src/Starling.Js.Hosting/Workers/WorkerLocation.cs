@@ -9,7 +9,7 @@ namespace Starling.Js.Hosting.Workers;
 public sealed class WorkerLocation(StarlingUrl url)
 {
     public string Href { get; } = url.ToString();
-    public string Origin { get; } = UrlComponents.Origin(url);
+    public string Origin { get; } = UrlComponents.SerializedOrigin(url);
     public string Protocol { get; } = UrlComponents.Protocol(url);
     public string Host { get; } = UrlComponents.Host(url);
     public string Hostname { get; } = url.Host ?? "";
