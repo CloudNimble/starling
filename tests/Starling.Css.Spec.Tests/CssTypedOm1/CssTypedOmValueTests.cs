@@ -39,7 +39,7 @@ public sealed class CssTypedOmValueTests
         CssStyleValue.Parse("transition-duration", "1s, 2s").Stringify().Should().Be("1s");
     }
 
-    [Spec("css-typed-om-1", Spec + "#reify-a-list-of-component-values", "5.2")]
+    [Spec("css-typed-om-1", Spec + "#reify-a-list-of-component-values", "5.3")]
     [SpecFact]
     public void A_value_with_var_reifies_as_strings_and_variable_references()
     {
@@ -66,7 +66,7 @@ public sealed class CssTypedOmValueTests
         value.Should().BeOfType<CssUnparsedValue>().Which.Stringify().Should().Be("10px");
     }
 
-    [Spec("css-typed-om-1", Spec + "#reify-ident", "5.1")]
+    [Spec("css-typed-om-1", Spec + "#reify-ident", "5.3")]
     [SpecFact]
     public void A_color_keyword_reifies_as_a_direct_value_but_currentcolor_is_a_keyword()
     {
@@ -78,7 +78,7 @@ public sealed class CssTypedOmValueTests
         CssStyleValue.Parse("display", "block").Should().BeOfType<CssKeywordValue>().Which.Value.Should().Be("block");
     }
 
-    [Spec("css-typed-om-1", Spec + "#cssimagevalue", "4.6")]
+    [Spec("css-typed-om-1", Spec + "#imagevalue-objects", "4.5")]
     [SpecFact]
     public void An_image_reifies_as_an_opaque_image_value()
     {
@@ -86,7 +86,7 @@ public sealed class CssTypedOmValueTests
             .Which.Stringify().Should().Be("url(\"a.png\")");
     }
 
-    [Spec("css-typed-om-1", Spec + "#reify-a-transform-list", "5.4")]
+    [Spec("css-typed-om-1", Spec + "#reify-transformvalue", "5.3")]
     [SpecFact]
     public void A_transform_list_reifies_into_components_and_a_matrix()
     {
@@ -106,7 +106,7 @@ public sealed class CssTypedOmValueTests
         m[1].Should().BeApproximately(1, 1e-12);
     }
 
-    [Spec("css-typed-om-1", Spec + "#transformvalue-serialization", "6.7")]
+    [Spec("css-typed-om-1", Spec + "#transformvalue-serialization", "6.6")]
     [SpecFact]
     public void Transform_components_serialize_per_their_2D_flag()
     {
@@ -119,7 +119,7 @@ public sealed class CssTypedOmValueTests
         new CssPerspective(new CssPerspectiveLength.Keyword(new CssKeywordValue("none"))).Stringify().Should().Be("perspective(none)");
     }
 
-    [Spec("css-typed-om-1", Spec + "#csstranslate", "4.5")]
+    [Spec("css-typed-om-1", Spec + "#transformvalue-objects", "4.4")]
     [SpecFact]
     public void Transform_components_reject_values_of_the_wrong_type()
     {
@@ -133,7 +133,7 @@ public sealed class CssTypedOmValueTests
         perspective.Should().Throw<CssTypeError>();
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-csstransformcomponent-tomatrix", "4.5")]
+    [Spec("css-typed-om-1", Spec + "#dom-csstransformcomponent-tomatrix", "4.4")]
     [SpecFact]
     public void A_relative_length_cannot_become_a_matrix()
     {
@@ -153,7 +153,7 @@ public sealed class CssTypedOmValueTests
         variable.Should().Throw<CssTypeError>();
     }
 
-    [Spec("css-typed-om-1", Spec + "#unparsedvalue-serialization", "6.2")]
+    [Spec("css-typed-om-1", Spec + "#unparsedvalue-serialization", "6.1")]
     [SpecFact]
     public void An_unparsed_value_that_contains_itself_throws_RangeError_when_serialized()
     {
@@ -165,7 +165,34 @@ public sealed class CssTypedOmValueTests
         act.Should().Throw<CssRangeError>();
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-cssunparsedvalue-__setter__", "4.1")]
+    [Spec("css-typed-om-1", Spec + "#unparsedvalue-serialization", "6.1")]
+    [SpecFact]
+    public void An_unparsed_value_whose_shared_fallbacks_repeat_too_much_text_throws_RangeError()
+    {
+        var value = new CssUnparsedValue([new CssUnparsedSegment.Text(new string('a', 1 << 20))]);
+        for (int i = 0; i < 20; i++)
+        {
+            var reference = new CssUnparsedSegment.Variable(new CssVariableReferenceValue("--x", value));
+            value = new CssUnparsedValue([reference, reference]);
+        }
+
+        var act = () => value.Stringify();
+
+        act.Should().Throw<CssRangeError>();
+    }
+
+    [Spec("css-typed-om-1", Spec + "#dom-cssstylevalue-parse", "2")]
+    [SpecFact]
+    public void A_long_run_of_sign_operators_is_parsed_without_exhausting_the_stack()
+    {
+        string text = "calc(" + string.Concat(Enumerable.Repeat("- ", 200_000)) + "1px)";
+
+        var value = CssStyleValue.Parse("width", text);
+
+        value.Should().NotBeAssignableTo<CssNumericValue>();
+    }
+
+    [Spec("css-typed-om-1", Spec + "#unparsedvalue-objects", "4.1")]
     [SpecFact]
     public void An_indexed_write_past_the_end_throws_RangeError()
     {
@@ -284,7 +311,7 @@ public sealed class CssTypedOmValueTests
         map.Entries().Select(e => e.Property).Should().Equal("color", "width", "--a", "--b");
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-cssstylerule-stylemap", "3")]
+    [Spec("css-typed-om-1", Spec + "#declared-stylepropertymap-objects", "3.2")]
     [SpecFact]
     public void A_rule_returns_the_same_map_every_time()
     {
