@@ -362,7 +362,7 @@ internal static class MessagingBinding
             LastEventId = lastEventId,
             IsTrusted = true,
         };
-        EventTargetBinding.Track(new JsEventWrapper(state.MessageEventPrototype, ev));
+        EventTargetBinding.Track(realm, new JsEventWrapper(state.MessageEventPrototype, ev));
         target.DispatchEvent(ev);
     }
 
@@ -395,7 +395,7 @@ internal static class MessagingBinding
             ev = new MessageEventHost("messageerror", default, FrozenArray(realm, [])) { IsTrusted = true };
         }
 
-        EventTargetBinding.Track(new JsEventWrapper(state.MessageEventPrototype, ev));
+        EventTargetBinding.Track(realm, new JsEventWrapper(state.MessageEventPrototype, ev));
         ErrorReporting.RunWithVm(realm, () => target.DispatchEvent(ev));
     }
 

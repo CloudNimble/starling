@@ -89,6 +89,7 @@ public static class DomWrappers
             _ => new JsObject(proto),
         };
         EventTargetBinding.BindWrapper(wrapper, node);
+        IdlInterfaces.ApplyUnforgeable(realm, node, wrapper);
         cache.Add(node, wrapper);
         return wrapper;
     }
@@ -163,6 +164,7 @@ public static class DomWrappers
 
         var wrapper = new JsObject(proto);
         EventTargetBinding.BindWrapper(wrapper, node);
+        IdlInterfaces.ApplyUnforgeable(realm, node, wrapper);
         cache.Add(node, wrapper);
         return wrapper;
     }

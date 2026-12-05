@@ -284,6 +284,47 @@ public class InterfaceBindingsEmitterTests
     }
 
     [TestMethod]
+    public void Members_follow_the_globals_they_are_exposed_in()
+    {
+        const string idl = """
+            [Exposed=(Window,Worker)] interface Gauge {
+              readonly attribute long shared;
+              [Exposed=Window] readonly attribute long pageOnly;
+              [Exposed=Worker] undefined workerOnly();
+              [Exposed=ServiceWorker] readonly attribute long elsewhere;
+            };
+            """;
+        var docs = new[] { IdlParser.Parse(idl) };
+        var exposure = MemberExposure.From(Surface.WindowSurface.Build(docs),
+            Surface.WindowSurface.Build(docs, Surface.WindowSurface.DedicatedWorkerGlobals));
+        var model = IdlMerger.Merge(docs);
+        var group = Labels with { Interfaces = [new("Gauge", "GaugeImpl")] };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+
+        var emit = () => new InterfaceBindingsEmitter(model, config, group) { Exposure = exposure }.Emit(out _);
+
+        emit.Should().Throw<InvalidOperationException>().WithMessage("Gauge.elsewhere:*");
+        var bound = group with { NotImplemented = ["Gauge.elsewhere"] };
+        string code = new InterfaceBindingsEmitter(model, new(Shared, [bound]), bound) { Exposure = exposure }.Emit(out _);
+        code.Should().Contain("if (!IdlInterfaces.IsWorker(realm))\n        {\n            IdlInterfaces.Getter(realm, prototype, \"pageOnly\"");
+        code.Should().Contain("if (IdlInterfaces.IsWorker(realm))\n        {\n            IdlInterfaces.Operation(realm, prototype, \"workerOnly\"");
+        code.Should().Contain("\n        IdlInterfaces.Getter(realm, prototype, \"shared\"");
+    }
+
+    [TestMethod]
+    public void Optional_and_nullable_floats_convert_to_a_nullable_float()
+    {
+        const string idl = "interface Dial { undefined turn(optional float by); undefined set(float? to); };";
+        var group = Labels with { Interfaces = [new("Dial", "DialImpl")] };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        members.Should().OnlyContain(m => m.Kind == BindingKind.Typed);
+        code.Should().Contain("var arg0 = value0.IsUndefined ? (float?)null : IdlMarshal.ToFloat(realm, value0);");
+        code.Should().Contain("(IdlMarshal.Argument(args, 0).IsNullish ? (float?)null : IdlMarshal.ToFloat(realm, IdlMarshal.Argument(args, 0)))");
+    }
+
+    [TestMethod]
     public void Variadic_strings_are_converted_before_the_typed_call()
     {
         const string idl = "interface Tokens { undefined add(DOMString... tokens); };";

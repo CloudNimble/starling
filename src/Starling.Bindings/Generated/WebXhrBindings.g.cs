@@ -107,8 +107,11 @@ internal static partial class WebXhrBindings
             XMLHttpRequestResponse(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "response"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "responseText", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "responseText").ResponseText));
-        IdlInterfaces.Getter(realm, prototype, "responseXML", thisValue =>
-            XMLHttpRequestResponseXML(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "responseXML"), thisValue.AsObject));
+        if (!IdlInterfaces.IsWorker(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "responseXML", thisValue =>
+                XMLHttpRequestResponseXML(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "responseXML"), thisValue.AsObject));
+        }
     }
 
     private static partial JsValue XMLHttpRequestOpen(JsRealm realm, Starling.Net.Http.XhrRequest self, JsValue[] args);
