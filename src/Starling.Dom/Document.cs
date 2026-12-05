@@ -163,7 +163,9 @@ public sealed class Document : Node
     internal void NoteChildInserted(Node parent, Node child)
     {
         NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
-        if (_namedElements is { } named && IsInDocumentTree(parent))
+        // The tree-membership walk is as deep as the parent, so it runs only
+        // for a subtree that carries a name.
+        if (_namedElements is { } named && DocumentNamedElements.CarriesName(child) && IsInDocumentTree(parent))
         {
             named.AddSubtree(child);
         }
@@ -172,7 +174,9 @@ public sealed class Document : Node
     internal void NoteChildRemoved(Node parent, Node child)
     {
         NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildRemovedChange(parent, child));
-        if (_namedElements is { } named && IsInDocumentTree(parent))
+        // The tree-membership walk is as deep as the parent, so it runs only
+        // for a subtree that carries a name.
+        if (_namedElements is { } named && DocumentNamedElements.CarriesName(child) && IsInDocumentTree(parent))
         {
             named.RemoveSubtree(child);
         }

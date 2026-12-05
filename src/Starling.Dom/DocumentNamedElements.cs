@@ -101,6 +101,30 @@ internal sealed class DocumentNamedElements
         Add(newValue, element);
     }
 
+    /// <summary>Whether <paramref name="root"/> or a descendant would be indexed.</summary>
+    public static bool CarriesName(Node root)
+    {
+        if (root is Element element && CarriesName(element))
+        {
+            return true;
+        }
+
+        foreach (var node in root.Descendants())
+        {
+            if (node is Element descendant && CarriesName(descendant))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool CarriesName(Element element) =>
+        element.Namespace == Element.HtmlNamespace
+        && (!string.IsNullOrEmpty(element.GetAttribute("id"))
+            || (Counts(element, "name") && !string.IsNullOrEmpty(element.GetAttribute("name"))));
+
     /// <summary>Whether the <paramref name="attributeLocalName"/> attribute of
     /// <paramref name="element"/> names it for a named-property lookup.</summary>
     public static bool Counts(Element element, string attributeLocalName) =>
