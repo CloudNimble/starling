@@ -56,6 +56,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly List<StarlingScriptSession> _frames = [];
     private readonly Lock _frameLoadLock = new();
     private readonly List<Task> _frameFetches = [];
+    private readonly Queue<Action> _waitingFrameLoads = new();
     private int _frameLoads;
     private bool _disposed;
 
@@ -206,15 +207,21 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     /// <summary>Reserves one of the page's <see cref="IFrameBinding.MaxFrameWindows"/> frame
-    /// slots for a frame load. False when the page is at the cap. A true result must be
-    /// followed by <see cref="EndFrameLoad"/>.</summary>
-    internal bool TryBeginFrameLoad()
+    /// slots for a frame load. False when the page is at the cap: <paramref name="retry"/>
+    /// then runs when a slot frees. A true result must be followed by <see cref="EndFrameLoad"/>.</summary>
+    internal bool TryBeginFrameLoad(Action retry)
     {
         var root = Root;
         lock (root._frameLoadLock)
         {
-            if (root._disposed || root.FrameWindowCount + root._frameLoads >= IFrameBinding.MaxFrameWindows)
+            if (root._disposed)
             {
+                return false;
+            }
+
+            if (root.FrameWindowCount + root._frameLoads >= IFrameBinding.MaxFrameWindows)
+            {
+                root._waitingFrameLoads.Enqueue(retry);
                 return false;
             }
 
@@ -223,6 +230,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
+    /// <summary>Ends a load that <see cref="TryBeginFrameLoad"/> reserved.</summary>
     internal void EndFrameLoad()
     {
         var root = Root;
@@ -231,6 +239,30 @@ internal sealed class StarlingScriptSession : IScriptSession
             root._frameLoads--;
         }
     }
+
+    /// <summary>Starts waiting frame loads while the page is under the cap.</summary>
+    internal void StartWaitingFrameLoads()
+    {
+        var root = Root;
+        while (true)
+        {
+            Action next;
+            lock (root._frameLoadLock)
+            {
+                if (root._disposed || root._waitingFrameLoads.Count == 0
+                    || root.FrameWindowCount + root._frameLoads >= IFrameBinding.MaxFrameWindows)
+                {
+                    return;
+                }
+
+                next = root._waitingFrameLoads.Dequeue();
+            }
+
+            next();
+        }
+    }
+
+    internal bool IsEnded => _disposed;
 
     /// <summary>Counts <paramref name="load"/> as host work until it completes, so
     /// <see cref="WhenFrameFetchesSettle"/> waits for it.</summary>
@@ -297,6 +329,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         session.FireUnload();
         session.Dispose();
         IdlInterfaces.Release(realm);
+        parent.StartWaitingFrameLoads();
     }
 
     private readonly CancellationToken _abortToken;

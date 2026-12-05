@@ -39,7 +39,8 @@ public static partial class IFrameBinding
 
     // Each loaded frame has its own window, realm and painted surface. A page holds
     // at most this many frame windows and frame loads in flight, across all levels.
-    // A frame past the cap stays unloaded on its initial about:blank and fires no load.
+    // A frame past the cap waits on its initial about:blank, without a load event,
+    // until a frame window ends or a load finishes without one.
     internal const int MaxFrameWindows = 100;
 
     private static readonly ConditionalWeakTable<Element, BrowsingContext> Contexts = new();
@@ -383,9 +384,14 @@ public static partial class IFrameBinding
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
-        if (!MayLoad(frame, resolved) || session?.TryBeginFrameLoad() == false)
+        if (!MayLoad(frame, resolved))
         {
             ShowRefusal(frame);
+            return;
+        }
+
+        if (session?.TryBeginFrameLoad(() => RetryLoad(parentRealm, frame, src)) == false)
+        {
             return;
         }
 
@@ -439,6 +445,8 @@ public static partial class IFrameBinding
                     IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, resolved);
                     FireLoad(parentRealm, frame); // still fire so test driver can move on
                 }
+
+                session?.StartWaitingFrameLoads();
             }
 
             if (loop is not null)
@@ -455,6 +463,16 @@ public static partial class IFrameBinding
             }
         });
         session?.TrackFrameLoad(load);
+    }
+
+    // A frame load that waited for a slot runs if the frame still wants it.
+    private static void RetryLoad(JsRealm parentRealm, Element frame, string src)
+    {
+        if (frame.IsConnected && frame.GetAttribute("src") == src
+            && Backend.StarlingScriptSession.ForRealm(parentRealm) is { IsEnded: false })
+        {
+            OnSrcSet(parentRealm, frame);
+        }
     }
 
     // A load that the page may not make leaves a new frame unloaded on its initial
@@ -595,9 +613,14 @@ public static partial class IFrameBinding
 
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
-        if (!MayLoad(frame, resolved) || session?.TryBeginFrameLoad() == false)
+        if (!MayLoad(frame, resolved))
         {
             ShowRefusal(frame);
+            return;
+        }
+
+        if (session?.TryBeginFrameLoad(() => RetryLoad(parentRealm, frame, src)) == false)
+        {
             return;
         }
 
@@ -624,6 +647,7 @@ public static partial class IFrameBinding
         finally
         {
             session?.EndFrameLoad();
+            Backend.StarlingScriptSession.ForRealm(parentRealm)?.StartWaitingFrameLoads();
         }
 
         FireLoad(parentRealm, frame);
