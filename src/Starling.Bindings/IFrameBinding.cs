@@ -621,6 +621,11 @@ public static partial class IFrameBinding
         {
             IFrameBindingLog.SubframeSyncLoadFailed(parentEnv.Log, ex, resolved);
         }
+        finally
+        {
+            session?.EndFrameLoad();
+        }
+
         FireLoad(parentRealm, frame);
     }
 

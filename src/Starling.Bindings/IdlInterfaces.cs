@@ -20,6 +20,7 @@ internal static class IdlInterfaces
         public readonly Dictionary<Type, JsObject> PrototypeByImplementation = [];
         public readonly Dictionary<Type, Func<JsObject, object, PlatformObject>> WrapperFactories = [];
         public readonly Dictionary<Type, Action<JsObject>> Unforgeables = [];
+        public readonly ConditionalWeakTable<object, JsObject> Wrappers = [];
         public readonly HashSet<string> Groups = new(StringComparer.Ordinal);
     }
 
@@ -31,10 +32,16 @@ internal static class IdlInterfaces
 
     private static readonly ConditionalWeakTable<JsRealm, RealmState> States = [];
 
-    // Keyed by implementation, then realm. A per-realm table keyed by implementation
-    // would let an implementation that outlives the realm, such as a shared storage
-    // area, keep the realm alive through its wrapper.
-    private static readonly ConditionalWeakTable<object, ConditionalWeakTable<JsRealm, JsObject>> Wrappers = [];
+    /// <summary>Drops the wrappers of an ended realm. An implementation that outlives
+    /// the realm, such as a shared storage area, would otherwise keep its wrapper,
+    /// and through it the realm, alive.</summary>
+    public static void Release(JsRealm realm)
+    {
+        if (States.TryGetValue(realm, out var state))
+        {
+            state.Wrappers.Clear();
+        }
+    }
 
     private static RealmState State(JsRealm realm) => States.GetValue(realm, _ => new RealmState());
 
@@ -305,8 +312,7 @@ internal static class IdlInterfaces
         }
 
         var state = State(realm);
-        var byRealm = Wrappers.GetValue(implementation, static _ => []);
-        if (byRealm.TryGetValue(realm, out var existing))
+        if (state.Wrappers.TryGetValue(implementation, out var existing))
         {
             return JsValue.Object(existing);
         }
@@ -323,7 +329,7 @@ internal static class IdlInterfaces
             DefineUnforgeable(wrapper, unforgeable);
         }
 
-        byRealm.Add(realm, wrapper);
+        state.Wrappers.Add(implementation, wrapper);
         return JsValue.Object(wrapper);
     }
 

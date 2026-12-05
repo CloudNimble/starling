@@ -26,6 +26,8 @@ public sealed partial class StarlingEngine
     private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth)
         => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth);
 
+    private static bool IsFile(string url) => UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.IsFile;
+
     private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
 
     /// <summary>
@@ -171,6 +173,12 @@ public sealed partial class StarlingEngine
         private LiveFrame? Frame(Element element)
         {
             if (!element.IsConnected || IFrameBinding.TryGetContext(element) is not { } context)
+            {
+                return null;
+            }
+
+            // Painting only, never script access: a file: frame paints inside a file: page.
+            if (IsFile(context.DocumentUrl) && !(element.OwnerDocument is { } owner && Js.Hosting.DocumentAddress.For(owner) is { } address && IsFile(address.CurrentUrl)))
             {
                 return null;
             }

@@ -296,6 +296,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         parent._frames.Remove(session);
         session.FireUnload();
         session.Dispose();
+        IdlInterfaces.Release(realm);
     }
 
     private readonly CancellationToken _abortToken;
