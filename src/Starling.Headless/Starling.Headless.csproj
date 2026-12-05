@@ -11,9 +11,19 @@
     <PackageTags>browser;web-engine;headless;screenshot;rendering;cli</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != ''">
-    <!-- Precompile platform-specific publishes to reduce first-render JIT cost.
-         Keep IL and JIT fallback; portable tool packages remain unchanged. -->
+  <PropertyGroup>
+    <!-- Each listed platform gets a native tool package, which must be packed
+         on that operating system. "any" is the framework-dependent package for
+         every other platform, packed with -r any -p:PublishAot=false. -->
+    <PublishAot Condition="'$(PublishAot)' == ''">true</PublishAot>
+    <ToolPackageRuntimeIdentifiers>linux-x64;linux-arm64;osx-arm64;win-x64;any</ToolPackageRuntimeIdentifiers>
+    <!-- A pack with no runtime identifier makes the pointer package and the
+         host platform's package, which needs that platform in the restore graph. -->
+    <RuntimeIdentifiers>$(ToolPackageRuntimeIdentifiers)</RuntimeIdentifiers>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishAot)' != 'true' and '$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != '' and '$(RuntimeIdentifier)' != 'any'">
+    <!-- Precompile framework-dependent platform publishes to reduce first-render
+         JIT cost. Keep IL and JIT fallback. -->
     <PublishReadyToRun Condition="'$(PublishReadyToRun)' == ''">true</PublishReadyToRun>
   </PropertyGroup>
   <PropertyGroup Condition="'$(PublishAot)' == 'true'">
@@ -21,6 +31,8 @@
          paths, which the native compiler reports as single-file hazards. The
          code is in the package, so it can only be reported, not fixed here. -->
     <WarningsNotAsErrors>$(WarningsNotAsErrors);IL3000;IL3002</WarningsNotAsErrors>
+    <!-- Native debug symbols are several times the size of the executable. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
   <ItemGroup>
     <None Include="..\..\docs\packages\Starling.md" Pack="true" PackagePath="README.md" Visible="false" />
@@ -62,6 +74,13 @@
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
                              Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^runtimes[\\/](android|ios|tvos|maccatalyst|browser)'))" />
+    </ItemGroup>
+  </Target>
+  <!-- A native publish has no managed assemblies for these files to describe. -->
+  <Target Name="RemoveManagedSymbolsAndDocsFromNativePublish" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(PublishAot)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="'%(Extension)' == '.pdb' or '%(Extension)' == '.xml'" />
     </ItemGroup>
   </Target>
 </Project>

@@ -1,6 +1,6 @@
 # Starling
 
-The `starling` command renders web pages to PNG with Starling, an experimental web engine written in .NET. Version 0.1 is a preview and needs the .NET 11 runtime.
+The `starling` command renders web pages to PNG with Starling, an experimental web engine written in .NET. Version 0.1 is a preview. Installing it needs the .NET SDK, version 10 or later. On Linux x64 and arm64, macOS arm64 and Windows x64 the tool is a native executable. On other platforms it needs the .NET 11 runtime.
 
 ```bash
 dotnet tool install --global Starling

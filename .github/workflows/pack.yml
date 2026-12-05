@@ -3,6 +3,13 @@ name: pack
 # Packs the NuGet packages for a version tag, such as v0.1.0 or v0.2.0-preview.1,
 # then publishes them to nuget.org. The package version comes from the tag.
 #
+# The starling tool ships as one native package per platform, a
+# framework-dependent package for every other platform, and a pointer package
+# that names them. Native compilation needs a runner of the target operating
+# system, so each platform packs in its own job. Each of those jobs also uploads
+# the same native build as a standalone archive, and the last job attaches the
+# archives to a GitHub Release for the tag.
+#
 # Publishing uses nuget.org Trusted Publishing, so no API key is stored. The
 # "starling-pack" policy on nuget.org names this repository and this file.
 # Renaming this file breaks publishing until the policy is updated.
@@ -14,19 +21,11 @@ permissions:
   contents: read
 
 jobs:
-  pack:
+  version:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      # Lets the job ask GitHub for the identity token that nuget.org trusts.
-      id-token: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
       - name: Read version from tag
         id: version
         run: |
@@ -36,19 +35,124 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  portable:
+    name: pack (portable)
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
       - name: Pack Starling.Engine
-        run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=${{ steps.version.outputs.version }}
-      - name: Pack Starling
-        run: dotnet pack src/Starling.Headless -c Release -o artifacts/packages -p:Version=${{ steps.version.outputs.version }}
-      - name: Check the tool runs
-        run: |
-          dotnet tool install Starling --version ${{ steps.version.outputs.version }} --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
-          "$RUNNER_TEMP/starling-tool/starling" --help
+        run: dotnet pack src/Starling.Package -c Release -o artifacts/packages -p:Version=$VERSION
+      - name: Pack Starling.any
+        run: dotnet pack src/Starling.Headless -c Release -r any -p:PublishAot=false -o artifacts/packages -p:Version=$VERSION
       - uses: actions/upload-artifact@v7
         with:
-          name: packages-${{ steps.version.outputs.version }}
+          name: package-portable
           path: artifacts/packages/
           if-no-files-found: error
+
+  native:
+    name: pack (${{ matrix.rid }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-24.04
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
+          - rid: osx-arm64
+            os: macos-15
+          - rid: win-x64
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      STANDALONE: starling-${{ needs.version.outputs.version }}-${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Install the native toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang
+      # With no runtime identifier, pack makes the pointer package and the
+      # native package for the runner's own platform.
+      - name: Pack Starling.${{ matrix.rid }}
+        run: dotnet pack src/Starling.Headless -c Release -o artifacts/packages -p:Version=$VERSION
+      - name: Write a test page
+        run: printf '<!doctype html><h1>Starling</h1><p>pack check</p>' > "$RUNNER_TEMP/page.html"
+      - name: Check the tool runs
+        run: |
+          dotnet tool install Starling --version $VERSION --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
+          "$RUNNER_TEMP/starling-tool/starling" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/tool.png"
+          test -s "$RUNNER_TEMP/tool.png"
+      - name: Publish the standalone build
+        run: dotnet publish src/Starling.Headless -c Release -r ${{ matrix.rid }} -o "artifacts/standalone/$STANDALONE" -p:Version=$VERSION
+      - name: Check the standalone build runs
+        run: |
+          "artifacts/standalone/$STANDALONE/starling" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/standalone.png"
+          test -s "$RUNNER_TEMP/standalone.png"
+      # tar keeps the executable bit, which a zip made here would drop.
+      - name: Archive the standalone build (tar.gz)
+        if: runner.os != 'Windows'
+        run: tar -czf "artifacts/$STANDALONE.tar.gz" -C artifacts/standalone "$STANDALONE"
+      - name: Archive the standalone build (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "artifacts/standalone/$env:STANDALONE" -DestinationPath "artifacts/$env:STANDALONE.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.rid }}
+          path: artifacts/packages/Starling.${{ matrix.rid }}.${{ env.VERSION }}.nupkg
+          if-no-files-found: error
+      # Every platform job builds the same pointer package. One copy is published.
+      - uses: actions/upload-artifact@v7
+        if: matrix.rid == 'linux-x64'
+        with:
+          name: package-pointer
+          path: artifacts/packages/Starling.${{ env.VERSION }}.nupkg
+          if-no-files-found: error
+      # Uploaded as the archive itself, so the download is not a zip of an archive.
+      - uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/${{ env.STANDALONE }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          archive: false
+          if-no-files-found: error
+
+  publish:
+    needs: [version, portable, native]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Lets the job ask GitHub for the identity token that nuget.org trusts.
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: artifacts/packages
+          merge-multiple: true
       # The key from this step lasts one hour, so it runs right before the push.
       - name: Sign in to nuget.org
         id: nuget-login
@@ -56,5 +160,58 @@ jobs:
         with:
           # The nuget.org profile name that made the policy, not an email address.
           user: codymullins
+      # Installing the tool reads the pointer package first, then fetches the
+      # platform package it names. Push the pointer last so it never names a
+      # package that is not on nuget.org yet.
       - name: Publish to nuget.org
-        run: dotnet nuget push "artifacts/packages/*.nupkg" --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          pointer="artifacts/packages/Starling.$VERSION.nupkg"
+          test -f "$pointer"
+          for package in artifacts/packages/*.nupkg; do
+            if [ "$package" != "$pointer" ]; then
+              dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+            fi
+          done
+          dotnet nuget push "$pointer" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  release:
+    needs: [version, native, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      # Lets the job create the GitHub Release for the tag.
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-${{ env.VERSION }}-linux-x64.tar.gz
+          path: artifacts/standalone
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-${{ env.VERSION }}-linux-arm64.tar.gz
+          path: artifacts/standalone
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-${{ env.VERSION }}-osx-arm64.tar.gz
+          path: artifacts/standalone
+      - uses: actions/download-artifact@v8
+        with:
+          name: starling-${{ env.VERSION }}-win-x64.zip
+          path: artifacts/standalone
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes "${prerelease[@]}" \
+            "artifacts/standalone/starling-$VERSION-linux-x64.tar.gz" \
+            "artifacts/standalone/starling-$VERSION-linux-arm64.tar.gz" \
+            "artifacts/standalone/starling-$VERSION-osx-arm64.tar.gz" \
+            "artifacts/standalone/starling-$VERSION-win-x64.zip"
