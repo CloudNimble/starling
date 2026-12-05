@@ -40,3 +40,34 @@ internal sealed class GlobalPropertyCache(JsRealm realm, string name, PropertyMa
 
     public int LexicalCount { get; } = lexicalCount;
 }
+
+/// <summary>The name is not an own property of the realm's global object and
+/// resolved on its prototype chain to <see cref="Holder"/>, or to nothing when
+/// it is null. A hit requires that the global gained no property
+/// (<see cref="Layout"/> and <see cref="EntryCount"/>) and kept its
+/// <see cref="GlobalPrototype"/>, no global lexical
+/// binding was added, no prototype changed (<see cref="ProtoEpoch"/>), and
+/// the one exotic object on the chain, if any, still reports
+/// <see cref="Version"/>.</summary>
+internal sealed class GlobalInheritedCache(
+    JsRealm realm, string name, PropertyMap globalProperties, int lexicalCount, int protoEpoch, JsObject? holder)
+    : GlobalBindingCache(realm, name)
+{
+    public PropertyMap GlobalProperties { get; } = globalProperties;
+
+    public int Layout { get; } = globalProperties.Layout;
+
+    public int EntryCount { get; } = globalProperties.EntryCount;
+
+    public int LexicalCount { get; } = lexicalCount;
+
+    public int ProtoEpoch { get; } = protoEpoch;
+
+    public JsObject? Holder { get; } = holder;
+
+    public required JsObject? GlobalPrototype { get; init; }
+
+    public JsObject? Versioned { get; init; }
+
+    public long Version { get; init; }
+}

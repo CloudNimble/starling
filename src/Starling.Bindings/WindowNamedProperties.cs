@@ -30,9 +30,29 @@ internal sealed class WindowNamedProperties : JsObject
             PropertyDescriptor.Data(JsValue.String("WindowProperties"), writable: false, enumerable: false, configurable: true));
     }
 
+    private Document? _document;
+    private int _documentGeneration;
+
     /// <summary>The Window's associated document, whose tree supplies the names.
     /// Null until the window is bound to a document.</summary>
-    public Document? Document { get; set; }
+    public Document? Document
+    {
+        get => _document;
+        set
+        {
+            _document = value;
+            _documentGeneration++;
+        }
+    }
+
+    // A name no indexed element carries stays unexposed until the index gains
+    // a name or the window gets another document. A name the index holds can
+    // become exposed without that, as when its frame turns same origin.
+    protected override long? NameAbsenceVersion(string name) =>
+        _document is { } document && document.MayHaveNamedElement(name) ? null : NameAbsenceVersion();
+
+    protected override long NameAbsenceVersion() =>
+        ((long)_documentGeneration << 32) | (uint)(_document?.NamedElements.AddedNames ?? 0);
 
     public override PropertyDescriptor? GetOwnPropertyDescriptor(string name)
     {

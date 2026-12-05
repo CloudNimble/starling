@@ -107,6 +107,35 @@ public class UnresolvedGlobalReadTests
         rt.GetGlobal("r").AsString.Should().Be("[1,2]");
     }
 
+    [TestMethod]
+    public void A_repeated_inherited_or_missing_read_sees_later_bindings()
+    {
+        var rt = new JsRuntime();
+        RunOn(rt, """
+            function read() {
+              var out = [];
+              try { out.push(gone); } catch (e) { out.push(e.name); }
+              out.push(typeof inherited, typeof hasOwnProperty);
+              return out.join('/');
+            }
+            var seen = [];
+            for (var i = 0; i < 5; i++) { seen.push(read()); }
+            Object.prototype.inherited = 1;
+            seen.push(read());
+            var proto = Object.create(Object.getPrototypeOf(globalThis));
+            proto.gone = 'proto';
+            Object.setPrototypeOf(globalThis, proto);
+            seen.push(read());
+            delete Object.prototype.hasOwnProperty;
+            seen.push(read());
+            globalThis.gone = 'own';
+            seen.push(read());
+            globalThis.r = seen.slice(4).join();
+            """);
+        rt.GetGlobal("r").AsString.Should().Be(
+            "ReferenceError/undefined/function,ReferenceError/number/function,proto/number/function,proto/number/undefined,own/number/undefined");
+    }
+
     private static JsValue RunOn(JsRuntime rt, string src)
     {
         var chunk = JsCompiler.CompileForEval(new JsParser(src).ParseProgram());

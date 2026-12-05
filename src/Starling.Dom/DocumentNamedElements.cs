@@ -31,6 +31,10 @@ internal sealed class DocumentNamedElements
 
     public bool MayContain(string name) => _entries.ContainsKey(name);
 
+    /// <summary>Grows each time a name gains its first element, so a name
+    /// absent before stays absent while this is unchanged.</summary>
+    public int AddedNames { get; private set; }
+
     /// <summary>The indexed elements for <paramref name="name"/>, in no
     /// particular order. Callers check each element's attributes, because an
     /// attribute change reported without its old value leaves a stale entry.</summary>
@@ -170,6 +174,7 @@ internal sealed class DocumentNamedElements
         if (!_entries.TryGetValue(name, out var entry))
         {
             _entries[name] = element;
+            AddedNames++;
             return;
         }
 

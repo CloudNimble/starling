@@ -153,6 +153,17 @@ public class JsObject
     /// object above it lacks may still be an own property of this object.</summary>
     internal bool HasUnshadowedNames => _ownLookup == OwnLookup.StorageThenUnshadowedNames;
 
+    /// <summary>For an exotic object that keeps inline caches away: when it does
+    /// not expose <paramref name="name"/> now and will not start to before
+    /// <see cref="NameAbsenceVersion()"/> changes, that version; otherwise null.
+    /// A global read that passes through the object may then cache the
+    /// lookup, re-checking only the version.</summary>
+    protected internal virtual long? NameAbsenceVersion(string name) => null;
+
+    /// <summary>The version that <see cref="NameAbsenceVersion(string)"/>
+    /// returned while the names it promised absent stay absent.</summary>
+    protected internal virtual long NameAbsenceVersion() => 0;
+
     /// <summary>Keeps inline caches away from this object. A subclass calls
     /// it from its constructor when it overrides string-keyed property lookup
     /// (<see cref="GetOwnPropertyDescriptor(string)"/>, <see cref="Get(string)"/>,

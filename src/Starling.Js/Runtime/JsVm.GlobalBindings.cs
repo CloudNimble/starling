@@ -226,14 +226,23 @@ public sealed partial class JsVm
         // not implemented) can make the read yield undefined instead through
         // ThrowOnUnresolvedGlobalRead or LenientGlobalNames.
         var globalObj = realm.GlobalObject;
-        if (throwIfUnresolvable && !globalObj.Has(name))
+        if (ValidInheritedCache(frame.Chunk, nameIndex, realm) is { } inherited)
         {
-            if (realm.ThrowOnUnresolvedGlobalRead && !realm.LenientGlobalNames.Contains(name))
+            if (inherited.Holder is null)
             {
-                throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
+                return Unresolvable(realm, name, throwIfUnresolvable);
             }
 
-            return JsValue.Undefined;
+            if (inherited.Holder.GetOwnPropertyDescriptor(name) is { } found)
+            {
+                return found.IsAccessor ? CallGlobalGetter(realm, found.Getter) : found.Value;
+            }
+        }
+
+        if (throwIfUnresolvable && !globalObj.Has(name))
+        {
+            CacheInheritedGlobal(frame.Chunk, nameIndex, realm, name);
+            return Unresolvable(realm, name, throwIfUnresolvable);
         }
 
         // gap:opcode-fast-path-bypasses-accessors — route through
@@ -241,7 +250,81 @@ public sealed partial class JsVm
         // `location`) invokes its getter.
         var value = AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj));
         CacheGlobalProperty(frame.Chunk, nameIndex, realm, name);
+        CacheInheritedGlobal(frame.Chunk, nameIndex, realm, name);
         return value;
+    }
+
+    private static JsValue Unresolvable(JsRealm realm, string name, bool throwIfUnresolvable)
+    {
+        if (throwIfUnresolvable && realm.ThrowOnUnresolvedGlobalRead && !realm.LenientGlobalNames.Contains(name))
+        {
+            throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static GlobalInheritedCache? ValidInheritedCache(Chunk chunk, int nameIndex, JsRealm realm) =>
+        chunk.GlobalBindingCaches?[nameIndex] is GlobalInheritedCache inherited
+            && ReferenceEquals(inherited.Realm, realm)
+            && inherited.Layout == inherited.GlobalProperties.Layout
+            && inherited.EntryCount == inherited.GlobalProperties.EntryCount
+            && inherited.LexicalCount == realm.GlobalLexicals.Count
+            && inherited.ProtoEpoch == Volatile.Read(ref JsObject.ProtoEpoch)
+            && ReferenceEquals(inherited.GlobalPrototype, realm.GlobalObject.Prototype)
+            && (inherited.Versioned is null || inherited.Versioned.NameAbsenceVersion() == inherited.Version)
+            ? inherited
+            : null;
+
+    /// <summary>Caches where a name that is not an own property of the global
+    /// resolves on its prototype chain. Only ordinary prototypes and at most
+    /// one exotic object that promises a <see cref="JsObject.NameAbsenceVersion(string)"/>
+    /// qualify; a name that exotic object exposes is not cached.</summary>
+    private static void CacheInheritedGlobal(Chunk chunk, int nameIndex, JsRealm realm, string name)
+    {
+        if (realm.GlobalObject is not JsGlobalObject global
+            || global.DictionaryProperties is not { } properties
+            || properties.ContainsKey(name))
+        {
+            return;
+        }
+
+        var protoEpoch = Volatile.Read(ref JsObject.ProtoEpoch);
+        JsObject? holder = null;
+        JsObject? versioned = null;
+        long version = 0;
+        for (var o = global.GetPrototypeOf(); o is not null; o = o.GetPrototypeOf())
+        {
+            if (!o.SupportsInlineCache)
+            {
+                if (versioned is not null || o.NameAbsenceVersion(name) is not { } absent)
+                {
+                    return;
+                }
+
+                versioned = o;
+                version = absent;
+                continue;
+            }
+
+            if (o.HasUnshadowedNames)
+            {
+                return;
+            }
+
+            if (o.GetOwnPropertyDescriptor(name) is not null)
+            {
+                holder = o;
+                break;
+            }
+        }
+
+        GlobalBindingCachesOf(chunk)[nameIndex] = new GlobalInheritedCache(realm, name, properties, realm.GlobalLexicals.Count, protoEpoch, holder)
+        {
+            GlobalPrototype = global.Prototype,
+            Versioned = versioned,
+            Version = version,
+        };
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
