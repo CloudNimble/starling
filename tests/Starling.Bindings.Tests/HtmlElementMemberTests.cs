@@ -21,6 +21,21 @@ public sealed class HtmlElementMemberTests
     }
 
     [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-domtokenlist-supports", "7.1 DOMTokenList")]
+    public void Token_list_supports_reads_the_attribute_supported_tokens()
+    {
+        Run("""
+            var link = document.createElement('link');
+            var a = document.createElement('a');
+            log([link.relList.supports('stylesheet'), link.relList.supports('PreLoad'), link.relList.supports('modulepreload'),
+                link.relList.supports('bogus'), a.relList.supports('noopener'), document.createElement('form').relList.supports('x'),
+                document.createElement('iframe').sandbox.supports('allow-scripts'), link.blocking.supports('render')].join());
+            log([code(function () { document.body.classList.supports('a'); }), code(function () { link.sizes.supports('any'); }),
+                code(function () { document.createElement('output').htmlFor.supports('x'); })].join());
+            """).Should().Equal("true,true,true,false,false,false,false,true", "TypeError,TypeError,TypeError");
+    }
+
+    [SpecFact]
     [Spec("html", Html + "scripting.html#dom-script-async", "4.12.1 The script element")]
     public void Script_async_follows_the_force_async_flag()
     {

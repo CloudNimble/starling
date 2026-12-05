@@ -134,6 +134,13 @@ internal static partial class CollectionsBindings
             var arg1 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
             return JsValue.Boolean(self.ReplaceTokens(arg0, arg1));
         });
+        IdlInterfaces.Operation(realm, prototype, "supports", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DomTokenList>(realm, thisValue, "DOMTokenList", "supports");
+            IdlMarshal.RequireArguments(realm, args, 1, "DOMTokenList", "supports");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return DOMTokenListSupports(realm, self, thisValue.AsObject, arg0);
+        });
         IdlInterfaces.Accessor(realm, prototype, "value", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<DomTokenList>(realm, thisValue, "DOMTokenList", "value").Value), (thisValue, value) => IdlMarshal.Receiver<DomTokenList>(realm, thisValue, "DOMTokenList", "value").Value = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
@@ -152,6 +159,8 @@ internal static partial class CollectionsBindings
 
     internal static readonly IdlLegacyObject<NamedNodeMap>.Indexed NamedNodeMapProperties = new(
         self => self.Count, (realm, self, index) => IdlMarshal.Wrap<AttrNode>(realm, self.ItemAt(index)), new(self => self.SupportedNames, (realm, self, key) => IdlMarshal.Wrap<AttrNode>(realm, self.NamedProperty(key)), Enumerable: false));
+
+    private static partial JsValue DOMTokenListSupports(JsRealm realm, DomTokenList self, JsObject wrapper, string @token);
 
     private static partial void InstallDOMTokenListIterable(JsRealm realm, JsObject prototype);
 }

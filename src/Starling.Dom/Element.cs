@@ -283,7 +283,10 @@ public class Element : Node
         ArgumentException.ThrowIfNullOrEmpty(attributeName);
         return new DomTokenList(
             () => GetAttribute(attributeName),
-            value => SetAttribute(attributeName, value));
+            value => SetAttribute(attributeName, value))
+        {
+            SupportedTokens = HtmlSupportedTokens.For(this, attributeName),
+        };
     }
 
     /// <summary>
