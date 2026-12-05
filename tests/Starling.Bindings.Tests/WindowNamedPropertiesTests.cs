@@ -417,7 +417,7 @@ public sealed class WindowNamedPropertiesTests
 
     [SpecFact]
     [Spec("html", NamedAccess, NamedAccessSection)]
-    public async Task Only_a_same_origin_frame_name_is_a_named_property()
+    public async Task A_cross_origin_frame_name_is_named_only_when_an_element_also_carries_it()
     {
         await using var server = await LocalServer.Start(ctx => WriteHtml(ctx, "<p>child</p>"));
         await using var other = await LocalServer.Start(ctx => WriteHtml(ctx, "<p>other</p>"));
@@ -426,7 +426,13 @@ public sealed class WindowNamedPropertiesTests
             var loaded = 0;
             function onFrameLoad() {
               if (++loaded < 2) { return; }
-              log([sameFrame === same.contentWindow, typeof crossFrame, 'crossFrame' in window].join());
+              var before = [sameFrame === same.contentWindow, typeof crossFrame, 'crossFrame' in window].join();
+              var clash = document.createElement('div');
+              clash.id = 'crossFrame';
+              document.body.appendChild(clash);
+              var denied;
+              try { crossFrame.document; denied = 'readable'; } catch (e) { denied = e.name; }
+              log(before + '|' + [crossFrame === cross.contentWindow, denied].join());
             }
             var same = document.createElement('iframe');
             same.name = 'sameFrame';
@@ -442,7 +448,7 @@ public sealed class WindowNamedPropertiesTests
 
         await page.PumpUntilLogged(1);
 
-        page.Log.Should().Equal("true,undefined,false");
+        page.Log.Should().Equal("true,undefined,false|true,SecurityError");
     }
 
     [SpecFact]

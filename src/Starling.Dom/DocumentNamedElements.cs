@@ -50,6 +50,12 @@ internal sealed class DocumentNamedElements
         into.AddRange(((Dictionary<Element, int>)entry).Keys);
     }
 
+    /// <summary>The only element indexed for <paramref name="name"/>, or null
+    /// when there is none or more than one. The caller checks its attributes,
+    /// as for <see cref="CollectCandidates"/>.</summary>
+    public Element? SingleCandidate(string name) =>
+        _entries.TryGetValue(name, out var entry) ? entry as Element : null;
+
     /// <summary>Indexes <paramref name="root"/> and its descendants. Shadow
     /// trees are not part of the document tree, so they are skipped.</summary>
     public void AddSubtree(Node root)

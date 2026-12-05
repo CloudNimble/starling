@@ -98,11 +98,26 @@ internal sealed class WindowNamedProperties : JsObject
         return true;
     }
 
-    // HTML §7.2.2.3 [[GetOwnProperty]] steps: a child navigable wins over every
-    // element; otherwise one element, or an HTMLCollection of all of them.
-    // Only several matches need the tree walk that puts them in tree order.
+    // HTML §7.2.2.3: a name is supported when an element carries it, or when
+    // the first child navigable with that target name is same origin (the
+    // "document-tree child navigable target name property set"). A supported
+    // name reads as the first such navigable's WindowProxy, even a cross-origin
+    // one, else as its one element or an HTMLCollection. Only several matches
+    // need the tree walk that puts them in tree order.
     private JsValue Lookup(Document document, string name)
     {
+        if (document.NamedElements.SingleCandidate(name) is { } single)
+        {
+            var isNamedObject = IsNamedObject(single, name);
+            if (IsChildNavigableNamed(single, name) && FrameWindow(single, out var sameOrigin) is { IsNull: false } window
+                && (sameOrigin || isNamedObject))
+            {
+                return window;
+            }
+
+            return isNamedObject ? IdlMarshal.Wrap(_realm, single) : JsValue.Null;
+        }
+
         var candidates = new List<Element>();
         document.NamedElements.CollectCandidates(name, candidates);
         Element? navigable = null;
@@ -116,7 +131,8 @@ internal sealed class WindowNamedProperties : JsObject
                 navigable ??= candidate;
                 navigables++;
             }
-            else if (IsNamedObject(candidate, name))
+
+            if (IsNamedObject(candidate, name))
             {
                 namedObject ??= candidate;
                 namedObjects++;
@@ -128,11 +144,10 @@ internal sealed class WindowNamedProperties : JsObject
             navigable = FirstChildNavigable(document, name);
         }
 
-        // HTML "document-tree child navigable target name property set": only the
-        // first navigable with a name counts, and only when it is same origin.
-        if (navigable is not null && SameOriginFrameWindow(navigable) is { IsNull: false } window)
+        if (navigable is not null && FrameWindow(navigable, out var navigableSameOrigin) is { IsNull: false } frameWindow
+            && (navigableSameOrigin || namedObjects > 0))
         {
-            return window;
+            return frameWindow;
         }
 
         return namedObjects > 1
@@ -181,12 +196,17 @@ internal sealed class WindowNamedProperties : JsObject
         return result;
     }
 
-    private JsValue SameOriginFrameWindow(Element frame)
+    private JsValue FrameWindow(Element frame, out bool sameOrigin)
     {
         var context = IFrameBinding.EnsureContext(frame);
         IFrameBinding.EnsureContentWindow(_realm, context);
-        return context.Runtime is { } runtime && WindowProxies.SameOrigin(_realm, runtime.Realm)
-            ? JsValue.Object(WindowProxies.For(_realm, runtime.Realm))
-            : JsValue.Null;
+        if (context.Runtime is not { } runtime)
+        {
+            sameOrigin = false;
+            return JsValue.Null;
+        }
+
+        sameOrigin = WindowProxies.SameOrigin(_realm, runtime.Realm);
+        return JsValue.Object(WindowProxies.For(_realm, runtime.Realm));
     }
 }
