@@ -1524,6 +1524,13 @@ public abstract class Node : EventTarget
 
     internal void SetOwnerDocumentRecursive(Document? document)
     {
+        // Every node of a tree shares one node document, so a subtree that
+        // already belongs to the document needs no walk.
+        if (this is not Document && ReferenceEquals(OwnerDocument, document))
+        {
+            return;
+        }
+
         if (OwnerDocument is { } oldDocument && document is not null && !ReferenceEquals(oldDocument, document))
         {
             DomRange.OnAdopting(this, oldDocument, document);
