@@ -50,10 +50,6 @@ public static class WindowBinding
     // getBoundingClientRect / offsetWidth / getComputedStyle.
     private static readonly ConditionalWeakTable<JsRealm, ILayoutHost> RealmToLayoutHost = new();
 
-    // realm → animation host (optional): the Web Animations API backend that
-    // element.animate() registers script animations with.
-    private static readonly ConditionalWeakTable<JsRealm, IAnimationHost> RealmToAnimationHost = new();
-
     private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport);
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
@@ -82,16 +78,12 @@ public static class WindowBinding
             RealmToLayoutHost.AddOrUpdate(realm, layoutHost);
         }
 
-        if (options.AnimationHost is { } animationHost)
-        {
-            RealmToAnimationHost.AddOrUpdate(realm, animationHost);
-        }
-
         // 1) EventTarget + Event + Node/Element/Document prototypes.
         EventTargetBinding.Install(realm);
         NodeBindings.Install(realm);
         DomExceptionBinding.Install(realm);
         CoreWebApiBinding.Install(runtime);
+        FileApiBinding.Install(runtime, options.HttpClient?.BlobUrls);
         CustomElementsBinding.Install(runtime, document);
 
         // 2) Window interface: Web IDL §3.7.4 puts the named properties object between
@@ -162,7 +154,7 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock));
+        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), state.Clipboard);
         var host = new Hosting.WindowHost(state, navigator);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
         DomStringListBindings.Install(realm);
@@ -253,6 +245,7 @@ public static class WindowBinding
         RangeBindings.Install(realm);
         SelectionBindings.Install(realm);
         GeometryBindings.InstallWindow(realm);
+        SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
 
@@ -264,6 +257,7 @@ public static class WindowBinding
         // 13) CSS-V1 JS-OM: window.CSS namespace (Typed OM numeric factories,
         //     CSS.escape, CSS.registerProperty) + CSSStyleValue.parse.
         CssBinding.Install(realm);
+        WebAnimationsBinding.Install(runtime, document);
 
         // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor.
         FontFaceBinding.Install(runtime, document, options.HttpClient);
@@ -306,12 +300,6 @@ public static class WindowBinding
         host.SetRootScrollOffset(x, y);
         return JsValue.Undefined;
     }
-
-    /// <summary>Resolve the optional Web Animations host for the realm; null
-    /// when no engine host was installed (the binding then exposes a no-op
-    /// Animation control surface).</summary>
-    internal static IAnimationHost? AnimationHostForRealm(JsRealm realm)
-        => RealmToAnimationHost.TryGetValue(realm, out var h) ? h : null;
 
     /// <summary>Install <c>window.getComputedStyle(elt, pseudoElt)</c>
     /// (CSSOM §9). Each call returns a new read-only declaration that reads
@@ -588,6 +576,10 @@ public static class WindowBinding
         }
     }
 
+    /// <summary>HTML transient activation of the realm's window. A realm without a window has none.</summary>
+    internal static bool HasTransientActivation(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) && parts.Host.Navigator.UserActivation.IsActive;
+
     /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
     /// it to the window target for host-driven document loading.</summary>
     public static void FireDomContentLoaded(JsRuntime runtime)
@@ -756,7 +748,6 @@ public readonly record struct WindowInstallOptions(
     StarlingHttpClient? HttpClient = null,
     CookieJar? CookieJar = null,
     ILayoutHost? LayoutHost = null,
-    IAnimationHost? AnimationHost = null,
     Func<double>? MonotonicTimeMs = null)
 {
     /// <summary>Value of <c>window.devicePixelRatio</c>; null means 1.</summary>

@@ -199,7 +199,7 @@ public sealed class ElementInterfacePrototypeTests
             var math = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math');
             var div = document.createElement('div');
             result =
-                Object.getPrototypeOf(svg) === SVGElement.prototype &&
+                Object.getPrototypeOf(svg) === SVGSVGElement.prototype && (svg instanceof SVGElement) &&
                 (svg instanceof Element) && !(svg instanceof HTMLElement) &&
                 Object.getPrototypeOf(math) === MathMLElement.prototype &&
                 (math instanceof Element) && !(math instanceof SVGElement) &&

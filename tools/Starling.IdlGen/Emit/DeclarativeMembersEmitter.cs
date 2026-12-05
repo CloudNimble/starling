@@ -168,12 +168,12 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             string invalid = row.GetProperty("invalid").GetString()!;
             string empty = row.TryGetProperty("empty", out var alias) ? alias.GetString()! : invalid;
             var keywords = row.GetProperty("keywords").EnumerateArray().Select(k => k.GetString()!).ToArray();
-            if (!model.Interfaces.TryGetValue(iface, out var owner) || !InheritsFrom(owner, "HTMLElement")
+            if (!model.Interfaces.TryGetValue(iface, out var owner) || !InheritsFrom(owner, "Element")
                 || owner.Members.OfType<IdlAttribute>().SingleOrDefault(a => a.Name == name) is not
                 { Type.Name: "DOMString", Readonly: false, Static: false } attr
                 || attr.Type.Nullable != (missing is null))
             {
-                throw new InvalidOperationException($"Enumerated attribute {iface}.{name} does not match a writable HTML string attribute in IDL.");
+                throw new InvalidOperationException($"Enumerated attribute {iface}.{name} does not match a writable element string attribute in IDL.");
             }
 
             if (string.IsNullOrEmpty(content) || keywords.Length == 0 || keywords.Any(k => k is null || !Ascii.IsValid(k))

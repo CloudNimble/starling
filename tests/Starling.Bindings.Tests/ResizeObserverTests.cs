@@ -352,7 +352,7 @@ public sealed class ResizeObserverTests
         public bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics)
         {
             var found = TryGetBoxSizes(element, out var s);
-            metrics = new OffsetMetrics(s.BorderWidth, s.BorderHeight, 0, 0, s.BorderWidth, s.BorderHeight);
+            metrics = new OffsetMetrics(s.BorderWidth, s.BorderHeight, 0, 0, s.BorderWidth, s.BorderHeight, null);
             return found;
         }
 

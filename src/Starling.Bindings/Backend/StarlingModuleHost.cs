@@ -153,7 +153,7 @@ internal sealed class StarlingModuleHost : IModuleHost
             }
         }
 
-        if (url.IsHttp || url.IsHttps)
+        if (url.IsHttp || url.IsHttps || url.IsBlob)
         {
             var response = _http.GetAsync(url, _ct).GetAwaiter().GetResult();
             return response.IsOk && response.Value.StatusCode is >= 200 and < 400

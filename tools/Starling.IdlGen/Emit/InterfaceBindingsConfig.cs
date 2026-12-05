@@ -35,6 +35,10 @@ public sealed record ExoticInterface(string Interface, string Implementation)
 
     /// <summary>The implementation method behind an anonymous indexed getter.</summary>
     public string? IndexedGetter { get; init; }
+
+    /// <summary>The implementation method that an anonymous indexed setter
+    /// calls with the converted value and the index.</summary>
+    public string? IndexedSetter { get; init; }
 }
 
 /// <summary>The content of <c>Data/interface-bindings.json</c>: what every

@@ -213,6 +213,9 @@ public sealed record LinearEasingFunction : TimingFunction
 
     public LinearEasingFunction(IReadOnlyList<(double Input, double Output)> points) => _points = points;
 
+    /// <summary>The control points, with every input position resolved.</summary>
+    public IReadOnlyList<(double Input, double Output)> Points => _points;
+
     public override double Evaluate(double t)
     {
         var count = _points.Count;

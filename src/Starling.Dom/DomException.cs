@@ -22,3 +22,21 @@ public sealed class DomException : Exception
 
     public static DomException Create(string name, string message) => new(name, message, null);
 }
+
+/// <summary>A Web IDL TypeError raised by a spec algorithm in the DOM layer,
+/// such as an out-of-range enumeration value. The bindings layer throws a JS
+/// TypeError.</summary>
+public sealed class WebIdlTypeError : Exception
+{
+    public WebIdlTypeError() : base()
+    {
+    }
+
+    public WebIdlTypeError(string message) : base(message)
+    {
+    }
+
+    public WebIdlTypeError(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}

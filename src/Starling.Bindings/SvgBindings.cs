@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Svg;
+using Starling.Dom.Svg;
+using Starling.Js.Runtime;
+
+namespace Starling.Bindings;
+
+// The SVG members that take a DOMMatrix2DInit dictionary or a Trusted Types
+// union. The generator converts neither.
+internal static partial class SvgBindings
+{
+    // Starling has no Trusted Types, so the TrustedScriptURL arm of the union
+    // never matches and the value converts to a string.
+    private static partial JsValue GetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper) =>
+        IdlMarshal.WrapString(self.BaseVal);
+
+    private static partial void SetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper, JsValue value) =>
+        self.BaseVal = IdlMarshal.ToDomString(realm, value);
+
+    private static partial JsValue SVGSVGElementCreateSVGTransformFromMatrix(JsRealm realm, SvgSvgElement self, JsValue[] args) =>
+        IdlInterfaces.Wrap(realm, self.CreateSVGTransformFromMatrix(GeometryBindings.ToMatrix2D(realm, IdlMarshal.Argument(args, 0))));
+
+    private static partial JsValue SVGTransformListCreateSVGTransformFromMatrix(JsRealm realm, SvgTransformList self, JsValue[] args) =>
+        IdlInterfaces.Wrap(realm, SvgTransformList.CreateSVGTransformFromMatrix(GeometryBindings.ToMatrix2D(realm, IdlMarshal.Argument(args, 0))));
+
+    private static partial JsValue SVGTransformSetMatrix(JsRealm realm, SvgTransform self, JsValue[] args)
+    {
+        self.SetMatrix(GeometryBindings.ToMatrix2D(realm, IdlMarshal.Argument(args, 0)));
+        return JsValue.Undefined;
+    }
+}

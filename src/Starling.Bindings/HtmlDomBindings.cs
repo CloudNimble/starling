@@ -124,7 +124,7 @@ internal static partial class HtmlDomBindings
             : IFrameBinding.WindowForDocument(realm, self) is { } window ? JsValue.Object(window) : JsValue.Null;
 
     private static partial JsValue DocumentStyleSheets(JsRealm realm, Document self, JsObject wrapper) => CssomBinding.StyleSheetsAccessor(realm, JsValue.Object(wrapper));
-    private static partial JsValue DocumentGetAnimations(JsRealm realm, Document self, JsObject wrapper) => WebAnimationsBinding.GetAnimations(realm, null);
+    private static partial JsValue DocumentGetAnimations(JsRealm realm, Document self, JsObject wrapper) => WebAnimationsBinding.GetTreeAnimations(realm, self);
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
@@ -140,46 +140,28 @@ internal static partial class HtmlDomBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue HTMLInputElementValidity(JsRealm realm, Element self, JsObject wrapper) =>
-        JsValue.Object(NodeBindings.BuildValidityObject(realm, HtmlFormControls.Validity(self)));
+    private static partial JsValue SVGElementFocus(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsValue[] args) => HTMLElementFocus(realm, self, args);
+    private static partial JsValue MathMLElementFocus(JsRealm realm, Element self, JsValue[] args) => HTMLElementFocus(realm, self, args);
 
-    // These accessors sit on Element.prototype, so a non-HTML element must behave as
-    // if HTMLElement's members were absent: no value and no effect.
     private static partial JsValue GetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper) =>
-        self.Namespace == Element.HtmlNamespace ? JsValue.String(RenderedText.Get(LayoutHostFor(realm, self.OwnerDocument), self)) : JsValue.Undefined;
+        JsValue.String(RenderedText.Get(LayoutHostFor(realm, self.OwnerDocument), self));
 
-    private static partial void SetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper, JsValue value)
-    {
-        if (self.Namespace == Element.HtmlNamespace)
-        {
-            self.SetInnerText(LegacyNullToEmptyString(realm, value));
-        }
-    }
+    private static partial void SetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper, JsValue value) =>
+        self.SetInnerText(LegacyNullToEmptyString(realm, value));
 
     private static partial JsValue GetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper) =>
         GetHTMLElementInnerText(realm, self, wrapper);
 
-    private static partial void SetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper, JsValue value)
-    {
-        if (self.Namespace == Element.HtmlNamespace)
-        {
-            self.SetOuterText(LegacyNullToEmptyString(realm, value));
-        }
-    }
+    private static partial void SetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper, JsValue value) =>
+        self.SetOuterText(LegacyNullToEmptyString(realm, value));
 
     private static string LegacyNullToEmptyString(JsRealm realm, JsValue value) => value.IsNull ? "" : IdlMarshal.ToDomString(realm, value);
 
-    private static partial JsValue HTMLElementDataset(JsRealm realm, Element self, JsObject wrapper)
-    {
-        var value = wrapper.Get("__dataset__");
-        if (value.IsUndefined)
-        {
-            value = JsValue.Object(new JsDatasetObject(realm.ObjectPrototype, self));
-            wrapper.Set("__dataset__", value);
-        }
-
-        return value;
-    }
+    private static partial JsValue HTMLElementDataset(JsRealm realm, Element self, JsObject wrapper) => IdlInterfaces.Wrap(realm, DomStringMap.For(self));
+    private static partial JsValue SVGElementDataset(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
+    private static partial JsValue MathMLElementDataset(JsRealm realm, Element self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
+    private static partial JsValue SVGElementStyle(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
+    private static partial JsValue MathMLElementStyle(JsRealm realm, Element self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
 
     private static partial JsValue HTMLElementStyle(JsRealm realm, Element self, JsObject wrapper)
     {
@@ -198,7 +180,7 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildInlineStyleMap(realm, self));
     private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildComputedStyleMap(realm, self));
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
-    private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetAnimations(realm, self);
+    private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetElementAnimations(realm, self, args);
 
     private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string property)
     {
@@ -249,6 +231,7 @@ internal static partial class HtmlDomBindings
     private static OffsetMetrics Offsets(JsRealm realm, Element self) =>
         WindowBinding.LayoutHostForRealm(realm)?.TryGetOffsetMetrics(self, out var offsets) == true ? offsets : default;
 
+    private static partial JsValue HTMLElementOffsetParent(JsRealm realm, Element self, JsObject wrapper) => IdlMarshal.Wrap(realm, Offsets(realm, self).OffsetParent);
     private static partial JsValue HTMLElementOffsetLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetLeft);
     private static partial JsValue HTMLElementOffsetTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetTop);
     private static partial JsValue HTMLElementOffsetWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetWidth);

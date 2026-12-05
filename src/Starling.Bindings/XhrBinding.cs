@@ -206,7 +206,7 @@ internal static partial class WebXhrBindings
     {
         var realm = runtime.Realm;
         var request = x.Request;
-        var wire = request.ToWire(body);
+        var wire = request.ToWire(body) is { } prepared ? FileApiBinding.WithBlobUrlEntry(realm, prepared) : null;
         request.BeginSend(body.Length);
         var upload = UploadTarget(realm, x);
         x.UploadListening = upload.HasListeners;

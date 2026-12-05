@@ -535,7 +535,7 @@ internal sealed class PageDriver : IDisposable
         }
 
         Focus(open.Page, field.Element);
-        HtmlFormControls.SetValue(field.Element, text);
+        HtmlFormControls.SetValueFromUser(field.Element, text);
         Dispatch(open.Page, field.Element, new InputEvent("input", new EventInit(Bubbles: true))
         {
             Data = text,
