@@ -32,7 +32,7 @@ public sealed class HtmlElementMemberTests
                 document.createElement('iframe').sandbox.supports('allow-scripts'), link.blocking.supports('render')].join());
             log([code(function () { document.body.classList.supports('a'); }), code(function () { link.sizes.supports('any'); }),
                 code(function () { document.createElement('output').htmlFor.supports('x'); })].join());
-            """).Should().Equal("true,true,true,false,false,false,false,true", "TypeError,TypeError,TypeError");
+            """).Should().Equal("true,true,true,false,false,false,true,true", "TypeError,TypeError,TypeError");
     }
 
     [SpecFact]

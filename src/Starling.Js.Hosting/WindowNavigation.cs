@@ -48,16 +48,17 @@ public sealed class WindowNavigation : EventTarget
     private readonly bool _opaqueOrigin;
     private readonly Dictionary<string, NavigationHistoryEntry> _entries = new(StringComparer.Ordinal);
 
-    /// <summary>Starts the view for the document of <paramref name="history"/>'s current entry.
-    /// <paramref name="fullyActive"/> reports whether that document is still fully active.</summary>
-    public WindowNavigation(SessionHistory history, Func<bool> fullyActive)
+    /// <summary>Starts the view for <paramref name="document"/>, the document of <paramref name="history"/>'s
+    /// current entry. <paramref name="fullyActive"/> reports whether that document is still fully active.</summary>
+    public WindowNavigation(SessionHistory history, Document document, Func<bool> fullyActive)
     {
         ArgumentNullException.ThrowIfNull(history);
+        ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(fullyActive);
         _history = history;
         _documentEntry = history.CurrentEntry;
         _fullyActive = fullyActive;
-        _opaqueOrigin = OriginOf(_documentEntry.Url) is not { IsOpaque: false };
+        _opaqueOrigin = document.SandboxedOrigin is not null || OriginOf(_documentEntry.Url) is not { IsOpaque: false };
         Activation = CreateActivation(history.Activation);
     }
 

@@ -88,6 +88,12 @@ internal static partial class HtmlDomBindings
     private static partial void SetDocumentDomain(JsRealm realm, Document self, JsObject wrapper, JsValue value)
     {
         var given = IdlMarshal.ToUsvString(realm, value);
+        if (self.ActiveSandboxingFlags.Has(SandboxingFlag.DocumentDomain))
+        {
+            throw DomExceptionBinding.Throw(IFrameBinding.RealmForDocument(realm, self) ?? realm, "SecurityError",
+                "Failed to set document.domain: the document is sandboxed.");
+        }
+
         if (EffectiveDomain(realm, self) is not { } domain || !given.Equals(domain, StringComparison.OrdinalIgnoreCase))
         {
             throw DomExceptionBinding.Throw(IFrameBinding.RealmForDocument(realm, self) ?? realm, "SecurityError",

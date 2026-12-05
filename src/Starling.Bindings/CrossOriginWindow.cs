@@ -312,8 +312,10 @@ internal sealed class CrossOriginLocation : JsObject
             return;
         }
 
-        WindowBinding.LocationNavigate(_target, WindowBinding.AssociatedDocument(_target), parsed.Value.ToString(), replace,
-            WindowProxies.OriginOf(_accessor));
+        if (!WindowBinding.LocationNavigate(_accessor, _target, WindowBinding.AssociatedDocument(_target), parsed.Value.ToString(), replace))
+        {
+            throw DomExceptionBinding.Throw(_accessor, "SecurityError", "The sandbox of this frame does not allow it to navigate that window.");
+        }
     }
 
     private JsThrow Denied(string name) =>

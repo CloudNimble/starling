@@ -14,9 +14,17 @@ internal static class HtmlSupportedTokens
     // blocking tokens, whether or not the user agent blocks rendering.
     private static readonly FrozenSet<string> Blocking = new[] { "render" }.ToFrozenSet(StringComparer.Ordinal);
 
-    // noopener, noreferrer and opener on a, area and form, and every sandbox
-    // keyword, count only when the user agent supports them. Starling processes none.
+    // noopener, noreferrer and opener on a, area and form count only when the
+    // user agent supports them. Starling processes none.
     private static readonly FrozenSet<string> None = FrozenSet<string>.Empty;
+
+    // HTML §4.8.5: the sandbox keywords whose restrictions Starling enforces. The
+    // popup, download, modal, pointer lock, orientation lock and presentation
+    // keywords lift restrictions on features Starling does not have.
+    private static readonly FrozenSet<string> Sandbox = new[]
+    {
+        "allow-forms", "allow-same-origin", "allow-scripts", "allow-top-navigation", "allow-top-navigation-by-user-activation",
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>The supported tokens of <paramref name="attributeName"/> on
     /// <paramref name="element"/>, or null when the attribute defines none.</summary>
@@ -31,7 +39,7 @@ internal static class HtmlSupportedTokens
         {
             ("link", "rel") => LinkRel,
             ("a" or "area" or "form", "rel") => None,
-            ("iframe", "sandbox") => None,
+            ("iframe", "sandbox") => Sandbox,
             ("link" or "script" or "style", "blocking") => Blocking,
             _ => null,
         };
