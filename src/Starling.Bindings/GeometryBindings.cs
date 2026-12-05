@@ -197,7 +197,7 @@ internal static partial class GeometryBindings
         return new DomPointInit(x, y, z, w);
     }
 
-    private static DomRectInit ToRectInit(JsRealm realm, JsValue value)
+    internal static DomRectInit ToRectInit(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "DOMRectInit");
         double height = Member(realm, dictionary, "height") ?? 0;
