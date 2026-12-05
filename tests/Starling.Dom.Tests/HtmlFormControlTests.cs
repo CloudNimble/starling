@@ -162,7 +162,11 @@ public sealed class HtmlFormControlTests
         Element? submitter = null;
         Element? submitted = null;
         form.AddEventListener("submit", e => submitter = ((SubmitEvent)e).Submitter);
-        HtmlActivation.SetFormSubmissionHandler(doc, (f, _) => submitted = f);
+        HtmlActivation.SetFormSubmissionHandler(doc, (f, _, _) =>
+        {
+            submitted = f;
+            return true;
+        });
 
         HtmlActivation.Submit(form, button, submittedFromSubmitMethod: false, userInvolved: false);
 
