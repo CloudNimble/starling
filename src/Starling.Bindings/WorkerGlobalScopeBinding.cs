@@ -158,6 +158,7 @@ internal sealed class DedicatedWorkerScope
         PerformanceBinding.Install(_runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds);
         CryptoBinding.Install(_runtime);
+        WebAssemblyBinding.Install(_runtime);
 
         InstallGlobalScope();
         RemoveWindowOnlyInterfaces();
@@ -297,7 +298,9 @@ internal sealed class DedicatedWorkerScope
 
         if (rethrow)
         {
-            new JsVm(_runtime).Run(chunk);
+            // importScripts() runs inside the caller's script, so the
+            // microtask checkpoint waits until that script ends.
+            new JsVm(_runtime).RunEval(chunk);
             return;
         }
 

@@ -12,6 +12,7 @@ namespace Starling.Bindings.Tests;
 /// its own thread, so every test pumps the page until a bounded condition holds.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class WorkerTests
 {
     private const string PageUrl = "https://example.test/app/index.html";
@@ -205,7 +206,7 @@ public sealed class WorkerTests
                 typeof setTimeout, typeof queueMicrotask, typeof structuredClone, typeof console.log, typeof performance.now(),
                 typeof crypto.getRandomValues, typeof URL, typeof TextEncoder, typeof TextDecoder, typeof fetch, typeof AbortController,
                 typeof Event, typeof ReadableStream, typeof MessageChannel, typeof importScripts, typeof postMessage, typeof close,
-                typeof onmessage, typeof onerror, typeof onunhandledrejection, typeof onmessageerror, typeof reportError];
+                typeof onmessage, typeof onerror, typeof onunhandledrejection, typeof onmessageerror, typeof reportError, typeof WebAssembly.Module];
             postMessage(facts.join('|'));
             """);
         using var page = new LoopbackPage(PageUrl);
@@ -218,7 +219,33 @@ public sealed class WorkerTests
 
         page.Log.Should().Equal("true|true|true|true|calc|undefined|undefined|undefined|undefined|undefined|undefined|true|data:|true"
             + "|true|true|true|true|function|function|function|function|number|function|function|function|function|function|function"
-            + "|function|function|function|function|function|function|object|object|object|object|function");
+            + "|function|function|function|function|function|function|object|object|object|object|function|function");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers", "8.6 Timers")]
+    public async Task Worker_timers_follow_real_time_and_do_not_starve_messages()
+    {
+        var worker = DataWorker("""
+            function spin() { setTimeout(spin, 0); }
+            spin();
+            var start = performance.now();
+            while (performance.now() - start < 100) { }
+            var set = performance.now();
+            // Timers count whole milliseconds, so a 50 ms delay can end up to 1 ms early on this finer clock.
+            setTimeout(function () { postMessage('delay:' + (performance.now() - set >= 49)); }, 50);
+            onmessage = function (e) { postMessage('reply:' + e.data); };
+            """);
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var worker = new Worker({{worker}});
+            worker.onmessage = function (e) { log(e.data); };
+            worker.postMessage('ping');
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().Equal("reply:ping", "delay:true");
     }
 
     [SpecFact]
@@ -376,6 +403,75 @@ public sealed class WorkerTests
         await page.PumpUntilLogged(1);
 
         page.Log.Should().Equal("a,b|NetworkError|RangeError");
+    }
+
+    [SpecFact]
+    [Spec("html", ImportUrl, ImportSection)]
+    public async Task ImportScripts_shares_globals_and_defers_microtasks_to_the_end_of_the_caller()
+    {
+        var library = "data:text/javascript," + Uri.EscapeDataString("let shared = 'lexical'; order.push('import');");
+        var worker = DataWorker($$"""
+            var order = [];
+            Promise.resolve().then(function () { order.push('micro'); postMessage(order.join(',') + '|' + shared); });
+            importScripts('{{library}}');
+            order.push('sync');
+            """);
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var worker = new Worker({{worker}});
+            worker.onmessage = function (e) { log(e.data); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("import,sync,micro|lexical");
+    }
+
+    [SpecFact]
+    [Spec("html", ScopeUrl, ScopeSection)]
+    public async Task Fetch_in_a_worker_resolves_against_the_worker_script()
+    {
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            var path = ctx.Request.Url!.AbsolutePath;
+            ctx.Response.ContentType = "text/javascript";
+            var body = path == "/scripts/worker.js"
+                ? "fetch('data.txt').then(function (r) { return r.text(); }).then(function (t) { postMessage([t, new Request('x').url === location.origin + '/scripts/x', location.pathname].join('|')); });"
+                : "from " + path;
+            ctx.Response.OutputStream.Write(Encoding.UTF8.GetBytes(body));
+        });
+        using var page = new LoopbackPage(server.BaseUrl + "/index.html");
+        page.Run("""
+            var worker = new Worker('scripts/worker.js');
+            worker.onmessage = function (e) { log(e.data); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("from /scripts/data.txt|true|/scripts/worker.js");
+    }
+
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#http-redirect-fetch", "4.4 HTTP-redirect fetch")]
+    public async Task A_redirect_loop_fails_the_worker_script_fetch()
+    {
+        var requests = 0;
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            Interlocked.Increment(ref requests);
+            ctx.Response.StatusCode = 302;
+            ctx.Response.Headers["Location"] = "/loop.js";
+        });
+        using var page = new LoopbackPage(server.BaseUrl + "/index.html");
+        page.Run("""
+            var worker = new Worker('loop.js');
+            worker.onerror = function (e) { log(e.type); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("error");
+        Volatile.Read(ref requests).Should().Be(21);
     }
 
     [SpecFact]
