@@ -48,6 +48,7 @@ public static class NodeBindings
         HtmlDomBindings.Install(realm);
         PointerCaptureBindings.Install(realm);
         FormCollectionBindings.Install(realm);
+        HtmlMembersBindings.Install(realm);
     }
 
     /// <summary>The effects of a write to a reflected attribute other than the
@@ -438,13 +439,6 @@ public static class NodeBindings
         // HTMLDocument is an alias for Document (HTML §3.1).
         realm.GlobalObject.DefineOwnProperty("HTMLDocument",
             PropertyDescriptor.Data(JsValue.Object(docCtor), writable: true, enumerable: false, configurable: true));
-        var domImplProto = new JsObject(realm.ObjectPrototype);
-        var domImplCtor = new JsNativeFunction(realm, "DOMImplementation", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: false);
-        domImplCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(domImplProto), writable: false, enumerable: false, configurable: false));
-        realm.GlobalObject.DefineOwnProperty("DOMImplementation",
-            PropertyDescriptor.Data(JsValue.Object(domImplCtor), writable: true, enumerable: false, configurable: true));
     }
 
     // ---- helpers ---------------------------------------------------------

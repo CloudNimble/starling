@@ -9,22 +9,6 @@ namespace Starling.Bindings;
 
 internal static partial class HtmlDomBindings
 {
-    private static partial JsValue DocumentImplementation(JsRealm realm, Document self, JsObject wrapper)
-    {
-        var cached = wrapper.Get("__domImpl__");
-        if (cached.IsUndefined)
-        {
-            var instance = new JsObject(realm.ObjectPrototype);
-            InstallDOMImplementation(realm, instance, self.Implementation);
-            EventTargetBinding.DefineMethod(realm, instance, "createDocumentFragment",
-                (_, _) => IdlMarshal.Wrap(realm, new Document().CreateDocumentFragment()), length: 0);
-            cached = JsValue.Object(instance);
-            wrapper.Set("__domImpl__", cached);
-        }
-
-        return cached;
-    }
-
     private static partial JsValue GetDocumentBody(JsRealm realm, Document self, JsObject wrapper) => IdlMarshal.Wrap(realm, self.HtmlBody);
     private static partial void SetDocumentBody(JsRealm realm, Document self, JsObject wrapper, JsValue value) =>
         self.HtmlBody = IdlMarshal.ToInterface<Element>(realm, value, "HTMLElement");

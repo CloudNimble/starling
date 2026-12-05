@@ -268,24 +268,6 @@ public static class EventTargetBinding
         realm.FocusEventPrototype = IdlInterfaces.ExistingPrototype(realm, "FocusEvent");
         realm.InputEventPrototype = IdlInterfaces.ExistingPrototype(realm, "InputEvent");
 
-        // StorageEvent / TextEvent — constructible stubs without
-        // their own members.
-        foreach (var (name, proto) in new[]
-        {
-            ("StorageEvent", new JsObject(evProto)),
-            ("TextEvent", new JsObject(realm.UiEventPrototype)),
-        })
-        {
-            var captured = proto;
-            var capturedName = name;
-            DefineSubtypeCtor(realm, captured, capturedName,
-                (type, init) => capturedName switch
-                {
-                    "TextEvent" => new UiEvent(type, ReadInit(init)),
-                    _ => new Event(type, ReadInit(init))
-                });
-        }
-
         // NodeList, HTMLCollection, DOMTokenList — expose interface constructor
         // objects on window so `instanceof NodeList` etc. can be checked.
         // These don't need real constructors since no WPT test creates instances
@@ -362,9 +344,10 @@ public static class EventTargetBinding
             "keyboardevent" => new KeyboardEvent(""),
             "mouseevent" or "mouseevents" => new MouseEvent(""),
             "uievent" or "uievents" => new UiEvent(""),
+            "storageevent" => new Starling.Js.Hosting.StorageEvent(""),
+            "textevent" => new TextEvent(""),
             // Interfaces in the table that Starling has no dedicated subtype for.
-            "devicemotionevent" or "deviceorientationevent" or "dragevent" or "messageevent"
-                or "storageevent" or "textevent" => new Event(""),
+            "devicemotionevent" or "deviceorientationevent" or "dragevent" or "messageevent" => new Event(""),
             // "touchevent" is in the table only when the legacy touch APIs are
             // exposed, which Starling does not do.
             _ => null,
