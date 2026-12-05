@@ -10,13 +10,16 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
     internal sealed record Names(Func<T, IEnumerable<string>> Keys, Func<JsRealm, T, string, JsValue> Get, bool Enumerable);
     internal abstract record Properties(Names? Named)
     {
+        /// <summary>[LegacyOverrideBuiltIns]: only own properties hide a named property.</summary>
+        public bool OverrideBuiltIns { get; init; }
+
         internal IdlLegacyObject<T> Wrap(JsRealm realm, JsObject prototype, T target) => new(realm, prototype, target, this);
     }
 
     internal sealed record Indexed(Func<T, int> Length, Func<JsRealm, T, int, JsValue> Get, Names? Names) : Properties(Names)
     {
-        // An anonymous indexed setter. The index is an array index held in an int.
-        public Action<JsRealm, T, int, JsValue>? Set { get; init; }
+        /// <summary>The indexed property setter, or null when the interface has none.</summary>
+        public Action<JsRealm, T, int, JsValue>? SetIndex { get; init; }
     }
 
     internal sealed record Mutable(Names Names, Action<JsRealm, T, string, JsValue> Set, Action<T, string> Remove) : Properties(Names);
@@ -26,6 +29,11 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
         if (base.HasOwn(name))
         {
             return true;
+        }
+
+        if (properties.OverrideBuiltIns)
+        {
+            return false;
         }
 
         for (var proto = GetPrototypeOf(); proto is not null; proto = proto.GetPrototypeOf())
@@ -45,7 +53,7 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
         {
             if (i <= int.MaxValue && indexed.Get(Realm, model, (int)i) is { IsNull: false } item)
             {
-                return PropertyDescriptor.Data(item, writable: indexed.Set is not null, enumerable: true, configurable: true);
+                return PropertyDescriptor.Data(item, writable: indexed.SetIndex is not null, enumerable: true, configurable: true);
             }
         }
         else if (properties.Named is { } named && named.Get(Realm, model, name) is { IsNull: false } value && !Shadowed(name))
@@ -64,14 +72,14 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
     {
         if (properties is Indexed indexed && JsArray.IsArrayIndex(name, out var index))
         {
-            if (indexed.Set is not { } set || !isData)
+            if (indexed.SetIndex is not { } set || !isData || index > int.MaxValue)
             {
                 return false;
             }
 
             try
             {
-                set(Realm, model, unchecked((int)index), descriptor.Value);
+                set(Realm, model, (int)index, descriptor.Value);
             }
             catch (Dom.DomException ex)
             {

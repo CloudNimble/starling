@@ -72,6 +72,7 @@ internal static class StructuredClone
                 IdlInterfaces.PlatformObject { Implementation: DomQuad q } => new Value.Quad(QuadPoint(q.P1), QuadPoint(q.P2), QuadPoint(q.P3), QuadPoint(q.P4)),
                 IdlInterfaces.PlatformObject { Implementation: DomMatrixReadOnly m } => new Value.Matrix(m is DomMatrix, m.Is2D,
                     m.Is2D ? [m.M11, m.M12, m.M21, m.M22, m.M41, m.M42] : m.ToFloat64Array()),
+                IdlInterfaces.PlatformObject { Implementation: Net.Crypto.WebCryptoKey k } => new Value.CryptoKey(k),
                 _ when obj.GetType() == typeof(JsObject) && !obj.IsErrorExotic && !obj.IsArgumentsExotic
                     && obj.Prototype != realm.DomExceptionPrototype
                     && EventTargetBinding.ResolveHost(value) is null && !EventTargetBinding.TryGetHostEvent(value, out _) => new Value.Object(),
@@ -147,6 +148,7 @@ internal static class StructuredClone
                 Value.Blob b => IdlInterfaces.Wrap(realm, new Net.WebBlob(b.Bytes.ToArray(), b.Type)).AsObject,
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
                 Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
+                Value.CryptoKey k => IdlInterfaces.Wrap(realm, k.Key.Copy()).AsObject,
                 _ => throw new InvalidOperationException(),
             };
             seen.Add(value, obj);

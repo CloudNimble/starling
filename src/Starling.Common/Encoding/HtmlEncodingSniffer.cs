@@ -76,7 +76,7 @@ public static partial class HtmlEncodingSniffer
         _ => TryGetEncoding(encodingName) ?? System.Text.Encoding.UTF8,
     };
 
-    private static (string Name, int Length)? SniffBom(ReadOnlySpan<byte> body) => body switch
+    internal static (string Name, int Length)? SniffBom(ReadOnlySpan<byte> body) => body switch
     {
         [0xEF, 0xBB, 0xBF, ..] => (WhatwgEncodingLabels.Canonical.Utf8, 3),
         [0xFE, 0xFF, ..] => (WhatwgEncodingLabels.Canonical.Utf16Be, 2),

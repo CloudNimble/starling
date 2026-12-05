@@ -1,0 +1,26 @@
+{
+  "name": "WebCrypto",
+  "interfaces": [
+    { "name": "Crypto", "implementation": "WindowCrypto" },
+    { "name": "SubtleCrypto", "implementation": "SubtleCrypto" },
+    { "name": "CryptoKey", "implementation": "WebCryptoKey" }
+  ],
+  "namespaces": ["Starling.Net.Crypto"],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Crypto.getRandomValues", "CryptoKey.algorithm", "CryptoKey.usages"],
+  "notImplemented": [
+    "SubtleCrypto.encrypt",
+    "SubtleCrypto.decrypt",
+    "SubtleCrypto.sign",
+    "SubtleCrypto.verify",
+    "SubtleCrypto.digest",
+    "SubtleCrypto.generateKey",
+    "SubtleCrypto.deriveKey",
+    "SubtleCrypto.deriveBits",
+    "SubtleCrypto.importKey",
+    "SubtleCrypto.exportKey",
+    "SubtleCrypto.wrapKey",
+    "SubtleCrypto.unwrapKey"
+  ]
+}

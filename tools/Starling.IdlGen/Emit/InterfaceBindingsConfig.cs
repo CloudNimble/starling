@@ -33,6 +33,9 @@ public sealed record ExoticInterface(string Interface, string Implementation)
     public string? SupportedNames { get; init; }
     public string? NamedGetter { get; init; }
 
+    /// <summary>The implementation method behind an anonymous indexed getter.</summary>
+    public string? IndexedGetter { get; init; }
+
     /// <summary>The implementation method that an anonymous indexed setter
     /// calls with the converted value and the index.</summary>
     public string? IndexedSetter { get; init; }

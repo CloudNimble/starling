@@ -1165,31 +1165,31 @@ internal static partial class SvgBindings
     internal static readonly IdlLegacyObject<SvgNumberList>.Indexed SVGNumberListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.GetItem(index)) : JsValue.Null, null)
     {
-        Set = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<SvgNumber>(realm, value, "SVGNumber"), index),
+        SetIndex = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<SvgNumber>(realm, value, "SVGNumber"), index),
     };
 
     internal static readonly IdlLegacyObject<SvgLengthList>.Indexed SVGLengthListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.GetItem(index)) : JsValue.Null, null)
     {
-        Set = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<SvgLength>(realm, value, "SVGLength"), index),
+        SetIndex = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<SvgLength>(realm, value, "SVGLength"), index),
     };
 
     internal static readonly IdlLegacyObject<SvgStringList>.Indexed SVGStringListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlMarshal.WrapString(self.GetItem(index)) : JsValue.Null, null)
     {
-        Set = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToDomString(realm, value), index),
+        SetIndex = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToDomString(realm, value), index),
     };
 
     internal static readonly IdlLegacyObject<SvgTransformList>.Indexed SVGTransformListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.GetItem(index)) : JsValue.Null, null)
     {
-        Set = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<SvgTransform>(realm, value, "SVGTransform"), index),
+        SetIndex = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<SvgTransform>(realm, value, "SVGTransform"), index),
     };
 
     internal static readonly IdlLegacyObject<SvgPointList>.Indexed SVGPointListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.GetItem(index)) : JsValue.Null, null)
     {
-        Set = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<DomPoint>(realm, value, "DOMPoint"), index),
+        SetIndex = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<DomPoint>(realm, value, "DOMPoint"), index),
     };
 
     private static partial JsValue GetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper);

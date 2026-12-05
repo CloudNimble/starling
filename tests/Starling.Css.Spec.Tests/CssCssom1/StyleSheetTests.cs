@@ -32,7 +32,7 @@ public sealed class StyleSheetTests
         Name(() => sheet.InsertRule("p { } q { }", 0)).Should().Be("SyntaxError");
         Name(() => sheet.InsertRule(":nth-child(+ n) { }", 0)).Should().Be("SyntaxError");
         Name(() => sheet.InsertRule("q { }", 2)).Should().Be("IndexSizeError");
-        sheet.Rules.Should().ContainSingle();
+        sheet.CssRules.Rules.Should().ContainSingle();
     }
 
     [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-cssstylesheet-insertrule", section: "6.1.2")]
@@ -59,9 +59,9 @@ public sealed class StyleSheetTests
         var (_, p) = Paragraph();
         var sheet = new CssomStyleSheet(CssParser.ParseStyleSheet("q { color: red }"));
 
-        sheet.Rules[0]!.SelectorText = "p";
+        ((CssomStyleRule)sheet.CssRules.Item(0)!).SelectorText = "p";
         ColorOf(p, sheet).Should().Be(Red);
-        sheet.Rules[0]!.Style.SetProperty("color", "blue", null);
+        ((CssomStyleRule)sheet.CssRules.Item(0)!).Style.SetProperty("color", "blue", null);
         ColorOf(p, sheet).Should().Be(Blue);
     }
 
@@ -74,7 +74,7 @@ public sealed class StyleSheetTests
 
         sheet.ReplaceSync("@import url(x.css); p { color: green }");
 
-        sheet.Rules.Should().ContainSingle();
+        sheet.CssRules.Rules.Should().ContainSingle();
         ColorOf(p, sheet).Should().Be(Green);
         Name(() => sheet.InsertRule("@import url(x.css);", 0)).Should().Be("SyntaxError");
     }
@@ -86,7 +86,7 @@ public sealed class StyleSheetTests
         var sheet = new CssomStyleSheet(CssParser.ParseStyleSheet("p { color: red }"));
 
         Name(() => sheet.ReplaceSync("p { color: blue }")).Should().Be("NotAllowedError");
-        sheet.Rules.Should().ContainSingle();
+        sheet.CssRules.Rules.Should().ContainSingle();
     }
 
     [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
@@ -126,19 +126,19 @@ public sealed class StyleSheetTests
         var (_, p) = Paragraph();
         var sheet = new CssomStyleSheet(CssParser.ParseStyleSheet(
             "@supports (display: grid) { @media all { p { color: red } } } @font-face { font-family: x } p { color: red }"));
-        var supports = sheet.CssRules.GroupingRuleAt(0)!;
-        var media = supports.CssRules.GroupingRuleAt(0)!;
-        var rules = sheet.Rules;
-        var style = rules[2]!;
+        var supports = (CssomGroupingRule)sheet.CssRules.Item(0)!;
+        var media = (CssomGroupingRule)supports.CssRules.Item(0)!;
+        var rules = sheet.CssRules;
+        var style = (CssomStyleRule)rules.Item(2)!;
 
         sheet.InsertRule("@font-face { font-family: y }", 0);
         sheet.InsertRule("p { color: red }", 0);
 
-        sheet.CssRules.GroupingRuleAt(2).Should().BeSameAs(supports);
-        sheet.CssRules.GroupingRuleAt(3).Should().BeNull("an opaque rule has no grouping view");
-        rules.Should().HaveCount(5, "the style rule list is a live view");
-        rules[4].Should().BeSameAs(style);
-        supports.CssRules.GroupingRuleAt(0).Should().BeSameAs(media);
+        sheet.CssRules.Item(2).Should().BeSameAs(supports);
+        sheet.CssRules.Item(3).Should().BeOfType<CssomFontFaceRule>("an inserted rule shifts the later ones");
+        rules.Length.Should().Be(5, "the rule list is live");
+        rules.Item(4).Should().BeSameAs(style);
+        supports.CssRules.Item(0).Should().BeSameAs(media);
         sheet.DeleteRule(4);
         media.InsertRule("p { color: blue }", 1);
         ColorOf(p, sheet).Should().Be(Blue, "the edit inside the nested @media rule reaches the cascade");
