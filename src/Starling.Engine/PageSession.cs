@@ -93,6 +93,7 @@ public sealed partial class PageSession : IAsyncDisposable
             Relayout();
             RequirePage().Scripting?.Resize(viewport.Width, viewport.Height);
             Relayout();
+            ImageEnvironmentChanged();
             return State();
         }, ct);
 
@@ -371,6 +372,13 @@ public sealed partial class PageSession : IAsyncDisposable
             return;
         }
         Relayout();
+    }
+
+    private void ImageEnvironmentChanged()
+    {
+        var page = RequirePage();
+        page.Scripting?.EnvironmentChanged(new ImageSourceContext(
+            _options.Viewport.Width, _options.FontSize, _options.DeviceScaleFactor, page.Style.MediaContext));
     }
 
     private void Relayout()

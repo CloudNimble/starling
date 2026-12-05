@@ -1397,7 +1397,7 @@ public sealed partial class StarlingEngine
     private ImageFetcher.LiveImages AttachImages(
         ImageFetcher images, StylesheetFetcher stylesheets, Document document, StarlingUrl documentUrl, RenderOptions options, bool honorLazy) =>
         images.AttachLive(document, documentUrl,
-            () => new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
+            new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
             () => EnumerateAuthorSheets(document, documentUrl, stylesheets),
             honorLazy);
 

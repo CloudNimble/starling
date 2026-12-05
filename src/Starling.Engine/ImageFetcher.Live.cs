@@ -43,7 +43,7 @@ internal sealed partial class ImageFetcher
     /// until they near the viewport; a one-shot render loads them at once.
     /// </summary>
     public LiveImages AttachLive(
-        Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context,
+        Document document, StarlingUrl documentUrl, ImageSourceContext context,
         Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
     {
         _live = new LiveImages(this, document, documentUrl, context, sheets, honorLazy);
@@ -68,7 +68,7 @@ internal sealed partial class ImageFetcher
         private readonly ImageFetcher _owner;
         private readonly Document _document;
         private readonly StarlingUrl _documentUrl;
-        private readonly Func<ImageSourceContext> _context;
+        private ImageSourceContext _context;
         private readonly Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> _sheets;
         private readonly bool _honorLazy;
         private readonly List<(string Raw, Task<FetchedImage?> Fetch)> _cssInFlight = [];
@@ -82,7 +82,7 @@ internal sealed partial class ImageFetcher
         public bool IsDetached => _detached;
 
         public LiveImages(
-            ImageFetcher owner, Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context,
+            ImageFetcher owner, Document document, StarlingUrl documentUrl, ImageSourceContext context,
             Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
         {
             _owner = owner;
@@ -152,6 +152,25 @@ internal sealed partial class ImageFetcher
             }
 
             return changed;
+        }
+
+        /// <summary>The viewport, device scale or media changed: each image whose
+        /// <c>srcset</c> or <c>&lt;picture&gt;</c> now selects another source fetches it.</summary>
+        public void EnvironmentChanged(ImageSourceContext context)
+        {
+            if (_detached)
+            {
+                return;
+            }
+
+            _context = context;
+            foreach (var image in _document.GetElementsByTagName("img"))
+            {
+                if (HtmlImageElements.ReactToEnvironmentChange(image, _environment) is ImageUpdate.Fetch fetch)
+                {
+                    Start(fetch);
+                }
+            }
         }
 
         /// <summary>Stops scheduling and completing loads for the document.</summary>
@@ -332,7 +351,7 @@ internal sealed partial class ImageFetcher
         // HTML §4.8.4.3.5 "select an image source".
         private ImageSourceSelection? SelectSource(Element image)
         {
-            var context = _context();
+            var context = _context;
             if (image.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace } picture)
             {
                 for (var child = picture.FirstChild; child is not null && child != image; child = child.NextSibling)
