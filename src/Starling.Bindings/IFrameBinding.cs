@@ -142,6 +142,7 @@ public static class IFrameBinding
         if (ctx.Runtime is { } replaced)
         {
             BroadcastChannelBinding.Shutdown(replaced);
+            WindowBinding.ReleaseLocks(replaced);
         }
 
         ctx.Context.Replace(doc, url);

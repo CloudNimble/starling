@@ -162,11 +162,14 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock));
+        var origin = WebSocketBinding.DocumentOrigin(realm, document);
+        var locks = new Hosting.LockManager(state.Locks, origin == "null" ? null : origin);
+        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), locks);
         var host = new Hosting.WindowHost(state, navigator);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
+        WebLocksBindings.Install(realm);
         InstallNavigatorExtras(realm, navigator);
         InstallEventTargetWrapper<Hosting.MediaQueryList>(realm);
         InstallEventTargetWrapper<Hosting.VisualViewport>(realm);
@@ -578,6 +581,17 @@ public static class WindowBinding
         {
             change.IsTrusted = true;
             target.DispatchEvent(change);
+        }
+    }
+
+    /// <summary>Ends the window's Web Locks client: its held locks are released
+    /// and its pending requests dropped.</summary>
+    public static void ReleaseLocks(JsRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        if (RealmParts.TryGetValue(runtime.Realm, out var parts))
+        {
+            parts.Host.Navigator.Locks.Close();
         }
     }
 

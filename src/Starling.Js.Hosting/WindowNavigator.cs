@@ -10,7 +10,7 @@ public enum NavigatorCompatibility
     WebKit,
 }
 
-public sealed class WindowNavigator(string? userAgent, UserActivation userActivation)
+public sealed class WindowNavigator(string? userAgent, UserActivation userActivation, LockManager locks)
 {
     public string UserAgent { get; } = userAgent ?? "Mozilla/5.0 (Starling) StarlingBrowser/0.1";
 
@@ -58,6 +58,8 @@ public sealed class WindowNavigator(string? userAgent, UserActivation userActiva
     public MimeTypeArray MimeTypes { get; } = new([]);
 
     public UserActivation UserActivation { get; } = userActivation;
+
+    public LockManager Locks { get; } = locks;
 
     /// <summary>WebDriver navigator.webdriver: true only under remote control, which Starling does not offer.</summary>
     public bool Webdriver => false;

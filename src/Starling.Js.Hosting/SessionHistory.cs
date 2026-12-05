@@ -114,11 +114,12 @@ public sealed class SessionHistory
 
 /// <summary>Each new document receives its own history view and its host's storage sheds.</summary>
 public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, BroadcastChannelHub broadcastChannels,
-    SessionHistory history, IndexedDbStorage indexedDb, NavigationTiming navigation)
+    LockRegistry locks, SessionHistory history, IndexedDbStorage indexedDb, NavigationTiming navigation)
 {
     public WebStorage LocalStorage { get; } = localStorage ?? throw new ArgumentNullException(nameof(localStorage));
     public WebStorage SessionStorage { get; } = sessionStorage ?? throw new ArgumentNullException(nameof(sessionStorage));
     public BroadcastChannelHub BroadcastChannels { get; } = broadcastChannels ?? throw new ArgumentNullException(nameof(broadcastChannels));
+    public LockRegistry Locks { get; } = locks ?? throw new ArgumentNullException(nameof(locks));
     public SessionHistory History { get; } = history;
     public IndexedDbStorage IndexedDb { get; } = indexedDb ?? throw new ArgumentNullException(nameof(indexedDb));
     public string StorageUrl { get; private init; } = history.Reload();
@@ -133,7 +134,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(LocalStorage, SessionStorage, BroadcastChannels, history, IndexedDb, NavigationTiming.StartNow(NavigationTimingType.Navigate))
+        return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, NavigationTiming.StartNow(NavigationTimingType.Navigate))
         {
             StorageUrl = url == "about:blank" ? StorageUrl : url,
             IsNested = true,
@@ -144,6 +145,6 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), NavigationTiming.StartNow(NavigationTimingType.Navigate));
+        return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), NavigationTiming.StartNow(NavigationTimingType.Navigate));
     }
 }

@@ -40,6 +40,7 @@ public sealed partial class StarlingEngine
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
     private readonly BroadcastChannelHub _broadcastChannels = new();
+    private readonly LockRegistry _locks = new();
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
 
     private WindowState OpenDocument(RenderOptions options, string documentUrl, NavigationTiming navigation)
@@ -55,7 +56,7 @@ public sealed partial class StarlingEngine
             history.Redirect(documentUrl);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            history, _indexedDb, navigation);
+            _locks, history, _indexedDb, navigation);
     }
 
     // Per-box-tree marker: declarative @keyframes animations are primed

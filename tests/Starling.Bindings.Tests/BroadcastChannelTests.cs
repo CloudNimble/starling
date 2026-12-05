@@ -1,33 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
-using Starling.Bindings.Backend;
-using Starling.Dom;
 using Starling.Js.Hosting;
-using Starling.Net;
 using Starling.Spec;
-using Starling.Url;
 
 namespace Starling.Bindings.Tests;
 
 [TestClass]
 public sealed class BroadcastChannelTests
 {
-    private const string Logger = """
-        globalThis.log = function (value) {
-            var root = document.documentElement, previous = root.getAttribute('data-log');
-            root.setAttribute('data-log', previous === null ? String(value) : previous + ';' + value);
-        };
-        """;
-
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-postmessage", "9.5 Broadcasting to other browsing contexts")]
     public void Messages_reach_other_same_origin_channels_with_the_same_name_but_not_the_sender()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new Window("https://a.test/one.html", hub);
-        using var b = new Window("https://a.test/two.html", hub);
-        using var other = new Window("https://b.test/", hub);
+        using var a = new SharedHostWindow("https://a.test/one.html", hub, new LockRegistry());
+        using var b = new SharedHostWindow("https://a.test/two.html", hub, new LockRegistry());
+        using var other = new SharedHostWindow("https://b.test/", hub, new LockRegistry());
         b.Run("""
             var bc = new BroadcastChannel('news');
             bc.onmessage = function (e) {
@@ -48,7 +36,7 @@ public sealed class BroadcastChannelTests
             log('sent');
             """);
 
-        Pump(a, b, other);
+        SharedHostWindow.Pump(a, b, other);
 
         a.Log.Should().Equal("sent", "sibling:1", "sibling:2");
         b.Log.Should().Equal("b:1:1,2:https://a.test:MessageEvent:true:null:0", "b:2:1,2:https://a.test:MessageEvent:true:null:0");
@@ -60,14 +48,14 @@ public sealed class BroadcastChannelTests
     public void Each_receiver_gets_its_own_copy_of_the_data()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new Window("https://a.test/", hub);
-        using var b = new Window("https://a.test/", hub);
-        using var c = new Window("https://a.test/", hub);
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
+        using var b = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
+        using var c = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
         b.Run("new BroadcastChannel('c').onmessage = function (e) { e.data[0] = 99; log(e.data[0]); };");
         c.Run("new BroadcastChannel('c').onmessage = function (e) { log(e.data[0] + ':' + (e.data instanceof Uint8Array)); };");
         a.Run("var bytes = new Uint8Array([7]); new BroadcastChannel('c').postMessage(bytes); bytes[0] = 1;");
 
-        Pump(a, b, c);
+        SharedHostWindow.Pump(a, b, c);
 
         b.Log.Should().Equal("99");
         c.Log.Should().Equal("7:true");
@@ -78,7 +66,7 @@ public sealed class BroadcastChannelTests
     public void A_frame_window_receives_on_its_parents_loop()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new Window("https://a.test/", hub);
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
         a.Run("""
             var frame = document.createElement('iframe');
             document.body.appendChild(frame);
@@ -92,7 +80,7 @@ public sealed class BroadcastChannelTests
             log('sent');
             """);
 
-        Pump(a);
+        SharedHostWindow.Pump(a);
 
         // The about:blank frame has an opaque origin, so only its own channels match.
         a.Log.Should().Equal("sent", "frame got 1:true:null");
@@ -103,7 +91,7 @@ public sealed class BroadcastChannelTests
     public void A_closed_channel_rejects_posts_and_receives_nothing()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new Window("https://a.test/", hub);
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
         a.Run("""
             var receiver = new BroadcastChannel('c');
             receiver.onmessage = function (e) { log('got:' + e.data); };
@@ -117,7 +105,7 @@ public sealed class BroadcastChannelTests
             try { new BroadcastChannel('c').postMessage(function () {}); } catch (e) { log(e.name); }
             """);
 
-        Pump(a);
+        SharedHostWindow.Pump(a);
 
         a.Log.Should().Equal("InvalidStateError:true", "DataCloneError");
     }
@@ -127,7 +115,7 @@ public sealed class BroadcastChannelTests
     public void Interface_follows_web_idl()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new Window("https://a.test/", hub);
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
         a.Run("""
             function err(f) { try { f(); return 'none'; } catch (e) { return e.constructor.name; } }
             var bc = new BroadcastChannel(42);
@@ -145,83 +133,17 @@ public sealed class BroadcastChannelTests
     public void Disposing_a_session_closes_its_channels()
     {
         var hub = new BroadcastChannelHub();
-        using var a = new Window("https://a.test/", hub);
-        var b = new Window("https://a.test/", hub);
+        using var a = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
+        var b = new SharedHostWindow("https://a.test/", hub, new LockRegistry());
         b.Run("new BroadcastChannel('c').onmessage = function () { log('late'); };");
         a.Run("var bc = new BroadcastChannel('c');");
         hub.Count.Should().Be(2);
 
         b.Dispose();
         a.Run("bc.postMessage(1);");
-        Pump(a, b);
+        SharedHostWindow.Pump(a, b);
 
         hub.Count.Should().Be(1);
         b.Log.Should().BeEmpty();
-    }
-
-    private static void Pump(params Window[] windows)
-    {
-        for (var i = 0; i < 100; i++)
-        {
-            var busy = false;
-            foreach (var window in windows)
-            {
-                busy |= !window.Disposed && window.Session.PumpOnce();
-            }
-
-            if (!busy)
-            {
-                return;
-            }
-        }
-    }
-
-    private sealed class Window : IDisposable
-    {
-        private readonly Element _html;
-        private readonly StarlingHttpClient _http = new();
-
-        public Window(string url, BroadcastChannelHub hub)
-        {
-            var document = new Document();
-            _html = document.CreateElement("html");
-            document.AppendChild(_html);
-            _html.AppendChild(document.CreateElement("body"));
-            var history = new SessionHistory();
-            history.Navigate(url);
-            Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
-                Document: document,
-                BaseUrl: UrlParser.Parse(url).Value,
-                Fetcher: static (_, _) => Task.FromResult<string?>(null),
-                Http: _http,
-                LayoutHost: null,
-                LoggerFactory: NullLoggerFactory.Instance)
-            {
-                WindowState = new WindowState(new WebStorage(), new WebStorage(), hub, history, new Js.Hosting.IndexedDb.IndexedDbStorage(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()),
-                    NavigationTiming.StartNow(NavigationTimingType.Navigate)),
-                DevicePixelRatio = 1,
-            });
-            Session.RunClassicScript(Logger, "setup.js");
-        }
-
-        public IScriptSession Session { get; }
-
-        public bool Disposed { get; private set; }
-
-        public string[] Log => _html.GetAttribute("data-log")?.Split(';') ?? [];
-
-        public void Run(string source) => Session.RunClassicScript(source, "test.js");
-
-        public void Dispose()
-        {
-            if (Disposed)
-            {
-                return;
-            }
-
-            Disposed = true;
-            Session.Dispose();
-            _http.Dispose();
-        }
     }
 }
