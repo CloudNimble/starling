@@ -1215,6 +1215,27 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-user-invalid", "4.16.3")]
+    public async Task An_edited_field_matches_user_invalid_once_focus_leaves_it()
+    {
+        using var files = new Pages();
+        var url = files.Write("user-invalid.html", """
+            <input id=a required minlength=3><input id=b>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.FocusAsync("#a");
+        await session.TypeTextAsync("x");
+        var whileEditing = (await session.QueryAsync("#a:user-invalid")).Count;
+        await session.FocusAsync("#b");
+        var afterLeaving = (await session.QueryAsync("#a:user-invalid")).Count;
+        var untouched = (await session.QueryAsync("#b:user-valid, #b:user-invalid")).Count;
+
+        (whileEditing, afterLeaving, untouched).Should().Be((0, 1, 0));
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interactive-elements.html#the-dialog-element", "4.11.4")]
     public async Task A_modal_dialog_blocks_clicks_outside_and_closes_on_Escape()
     {

@@ -699,6 +699,7 @@ public static partial class HtmlFormControls
 
     private static void ResetControl(Element control)
     {
+        SetUserValidityOf(control, value: false);
         if (control.IsFormAssociatedCustomElement)
         {
             control.OwnerDocument?.CustomElementHost?.FormReset(control);

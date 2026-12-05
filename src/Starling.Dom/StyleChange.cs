@@ -51,6 +51,11 @@ public enum ElementStatePseudoClass
 
     /// <summary><c>:modal</c>.</summary>
     Modal,
+
+    /// <summary>The pseudo-classes that read a control's value: <c>:valid</c>,
+    /// <c>:invalid</c>, their user forms, <c>:in-range</c>, <c>:out-of-range</c>
+    /// and <c>:placeholder-shown</c>.</summary>
+    FormValue,
 }
 
 /// <summary>The element may have started or stopped matching

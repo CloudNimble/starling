@@ -594,6 +594,11 @@ public sealed partial class PageSession
         doc.FocusedElement = target;
         if (old is not null)
         {
+            if (old.FormStateIfAny is { UserEditedValue: true })
+            {
+                HtmlFormControls.SetUserValidityOf(old, value: true);
+            }
+
             Dispatch(old, new FocusEvent("blur") { RelatedTarget = target });
             Dispatch(old, new FocusEvent("focusout", new EventInit(Bubbles: true)) { RelatedTarget = target });
         }
