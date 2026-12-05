@@ -28,22 +28,11 @@ public class JsObject
 
     // ----- String-keyed storage -----
     // Fast mode: _shape != null, values in _slots. Dictionary mode: _shape ==
-    // null, descriptors in _properties (+ _stringKeyOrder for creation order).
+    // null, properties in creation order in _properties.
     private Shape? _shape = Shape.Root;
     private JsValue[] _slots = System.Array.Empty<JsValue>();
 
-    private Dictionary<string, PropertyDescriptor>? _properties;
-
-    /// <summary>String own-key creation order for dictionary mode. The
-    /// <see cref="Dictionary{TKey,TValue}"/> backing does NOT preserve
-    /// chronological order across delete+reinsert (a removed slot is recycled by
-    /// the next add), but §10.1.11.1 requires "ascending chronological order of
-    /// property creation". We keep this authoritative ordered list in lockstep
-    /// with <see cref="_properties"/> via <see cref="PutString"/> /
-    /// <see cref="RemoveString"/> so a re-added key lands at the end. In fast
-    /// mode the <see cref="Shape"/>'s transition chain supplies creation order
-    /// instead.</summary>
-    private List<string>? _stringKeyOrder;
+    private PropertyMap? _properties;
 
     // ----- Symbol-keyed storage (always a dictionary; lazily allocated) -----
     private Dictionary<JsSymbol, PropertyDescriptor>? _symbolProperties;
@@ -139,24 +128,16 @@ public class JsObject
     /// exotic subclass constructor.</summary>
     private protected void DisableInlineCache() => _supportsInlineCache = false;
 
-    /// <summary>Insert or update a string-keyed descriptor in dictionary mode,
-    /// maintaining <see cref="_stringKeyOrder"/>. A brand-new key is appended
-    /// (correct creation order even after a prior delete); an existing key keeps
-    /// its position.</summary>
+    /// <summary>Insert or update a string-keyed descriptor in dictionary mode.
+    /// A brand-new key is appended (correct creation order even after a prior
+    /// delete); an existing key keeps its position.</summary>
     private void PutString(string name, PropertyDescriptor desc)
     {
-        ref var slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_properties!, name, out var exists);
-        if (!exists)
-        {
-            _stringKeyOrder!.Add(name);
-        }
-
-        slot = desc;
+        _properties!.Put(name, desc);
         BumpEpochIfPrototype();
     }
 
-    /// <summary>Remove a string-keyed descriptor, keeping
-    /// <see cref="_stringKeyOrder"/> in sync.</summary>
+    /// <summary>Remove a string-keyed descriptor in dictionary mode.</summary>
     private bool RemoveString(string name)
     {
         if (!_properties!.Remove(name))
@@ -164,7 +145,6 @@ public class JsObject
             return false;
         }
 
-        _stringKeyOrder!.Remove(name);
         BumpEpochIfPrototype();
         return true;
     }
@@ -240,17 +220,13 @@ public class JsObject
         var shape = _shape;
         var keys = shape.OrderedKeys();
         var shapeProps = shape.OrderedProps(); // slot-ordered, single chain walk — no flattened table
-        var props = new Dictionary<string, PropertyDescriptor>(keys.Count, StringComparer.Ordinal);
-        var order = new List<string>(keys.Count);
+        var props = new PropertyMap(keys.Count);
         for (var i = 0; i < keys.Count; i++) // creation (slot) order
         {
-            var key = keys[i];
             var p = shapeProps[i];
-            props[key] = PropertyDescriptor.Data(_slots[p.Slot], p.Writable, p.Enumerable, p.Configurable);
-            order.Add(key);
+            props.Put(keys[i], PropertyDescriptor.Data(_slots[p.Slot], p.Writable, p.Enumerable, p.Configurable));
         }
         _properties = props;
-        _stringKeyOrder = order;
         _shape = null;
         _slots = System.Array.Empty<JsValue>();
         // A prototype leaving fast mode invalidates any proto-read cache that
@@ -420,10 +396,15 @@ public class JsObject
             value = default;
             return false;
         }
-        if (_properties is not null && _properties.TryGetValue(name, out var d))
+        if (_properties is not null)
         {
-            value = d.IsAccessor ? JsValue.Undefined : d.Value;
-            return true;
+            var index = _properties.IndexOf(name);
+            if (index >= 0)
+            {
+                ref var entry = ref _properties.EntryAt(index);
+                value = (entry.Flags & PropertyDescriptor.AccessorFlag) != 0 ? JsValue.Undefined : entry.Value;
+                return true;
+            }
         }
         value = default;
         return false;
@@ -485,19 +466,21 @@ public class JsObject
             AddFastProperty(name, value, Shape.DefaultData);
             return;
         }
-        if (_properties!.TryGetValue(name, out var desc))
+        var index = _properties!.IndexOf(name);
+        if (index >= 0)
         {
-            if (desc.IsAccessor)
+            ref var entry = ref _properties.EntryAt(index);
+            if ((entry.Flags & PropertyDescriptor.AccessorFlag) != 0)
             {
                 return; // accessor path — caller should use AbstractOperations.Set
             }
 
-            if (!desc.Writable)
+            if ((entry.Flags & PropertyDescriptor.WritableFlag) == 0)
             {
                 return;
             }
 
-            _properties[name] = desc.WithValue(value); // existing key — order unchanged
+            entry.Value = value;
             return;
         }
         if (!Extensible)
@@ -933,12 +916,12 @@ public class JsObject
     /// <see cref="JsArray.IsArrayIndex"/> test) first, in ascending numeric
     /// order, then every remaining String key in property-creation order.
     /// Creation order comes from the <see cref="Shape"/> transition chain in
-    /// fast mode, or <see cref="_stringKeyOrder"/> in dictionary mode. Non-index
-    /// numeric-looking keys ("1e+55", "-1", "4294967295") stay in the string
-    /// bucket per spec.</summary>
+    /// fast mode, or the <see cref="PropertyMap"/> entry order in dictionary
+    /// mode. Non-index numeric-looking keys ("1e+55", "-1", "4294967295") stay
+    /// in the string bucket per spec.</summary>
     private IEnumerable<string> OrderedStringKeys()
     {
-        IReadOnlyList<string> creation = _shape is not null ? _shape.OrderedKeys() : _stringKeyOrder!;
+        IReadOnlyList<string> creation = _shape is not null ? _shape.OrderedKeys() : _properties!.KeysInCreationOrder();
 
         // Fast path: no array-index keys → emit in chronological creation order.
         List<uint>? indices = null;
