@@ -68,11 +68,11 @@ public enum LockRequestOutcome
 public sealed class LockRegistry
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, OriginLocks> _origins = new(StringComparer.Ordinal);
+    private readonly Dictionary<StorageKey, OriginLocks> _origins = [];
 
     /// <summary>Web Locks "request a lock". <paramref name="steal"/> and
     /// <paramref name="ifAvailable"/> must not both be true.</summary>
-    public LockRequestOutcome Request(string origin, LockRequest request, bool steal, bool ifAvailable)
+    public LockRequestOutcome Request(StorageKey origin, LockRequest request, bool steal, bool ifAvailable)
     {
         lock (_gate)
         {
@@ -113,7 +113,7 @@ public sealed class LockRegistry
     }
 
     /// <summary>Web Locks "release the lock". Does nothing for a lock that was stolen.</summary>
-    public void Release(string origin, HeldLock held)
+    public void Release(StorageKey origin, HeldLock held)
     {
         lock (_gate)
         {
@@ -126,7 +126,7 @@ public sealed class LockRegistry
     }
 
     /// <summary>Web Locks "abort the request". Returns false when the request is no longer pending.</summary>
-    public bool Abort(string origin, LockRequest request)
+    public bool Abort(StorageKey origin, LockRequest request)
     {
         lock (_gate)
         {
@@ -142,7 +142,7 @@ public sealed class LockRegistry
     }
 
     /// <summary>Releases the held locks and drops the pending requests of a client that has gone away.</summary>
-    public void ReleaseClient(string origin, string clientId)
+    public void ReleaseClient(StorageKey origin, string clientId)
     {
         lock (_gate)
         {
@@ -186,7 +186,7 @@ public sealed class LockRegistry
         }
     }
 
-    public LockSnapshot Snapshot(string origin)
+    public LockSnapshot Snapshot(StorageKey origin)
     {
         lock (_gate)
         {
@@ -201,7 +201,7 @@ public sealed class LockRegistry
         }
     }
 
-    private OriginLocks Origin(string origin)
+    private OriginLocks Origin(StorageKey origin)
     {
         if (!_origins.TryGetValue(origin, out var locks))
         {
@@ -213,7 +213,7 @@ public sealed class LockRegistry
     }
 
     // A closed client must leave no state behind for its origin.
-    private void Prune(string origin, OriginLocks locks)
+    private void Prune(StorageKey origin, OriginLocks locks)
     {
         if (locks.Held.Count == 0 && locks.Queues.Count == 0)
         {
@@ -278,15 +278,15 @@ public sealed class LockManager
 
     /// <summary>Creates the lock manager of a new window.</summary>
     /// <param name="registry">The host's registry.</param>
-    /// <param name="origin">The window's serialized origin, or null when it is opaque.</param>
-    public LockManager(LockRegistry registry, string? origin)
+    /// <param name="origin">The window's storage key, or null when it has none.</param>
+    public LockManager(LockRegistry registry, StorageKey? origin)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         Origin = origin;
     }
 
-    /// <summary>Null when the origin is opaque.</summary>
-    public string? Origin { get; }
+    /// <summary>The storage key; null when the document has none.</summary>
+    public StorageKey? Origin { get; }
 
     /// <summary>The Web Locks client ID of the window.</summary>
     public string ClientId { get; } = Guid.NewGuid().ToString();
@@ -302,7 +302,7 @@ public sealed class LockManager
 
     public LockSnapshot Snapshot() => _registry.Snapshot(RequireOrigin());
 
-    private string RequireOrigin() => Origin ?? throw new InvalidOperationException("An opaque origin has no lock manager.");
+    private StorageKey RequireOrigin() => Origin ?? throw new InvalidOperationException("An opaque origin has no lock manager.");
 
     /// <summary>Releases every lock and pending request of the window. Later
     /// requests fail as for a document that is not fully active.</summary>

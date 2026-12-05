@@ -16,7 +16,7 @@ internal static class EngineCanvasHost
 {
     public static CanvasHost Create(ImageFetcher images, FontFaceRegistry webFonts, Document document, StarlingUrl documentUrl)
     {
-        var documentOrigin = UrlComponents.Origin(documentUrl);
+        var documentOrigin = Origin.Of(documentUrl);
         return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
             HtmlImageElements.HasRequests(element) ? RequestState(element)
             : images.TryResolve(element, out var resolved)
@@ -49,7 +49,7 @@ internal static class EngineCanvasHost
     // it counts as same-origin only when it is in the page document, its src
     // is a data: URL or has the document's origin, and no srcset or <picture>
     // could have chosen another. Frames share this host but may have another origin.
-    private static bool IsSameOrigin(Element image, StarlingUrl documentUrl, string documentOrigin)
+    private static bool IsSameOrigin(Element image, StarlingUrl documentUrl, Origin documentOrigin)
     {
         if (image.HasAttribute("srcset") || image.ParentElement is { LocalName: "picture" } || image.GetAttribute("src") is not { } src)
         {
@@ -61,6 +61,6 @@ internal static class EngineCanvasHost
             return false;
         }
 
-        return parsed.Value.IsData || (documentOrigin != "null" && UrlComponents.Origin(parsed.Value) == documentOrigin);
+        return parsed.Value.IsData || Origin.Of(parsed.Value) == documentOrigin;
     }
 }

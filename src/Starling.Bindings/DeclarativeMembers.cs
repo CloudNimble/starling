@@ -153,7 +153,7 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
     {
         Func<UrlRecord, string> get = name switch
         {
-            "origin" => UrlComponents.Origin,
+            "origin" => UrlComponents.SerializedOrigin,
             "protocol" => UrlComponents.Protocol,
             "username" => u => u.Username ?? "",
             "password" => u => u.Password ?? "",

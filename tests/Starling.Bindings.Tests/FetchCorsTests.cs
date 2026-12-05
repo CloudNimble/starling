@@ -151,6 +151,55 @@ public sealed class FetchCorsTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#concept-origin-opaque", "opaque origin")]
+    public async Task A_file_page_cannot_fetch_another_file_page_blob_url()
+    {
+        using var http = new Starling.Net.StarlingHttpClient();
+        using var owner = new LoopbackPage("file:///tmp/a.html", http);
+        using var reader = new LoopbackPage("file:///tmp/b.html", http);
+        owner.Run("""
+            var url = URL.createObjectURL(new Blob(['secret']));
+            log(url);
+            fetch(url).then(function (r) { return r.text(); }).then(function (t) { log('own:' + t); }, function (e) { log(e.name); });
+            """);
+        await owner.PumpUntilLogged(2);
+
+        reader.Run($$"""
+            fetch('{{owner.Log[0]}}').then(function (r) { return r.text(); }).then(function (t) { log('read:' + t); }, function (e) { log(e.name); });
+            """);
+        await reader.PumpUntilLogged(1);
+
+        owner.Log[1].Should().Be("own:secret");
+        reader.Log.Should().Equal("TypeError");
+    }
+
+    // A data: page stands in for a data: frame, which has no script realm of its own here.
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#concept-origin-opaque", "opaque origin")]
+    public async Task A_data_page_is_cross_origin_with_a_file_page()
+    {
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
+            Write(ctx, "origin=" + ctx.Request.Headers["Origin"]);
+        });
+        using var http = new Starling.Net.StarlingHttpClient();
+        using var owner = new LoopbackPage("file:///tmp/a.html", http);
+        using var reader = new LoopbackPage("data:text/html,frame", http);
+        owner.Run("log(URL.createObjectURL(new Blob(['secret'])));");
+
+        reader.Run($$"""
+            fetch('{{owner.Log[0]}}').then(function (r) { return r.text(); }).then(function (t) { log('read:' + t); }, function (e) { log(e.name); })
+                .then(function () { return fetch('{{server.BaseUrl}}/data'); })
+                .then(function (r) { return r.text(); })
+                .then(function (t) { log(t); }, function (e) { log(e.name); });
+            """);
+        await reader.PumpUntilLogged(2);
+
+        reader.Log.Should().Equal("TypeError", "origin=null");
+    }
+
+    [SpecFact]
     [Spec(Fetch, CorsCheckUrl, CorsCheckSection)]
     public async Task A_cors_response_exposes_only_safelisted_and_exposed_headers()
     {

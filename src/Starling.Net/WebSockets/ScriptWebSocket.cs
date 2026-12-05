@@ -91,7 +91,7 @@ public sealed class ScriptWebSocket
     public string Url => _target.Url.ToString();
 
     /// <summary>The ASCII serialization of the URL's origin, which message events carry.</summary>
-    public string Origin => UrlComponents.Origin(_target.Url);
+    public string Origin => UrlComponents.SerializedOrigin(_target.Url);
 
     public ushort ReadyState => (ushort)_state;
 

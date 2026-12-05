@@ -111,7 +111,7 @@ internal static class FontFaceBinding
             : WebSocketBinding.BaseUrl(realm, page.Document);
         var documentUrl = WindowBinding.UrlFor(realm, page.Document);
         var allowFiles = documentUrl.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
-        var origin = UrlParser.Parse(documentUrl) is { IsOk: true } parsedDocument ? UrlComponents.Origin(parsedDocument.Value) : "null";
+        var origin = EnvironmentOrigins.Of(realm, page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
@@ -158,7 +158,7 @@ internal static class FontFaceBinding
 
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
-    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, string origin)
+    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, Origin origin)
     {
         var url = request.Url;
         try

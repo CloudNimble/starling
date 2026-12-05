@@ -58,7 +58,7 @@ internal static class SubresourceFetch
             BlobUrlEntry = null,
             Headers = headers,
             Body = null,
-            Origin = UrlComponents.Origin(documentUrl),
+            Origin = Origin.Of(documentUrl),
             Referrer = documentUrl is { IsHttp: true } or { IsHttps: true } ? documentUrl : null,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Mode = mode == CorsSettings.NoCors ? RequestMode.NoCors : RequestMode.Cors,

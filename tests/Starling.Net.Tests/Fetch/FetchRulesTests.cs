@@ -122,14 +122,15 @@ public sealed class FetchRulesTests
     public void The_preflight_cache_keeps_at_most_its_capacity()
     {
         var cache = new CorsPreflightCache(TimeProvider.System);
+        var origin = TupleOrigin.From(Starling.Url.Origin.Of(Starling.Url.UrlParser.Parse("http://a.test").Value))!.Value;
         for (var i = 0; i < CorsPreflightCache.Capacity + 50; i++)
         {
-            cache.AddMethod("http://a.test", $"http://b.test/{i}", credentials: false, "PUT", 60);
+            cache.AddMethod(origin, $"http://b.test/{i}", credentials: false, "PUT", 60);
         }
 
         cache.Count.Should().Be(CorsPreflightCache.Capacity);
-        cache.MatchesMethod("http://a.test", $"http://b.test/{CorsPreflightCache.Capacity + 49}", false, "PUT").Should().BeTrue();
-        cache.MatchesMethod("http://a.test", "http://b.test/1", true, "PUT").Should().BeFalse();
+        cache.MatchesMethod(origin, $"http://b.test/{CorsPreflightCache.Capacity + 49}", false, "PUT").Should().BeTrue();
+        cache.MatchesMethod(origin, "http://b.test/1", true, "PUT").Should().BeFalse();
     }
 
     [SpecFact]

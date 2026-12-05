@@ -6,6 +6,7 @@ using Starling.Common.Diagnostics;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
+using Origin = global::Starling.Url.Origin;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net;
@@ -102,7 +103,12 @@ public sealed partial class StarlingHttpClient
 
         private StarlingUrl Current => _urlList[^1];
 
-        private string SerializedOrigin => _taintedOrigin ? "null" : request.Origin;
+        // [Fetch] "serializing a request origin": the Origin header and the CORS
+        // check use it, so `Access-Control-Allow-Origin: null` admits any opaque origin.
+        private string SerializedOrigin => _taintedOrigin ? "null" : request.Origin.Serialize();
+
+        // The preflight cache keeps entries only for an untainted tuple origin.
+        private TupleOrigin? CacheOrigin => _taintedOrigin ? null : TupleOrigin.From(request.Origin);
 
         private bool CredentialsIncluded =>
             request.Credentials == RequestCredentials.Include
@@ -196,11 +202,10 @@ public sealed partial class StarlingHttpClient
                 return null;
             }
 
-            // [URL] A blob URL's origin is its entry's environment's origin, which
-            // the client resolved for this request, so an opaque origin matches too.
-            var sameOrigin = Current.IsBlob && request.BlobUrlEntry is { } entry
-                ? entry.Origin == request.Origin
-                : Referrers.SameOrigin(UrlComponents.Origin(Current), request.Origin);
+            // [URL] A blob URL's origin is its entry's environment's origin.
+            var sameOrigin = Current.IsBlob
+                ? (request.BlobUrlEntry ?? client.BlobUrls.Resolve(Current)) is { } entry && entry.Origin == request.Origin
+                : Origin.Of(Current) == request.Origin;
             if (_tainting == Tainting.Basic && sameOrigin)
             {
                 return Current.IsHttp || Current.IsHttps || Current.IsBlob ? null : $"The scheme '{Current.Scheme}' is not supported.";
@@ -280,13 +285,13 @@ public sealed partial class StarlingHttpClient
                 return SerializedOrigin;
             }
 
-            var originIsHttps = request.Origin.StartsWith("https:", StringComparison.Ordinal);
+            var originIsHttps = request.Origin.Serialize().StartsWith("https:", StringComparison.Ordinal);
             return _referrerPolicy switch
             {
                 ReferrerPolicy.NoReferrer => "null",
                 ReferrerPolicy.NoReferrerWhenDowngrade or ReferrerPolicy.StrictOrigin or ReferrerPolicy.StrictOriginWhenCrossOrigin
                     when originIsHttps && !Current.IsHttps => "null",
-                ReferrerPolicy.SameOrigin when !Referrers.SameOrigin(request.Origin, UrlComponents.Origin(Current)) => "null",
+                ReferrerPolicy.SameOrigin when request.Origin != Origin.Of(Current) => "null",
                 _ => SerializedOrigin,
             };
         }
@@ -304,8 +309,12 @@ public sealed partial class StarlingHttpClient
                 return false;
             }
 
+            if (CacheOrigin is not { } origin)
+            {
+                return true;
+            }
+
             var cache = client.PreflightCache;
-            var origin = SerializedOrigin;
             var url = Current.ToString();
             var credentials = request.Credentials == RequestCredentials.Include;
             if (!FetchHeaderRules.IsCorsSafelistedMethod(_method) && !cache.MatchesMethod(origin, url, credentials, _method))
@@ -390,8 +399,12 @@ public sealed partial class StarlingHttpClient
                 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
                 ? seconds
                 : DefaultPreflightMaxAgeSeconds;
+            if (CacheOrigin is not { } origin)
+            {
+                return null;
+            }
+
             var cache = client.PreflightCache;
-            var origin = SerializedOrigin;
             var url = Current.ToString();
             foreach (var method in methods)
             {
@@ -420,9 +433,9 @@ public sealed partial class StarlingHttpClient
                 return "The request was redirected too many times.";
             }
 
-            var locationOrigin = UrlComponents.Origin(location);
+            var locationOrigin = Origin.Of(location);
             var hasCredentials = !string.IsNullOrEmpty(location.Username) || !string.IsNullOrEmpty(location.Password);
-            if (hasCredentials && request.Mode == RequestMode.Cors && !Referrers.SameOrigin(request.Origin, locationOrigin))
+            if (hasCredentials && request.Mode == RequestMode.Cors && request.Origin != locationOrigin)
             {
                 return "A cross-origin redirect URL includes credentials.";
             }
@@ -432,8 +445,8 @@ public sealed partial class StarlingHttpClient
                 return "A CORS redirect URL includes credentials.";
             }
 
-            var currentOrigin = UrlComponents.Origin(Current);
-            if (!Referrers.SameOrigin(locationOrigin, currentOrigin) && !Referrers.SameOrigin(request.Origin, currentOrigin))
+            var currentOrigin = Origin.Of(Current);
+            if (locationOrigin != currentOrigin && request.Origin != currentOrigin)
             {
                 _taintedOrigin = true;
             }
@@ -448,7 +461,7 @@ public sealed partial class StarlingHttpClient
                 }
             }
 
-            if (!Referrers.SameOrigin(currentOrigin, locationOrigin))
+            if (currentOrigin != locationOrigin)
             {
                 _headers.RemoveAll("Authorization");
             }

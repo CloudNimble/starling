@@ -147,6 +147,8 @@ public sealed partial class StarlingEngine
         return (doc, baseUrl);
     }
 
+    // Gates painting a frame into the page image only, never script access, so
+    // every file: frame of a file: page paints.
     private static bool IsSameOrigin(StarlingUrl a, StarlingUrl b)
     {
         if (!string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase))
