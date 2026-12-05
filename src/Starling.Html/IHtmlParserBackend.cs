@@ -29,11 +29,10 @@ public interface IHtmlParserBackend
     /// <summary>Parses a scriptless document whose "allow declarative shadow
     /// roots" is true (HTML §8.5.2 <c>parseHTMLUnsafe</c>). A backend without
     /// declarative shadow roots parses their templates as ordinary ones.</summary>
-    Document ParseWithDeclarativeShadowRoots(string html) => Parse(html, scriptingEnabled: false);
+    Document ParseWithDeclarativeShadowRoots(string html);
 
     /// <summary>The fragment parsing algorithm with "allow declarative shadow
     /// roots" set (HTML §8.5.2 <c>setHTMLUnsafe</c>). A backend without
     /// declarative shadow roots parses their templates as ordinary ones.</summary>
-    DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument)
-        => ParseFragment(markup, context, ownerDocument);
+    DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument);
 }
