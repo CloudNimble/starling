@@ -44,6 +44,9 @@ internal static partial class WebXhrBindings
             var arg1 = IdlMarshal.ToByteString(realm, IdlMarshal.Argument(args, 1));
             return XMLHttpRequestSetRequestHeader(realm, self, thisValue.AsObject, arg0, arg1);
         });
+        IdlInterfaces.Accessor(realm, prototype, "withCredentials", thisValue =>
+            GetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject), (thisValue, value) =>
+            SetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject, value));
         IdlInterfaces.Operation(realm, prototype, "send", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "send");
@@ -94,6 +97,10 @@ internal static partial class WebXhrBindings
     private static partial JsValue XMLHttpRequestOpen(JsRealm realm, Starling.Net.Http.XhrRequest self, JsValue[] args);
 
     private static partial JsValue XMLHttpRequestSetRequestHeader(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, string @name, string @value);
+
+    private static partial JsValue GetXMLHttpRequestWithCredentials(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
+
+    private static partial void SetXMLHttpRequestWithCredentials(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, JsValue value);
 
     private static partial JsValue XMLHttpRequestSend(JsRealm realm, Starling.Net.Http.XhrRequest self, JsValue[] args);
 

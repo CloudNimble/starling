@@ -56,7 +56,7 @@ public sealed class XhrTests
         await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("status").IsNumber);
         env.Runtime.GetGlobal("status").AsNumber.Should().Be(201);
         env.Runtime.GetGlobal("token").AsString.Should().Be("abc");
-        env.Runtime.GetGlobal("all").AsString.Should().Contain("X-Token: abc");
+        env.Runtime.GetGlobal("all").AsString.Should().Contain("x-token: abc\r\n");
     }
 
     [TestMethod]

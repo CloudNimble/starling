@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Common;
 using Starling.Dom;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
+using Starling.Url;
 
 namespace Starling.Bindings;
 
@@ -21,6 +25,10 @@ namespace Starling.Bindings;
 /// <para><b>Threading.</b> Same contract as fetch: the actual request runs on
 /// the thread pool; readystate transitions enqueue microtasks. The host must
 /// pump (<see cref="JsRuntime.DrainMicrotasks"/> or another script Run).</para>
+///
+/// <para><b>Fetch.</b> <c>send()</c> runs the Fetch Standard's fetch in CORS
+/// mode, so cross-origin responses need CORS headers and redirects are
+/// followed.</para>
 ///
 /// <para><b>Simplifications.</b> Synchronous XHR (<c>async === false</c>)
 /// throws. <c>responseXML</c> always null. <c>responseType = 'document'</c>
@@ -73,6 +81,14 @@ internal sealed class XhrObject(JsObject prototype, XhrRequest request, JsRuntim
     {
         get; set;
     }
+
+    /// <summary>Terminates the fetch in progress, if any.</summary>
+    public void Cancel()
+    {
+        var cts = Cts;
+        Cts = null;
+        cts?.Cancel();
+    }
 }
 
 internal static partial class WebXhrBindings
@@ -82,15 +98,33 @@ internal static partial class WebXhrBindings
     private static partial JsValue XMLHttpRequestOpen(JsRealm realm, XhrRequest self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "XMLHttpRequest", "open");
-        var method = IdlMarshal.ToDomString(realm, args[0]);
-        var url = IdlMarshal.ToDomString(realm, args[1]);
+        var method = IdlMarshal.ToByteString(realm, args[0]);
+        var url = IdlMarshal.ToUsvString(realm, args[1]);
         if (args.Length > 2 && !args[2].IsUndefined && !JsValue.ToBoolean(args[2]))
         {
             throw new JsThrow(realm.NewError(realm.ErrorPrototype, "Synchronous XMLHttpRequest is not supported"));
         }
 
+        if (!FetchHeaderRules.IsMethod(method))
+        {
+            throw DomExceptionBinding.Throw(realm, "SyntaxError", $"'{method}' is not a valid HTTP method.");
+        }
+
+        if (FetchHeaderRules.IsForbiddenMethod(method))
+        {
+            throw DomExceptionBinding.Throw(realm, "SecurityError", $"'{method}' HTTP method is unsupported.");
+        }
+
         var wrapper = (XhrObject)IdlInterfaces.Wrap(realm, self).AsObject;
-        self.Open(method, url, WindowBinding.UrlForDocumentOrNull(wrapper.Document));
+        var baseUrl = WindowBinding.UrlForDocumentOrNull(wrapper.Document) is { } documentUrl && UrlParser.Parse(documentUrl) is { IsOk: true } b
+            ? b.Value
+            : null;
+        var parsed = UrlParser.Parse(url, baseUrl) is { IsOk: true } p
+            ? p.Value
+            : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Failed to parse URL from {url}.");
+
+        wrapper.Cancel();
+        self.Open(FetchHeaderRules.NormalizeMethod(method), parsed);
         FireEvent(realm, wrapper, "readystatechange");
         return JsValue.Undefined;
     }
@@ -101,7 +135,7 @@ internal static partial class WebXhrBindings
         {
             if (!self.TrySetRequestHeader(name, value))
             {
-                throw new JsThrow(realm.NewError(realm.ErrorPrototype, "setRequestHeader: state must be OPENED"));
+                throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The object's state must be OPENED.");
             }
         }
         catch (InvalidHeaderException ex)
@@ -112,30 +146,46 @@ internal static partial class WebXhrBindings
         return JsValue.Undefined;
     }
 
+    private static partial JsValue GetXMLHttpRequestWithCredentials(JsRealm realm, XhrRequest self, JsObject wrapper) =>
+        JsValue.Boolean(self.WithCredentials);
+
+    private static partial void SetXMLHttpRequestWithCredentials(JsRealm realm, XhrRequest self, JsObject wrapper, JsValue value)
+    {
+        if (!self.TrySetWithCredentials(JsValue.ToBoolean(value)))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The value may only be set while the state is UNSENT or OPENED.");
+        }
+    }
+
     private static partial JsValue XMLHttpRequestSend(JsRealm realm, XhrRequest self, JsValue[] args)
     {
-        if (!self.IsOpened)
+        var bodyValue = IdlMarshal.Argument(args, 0);
+        if (!self.IsOpened || self.Sending)
         {
-            throw new JsThrow(realm.NewError(realm.ErrorPrototype, "XHR.send: state must be OPENED"));
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The object's state must be OPENED.");
         }
 
+        ReadOnlyMemory<byte>? body = null;
+        if (self.Method is not ("GET" or "HEAD") && !bodyValue.IsNullish)
+        {
+            var (bytes, type) = FetchBinding.PrepareBody(realm, bodyValue)();
+            body = bytes;
+            if (type is not null && !self.RequestHeaders.Contains("Content-Type"))
+            {
+                self.RequestHeaders.Set("Content-Type", type);
+            }
+        }
+
+        self.TryStartSend();
         var wrapper = (XhrObject)IdlInterfaces.Wrap(realm, self).AsObject;
-        SendImpl(wrapper.Runtime, wrapper.Client, wrapper, FetchBinding.PrepareBody(realm, IdlMarshal.Argument(args, 0))().Bytes);
+        SendImpl(wrapper, body);
         return JsValue.Undefined;
     }
 
     private static partial JsValue XMLHttpRequestAbort(JsRealm realm, XhrRequest self, JsObject wrapper)
     {
         var x = (XhrObject)wrapper;
-        try
-        {
-            x.Cts?.Cancel();
-        }
-        catch (Exception ex)
-        {
-            XhrBindingLog.AbortCancelFailed(Log, ex);
-        }
-
+        x.Cancel();
         if (self.Abort())
         {
             FireEvent(realm, x, "readystatechange");
@@ -156,87 +206,101 @@ internal static partial class WebXhrBindings
         _ => JsValue.String(self.ResponseText),
     };
 
-    private static void SendImpl(JsRuntime runtime, StarlingHttpClient client, XhrObject x, byte[] body)
+    /// <summary>The fetch that <c>send()</c> starts: a CORS-mode request whose
+    /// credentials follow <c>withCredentials</c>. The whole body arrives before
+    /// the readystatechange events fire.</summary>
+    private static void SendImpl(XhrObject x, ReadOnlyMemory<byte>? body)
     {
+        var runtime = x.Runtime;
         var realm = runtime.Realm;
-        var wire = x.Request.ToWire(body);
-        if (wire is null)
+        var request = x.Request;
+        var networkRequest = new NetworkRequest
         {
-            x.Request.Fail();
-            FireEvent(realm, x, "readystatechange");
-            FireEvent(realm, x, "error");
-            FireEvent(realm, x, "loadend");
-            return;
-        }
+            Method = request.Method,
+            Url = request.Url!,
+            Headers = request.RequestHeaders.Clone(),
+            Body = body,
+            Origin = WebSocketBinding.DocumentOrigin(realm, x.Document),
+            Referrer = UrlParser.Parse(WindowBinding.UrlFor(realm, x.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null,
+            ReferrerPolicy = ReferrerPolicy.Unset,
+            Mode = RequestMode.Cors,
+            Credentials = request.WithCredentials ? RequestCredentials.Include : RequestCredentials.SameOrigin,
+            Redirect = RequestRedirect.Follow,
+            Cache = RequestCache.Default,
+            Integrity = "",
+            UnsafeRequest = true,
+        };
 
-        x.Cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        x.Cts = cts;
         FireEvent(realm, x, "loadstart");
 
-        // STARLING_DIAG_NET=1 — surface every XHR through the JS console so
-        // page-level data flows (graphql calls and their status/size) are
-        // observable from the browser MCP without instrumenting the page.
+        // STARLING_DIAG_NET=1 surfaces every XHR through the JS console.
         var diagNet = Environment.GetEnvironmentVariable("STARLING_DIAG_NET") == "1";
         if (diagNet)
         {
-            realm.ConsoleSink(ConsoleLevel.Info, $"[net:xhr] {x.Request.Method} {x.Request.RequestUrl}");
+            realm.ConsoleSink(ConsoleLevel.Info, $"[net:xhr] {request.Method} {request.RequestUrl}");
         }
 
         var pending = FetchBinding.TrackFetch(runtime);
         _ = Task.Run(async () =>
         {
             using var pendingFetch = pending;
+            Result<NetworkResponse, FetchFailure> result;
+            byte[] bytes = [];
             try
             {
-                var result = await client.SendAsync(wire, x.Cts.Token).ConfigureAwait(false);
-                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+                result = await x.Client.FetchAsync(networkRequest, cts.Token).ConfigureAwait(false);
+                if (result.IsOk && result.Value.Body is { } stream)
                 {
-                    if (x.Request.Aborted)
-                    {
-                        return;
-                    }
-
-                    if (result.IsErr)
-                    {
-                        if (diagNet)
-                        {
-                            realm.ConsoleSink(ConsoleLevel.Warn,
-                                $"[net:xhr] ERR {x.Request.Method} {x.Request.RequestUrl}: {result.Error}");
-                        }
-
-                        x.Request.Fail();
-                        FireEvent(realm, x, "readystatechange");
-                        FireEvent(realm, x, "error");
-                        FireEvent(realm, x, "loadend");
-                        return;
-                    }
-                    var resp = result.Value;
-                    if (diagNet)
-                    {
-                        realm.ConsoleSink(ConsoleLevel.Info,
-                            $"[net:xhr] {resp.StatusCode} {x.Request.Method} {x.Request.RequestUrl} ({resp.Body.Length} bytes)");
-                    }
-
-                    x.Request.Receive(resp, () => FireEvent(realm, x, "readystatechange"));
-                    FireEvent(realm, x, "load");
-                    FireEvent(realm, x, "loadend");
-                }));
+                    await using var response = result.Value;
+                    using var buffer = new MemoryStream();
+                    await stream.CopyToAsync(buffer, cts.Token).ConfigureAwait(false);
+                    bytes = buffer.ToArray();
+                }
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or HttpRequestException or ObjectDisposedException)
             {
-                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+                result = Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, ex.Message));
+            }
+
+            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+            {
+                if (request.Aborted || !ReferenceEquals(x.Cts, cts))
                 {
-                    if (x.Request.Aborted)
+                    return;
+                }
+
+                x.Cts = null;
+                if (result.IsErr)
+                {
+                    if (result.Error.Kind == FetchFailureKind.Blocked)
                     {
-                        return;
+                        realm.ConsoleSink(ConsoleLevel.Error, $"XMLHttpRequest cannot load {request.RequestUrl}. {result.Error.Message}");
+                    }
+                    else if (diagNet)
+                    {
+                        realm.ConsoleSink(ConsoleLevel.Warn, $"[net:xhr] ERR {request.Method} {request.RequestUrl}: {result.Error.Message}");
                     }
 
-                    x.Request.Fail();
+                    request.Fail();
                     FireEvent(realm, x, "readystatechange");
                     FireEvent(realm, x, "error");
                     FireEvent(realm, x, "loadend");
-                }));
-            }
-        });
+                    return;
+                }
+
+                var response = result.Value;
+                if (diagNet)
+                {
+                    realm.ConsoleSink(ConsoleLevel.Info, $"[net:xhr] {response.Status} {request.Method} {request.RequestUrl} ({bytes.Length} bytes)");
+                }
+
+                request.Receive(response, bytes, () => FireEvent(realm, x, "readystatechange"));
+                FireEvent(realm, x, "load");
+                FireEvent(realm, x, "loadend");
+            }));
+        }, CancellationToken.None);
     }
 
     private static void FireEvent(JsRealm realm, XhrObject x, string type)
@@ -291,9 +355,6 @@ internal static partial class WebXhrBindings
 
 internal static partial class XhrBindingLog
 {
-    [LoggerMessage(Level = LogLevel.Debug, Message = "XHR abort: CancellationTokenSource.Cancel() failed (best-effort)")]
-    public static partial void AbortCancelFailed(ILogger logger, Exception ex);
-
     [LoggerMessage(Level = LogLevel.Debug, Message = "XHR JSON response parse failed; returning null")]
     public static partial void JsonParseFailed(ILogger logger, Exception ex);
 }
