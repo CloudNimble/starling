@@ -2,7 +2,6 @@
 using Microsoft.Extensions.Logging;
 using Starling.Bindings;
 using Starling.Common.Diagnostics;
-using Starling.Common.Encoding;
 using Starling.Common.Image;
 using Starling.Css.FontLoading;
 using Starling.Dom;
@@ -16,144 +15,374 @@ namespace Starling.Engine;
 
 public sealed partial class StarlingEngine
 {
-    // A frame that embeds its own page would otherwise recurse without end.
-    private const int MaxFrameDepth = 3;
+    // Matches the frame nesting cap of the frame windows' scripts.
+    private const int MaxFrameDepth = 8;
 
     /// <summary>
-    /// Builds the <see cref="FrameRasterizer"/> for the page <paramref name="parent"/>. Each same-origin <c>&lt;iframe src&gt;</c>
-    /// child is laid out and painted as its own page at the frame size, with its
-    /// own stylesheets, fonts, images and nested frames. Child scripts do not run
-    /// here; a child document that the parent's script session already loaded is
-    /// painted as it stands. <paramref name="rasterScale"/> is the device pixels per
-    /// CSS pixel at which the parent page is painted. The child rasters at it so
-    /// the frame is not upscaled.
+    /// The frames of one document at nesting <paramref name="depth"/>, or null past the
+    /// nesting cap. <paramref name="rasterScale"/> is the device pixels per CSS pixel the
+    /// page paints at. Frames paint at it so they are not upscaled.
     /// </summary>
-    private FrameRasterizer? CreateFrameRasterizer(
-        FetchClient parent, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth = 0)
+    private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth)
+        => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth);
+
+    private static bool IsFile(string url) => UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.IsFile;
+
+    private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
+
+    /// <summary>
+    /// Paints the documents that the <c>&lt;iframe&gt;</c> elements of one document show.
+    /// The documents come from the frames' windows, so a frame shows its live DOM.
+    /// Each frame lays out at its content box size with its own style sheets, fonts,
+    /// images and nested frames, whatever its origin.
+    /// </summary>
+    internal sealed class LiveFrames : IDisposable
     {
-        if (depth >= MaxFrameDepth)
+        private readonly StarlingEngine _engine;
+        private readonly RenderOptions _options;
+        private readonly float _rasterScale;
+        private readonly StarlingHttpClient _http;
+        private readonly int _depth;
+        private readonly FrameSurfaceHost _host;
+        private readonly Dictionary<Element, LiveFrame> _frames = new(ReferenceEqualityComparer.Instance);
+        private readonly Lock _lock = new();
+        private Document? _document;
+        private bool _disposed;
+
+        public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth)
         {
-            return null;
+            _engine = engine;
+            _options = options;
+            _rasterScale = rasterScale;
+            _http = http;
+            _depth = depth;
+            _host = new FrameSurfaceHost(Paint, ContentVersion);
         }
 
-        return (frame, url, width, height, ct) =>
-            RasterizeFrameAsync(parent, frame, url, width, height, options, rasterScale, http, depth, ct);
-    }
-
-    private async Task<DecodedImage?> RasterizeFrameAsync(
-        FetchClient parent, Element frame, StarlingUrl url, int width, int height,
-        RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, CancellationToken ct)
-    {
-        if (!MayPaint(parent, url))
+        /// <summary>Paints the frames of <paramref name="document"/> and loads the style
+        /// sheets, fonts and images of every frame document it has now.</summary>
+        public async Task LoadAllAsync(Document document, CancellationToken ct)
         {
-            return null;
+            Show(document);
+            foreach (var element in document.GetElementsByTagName("iframe"))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (Frame(element) is { } frame)
+                {
+                    await frame.LoadAsync(ct).ConfigureAwait(false);
+                }
+            }
+
+            Prune();
         }
 
-        using var span = StarlingTelemetry.Span("engine", "render_frame");
-        try
+        /// <summary>Loads the resources of the frame documents shown now, and completes
+        /// when those loads have finished.</summary>
+        public Task WhenLoadsSettle()
         {
-            var (doc, baseUrl) = LoadedFrameDocument(frame, url)
-                ?? await FetchFrameDocumentAsync(url, http, ct).ConfigureAwait(false);
-            if (doc is null)
+            Document? document;
+            lock (_lock)
+            {
+                document = _document;
+            }
+
+            if (document is null)
+            {
+                return Task.CompletedTask;
+            }
+
+            var loads = new List<Task>();
+            foreach (var element in document.GetElementsByTagName("iframe"))
+            {
+                if (Frame(element) is { } frame)
+                {
+                    loads.Add(frame.LoadAsync(CancellationToken.None));
+                }
+            }
+
+            Prune();
+            return Task.WhenAll(loads);
+        }
+
+        /// <summary>The frames whose documents this keeps resources and paints for.</summary>
+        internal int Count
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _frames.Count;
+                }
+            }
+        }
+
+        // HTML "destroy a child navigable": a frame removed from the document, or one
+        // whose window ended, releases its layout, resources and painted surface.
+        private void Prune()
+        {
+            List<LiveFrame>? removed = null;
+            lock (_lock)
+            {
+                foreach (var (element, frame) in _frames)
+                {
+                    if (!element.IsConnected || !ReferenceEquals(element.OwnerDocument, _document)
+                        || IFrameBinding.TryGetContext(element) is not { } context || !ReferenceEquals(context.Document, frame.Document))
+                    {
+                        (removed ??= []).Add(frame);
+                    }
+                }
+
+                if (removed is null)
+                {
+                    return;
+                }
+
+                foreach (var frame in removed)
+                {
+                    _frames.Remove(frame.Element);
+                }
+            }
+
+            foreach (var frame in removed)
+            {
+                frame.Dispose();
+            }
+        }
+
+        private void Show(Document document)
+        {
+            lock (_lock)
+            {
+                if (_disposed || ReferenceEquals(_document, document))
+                {
+                    return;
+                }
+
+                if (_document is { } previous)
+                {
+                    FrameSurfaces.Detach(previous, _host);
+                }
+
+                _document = document;
+                FrameSurfaces.Attach(document, _host);
+            }
+        }
+
+        // The frame state of the document the frame element shows now. A navigated
+        // frame shows a new document, which starts with no loaded resources.
+        private LiveFrame? Frame(Element element)
+        {
+            if (!element.IsConnected || IFrameBinding.TryGetContext(element) is not { } context)
             {
                 return null;
             }
 
-            // A frame document painted here has no window, so its fetches share one origin record.
-            var client = new FetchClient(baseUrl, Origin.Of(baseUrl));
-            using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateFrameRasterizer(client, options, rasterScale, http, depth + 1));
-            using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
-            using var webFonts = new FontFaceRegistry();
-            webFonts.Track(doc.Fonts);
-            doc.Fonts.Media = Painter.CreateMediaContext(new LayoutSize(width, height), options.PreferredColorScheme, options.DeviceScaleFactor);
-            using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
-
-            async Task FetchSheetsThenFontsAsync()
+            // Painting only, never script access: a file: frame paints inside a file: page.
+            if (IsFile(context.DocumentUrl) && !(element.OwnerDocument is { } owner && Js.Hosting.DocumentAddress.For(owner) is { } address && IsFile(address.CurrentUrl)))
             {
-                await stylesheets.FetchAllAsync(doc, baseUrl: baseUrl, ct).ConfigureAwait(false);
-                var fontOutcomes = await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, baseUrl, stylesheets), doc.Fonts.Media, webFonts, ct)
-                    .ConfigureAwait(false);
-                FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
+                return null;
             }
 
-            await Task.WhenAll(
-                images.FetchAllAsync(doc, baseUrl: baseUrl, width, options.FontSize, options.DeviceScaleFactor, ct),
-                FetchSheetsThenFontsAsync()).ConfigureAwait(false);
-            await images
-                .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, baseUrl, stylesheets), baseUrl, ct)
-                .ConfigureAwait(false);
-
-            var root = _painter.LayoutDocument(
-                doc,
-                new LayoutSize(width, height),
-                options.FontSize,
-                images,
-                stylesheets.Resolve,
-                webFonts,
-                nowMs: null,
-                options.PreferredColorScheme,
-                options.DeviceScaleFactor);
-            var bitmap = _painter.PaintCpuViewport(
-                root, new Starling.Layout.Rect(0, 0, width, height), rasterScale, images, webFonts);
-            return DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            StarlingEngineFrameLog.FrameLoadFailed(_log, url.ToString(), ex.Message);
-            return null;
-        }
-    }
-
-    private static (Document? Doc, StarlingUrl BaseUrl)? LoadedFrameDocument(Element frame, StarlingUrl url)
-    {
-        if (IFrameBinding.TryGetContext(frame) is not { } context)
-        {
-            return null;
-        }
-
-        var loadedUrl = UrlParser.Parse(context.DocumentUrl);
-        return loadedUrl.IsOk && loadedUrl.Value == url ? (context.Document, url) : null;
-    }
-
-    private async Task<(Document? Doc, StarlingUrl BaseUrl)> FetchFrameDocumentAsync(
-        StarlingUrl url, StarlingHttpClient http, CancellationToken ct)
-    {
-        DecodedHtml html;
-        var baseUrl = url;
-        if (url.IsFile)
-        {
-            html = HtmlEncodingSniffer.Decode(contentType: null, await File.ReadAllBytesAsync(url.ToFileSystemPath(), ct).ConfigureAwait(false));
-        }
-        else if (url.IsHttp || url.IsHttps)
-        {
-            var fetched = await FetchHtmlAsync(url, post: null, http, ct).ConfigureAwait(false);
-            if (fetched.IsErr)
+            var url = UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : null;
+            lock (_lock)
             {
-                StarlingEngineFrameLog.FrameLoadFailed(_log, url.ToString(), fetched.Error.Message);
-                return (null, url);
+                if (_disposed)
+                {
+                    return null;
+                }
+
+                if (_frames.TryGetValue(element, out var frame) && ReferenceEquals(frame.Document, context.Document))
+                {
+                    return frame;
+                }
+
+                frame?.Dispose();
+                frame = new LiveFrame(this, element, context.Document, url);
+                _frames[element] = frame;
+                return frame;
+            }
+        }
+
+        private DecodedImage? Paint(Element element, int width, int height)
+        {
+            if (Frame(element) is not { } frame)
+            {
+                return null;
             }
 
-            html = fetched.Value.Html;
-            baseUrl = fetched.Value.FinalUrl;
+            // A frame that navigated after load paints before its resources arrive.
+            // Their arrival changes the frame's version, which repaints it.
+            _ = frame.LoadAsync(CancellationToken.None);
+            return frame.Paint(width, height);
         }
-        else
+
+        private int ContentVersion()
         {
-            return (null, url);
+            Document? document;
+            lock (_lock)
+            {
+                document = _document;
+            }
+
+            if (document is null)
+            {
+                return 0;
+            }
+
+            var version = new HashCode();
+            foreach (var element in document.GetElementsByTagName("iframe"))
+            {
+                version.Add(Frame(element)?.ContentVersion ?? 0);
+            }
+
+            Prune();
+            return version.ToHashCode();
         }
 
-        // Child scripts do not run, so <noscript> content is live markup.
-        var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: false);
-        doc.CharacterSet = html.EncodingName;
-        return (doc, baseUrl);
-    }
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
 
-    // Gates painting a frame into the page image only, never script access, so
-    // every file: frame of a file: page paints.
-    // Only same-origin frames are painted here. A file: frame has an opaque
-    // origin, so it is painted only inside a page that is itself a local file.
-    private static bool MayPaint(FetchClient parent, StarlingUrl url)
-        => url.IsFile ? parent.Url.IsFile : Origin.Of(url) == parent.Origin;
+                _disposed = true;
+                if (_document is { } document)
+                {
+                    FrameSurfaces.Detach(document, _host);
+                }
+
+                foreach (var frame in _frames.Values)
+                {
+                    frame.Dispose();
+                }
+
+                _frames.Clear();
+            }
+        }
+
+        /// <summary>One document a frame shows, with the resources it paints with.</summary>
+        private sealed class LiveFrame : IDisposable
+        {
+            private readonly LiveFrames _owner;
+            private readonly StarlingUrl? _baseUrl;
+            private readonly ImageFetcher _images;
+            private readonly StylesheetFetcher _stylesheets;
+            private readonly FontFaceRegistry _webFonts;
+            private readonly FontFaceFetcher _fontFaces;
+            private readonly Lock _loadLock = new();
+            private Task? _load;
+            private int _loadedCount;
+            private (int Version, int Width, int Height, DecodedImage Image)? _painted;
+
+            public LiveFrame(LiveFrames owner, Element element, Document document, StarlingUrl? baseUrl)
+            {
+                _owner = owner;
+                Element = element;
+                Document = document;
+                _baseUrl = baseUrl;
+                var engine = owner._engine;
+                // The frame document's own fetches are made by its origin.
+                var url = baseUrl ?? UrlParser.Parse("about:blank").Value;
+                var client = new FetchClient(url, Origin.Of(url));
+                _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
+                    engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1));
+                _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
+                _webFonts = new FontFaceRegistry();
+                _webFonts.Track(document.Fonts);
+                _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
+            }
+
+            public Element Element { get; }
+
+            public Document Document { get; }
+
+            public int ContentVersion => HashCode.Combine(
+                Document.LayoutInvalidationVersion,
+                Document.StyleSheetVersion,
+                CanvasElements.ContentVersion(Document),
+                FrameSurfaces.ContentVersion(Document),
+                _images.Version,
+                _webFonts.Version,
+                Volatile.Read(ref _loadedCount));
+
+            /// <summary>Loads the frame document's resources once.</summary>
+            public Task LoadAsync(CancellationToken ct)
+            {
+                lock (_loadLock)
+                {
+                    return _load ??= LoadCoreAsync(ct);
+                }
+            }
+
+            private async Task LoadCoreAsync(CancellationToken ct)
+            {
+                using var span = StarlingTelemetry.Span("engine", "load_frame_resources");
+                var options = _owner._options;
+                try
+                {
+                    async Task FetchSheetsThenFontsAsync()
+                    {
+                        await _stylesheets.FetchAllAsync(Document, baseUrl: _baseUrl, ct).ConfigureAwait(false);
+                        var outcomes = await _fontFaces
+                            .FetchAllAsync(_owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), Document.Fonts.Media, _webFonts, ct)
+                            .ConfigureAwait(false);
+                        FontFaceFetcher.RecordOutcomes(Document, outcomes);
+                    }
+
+                    await Task.WhenAll(
+                        _images.FetchAllAsync(Document, baseUrl: _baseUrl, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
+                        FetchSheetsThenFontsAsync()).ConfigureAwait(false);
+                    await _images
+                        .FetchBackgroundsAsync(Document, _owner._engine.EnumerateAuthorSheets(Document, _baseUrl, _stylesheets), _baseUrl, ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    StarlingEngineFrameLog.FrameLoadFailed(_owner._engine._log, _baseUrl?.ToString() ?? "", ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Increment(ref _loadedCount);
+                }
+            }
+
+            /// <summary>The document laid out with the frame's content box as its viewport.
+            /// A frame that has not changed since its last paint reuses that paint.</summary>
+            public DecodedImage Paint(int width, int height)
+            {
+                var version = ContentVersion;
+                if (_painted is { } painted && painted.Version == version && painted.Width == width && painted.Height == height)
+                {
+                    return painted.Image;
+                }
+
+                using var span = StarlingTelemetry.Span("engine", "paint_frame");
+                var options = _owner._options;
+                var viewport = new LayoutSize(width, height);
+                Document.Fonts.Media = Painter.CreateMediaContext(viewport, options.PreferredColorScheme, options.DeviceScaleFactor);
+                var painter = _owner._engine._painter;
+                var root = painter.LayoutDocument(
+                    Document, viewport, options.FontSize, _images, _stylesheets.Resolve, _webFonts,
+                    nowMs: null, options.PreferredColorScheme, options.DeviceScaleFactor);
+                var bitmap = painter.PaintCpuViewport(
+                    root, new Starling.Layout.Rect(0, 0, width, height), _owner._rasterScale, _images, _webFonts);
+                var image = DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
+                _painted = (ContentVersion, width, height, image);
+                return image;
+            }
+
+            public void Dispose()
+            {
+                _images.Dispose();
+                _stylesheets.Dispose();
+                _webFonts.Dispose();
+                _fontFaces.Dispose();
+            }
+        }
+    }
 }
 
 internal static partial class StarlingEngineFrameLog

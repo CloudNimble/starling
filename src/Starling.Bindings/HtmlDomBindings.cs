@@ -129,32 +129,11 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
-    // HTML "content document": null when the frame's document is of another origin.
-    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper)
-    {
-        if (!IFrameBinding.IsFrameElement(self))
-        {
-            return JsValue.Null;
-        }
+    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.ContentDocument(realm, self);
 
-        var context = IFrameBinding.EnsureContext(self);
-        IFrameBinding.EnsureContentWindow(realm, context);
-        return context.Runtime is { } runtime && !WindowProxies.SameOrigin(realm, runtime.Realm)
-            ? JsValue.Null
-            : IdlMarshal.Wrap(realm, context.Document);
-    }
-
-    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper)
-    {
-        if (!IFrameBinding.IsFrameElement(self))
-        {
-            return JsValue.Null;
-        }
-
-        var context = IFrameBinding.EnsureContext(self);
-        IFrameBinding.EnsureContentWindow(realm, context);
-        return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(realm, runtime.Realm)) : JsValue.Null;
-    }
+    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.ContentWindow(realm, self);
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {

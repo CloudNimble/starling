@@ -543,6 +543,11 @@ public class Element : Node
 
         AttributeChangedSteps(attribute);
         SlotChangeSignals.AttributeChanged(this, attribute.Namespace, attribute.LocalName);
+        if (attribute.Namespace is null && DocumentNamedElements.Counts(this, attribute.LocalName) && OwnerDocument is { } namedDocument)
+        {
+            namedDocument.NoteNamedAttributeChange(this, attribute.LocalName, oldValue,
+                ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+        }
 
         // DOM "change an attribute" handles a set to the same value like any
         // other change. Rendering cannot change, so invalidation skips it.

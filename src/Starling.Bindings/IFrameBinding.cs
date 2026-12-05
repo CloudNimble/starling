@@ -32,10 +32,29 @@ namespace Starling.Bindings;
 /// loopback test servers (WPT corpus) are reachable from inside frames
 /// without each frame standing up its own client.</para>
 /// </remarks>
-public static class IFrameBinding
+public static partial class IFrameBinding
 {
+    // HTML lets an implementation bound nesting; a page that frames itself stops here.
+    internal const int MaxFrameDepth = 8;
+
+    // Each loaded frame has its own window, realm and painted surface. A page holds
+    // at most this many frame windows and frame loads in flight, across all levels.
+    // A frame past the cap waits on its initial about:blank, without a load event,
+    // until a frame window ends or a load finishes without one.
+    internal const int MaxFrameWindows = 100;
+
     private static readonly ConditionalWeakTable<Element, BrowsingContext> Contexts = new();
+    private static readonly ConditionalWeakTable<Document, object> ErrorDocuments = new();
+    private static readonly object ErrorDocumentMark = new();
     private static readonly ConditionalWeakTable<JsRealm, ParentEnv> Parents = new();
+    private static readonly ConditionalWeakTable<JsRealm, Func<BrowsingContext, JsRuntime>> WindowFactories = new();
+
+    /// <summary>Gives the frames of <paramref name="realm"/>'s window their windows
+    /// through <paramref name="create"/>, which returns a runtime with the Window
+    /// bindings installed for the context's document. Without one, a frame gets a
+    /// window with no timers, tasks or event loop.</summary>
+    internal static void RegisterWindowFactory(JsRealm realm, Func<BrowsingContext, JsRuntime> create) =>
+        WindowFactories.AddOrUpdate(realm, create);
 
     /// <summary>Per-iframe nested browsing context. Holds the nested document
     /// (always) and the nested runtime + window object (lazily, on first
@@ -129,12 +148,15 @@ public static class IFrameBinding
     /// </summary>
     public static BrowsingContext EnsureContext(Element frame) => Contexts.GetValue(frame, static element =>
     {
+        var context = new BrowsingContext(new FrameContext(element));
         if (element.OwnerDocument is { } owner)
         {
             owner.FrameElementRemoved ??= FrameRemoved;
+            // HTML "create a new child navigable": the initial about:blank document
+            // takes the origin of the document that contains the frame.
         }
 
-        return new BrowsingContext(new FrameContext(element));
+        return context;
     });
 
     // HTML "destroy a child navigable".
@@ -143,6 +165,8 @@ public static class IFrameBinding
         if (Contexts.TryGetValue(frame, out var context))
         {
             EndWindows(context.Document, context);
+            // A frame that is inserted again gets a new navigable.
+            Contexts.Remove(frame);
         }
     }
 
@@ -191,6 +215,7 @@ public static class IFrameBinding
     {
         BroadcastChannelBinding.Shutdown(runtime);
         WindowBinding.ReleaseLocks(runtime);
+        Backend.StarlingScriptSession.EndFrameWindow(runtime.Realm);
     }
 
     /// <summary>Get the existing context for <paramref name="frame"/>, or null
@@ -249,7 +274,8 @@ public static class IFrameBinding
             return ctx.WindowObject;
         }
 
-        var parent = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
+        var container = ContainerRealm(ctx) ?? parentRealm;
+        var parent = Parents.GetValue(container, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         EnsureRuntime(ctx, parent);
         return ctx.WindowObject!;
     }
@@ -261,13 +287,22 @@ public static class IFrameBinding
             return;
         }
 
-        var runtime = new JsRuntime();
         var state = parent.State.ForFrame(ctx.DocumentUrl);
-        WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
-            HttpClient: parent.Http)
+        JsRuntime runtime;
+        if (WindowFactories.TryGetValue(parent.Realm, out var create))
         {
-            CanvasHost = CanvasBindings.HostForRealm(parent.Realm),
-        });
+            runtime = create(ctx);
+        }
+        else
+        {
+            runtime = new JsRuntime();
+            WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
+                HttpClient: parent.Http)
+            {
+                CanvasHost = CanvasBindings.HostForRealm(parent.Realm),
+            });
+        }
+
         ctx.Runtime = runtime;
         WireFrameWindow(ctx, parent);
         // Propagate the same parent-env onto the child realm so an iframe
@@ -278,26 +313,51 @@ public static class IFrameBinding
         RegisterParent(runtime.Realm, ctx.DocumentUrl, state, parent.Http, parent.LoggerFactory);
     }
 
-    // A window of another origin is a cross-origin window, and HTML
-    // "frameElement" is null when the container document is of another origin.
+    // HTML Window parent, top and frameElement, read at each access so a frame
+    // that moves or loads a cross-origin document is seen as it is now.
     private static void WireFrameWindow(BrowsingContext ctx, ParentEnv parent)
     {
         var childRealm = ctx.Runtime!.Realm;
         var child = ctx.WindowObject!;
-        var parentWindow = WindowProxies.For(childRealm, parent.Realm);
-        var topWindow = WindowProxies.For(childRealm, WindowProxies.TopOf(parent.Realm));
-        var frameElement = WindowProxies.SameOrigin(childRealm, parent.Realm)
-            ? JsValue.Object(DomWrappers.Wrap(parent.Realm, ctx.Frame))
-            : JsValue.Null;
+        var realm = ctx.Runtime!.Realm;
+        var self = new FrameRef(ctx);
+        EventTargetBinding.DefineAccessor(realm, child, "parent", (_, _) => WindowValue(realm, self.Parent()));
+        EventTargetBinding.DefineAccessor(realm, child, "top", (_, _) => WindowValue(realm, self.Top()));
+        EventTargetBinding.DefineAccessor(realm, child, "frameElement", (_, _) =>
+            ctx.Frame.OwnerDocument is { } container && IsSameOrigin(realm, container) && WindowBinding.ActiveRealm(container) is { } containerRealm
+                ? JsValue.Object(DomWrappers.Wrap(containerRealm, ctx.Frame))
+                : JsValue.Null);
+    }
 
-        child.DefineOwnProperty("parent",
-            PropertyDescriptor.Data(JsValue.Object(parentWindow), writable: true, enumerable: true, configurable: true));
-        child.DefineOwnProperty("top",
-            PropertyDescriptor.Data(JsValue.Object(topWindow), writable: true, enumerable: true, configurable: true));
-        child.DefineOwnProperty("frameElement",
-            PropertyDescriptor.Data(frameElement, writable: false, enumerable: true, configurable: true));
-        child.DefineOwnProperty("length",
-            PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: true, configurable: true));
+    /// <summary>HTML <c>contentDocument</c>: the frame's document when it is same
+    /// origin with <paramref name="realm"/>'s, else null.</summary>
+    public static JsValue ContentDocument(JsRealm realm, Element frame)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!IsFrameElement(frame))
+        {
+            return JsValue.Null;
+        }
+
+        var context = EnsureContext(frame);
+        if (ErrorDocuments.TryGetValue(context.Document, out _) || !IsSameOrigin(realm, context.Document))
+        {
+            return JsValue.Null;
+        }
+
+        // A node has one wrapper, in its document's realm, so contentWindow.document is contentDocument.
+        EnsureContentWindow(realm, context);
+        return IdlMarshal.Wrap(context.Runtime!.Realm, context.Document);
+    }
+
+    /// <summary>HTML <c>contentWindow</c>: the frame's window, or its cross-origin
+    /// view when the frame's document is not same origin with <paramref name="realm"/>'s.</summary>
+    public static JsValue ContentWindow(JsRealm realm, Element frame)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(frame);
+        return IsFrameElement(frame) ? WindowValue(realm, new FrameRef(EnsureContext(frame))) : JsValue.Null;
     }
 
     /// <summary>HTML §iframe — "process the iframe attributes" for <c>src</c>.
@@ -322,21 +382,36 @@ public static class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var ctx = EnsureContext(frame);
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
-        var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
+        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        if (!MayLoad(frame, resolved))
+        {
+            ShowRefusal(frame);
+            return;
+        }
 
-        // Fetch on a worker; settle through the parent's microtask queue so
-        // the load event ordering matches what the test driver expects.
+        if (session?.TryBeginFrameLoad(() => RetryLoad(parentRealm, frame, src)) == false)
+        {
+            return;
+        }
+
+        var ctx = EnsureContext(frame);
+        var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
+        var loop = WindowEventLoop.For(parentRealm);
+
+        // HTML runs the load as a navigation: the fetch runs on a worker, and only
+        // its completion, posted as a task to the page's event loop, touches a realm.
         var pending = parentRuntime is null ? null : FetchBinding.TrackFetch(parentRuntime);
-        _ = Task.Run(async () =>
+        var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
             DecodedHtml? body = null;
             string contentType = "text/html";
+            var refused = false;
+            IReadOnlyList<string> xFrameOptions = [];
             try
             {
-                (body, contentType) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
+                (body, contentType, xFrameOptions) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -345,9 +420,20 @@ public static class IFrameBinding
 
             void Settle()
             {
+                session?.EndFrameLoad();
                 try
                 {
-                    if (body is not null)
+                    if (body is not null && !AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
+                    {
+                        IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+                        refused = true;
+                    }
+
+                    if (refused)
+                    {
+                        ShowErrorDocument(ctx);
+                    }
+                    else if (body is not null)
                     {
                         LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
                     }
@@ -359,9 +445,15 @@ public static class IFrameBinding
                     IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, resolved);
                     FireLoad(parentRealm, frame); // still fire so test driver can move on
                 }
+
+                session?.StartWaitingFrameLoads();
             }
 
-            if (parentRuntime is { } pr)
+            if (loop is not null)
+            {
+                loop.Post(Settle);
+            }
+            else if (parentRuntime is { } pr)
             {
                 parentRealm.Microtasks.Enqueue(() => pr.WithActiveVm(Settle));
             }
@@ -370,6 +462,37 @@ public static class IFrameBinding
                 Settle();
             }
         });
+        session?.TrackFrameLoad(load);
+    }
+
+    // A frame load that waited for a slot runs if the frame still wants it.
+    private static void RetryLoad(JsRealm parentRealm, Element frame, string src)
+    {
+        if (frame.IsConnected && frame.GetAttribute("src") == src
+            && Backend.StarlingScriptSession.ForRealm(parentRealm) is { IsEnded: false })
+        {
+            OnSrcSet(parentRealm, frame);
+        }
+    }
+
+    // A load that the page may not make leaves a new frame unloaded on its initial
+    // about:blank. A frame that already shows a document shows an error document
+    // instead, so the old one is never read as the refused one.
+    private static void ShowRefusal(Element frame)
+    {
+        if (TryGetContext(frame) is { } context && context.DocumentUrl != "about:blank")
+        {
+            ShowErrorDocument(context);
+        }
+    }
+
+    // HTML "display an error": an empty document with an opaque origin.
+    private static void ShowErrorDocument(BrowsingContext context)
+    {
+        var document = Html.HtmlParser.Parse("<!DOCTYPE html><html><head></head><body></body></html>", scriptingEnabled: false);
+        EnvironmentOrigins.Set(document, Url.Origin.NewOpaque());
+        ErrorDocuments.AddOrUpdate(document, ErrorDocumentMark);
+        AssignDocument(context, document, "about:blank");
     }
 
     private static void LoadIntoFrame(
@@ -377,7 +500,16 @@ public static class IFrameBinding
     {
         AssignDocument(ctx, FrameDocumentParser.Parse(body, contentType), url);
         EnsureRuntime(ctx, parent);
-        ExecuteFrameScripts(ctx, parent, url);
+        var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
+        session?.SetDocumentReadiness(DocumentReadyState.Loading);
+        ExecuteFrameScripts(ctx, parent, url, session);
+        if (session is not null)
+        {
+            session.SetDocumentReadiness(DocumentReadyState.Interactive);
+            session.FireDomContentLoaded();
+            session.SetDocumentReadiness(DocumentReadyState.Complete);
+            session.FireLoad();
+        }
     }
 
     /// <summary>Walk the parsed iframe document for <c>&lt;script&gt;</c>
@@ -386,7 +518,7 @@ public static class IFrameBinding
     /// scripts run directly. Modules, defer, and async aren't honoured —
     /// the WPT iframe pattern (a couple of inline + external classic
     /// scripts) doesn't need them.</summary>
-    private static void ExecuteFrameScripts(BrowsingContext ctx, ParentEnv parent, string frameUrl)
+    private static void ExecuteFrameScripts(BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session)
     {
         if (ctx.Runtime is null)
         {
@@ -417,6 +549,21 @@ public static class IFrameBinding
             {
                 source = sc.TextContent;
                 label = "<inline:" + frameUrl + ">";
+            }
+
+            if (session is not null)
+            {
+                try
+                {
+                    session.RunClassicScript(source, label, sc);
+                    session.MarkScriptStarted(sc);
+                }
+                catch (Js.Hosting.ScriptThrow ex)
+                {
+                    IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
+                }
+
+                continue;
             }
 
             try
@@ -464,17 +611,45 @@ public static class IFrameBinding
             return; // no HTTP client → nothing to fetch through
         }
 
-        var ctx = EnsureContext(frame);
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        if (!MayLoad(frame, resolved))
+        {
+            ShowRefusal(frame);
+            return;
+        }
+
+        if (session?.TryBeginFrameLoad(() => RetryLoad(parentRealm, frame, src)) == false)
+        {
+            return;
+        }
+
+        var ctx = EnsureContext(frame);
         try
         {
-            var (body, contentType) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
-            LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
+            var (body, contentType, xFrameOptions) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
+            session?.EndFrameLoad();
+            session = null;
+            if (AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
+            {
+                LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
+            }
+            else
+            {
+                IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+                ShowErrorDocument(ctx);
+            }
         }
         catch (Exception ex)
         {
             IFrameBindingLog.SubframeSyncLoadFailed(parentEnv.Log, ex, resolved);
         }
+        finally
+        {
+            session?.EndFrameLoad();
+            Backend.StarlingScriptSession.ForRealm(parentRealm)?.StartWaitingFrameLoads();
+        }
+
         FireLoad(parentRealm, frame);
     }
 
@@ -531,6 +706,9 @@ internal static partial class IFrameBindingLog
 
     [LoggerMessage(Level = LogLevel.Error, Message = "subframe sync load failed: {Url}")]
     public static partial void SubframeSyncLoadFailed(ILogger logger, Exception ex, string url);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "X-Frame-Options refused framing {Url}")]
+    public static partial void SubframeRefused(ILogger logger, string url);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "load event dispatch failed on iframe element (fail-soft)")]
     public static partial void LoadEventDispatchFailed(ILogger logger, Exception ex);

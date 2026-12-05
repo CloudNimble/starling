@@ -227,7 +227,7 @@ internal sealed class JsFormElementWrapper : JsObject
     private JsValue NamedItem(string name) =>
         IsSelect || base.HasOwn(name)
             ? JsValue.Null
-            : HtmlFormControlsCollection.For(_element).NamedControl(name) switch
+            : HtmlFormNamedItems.Get(_element, name) switch
             {
                 Element control => IdlMarshal.Wrap(_realm, control),
                 RadioNodeList list => IdlInterfaces.Wrap(_realm, list),
@@ -320,7 +320,7 @@ internal sealed class JsFormElementWrapper : JsObject
 
         if (!enumerableOnly && !IsSelect)
         {
-            foreach (var name in HtmlFormControlsCollection.For(_element).SupportedNames)
+            foreach (var name in HtmlFormNamedItems.SupportedNames(_element))
             {
                 if (!JsArray.IsArrayIndex(name, out _) && !base.HasOwn(name))
                 {

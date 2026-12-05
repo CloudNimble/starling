@@ -50,6 +50,9 @@ public static class WindowBinding
     // getBoundingClientRect / offsetWidth / getComputedStyle.
     private static readonly ConditionalWeakTable<JsRealm, ILayoutHost> RealmToLayoutHost = new();
 
+    // Script can unlink the named properties object from Window.prototype, so keep it here.
+    private static readonly ConditionalWeakTable<JsRealm, WindowNamedProperties> NamedPropertiesObjects = new();
+
     private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport);
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
@@ -101,6 +104,7 @@ public static class WindowBinding
         //    `addEventListener('load', fn)` still walks the chain to EventTarget.
         var windowProto = InstallWindowInterface(realm);
         realm.WindowPrototype = windowProto;
+        NamedPropertiesObjects.GetValue(realm, static _ => throw new InvalidOperationException("Window is installed first.")).Document = document;
 
         var global = realm.GlobalObject;
         global.SetPrototypeOf(windowProto);
@@ -132,8 +136,15 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("frameElement",
             PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: true, configurable: true));
-        global.DefineOwnProperty("length",
-            PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: true, configurable: true));
+        // HTML [Replaceable]: an assignment replaces the attribute with a data property.
+        EventTargetBinding.DefineAccessor(realm, global, "length",
+            (_, _) => JsValue.Number(IFrameBinding.ChildFrames(AssociatedDocument(realm)).Count),
+            (_, args) =>
+            {
+                global.DefineOwnProperty("length",
+                    PropertyDescriptor.Data(args.Length > 0 ? args[0] : JsValue.Undefined, writable: true, enumerable: true, configurable: true));
+                return JsValue.Undefined;
+            });
         global.DefineOwnProperty("opener",
             PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("document",
@@ -488,9 +499,9 @@ public static class WindowBinding
         }
 
         var prototype = IdlInterfaces.Define<Hosting.WindowHost>(realm, "Window", "EventTarget");
-        var namedProperties = new JsObject(realm.EventTargetPrototype);
-        namedProperties.DefineOwnProperty(SymbolCtor.ToStringTag,
-            PropertyDescriptor.Data(JsValue.String("WindowProperties"), writable: false, enumerable: false, configurable: true));
+        var namedProperties = new WindowNamedProperties(realm,
+            realm.EventTargetPrototype ?? throw new InvalidOperationException("EventTarget is installed before Window."));
+        NamedPropertiesObjects.AddOrUpdate(realm, namedProperties);
         prototype.SetPrototypeOf(namedProperties);
         return prototype;
     }
