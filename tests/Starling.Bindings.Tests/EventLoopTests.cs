@@ -104,6 +104,27 @@ public sealed class EventLoopTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint", "8.1.7.3")]
+    public void A_rejection_handled_later_in_the_same_checkpoint_is_not_reported()
+    {
+        using var page = new SessionPage();
+
+        page.Run("""
+            setTimeout(function () {
+                var p = Promise.reject(new Error('late'));
+                queueMicrotask(function () {});
+                queueMicrotask(function () { p.catch(function () { log('caught'); }); });
+            }, 0);
+            setTimeout('break', 0);
+            setTimeout('let a; let a;', 0);
+            """);
+        page.PumpUntilIdle();
+
+        page.Log.Should().Equal("caught");
+        page.Errors.Should().HaveCount(2).And.OnlyContain(error => error.Contains("SyntaxError"));
+    }
+
+    [SpecFact]
     [Spec("html", TimerSteps, "8.6")]
     public void Elapsed_time_measured_across_a_timer_matches_its_delay_on_every_clock()
     {

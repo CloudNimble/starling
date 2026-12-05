@@ -100,6 +100,9 @@ public sealed class MicrotaskQueue
     /// endless promise chain cannot keep the host inside one drain.</summary>
     public int? CheckpointJobLimit { get; set; }
 
+    /// <summary>True while <see cref="DrainAll"/> is running jobs.</summary>
+    public bool IsDraining => _draining;
+
     /// <summary>Drain the internal queue until empty, or until
     /// <see cref="CheckpointJobLimit"/> jobs have run. Jobs that enqueue more
     /// jobs are picked up in the same drain. No-op when a host scheduler is

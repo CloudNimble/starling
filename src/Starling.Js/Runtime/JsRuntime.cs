@@ -267,6 +267,13 @@ public sealed partial class JsRuntime
     /// </remarks>
     public void DrainMicrotasks()
     {
+        // A checkpoint requested from inside a running one is the same
+        // checkpoint: the outer drain runs the remaining jobs and the end steps.
+        if (Realm.Microtasks.IsDraining)
+        {
+            return;
+        }
+
         Realm.Microtasks.DrainAll();
         // B4-6: cleanup pass + secondary drain to flush callbacks the pass
         // enqueued. Bounded — only run a cleanup pass once per outer drain
