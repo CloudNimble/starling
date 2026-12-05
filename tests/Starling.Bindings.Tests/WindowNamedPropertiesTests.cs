@@ -106,6 +106,22 @@ public sealed class WindowNamedPropertiesTests
     }
 
     [SpecFact]
+    [Spec("webidl", NamedPropertiesObject, NamedPropertiesObjectSection)]
+    public void A_hoisted_var_hides_a_named_property_before_its_assignment()
+    {
+        using var page = PageWith("<div id=bare></div><div id=App></div>");
+
+        page.Run("""
+            log(typeof bare);
+            var bare;
+            var App = App || {};
+            log(Object.prototype.toString.call(App));
+            """);
+
+        page.Log.Should().Equal("undefined", "[object Object]");
+    }
+
+    [SpecFact]
     [Spec("html", NamedAccess, NamedAccessSection)]
     public void Assigning_a_named_global_creates_an_own_property_that_wins()
     {
