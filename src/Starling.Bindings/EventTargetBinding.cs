@@ -613,13 +613,6 @@ public static class EventTargetBinding
             ev.ListenerThrew = true;
             ErrorReporting.Report(realm, jt.Value, jt, "Uncaught (in event listener)");
         }
-        catch (InsufficientExecutionStackException)
-        {
-            // Host code between the listener and its JS frames ran out of
-            // stack: report the RangeError that script recursion gets.
-            ev.ListenerThrew = true;
-            ErrorReporting.Report(realm, realm.NewRangeError("Maximum call stack size exceeded"), null, "Uncaught (in event listener)");
-        }
         catch (Exception ex)
         {
             ev.ListenerThrew = true;
