@@ -144,10 +144,13 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             parent = $"IdlInterfaces.OptionalParent(realm, {parent})";
         }
 
-        var body = new List<string>();
+        var prototypeBody = new List<string>();
+        var unforgeableBody = new List<string>();
         var operations = new HashSet<(string Name, bool Static)>();
         foreach (var member in iface.Members)
         {
+            // Web IDL §3.7.6: a [LegacyUnforgeable] member is an own property of each instance.
+            var body = member.ExtendedAttributes.Any(a => a.Name == "LegacyUnforgeable") ? unforgeableBody : prototypeBody;
             switch (member)
             {
                 case IdlConstant or IdlConstructor:
@@ -190,13 +193,18 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         if (iface.Members.Any(m => m is IdlOperation { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] })
             && !iface.Members.Any(m => m is IdlIterable))
         {
-            body.Add("        IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+            prototypeBody.Add("        IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+        }
+
+        if (unforgeableBody.Count > 0)
+        {
+            prototypeBody.Add($"        IdlInterfaces.RegisterUnforgeable<{bound.Implementation}>(realm, instance => Install{bound.Name}Unforgeable(realm, instance));");
         }
 
         Line();
         Line($"    private static void Install{bound.Name}(JsRealm realm)");
         Line("    {");
-        string assign = body.Count > 0 ? "var prototype = " : "";
+        string assign = prototypeBody.Count > 0 ? "var prototype = " : "";
         var constructors = iface.Members.OfType<IdlConstructor>().ToList();
         if (constructors.Count == 0)
         {
@@ -236,7 +244,22 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             Line("        });");
         }
 
-        foreach (string line in body)
+        foreach (string line in prototypeBody)
+        {
+            Line(line);
+        }
+
+        Line("    }");
+        if (unforgeableBody.Count == 0)
+        {
+            return;
+        }
+
+        // The members target the new instance; the runtime then makes them non-configurable.
+        Line();
+        Line($"    private static void Install{bound.Name}Unforgeable(JsRealm realm, JsObject prototype)");
+        Line("    {");
+        foreach (string line in unforgeableBody)
         {
             Line(line);
         }

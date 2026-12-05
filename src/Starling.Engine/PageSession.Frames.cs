@@ -29,6 +29,8 @@ public sealed partial class PageSession
                 return State();
             }
 
+            // Media queries evaluated from the scale change read the new media context.
+            Relayout();
             _page.Scripting?.SetDevicePixelRatio(scale);
             Relayout();
             return State();
