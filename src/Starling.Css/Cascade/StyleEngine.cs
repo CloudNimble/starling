@@ -139,6 +139,7 @@ public sealed class StyleEngine
         ElementStatePseudoClass.State => Dependencies.PseudoClassChangeReach("state"),
         ElementStatePseudoClass.PopoverOpen => Dependencies.PseudoClassChangeReach("popover-open"),
         ElementStatePseudoClass.Modal => Dependencies.PseudoClassChangeReach("modal"),
+        ElementStatePseudoClass.FormValue => Dependencies.FormValueChangeReach(),
         _ => StyleChangeReach.Unknown,
     };
 

@@ -68,6 +68,11 @@ public static class FrameDocumentParser
                                 {
                                     reader.MoveToAttribute(i);
                                     var aname = string.IsNullOrEmpty(reader.Prefix) ? reader.LocalName : reader.Prefix + ":" + reader.LocalName;
+                                    if (aname == "is" && string.IsNullOrEmpty(reader.NamespaceURI) && el.IsValue is null)
+                                    {
+                                        el.SetIsValue(reader.Value);
+                                    }
+
                                     el.SetAttributeNS(reader.NamespaceURI, aname, reader.Value);
                                 }
                                 reader.MoveToElement();

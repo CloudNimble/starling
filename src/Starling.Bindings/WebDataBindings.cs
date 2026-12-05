@@ -120,7 +120,9 @@ internal static partial class WebDataBindings
             }
 
             var formData = new WebFormData();
-            ElementInternalsBindings.AppendEntries(formData, HtmlFormControls.ConstructFormDataEntries(form, submitter));
+            var entries = HtmlFormControls.ConstructFormDataEntries(form, submitter)
+                ?? throw DomException.Create("InvalidStateError", "Failed to construct 'FormData': the form is already constructing its entry list.");
+            ElementInternalsBindings.AppendEntries(formData, entries);
             return formData;
         };
     }

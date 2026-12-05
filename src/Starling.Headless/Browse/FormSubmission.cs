@@ -38,14 +38,13 @@ internal abstract record FormSubmission
             return new Refused($"cannot resolve the form action \"{actionText}\".");
         }
 
-        var method = (Attribute(submitter, form, "formmethod", "method") ?? "").ToLowerInvariant();
-        if (method == "dialog")
+        // A dialog-method submission closes its dialog in Starling DOM and never reaches here.
+        var post = string.Equals(Attribute(submitter, form, "formmethod", "method"), "post", StringComparison.OrdinalIgnoreCase);
+        if (HtmlFormControls.ConstructEntryList(form, submitter) is not { } entries)
         {
-            return new Refused("dialog forms are not supported.");
+            return new Refused("the form is already building its entries.");
         }
 
-        var post = method == "post";
-        var entries = HtmlFormControls.ConstructEntryList(form, submitter);
         return actionUri.Scheme switch
         {
             "http" or "https" when post => new Post(action, Encode(entries, Attribute(submitter, form, "formenctype", "enctype"))),
