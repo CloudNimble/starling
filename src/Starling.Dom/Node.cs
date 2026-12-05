@@ -951,6 +951,67 @@ public abstract class Node : EventTarget
         return child;
     }
 
+    /// <summary>DOM <c>moveBefore(node, child)</c>: moves a node within
+    /// its shadow-including root. A custom element gets connectedMoveCallback
+    /// when it defines one, and disconnectedCallback then connectedCallback
+    /// otherwise.</summary>
+    public void MoveBefore(Node node, Node? child)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        using var reactions = new CustomElementReactionScope(this);
+        if (!ReferenceEquals(GetRootNode(new GetRootNodeOptions(Composed: true)), node.GetRootNode(new GetRootNodeOptions(Composed: true))))
+        {
+            throw DomException.Create("HierarchyRequestError", "The node and the new parent must share a shadow-including root.");
+        }
+
+        for (Node? ancestor = this; ancestor is not null; ancestor = ancestor.ParentNode ?? (ancestor as ShadowRoot)?.Host)
+        {
+            if (ancestor == node)
+            {
+                throw DomException.Create("HierarchyRequestError", "A node cannot be moved into one of its descendants.");
+            }
+        }
+
+        if (child is not null && child.ParentNode != this)
+        {
+            throw DomException.Create("NotFoundError", "The reference child is not a child of this node.");
+        }
+
+        if (node is not (Element or CharacterData) || (node is Text && this is Document))
+        {
+            throw DomException.Create("HierarchyRequestError", "Only elements and character data can be moved.");
+        }
+
+        if (this is Document && node is Element
+            && (ChildNodes.Any(c => c is Element) || child is DocumentType || child?.NextSiblings().Any(s => s is DocumentType) == true))
+        {
+            throw DomException.Create("HierarchyRequestError", "A document can have only one element child, after its doctype.");
+        }
+
+        var reference = ReferenceEquals(child, node) ? node.NextSibling : child;
+        // A connected node always has an owner document.
+        var document = node.OwnerDocument!;
+        var wasMoving = document.IsMovingNodes;
+        document.IsMovingNodes = true;
+        try
+        {
+            node.RemoveFromParent();
+            InsertBefore(node, reference);
+        }
+        finally
+        {
+            document.IsMovingNodes = wasMoving;
+        }
+    }
+
+    private IEnumerable<Node> NextSiblings()
+    {
+        for (var sibling = NextSibling; sibling is not null; sibling = sibling.NextSibling)
+        {
+            yield return sibling;
+        }
+    }
+
     /// <summary>Detach this node from its parent. No-op if already orphaned.</summary>
     public void RemoveFromParent() => RemoveFromParent(suppressObservers: false);
 
@@ -1014,6 +1075,12 @@ public abstract class Node : EventTarget
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
         HtmlImageElements.ChildrenChanged(parent, this);
+        if (OwnerDocument is { IsMovingNodes: false } popoverDocument)
+        {
+            HtmlPopover.Removed(this, popoverDocument);
+            HtmlDialog.Removed(this, popoverDocument);
+        }
+
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)

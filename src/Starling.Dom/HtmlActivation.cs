@@ -159,9 +159,15 @@ public static class HtmlActivation
         {
             case "input":
                 ActivateInput(element, pre, @event.IsTrusted);
+                HtmlPopover.TargetActivation(element, @event.Target);
                 break;
             case "button":
                 ActivateButton(element, @event.IsTrusted);
+                if (!HtmlCommands.Activate(element))
+                {
+                    HtmlPopover.TargetActivation(element, @event.Target);
+                }
+
                 break;
             case "a" or "area":
                 FollowHyperlink(element, @event.IsTrusted);
@@ -273,6 +279,11 @@ public static class HtmlActivation
             {
                 SubmissionsInProgress.Remove(form);
             }
+        }
+
+        if (HtmlDialog.SubmitToDialog(form, submitter))
+        {
+            return;
         }
 
         HtmlFormControls.RecordAutocompleteSubmission(form);

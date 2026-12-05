@@ -72,6 +72,11 @@ public sealed partial class HtmlTreeBuilder
         Element clone = src.Namespace == HtmlNs
             ? _document.CreateElement(src.LocalName)
             : _document.CreateElementNS(src.Namespace, QualifiedName(src.Prefix, src.LocalName));
+        if (src.IsValue is { } isValue)
+        {
+            clone.SetIsValue(isValue);
+        }
+
         foreach (var a in src.Attributes)
         {
             if (string.IsNullOrEmpty(a.Namespace))

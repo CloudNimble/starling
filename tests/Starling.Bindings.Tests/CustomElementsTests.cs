@@ -54,7 +54,7 @@ public sealed class CustomElementsTests
               err(() => customElements.define('b-b', () => {})),
               err(() => customElements.define('a-a', class extends HTMLElement {})),
               err(() => customElements.define('c-c', A)),
-              err(() => customElements.define('d-d', class extends HTMLElement {}, { extends: 'div' })),
+              err(() => customElements.define('d-d', class extends HTMLElement {}, { extends: 'x-y' })),
               err(() => customElements.define('math-\u03b1', class extends HTMLElement {})),
             ].join();
         """).AsString.Should().Be(

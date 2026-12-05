@@ -78,6 +78,11 @@ public static class NodeClone
         var clone = doc is not null ? CloneElement(doc, el)
             : el.Namespace == Element.HtmlNamespace ? new Element(el.TagName, el.Namespace)
             : Element.CreateNamespaced(el.Namespace, el.TagName);
+        if (doc is null && el.IsValue is { } isValue)
+        {
+            clone.SetIsValue(isValue);
+        }
+
         HtmlFormControls.CloneState(el, clone);
         return clone;
     }
@@ -90,6 +95,11 @@ public static class NodeClone
         foreach (var attr in el.Attributes)
         {
             clone.Attributes.SetNamedItemNS(attr.Clone());
+        }
+
+        if (el.IsValue is { } isValue)
+        {
+            clone.SetIsValue(isValue);
         }
 
         HtmlImageElements.Cloned(clone);

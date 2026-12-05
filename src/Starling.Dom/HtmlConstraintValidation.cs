@@ -47,6 +47,11 @@ public static partial class HtmlFormControls
             return false;
         }
 
+        if (element.IsFormAssociatedCustomElement)
+        {
+            return !element.HasAttribute("readonly");
+        }
+
         switch (element.LocalName)
         {
             case "input":
@@ -68,6 +73,13 @@ public static partial class HtmlFormControls
 
     public static FormValidityState Validity(Element element)
     {
+        // A form-associated custom element suffers exactly from the flags its
+        // internals set.
+        if (element.FormAssociated is { } face)
+        {
+            return face.Flags;
+        }
+
         if (!WillValidate(element))
         {
             return FormValidityState.None;
@@ -301,6 +313,11 @@ public static partial class HtmlFormControls
         if (validity.Valid)
         {
             return string.Empty;
+        }
+
+        if (element.FormAssociated is { } face)
+        {
+            return face.ValidationMessage;
         }
 
         if (validity.CustomError)
