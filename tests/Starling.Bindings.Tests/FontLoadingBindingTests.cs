@@ -326,6 +326,28 @@ public sealed class FontLoadingBindingTests
         page.Log.Should().Equal("loaded");
     }
 
+    [Spec(Spec, Draft + "#font-face-load", section: "2.2")]
+    [SpecFact]
+    public async Task Blob_url_source_of_the_page_origin_loads_until_revoked()
+    {
+        await using var server = await FontServer();
+        using var page = new LoopbackPage(server.BaseUrl + "/page.html");
+        page.Run($$"""
+            var bytes = Uint8Array.from(atob('{{Convert.ToBase64String(FontBytes)}}'), c => c.charCodeAt(0));
+            var url = URL.createObjectURL(new Blob([bytes], { type: 'font/ttf' }));
+            new FontFace('Blob', 'url(' + url + ')').load().then(f => {
+                log('blob:' + f.status);
+                URL.revokeObjectURL(url);
+                var revoked = new FontFace('Revoked', 'url(' + url + ')');
+                revoked.load().catch(e => log('revoked:' + e.name));
+            });
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().Equal("blob:loaded", "revoked:NetworkError");
+    }
+
     [Spec(Spec, Draft + "#font-face-set-load", section: "3.4")]
     [SpecFact]
     public async Task FontFaceSet_load_loads_the_matching_faces_by_style_and_unicode_range()

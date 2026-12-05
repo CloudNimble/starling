@@ -176,16 +176,18 @@ public sealed class FontFace
         }
     }
 
-    /// <summary>The second task of a binary face: the data parses as a font,
-    /// or the face fails with <see cref="FontFaceLoadError.Syntax"/>.</summary>
-    public void CompleteDataLoad()
+    /// <summary>The second task of a binary face: <paramref name="accepts"/>
+    /// takes the data as a font, or the face fails with
+    /// <see cref="FontFaceLoadError.Syntax"/>.</summary>
+    public void CompleteDataLoad(Func<byte[], bool> accepts)
     {
+        ArgumentNullException.ThrowIfNull(accepts);
         if (_origin is not FontFaceOrigin.Data data || _state is not LoadState.Loading)
         {
             return;
         }
 
-        if (FontData.IsFont(data.Bytes))
+        if (accepts(data.Bytes))
         {
             Settle(new LoadState.Loaded(data.Bytes));
         }
@@ -196,12 +198,14 @@ public sealed class FontFace
     }
 
     /// <summary>A URL load fetched <paramref name="data"/> from one source.
-    /// Returns false, and leaves the face loading, when the data is not a font;
-    /// the caller tries the next source.</summary>
-    public bool CompleteLoad(byte[] data)
+    /// Returns false, and leaves the face loading, when
+    /// <paramref name="accepts"/> rejects the data; the caller tries the next
+    /// source.</summary>
+    public bool CompleteLoad(byte[] data, Func<byte[], bool> accepts)
     {
         ArgumentNullException.ThrowIfNull(data);
-        if (_state is not LoadState.Loading || !FontData.IsFont(data))
+        ArgumentNullException.ThrowIfNull(accepts);
+        if (_state is not LoadState.Loading || !accepts(data))
         {
             return false;
         }

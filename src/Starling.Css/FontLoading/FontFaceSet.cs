@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Cssom;
 using Starling.Css.FontFace;
+using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Dom;
 
@@ -27,7 +28,7 @@ public sealed class FontFaceSet
     private readonly List<FontFace> _loaded = [];
     private readonly List<FontFace> _failed = [];
     private List<FontFace> _connected = [];
-    private (int StyleSheets, int Mutations)? _connectedAt;
+    private (int StyleSheets, int Mutations, MediaContext Media)? _connectedAt;
     private bool _readyFulfilled = true;
 
     private sealed record Connection(string Src, FontFace Face);
@@ -45,6 +46,19 @@ public sealed class FontFaceSet
     }
 
     public FontFaceSetLoadStatus Status { get; private set; } = FontFaceSetLoadStatus.Loaded;
+
+    /// <summary>The media features that decide which <c>@font-face</c> rules
+    /// inside <c>@media</c> rules are connected. The engine sets the
+    /// document's viewport; other hosts keep <see cref="MediaContext.Default"/>.</summary>
+    public MediaContext Media { get; set; } = MediaContext.Default;
+
+    /// <summary>
+    /// Decides whether fetched or binary font data can be used for text. The
+    /// structural check is the default; a host that renders text replaces it
+    /// with the decode its font registry performs, so a face reports
+    /// <c>loaded</c> only when layout and paint can use it.
+    /// </summary>
+    public Func<byte[], bool> AcceptsFontData { get; set; } = static data => FontData.IsFont(data);
 
     /// <summary>Advances each time "switch the FontFaceSet to loading"
     /// replaces a fulfilled ready promise with a pending one.</summary>
@@ -349,11 +363,11 @@ public sealed class FontFaceSet
     {
         get
         {
-            var version = (_document.StyleSheetVersion, _document.MutationVersion);
+            var version = (_document.StyleSheetVersion, _document.MutationVersion, Media);
             if (_connectedAt != version)
             {
                 Reconnect();
-                _connectedAt = (_document.StyleSheetVersion, _document.MutationVersion);
+                _connectedAt = (_document.StyleSheetVersion, _document.MutationVersion, Media);
             }
 
             return _connected;
@@ -387,7 +401,7 @@ public sealed class FontFaceSet
                     case CssomFontFaceRule fontFace when ConnectedFace(fontFace, sheet) is { } face:
                         current.Add(face);
                         break;
-                    case CssomGroupingRule group:
+                    case CssomGroupingRule group when group.CascadeRule is AtRule atRule && FontFaceParser.AppliesFontFaces(atRule, Media):
                         stack.Push(group.CssRules.Rules.GetEnumerator());
                         break;
                 }

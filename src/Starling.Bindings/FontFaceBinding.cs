@@ -8,7 +8,6 @@ using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Url;
 using FontFaceModel = Starling.Css.FontLoading.FontFace;
-using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Bindings;
 
@@ -111,26 +110,30 @@ internal static class FontFaceBinding
             ? parsed.Value
             : WebSocketBinding.BaseUrl(realm, page.Document);
         var allowFiles = WindowBinding.UrlFor(realm, page.Document).StartsWith("file:", StringComparison.OrdinalIgnoreCase);
-        var urls = new List<StarlingUrl>();
+        var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
             // local() names an installed face, which script sessions cannot reach.
+            // A blob: URL resolves now, while its entry is still registered, and
+            // only for the page's origin.
             if (source is UrlFontSource url && FontSourceSupport.IsSupported(url)
-                && (baseUrl is null ? UrlParser.Parse(url.Url) : UrlParser.Parse(url.Url, baseUrl)) is { IsOk: true } resolved)
+                && (baseUrl is null ? UrlParser.Parse(url.Url) : UrlParser.Parse(url.Url, baseUrl)) is { IsOk: true } resolved
+                && FileApiBinding.WithBlobUrlEntry(realm, Net.Http.HttpRequest.Get(resolved.Value)) is { } request)
             {
-                urls.Add(resolved.Value);
+                requests.Add(request);
             }
         }
 
+        var accepts = page.Document.Fonts.AcceptsFontData;
         var pending = FetchBinding.TrackFetch(page.Runtime);
         _ = Task.Run(async () =>
         {
             byte[]? font = null;
             try
             {
-                foreach (var url in urls)
+                foreach (var request in requests)
                 {
-                    if (await FetchAsync(url, page.Http, allowFiles).ConfigureAwait(false) is { } bytes && FontData.IsFont(bytes))
+                    if (await FetchAsync(request, page.Http, allowFiles).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -141,7 +144,7 @@ internal static class FontFaceBinding
             {
                 PostTask(realm, () =>
                 {
-                    if (font is null || !face.CompleteLoad(font))
+                    if (font is null || !face.CompleteLoad(font, accepts))
                     {
                         face.FailLoad();
                     }
@@ -151,8 +154,9 @@ internal static class FontFaceBinding
         });
     }
 
-    private static async Task<byte[]?> FetchAsync(StarlingUrl url, StarlingHttpClient? http, bool allowFiles)
+    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles)
     {
+        var url = request.Url;
         try
         {
             if (url.IsData)
@@ -167,9 +171,9 @@ internal static class FontFaceBinding
                 return allowFiles && File.Exists(path) ? await File.ReadAllBytesAsync(path).ConfigureAwait(false) : null;
             }
 
-            if ((url.IsHttp || url.IsHttps) && http is not null)
+            if ((url.IsHttp || url.IsHttps || url.IsBlob) && http is not null)
             {
-                var response = await http.GetAsync(url).ConfigureAwait(false);
+                var response = await http.SendAsync(request).ConfigureAwait(false);
                 return response.IsOk && response.Value.StatusCode is >= 200 and < 300 ? response.Value.Body.ToArray() : null;
             }
         }
@@ -273,7 +277,8 @@ internal static class FontFaceBinding
                 QueueTask(realm, () =>
                 {
                     face.BeginDataLoad();
-                    QueueTask(realm, face.CompleteDataLoad);
+                    var accepts = PageOf(realm).Document.Fonts.AcceptsFontData;
+                    QueueTask(realm, () => face.CompleteDataLoad(accepts));
                 });
             }
 

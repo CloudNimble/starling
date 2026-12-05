@@ -35,7 +35,10 @@ public sealed class FontFaceRegistry : IDisposable
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<CssFontFace, ScriptFace> _scriptFaces = new(ReferenceEqualityComparer.Instance);
     private readonly ConditionalWeakTable<byte[], StrongBoxedBytes> _decoded = new();
+    private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _requestedLock = new();
     private FontFaceSet? _tracked;
+    private Func<byte[], bool>? _accepts;
     private bool _disposed;
 
     /// <summary>Bumps on every successful registration. Lets consumers that
@@ -131,8 +134,47 @@ public sealed class FontFaceRegistry : IDisposable
         }
 
         _tracked = fonts;
+        _accepts = CanDecode;
+        fonts.AcceptsFontData = _accepts;
         fonts.FacesChanged += OnFacesChanged;
         SyncScriptFaces(fonts);
+    }
+
+    /// <summary>
+    /// True when <paramref name="data"/> decodes the way registration decodes
+    /// it, so layout and paint can draw with it. Safe to call from any thread.
+    /// </summary>
+    public bool CanDecode(byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return FontData.IsFont(data) && Decoded(data).Bytes is not null;
+    }
+
+    private StrongBoxedBytes Decoded(byte[] data) =>
+        _decoded.GetValue(data, static d => new StrongBoxedBytes(TryDecode(d, out var bytes) ? bytes : null));
+
+    /// <summary>Records font families that text layout asked for. Safe to
+    /// call from any thread.</summary>
+    internal void NoteRequested(IReadOnlyList<string> families)
+    {
+        lock (_requestedLock)
+        {
+            foreach (var family in families)
+            {
+                _requested.Add(FontFamilyKey.Normalize(family));
+            }
+        }
+    }
+
+    /// <summary>True when text layout asked for <paramref name="family"/>
+    /// since this registry was created.</summary>
+    public bool WasRequested(string family)
+    {
+        ArgumentNullException.ThrowIfNull(family);
+        lock (_requestedLock)
+        {
+            return _requested.Contains(FontFamilyKey.Normalize(family));
+        }
     }
 
     private void OnFacesChanged(FontFaceSet fonts)
@@ -154,13 +196,7 @@ public sealed class FontFaceRegistry : IDisposable
                 continue;
             }
 
-            if (!_decoded.TryGetValue(data, out var decoded))
-            {
-                decoded = new StrongBoxedBytes(TryDecode(data, out var bytes) ? bytes : null);
-                _decoded.AddOrUpdate(data, decoded);
-            }
-
-            if (decoded.Bytes is { } fontBytes)
+            if (Decoded(data).Bytes is { } fontBytes)
             {
                 wanted[face] = new ScriptFace(family, new RegisteredFace(face.IsBold, face.IsItalic, face.UnicodeRanges, new FetchedFont(fontBytes), face));
             }
@@ -460,6 +496,11 @@ public sealed class FontFaceRegistry : IDisposable
         if (_tracked is not null)
         {
             _tracked.FacesChanged -= OnFacesChanged;
+            if (ReferenceEquals(_tracked.AcceptsFontData, _accepts))
+            {
+                _tracked.AcceptsFontData = static data => FontData.IsFont(data);
+            }
+
             _tracked = null;
         }
 
