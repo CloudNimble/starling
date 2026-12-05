@@ -48,7 +48,7 @@ internal static partial class HtmlDomBindings
 
     private static partial void SetHTMLInputElementValueAsDate(JsRealm realm, Element self, JsObject wrapper, JsValue value)
     {
-        if (value.IsNull)
+        if (value.IsNullish)
         {
             HtmlFormControls.SetValueAsDate(self, null);
             return;

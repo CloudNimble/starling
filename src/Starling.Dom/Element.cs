@@ -234,6 +234,7 @@ public class Element : Node
     internal void NoteFormStateChanged()
     {
         OnTreeMutated();
+        OwnerDocument?.NoteFormStateChange(this);
         OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
     }
 

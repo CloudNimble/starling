@@ -283,6 +283,52 @@ public static partial class HtmlFormControls
         element.NoteFormStateChanged();
     }
 
+    /// <summary>HTML §4.16.3 :indeterminate: a checkbox whose indeterminate flag is set, a radio
+    /// button whose group has no checked button, or a progress element without a value.</summary>
+    public static bool MatchesIndeterminate(Element element)
+    {
+        if (element.Namespace != Element.HtmlNamespace)
+        {
+            return false;
+        }
+
+        return element.LocalName switch
+        {
+            "input" => InputType(element) switch
+            {
+                "checkbox" => Indeterminate(element),
+                "radio" => !Checked(element) && !OtherRadioGroupMembers(element).Any(Checked),
+                _ => false,
+            },
+            "progress" => !element.HasAttribute("value"),
+            _ => false,
+        };
+    }
+
+    /// <summary>HTML §4.16.3 :default: a form's default button, a checkbox or radio button with
+    /// a checked attribute, or an option with a selected attribute.</summary>
+    public static bool IsDefault(Element element)
+    {
+        if (element.Namespace != Element.HtmlNamespace)
+        {
+            return false;
+        }
+
+        if (element.LocalName == "option")
+        {
+            return element.HasAttribute("selected");
+        }
+
+        if (element.LocalName == "input" && InputType(element) is "checkbox" or "radio")
+        {
+            return element.HasAttribute("checked");
+        }
+
+        return IsSubmitButton(element)
+            && FormOwner(element) is { } form
+            && ReferenceEquals(FormControls(form).FirstOrDefault(IsSubmitButton), element);
+    }
+
     /// <summary>The other radio buttons in <paramref name="radio"/>'s group. A radio without a name has no group.</summary>
     internal static IEnumerable<Element> OtherRadioGroupMembers(Element radio)
     {

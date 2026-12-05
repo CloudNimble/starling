@@ -454,9 +454,8 @@ public static class SelectorMatcher
                 string.IsNullOrEmpty(element.GetAttribute("value")),
             "read-only" => IsReadOnly(element),
             "read-write" => !IsReadOnly(element) && IsEditable(element),
-            "indeterminate" => HtmlFormControls.Indeterminate(element) || element.HasAttribute("indeterminate"),
-            "default" => element.HasAttribute("selected") || element.HasAttribute("checked") ||
-                (IsFormElement(element) && string.Equals(element.GetAttribute("type"), "submit", StringComparison.OrdinalIgnoreCase)),
+            "indeterminate" => HtmlFormControls.MatchesIndeterminate(element),
+            "default" => HtmlFormControls.IsDefault(element),
             "defined" => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,
             // CSS Shadow 1 §3.2.3. The functional form :host(<compound>) is not
             // matched yet; its argument is stored as text.
