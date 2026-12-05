@@ -749,10 +749,12 @@ public static class EventTargetBinding
         }
         catch (JsThrow jt)
         {
+            ev.ListenerThrew = true;
             ErrorReporting.Report(realm, jt.Value, jt, "Uncaught (in event listener)");
         }
         catch (Exception ex)
         {
+            ev.ListenerThrew = true;
             realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in event listener) {ex.Message}");
         }
         finally
@@ -776,7 +778,7 @@ public static class EventTargetBinding
 
     internal static JsObject WrapHostEvent(JsRealm realm, Event ev)
     {
-        if (ev is AnimationEvent or TransitionEvent)
+        if (ev is AnimationEvent or TransitionEvent or Js.Hosting.IndexedDb.IdbVersionChangeEvent)
         {
             return IdlInterfaces.Wrap(realm, ev).AsObject;
         }
