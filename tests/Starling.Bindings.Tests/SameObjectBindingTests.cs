@@ -33,6 +33,27 @@ public sealed class SameObjectBindingTests
     }
 
     [SpecFact]
+    public void Form_shadow_font_and_window_attributes_return_the_same_object()
+    {
+        Results("""
+            customElements.define('x-s', class extends HTMLElement {});
+            var internals = document.body.appendChild(document.createElement('x-s')).attachInternals();
+            var form = document.body.appendChild(document.createElement('form'));
+            var input = form.appendChild(document.createElement('input'));
+            input.id = 'i';
+            var label = document.body.appendChild(document.createElement('label'));
+            label.htmlFor = 'i';
+            var select = form.appendChild(document.createElement('select'));
+            var host = document.body.appendChild(document.createElement('div'));
+            var root = host.attachShadow({ mode: 'open' });
+            out([internals.states === internals.states, input.validity === input.validity, input.labels === input.labels,
+              form.elements === form.elements, select.options === select.options, select.selectedOptions === select.selectedOptions,
+              host.shadowRoot === root, document.fonts === document.fonts, window.navigation === window.navigation,
+              window.visualViewport === window.visualViewport].join());
+            """).Should().Equal("true,true,true,true,true,true,true,true,true,true");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#dom-node-childnodes", "4.4")]
     public void ChildNodes_is_a_live_NodeList()
     {
