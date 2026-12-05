@@ -842,7 +842,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     return null;
                 }
 
-                if (fallback == "null" && argument.Type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double")
+                if (fallback == "null" && argument.Type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double" or "float" or "unrestricted float")
                 {
                     fallback = $"({ParameterType(ifaceName, argument)})null";
                 }
@@ -963,9 +963,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
         if (type.Nullable)
         {
-            if (type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double")
+            if (type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double" or "float" or "unrestricted float")
             {
-                string numeric = type.Name is "double" or "unrestricted double" ? "double" : "int";
+                string numeric = type.Name switch
+                {
+                    "double" or "unrestricted double" => "double",
+                    "float" or "unrestricted float" => "float",
+                    _ => "int",
+                };
                 return $"({value}.IsNullish ? ({numeric}?)null : {Convert(type with { Nullable = false }, value)})";
             }
             return null;

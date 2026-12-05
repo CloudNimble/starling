@@ -312,6 +312,19 @@ public class InterfaceBindingsEmitterTests
     }
 
     [TestMethod]
+    public void Optional_and_nullable_floats_convert_to_a_nullable_float()
+    {
+        const string idl = "interface Dial { undefined turn(optional float by); undefined set(float? to); };";
+        var group = Labels with { Interfaces = [new("Dial", "DialImpl")] };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        members.Should().OnlyContain(m => m.Kind == BindingKind.Typed);
+        code.Should().Contain("var arg0 = value0.IsUndefined ? (float?)null : IdlMarshal.ToFloat(realm, value0);");
+        code.Should().Contain("(IdlMarshal.Argument(args, 0).IsNullish ? (float?)null : IdlMarshal.ToFloat(realm, IdlMarshal.Argument(args, 0)))");
+    }
+
+    [TestMethod]
     public void Variadic_strings_are_converted_before_the_typed_call()
     {
         const string idl = "interface Tokens { undefined add(DOMString... tokens); };";
