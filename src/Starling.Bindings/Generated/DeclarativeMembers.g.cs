@@ -1539,6 +1539,7 @@ internal static class DeclarativeMembersGenerated
             m.TokenList("relList", "rel");
             m.Str("hreflang", "hreflang");
             m.Str("type", "type");
+            m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
         }
 
         if (m.Interface("SVGAngle"))
@@ -1664,6 +1665,11 @@ internal static class DeclarativeMembersGenerated
             m.Constant("SVG_SPREADMETHOD_REPEAT", 3);
         }
 
+        if (m.Interface("SVGImageElement"))
+        {
+            m.Enumerated("crossOrigin", "crossorigin", ["anonymous", "use-credentials"], null, "anonymous", "anonymous");
+        }
+
         if (m.Interface("SVGLength"))
         {
             m.Constant("SVG_LENGTHTYPE_UNKNOWN", 0);
@@ -1711,6 +1717,7 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("SVGScriptElement"))
         {
             m.Str("type", "type");
+            m.Enumerated("crossOrigin", "crossorigin", ["anonymous", "use-credentials"], null, "anonymous", "anonymous");
         }
 
         if (m.Interface("SVGStyleElement"))

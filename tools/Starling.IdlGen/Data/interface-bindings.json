@@ -8,6 +8,7 @@
     { "name": "DocumentFragment", "implementation": "DocumentFragment" },
     { "name": "ShadowRoot", "implementation": "ShadowRoot" },
     { "name": "Element", "implementation": "Element" },
+    { "name": "SVGElement", "implementation": "Starling.Dom.Svg.SvgElement" },
     { "name": "HTMLElement", "implementation": "Element" },
     { "name": "HTMLButtonElement", "implementation": "Element" },
     { "name": "HTMLHeadElement", "implementation": "Element" },

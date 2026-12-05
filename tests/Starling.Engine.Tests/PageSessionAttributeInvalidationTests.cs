@@ -312,14 +312,16 @@ public sealed class PageSessionAttributeInvalidationTests
     }
 
     [TestMethod]
-    public async Task Writing_a_shape_attribute_inside_an_inline_svg_repaints_the_svg()
+    [DataRow("r.setAttribute('width', '50')")]
+    [DataRow("r.width.baseVal.value = 50")]
+    public async Task Writing_a_shape_attribute_inside_an_inline_svg_repaints_the_svg(string write)
     {
         using var files = new Pages();
-        var url = files.Write("svg-shape.html", """
+        var url = files.Write("svg-shape.html", $$"""
             <style>body{margin:0;height:400px}svg{display:block}</style>
             <svg width="100" height="20"><rect id=r width="10" height="20" fill="rgb(255,0,0)"/></svg>
             <script>document.addEventListener('click', function(){
-              setTimeout(function(){ document.getElementById('r').setAttribute('width', '50'); }, 100);
+              setTimeout(function(){ var r = document.getElementById('r'); {{write}}; }, 100);
             });</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));

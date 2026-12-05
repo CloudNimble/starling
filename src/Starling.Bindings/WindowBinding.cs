@@ -252,6 +252,7 @@ public static class WindowBinding
         RangeBindings.Install(realm);
         SelectionBindings.Install(realm);
         GeometryBindings.InstallWindow(realm);
+        SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
 
