@@ -188,7 +188,8 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, ComputedStyleMaps.GetValue(wrapper, _ => StylePropertyMapReadOnly.ForComputedStyle(
-            new ComputedStyleDeclaration(name => WindowBinding.LayoutHostForRealm(realm)?.GetComputedProperty(self, name) ?? string.Empty))));
+            new ComputedStyleDeclaration(name => WindowBinding.LayoutHostForRealm(realm)?.GetComputedProperty(self, name) ?? string.Empty),
+            () => WindowBinding.LayoutHostForRealm(realm)?.GetComputedCustomPropertyNames(self) ?? [])));
 
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetAnimations(realm, self);
