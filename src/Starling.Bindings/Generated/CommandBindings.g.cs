@@ -28,9 +28,16 @@ internal static partial class CommandBindings
         IdlInterfaces.Accessor(realm, prototype, "command", thisValue =>
             GetHTMLButtonElementCommand(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLButtonElement", "command"), thisValue.AsObject), (thisValue, value) =>
             SetHTMLButtonElementCommand(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLButtonElement", "command"), thisValue.AsObject, value));
+        IdlInterfaces.Accessor(realm, prototype, "type", thisValue =>
+            GetHTMLButtonElementType(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLButtonElement", "type"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLButtonElementType(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLButtonElement", "type"), thisValue.AsObject, value));
     }
 
     private static partial JsValue GetHTMLButtonElementCommand(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial void SetHTMLButtonElementCommand(JsRealm realm, Element self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetHTMLButtonElementType(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLButtonElementType(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 }

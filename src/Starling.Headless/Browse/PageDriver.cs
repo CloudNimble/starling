@@ -483,7 +483,9 @@ internal sealed class PageDriver : IDisposable
             var other => throw new InvalidOperationException($"Unknown submission {other}."),
         };
 
-    // Click activation already fired invalid at the failing controls. This names the first one for the user.
+    // Click activation already fired invalid at the failing controls. This names the first one for the user,
+    // or says that a dialog-method form had no dialog to close.
+
     private static string? UnsentFormProblem(Element activated)
     {
         Element? submitter = null;
@@ -513,7 +515,11 @@ internal sealed class PageDriver : IDisposable
             }
         }
 
-        return null;
+        // A dialog-method form closes its dialog ancestor and sends nothing.
+        // Without one, the submission does nothing at all.
+        return HtmlDialog.IsDialogSubmission(form, submitter) && HtmlDialog.FormDialog(form) is null
+            ? "the form has no dialog to close."
+            : null;
     }
 
     private async Task<DriveResult> SetTextCoreAsync(int row, string text, CancellationToken ct)

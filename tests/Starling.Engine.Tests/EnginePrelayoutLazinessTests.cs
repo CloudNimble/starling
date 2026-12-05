@@ -114,6 +114,38 @@ public sealed class EnginePrelayoutLazinessTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-invalid", "4.16.3")]
+    [DataRow("#i:invalid ~ .k { width: 50px; }", "i.value = '';", "i.value = 'x';", DisplayName = "value of the control")]
+    [DataRow("form:invalid .k { width: 50px; }", "i.value = '';", "i.value = 'x';", DisplayName = "value of a control in the form")]
+    [DataRow("form:invalid .k { width: 50px; }", "i.setAttribute('pattern', 'y');", "i.removeAttribute('pattern');", DisplayName = "pattern attribute of a control in the form")]
+    [DataRow("form:invalid .k { width: 50px; }", "i.remove(); i.value = ''; f.prepend(i);", "i.value = 'x';", DisplayName = "insertion of a control into the form")]
+    [DataRow("#i:invalid ~ .k { width: 50px; }", "i.setCustomValidity('bad');", "i.setCustomValidity('');", DisplayName = "custom validity")]
+    public async Task Geometry_read_after_a_validity_change_matches_invalid_rules(string rule, string toInvalid, string toValid)
+    {
+        var html = $$"""
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } {{rule}}</style></head>
+            <body><form id=f><input id=i required value=x><div id=k class=k></div></form><p id='out'>?</p>
+            <script>
+                var f = document.getElementById('f');
+                var i = document.getElementById('i');
+                var k = document.getElementById('k');
+                var widths = [k.getBoundingClientRect().width];
+                {{toInvalid}}
+                widths.push(k.getBoundingClientRect().width);
+                {{toValid}}
+                widths.push(k.getBoundingClientRect().width);
+                document.getElementById('out').textContent = 'w=' + widths.join(',');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain("w=10,50,10");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-popover-open", "4.16.3")]
     public async Task Geometry_read_after_showing_a_popover_matches_popover_open_rules()
     {

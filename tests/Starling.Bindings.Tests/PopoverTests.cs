@@ -28,7 +28,7 @@ public sealed class PopoverTests
             p.popover = 'Manual';
             out.push(p.getAttribute('popover'));
             result = out.join();
-        """).AsString.Should().Be(",auto,auto,manual,manual,manual,false,Manual");
+        """).AsString.Should().Be(",auto,auto,manual,hint,manual,false,Manual");
     }
 
     [SpecFact]

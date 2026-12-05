@@ -228,6 +228,7 @@ public static class HtmlActivation
 
     private static void FireInputAndChange(Element input)
     {
+        HtmlFormControls.SetUserValidityOf(input, value: true);
         input.DispatchEvent(new Event("input", new EventInit(Bubbles: true, Composed: true)));
         input.DispatchEvent(new Event("change", new EventInit(Bubbles: true)));
     }
@@ -260,6 +261,7 @@ public static class HtmlActivation
             SubmissionsInProgress.Add(form, form);
             try
             {
+                HtmlFormControls.SetUserValidity(form, value: true);
                 var noValidate = submitter.HasAttribute("formnovalidate") || form.HasAttribute("novalidate");
                 if (!noValidate && HtmlFormControls.StaticallyValidate(form).Count > 0)
                 {

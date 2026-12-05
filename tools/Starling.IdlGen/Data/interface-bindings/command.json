@@ -2,11 +2,12 @@
   "name": "Command",
   "interfaces": [],
   "extensions": [
-    { "interface": "HTMLButtonElement", "members": ["command"] }
+    { "interface": "HTMLButtonElement", "members": ["command", "type"] }
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "HTMLButtonElement.command"
+    "HTMLButtonElement.command",
+    "HTMLButtonElement.type"
   ],
   "notImplemented": []
 }
