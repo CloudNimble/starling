@@ -77,6 +77,20 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         }
     }
 
+    /// <summary>Web IDL §3.7.3: the prototype's <c>@@unscopables</c> object, which
+    /// keeps the named members out of <c>with</c> statement scopes.</summary>
+    public void Unscopables(params string[] names)
+    {
+        var unscopables = new JsObject((JsObject?)null);
+        foreach (string name in names)
+        {
+            unscopables.DefineOwnProperty(name, PropertyDescriptor.Data(JsValue.True, writable: true, enumerable: true, configurable: true));
+        }
+
+        _target.DefineOwnProperty(Starling.Js.Intrinsics.SymbolCtor.Unscopables,
+            PropertyDescriptor.Data(JsValue.Object(unscopables), writable: false, enumerable: false, configurable: true));
+    }
+
     public void Handler(string type, bool reflectWindow)
     {
         if (Free("on" + type))

@@ -418,8 +418,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             if (attribute.Readonly)
             {
                 _escapeHatchDeclarations.Add($"private static partial JsValue {method}(JsRealm realm, {bound.Implementation} self, JsObject wrapper);");
-                body.Add($"        IdlInterfaces.Getter(realm, prototype, \"{attribute.Name}\", thisValue =>");
-                body.Add($"            {method}(realm, {self}, {Wrapper}));");
+                EmitReadonly(body, attribute, $"{method}(realm, {self}, {Wrapper})", self);
             }
             else
             {
@@ -449,22 +448,25 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             return;
         }
 
-        if (attribute.Readonly)
+        if (attribute.Readonly && !live)
         {
+            EmitReadonly(body, attribute, getter, self);
+        }
+        else if (attribute.Readonly)
+        {
+            if (LenientSetter(attribute))
+            {
+                throw new InvalidOperationException($"{key}: the generator has no [LegacyLenientSetter] form for a live collection.");
+            }
+
             string define = attribute.ExtendedAttributes.Any(a => a.Name == "Replaceable") ? "ReplaceableGetter" : "Getter";
             body.Add($"        IdlInterfaces.{define}(realm, prototype, \"{attribute.Name}\", thisValue =>");
-            if (live)
-            {
-                // Check the receiver now; only collection membership is lazy.
-                body.Add("        {");
-                body.Add($"            var self = {self};");
-                body.Add($"            return {getter};");
-                body.Add("        });");
-            }
-            else
-            {
-                body.Add($"            {getter});");
-            }
+
+            // Check the receiver now; only collection membership is lazy.
+            body.Add("        {");
+            body.Add($"            var self = {self};");
+            body.Add($"            return {getter};");
+            body.Add("        });");
         }
         else
         {
@@ -493,6 +495,25 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
             body.Add($"            {getter}, (thisValue, value) => {self}.{property} = {value});");
         }
+    }
+
+    private static bool LenientSetter(IdlAttribute attribute) =>
+        attribute.ExtendedAttributes.Any(a => a.Name == "LegacyLenientSetter");
+
+    // Web IDL §3.7.6: a [LegacyLenientSetter] setter checks its receiver, then
+    // ignores the value.
+    private static void EmitReadonly(List<string> body, IdlAttribute attribute, string getter, string self)
+    {
+        if (LenientSetter(attribute))
+        {
+            body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            body.Add($"            {getter}, (thisValue, value) => _ = {self});");
+            return;
+        }
+
+        string define = attribute.ExtendedAttributes.Any(a => a.Name == "Replaceable") ? "ReplaceableGetter" : "Getter";
+        body.Add($"        IdlInterfaces.{define}(realm, prototype, \"{attribute.Name}\", thisValue =>");
+        body.Add($"            {getter});");
     }
 
     // implementation is null for an interface with no implementation type,

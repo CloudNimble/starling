@@ -164,6 +164,14 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
                 }
             }
 
+            var unscopables = iface.Members
+                .Where(m => m.ExtendedAttributes.Any(a => a.Name == "Unscopable"))
+                .Select(NameOf).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+            if (unscopables.Count != 0)
+            {
+                lines.Add($"m.Unscopables({string.Join(", ", unscopables.Select(n => $"\"{n}\""))});");
+            }
+
             if (lines.Count == 0)
             {
                 continue;
