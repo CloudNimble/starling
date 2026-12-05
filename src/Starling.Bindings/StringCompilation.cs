@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Starling.Js.Runtime;
 using Starling.Net.Csp;
@@ -11,13 +12,16 @@ namespace Starling.Bindings;
 /// </summary>
 internal static class StringCompilation
 {
-    private static readonly ConditionalWeakTable<JsRealm, Func<CspList>> Policies = [];
+    private static readonly ConditionalWeakTable<JsRealm, Registration> Registrations = [];
+
+    private sealed record Registration(Func<CspList> Policies, Action<ImmutableArray<CspViolation>> Report);
 
     /// <summary>Makes <paramref name="realm"/> check <c>eval</c>, dynamic
-    /// functions, string timers and WebAssembly compilation against <paramref name="policies"/>.</summary>
-    public static void Install(JsRealm realm, Func<CspList> policies)
+    /// functions, string timers and WebAssembly compilation against
+    /// <paramref name="policies"/>, and pass violations to <paramref name="report"/>.</summary>
+    public static void Install(JsRealm realm, Func<CspList> policies, Action<ImmutableArray<CspViolation>> report)
     {
-        Policies.AddOrUpdate(realm, policies);
+        Registrations.AddOrUpdate(realm, new Registration(policies, report));
         realm.HostEnsureCanCompileStrings = code =>
         {
             var list = policies();
@@ -26,7 +30,9 @@ internal static class StringCompilation
                 return;
             }
 
-            if (list.CheckEval(code, list.RequiresTrustedTypesForScript).Blocked)
+            var verdict = list.CheckEval(code, list.RequiresTrustedTypesForScript);
+            report(verdict.Violations);
+            if (verdict.Blocked)
             {
                 throw new JsThrow(realm.NewEvalError(
                     "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script."));
@@ -35,6 +41,15 @@ internal static class StringCompilation
     }
 
     /// <summary>Whether <paramref name="realm"/> may compile WebAssembly bytes.</summary>
-    public static bool AllowsWasm(JsRealm realm) =>
-        !Policies.TryGetValue(realm, out var policies) || policies() is not { IsEmpty: false } list || !list.CheckWasm().Blocked;
+    public static bool AllowsWasm(JsRealm realm)
+    {
+        if (!Registrations.TryGetValue(realm, out var registration) || registration.Policies() is not { IsEmpty: false } list)
+        {
+            return true;
+        }
+
+        var verdict = list.CheckWasm();
+        registration.Report(verdict.Violations);
+        return !verdict.Blocked;
+    }
 }

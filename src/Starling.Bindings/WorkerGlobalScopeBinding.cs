@@ -190,7 +190,8 @@ internal sealed class DedicatedWorkerScope
         CryptoBinding.Install(_runtime);
         FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _origin);
         WebAssemblyBinding.Install(_runtime);
-        StringCompilation.Install(realm, () => Policies);
+        // Violation events fire only in windows.
+        StringCompilation.Install(realm, () => Policies, static _ => { });
         GeometryBindings.Install(realm);
 
         InstallGlobalScope();

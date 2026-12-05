@@ -45,6 +45,7 @@ internal static partial class EventsBindings
         InstallContentVisibilityAutoStateChangeEvent(realm);
         InstallTextEvent(realm);
         InstallStorageEvent(realm);
+        InstallSecurityPolicyViolationEvent(realm);
         InstallEvent(realm);
         IdlInterfaces.RegisterWrapper<TouchList>(realm, (proto, self) => TouchListProperties.Wrap(realm, proto, self));
     }
@@ -486,6 +487,35 @@ internal static partial class EventsBindings
         });
     }
 
+    private static void InstallSecurityPolicyViolationEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<SecurityPolicyViolationEvent>(realm, "SecurityPolicyViolationEvent", "Event", 1, args => ConstructSecurityPolicyViolationEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "documentURI", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "documentURI").DocumentURI));
+        IdlInterfaces.Getter(realm, prototype, "referrer", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "referrer").Referrer));
+        IdlInterfaces.Getter(realm, prototype, "blockedURI", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "blockedURI").BlockedURI));
+        IdlInterfaces.Getter(realm, prototype, "effectiveDirective", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "effectiveDirective").EffectiveDirective));
+        IdlInterfaces.Getter(realm, prototype, "violatedDirective", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "violatedDirective").ViolatedDirective));
+        IdlInterfaces.Getter(realm, prototype, "originalPolicy", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "originalPolicy").OriginalPolicy));
+        IdlInterfaces.Getter(realm, prototype, "sourceFile", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "sourceFile").SourceFile));
+        IdlInterfaces.Getter(realm, prototype, "sample", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "sample").Sample));
+        IdlInterfaces.Getter(realm, prototype, "disposition", thisValue =>
+            SecurityPolicyViolationEventDisposition(realm, IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "disposition"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "statusCode", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "statusCode").StatusCode));
+        IdlInterfaces.Getter(realm, prototype, "lineNumber", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "lineNumber").LineNumber)));
+        IdlInterfaces.Getter(realm, prototype, "columnNumber", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<SecurityPolicyViolationEvent>(realm, thisValue, "SecurityPolicyViolationEvent", "columnNumber").ColumnNumber)));
+    }
+
     private static void InstallEvent(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Event");
@@ -628,4 +658,8 @@ internal static partial class EventsBindings
     private static partial JsValue TextEventInitTextEvent(JsRealm realm, TextEvent self, JsValue[] args);
 
     private static partial Func<StorageEvent> ConstructStorageEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue SecurityPolicyViolationEventDisposition(JsRealm realm, SecurityPolicyViolationEvent self, JsObject wrapper);
+
+    private static partial Func<SecurityPolicyViolationEvent> ConstructSecurityPolicyViolationEvent(JsRealm realm, JsValue[] args);
 }

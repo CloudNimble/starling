@@ -55,11 +55,29 @@ public static class InlineCsp
         Allows(element, InlineCheckType.ScriptAttribute, InlineElement.None, body);
 
     /// <summary>Whether <paramref name="document"/> may run a <c>javascript:</c> URL.</summary>
-    internal static bool AllowsJavaScriptUrl(Document document, string url) =>
-        DocumentCsp.For(document) is not { } list || !list.CheckInline(InlineCheckType.Navigation, InlineElement.None, url).Blocked;
+    internal static bool AllowsJavaScriptUrl(Document document, string url)
+    {
+        if (DocumentCsp.For(document) is not { IsEmpty: false } list)
+        {
+            return true;
+        }
 
-    private static bool Allows(Element element, InlineCheckType type, InlineElement facts, string source) =>
-        DocumentCsp.ForElement(element) is not { IsEmpty: false } list || !list.CheckInline(type, facts, source).Blocked;
+        var verdict = list.CheckInline(InlineCheckType.Navigation, InlineElement.None, url);
+        CspReporting.Queue(document, null, verdict.Violations);
+        return !verdict.Blocked;
+    }
+
+    private static bool Allows(Element element, InlineCheckType type, InlineElement facts, string source)
+    {
+        if (DocumentCsp.ForElement(element) is not { IsEmpty: false } list || element.OwnerDocument is not { } document)
+        {
+            return true;
+        }
+
+        var verdict = list.CheckInline(type, facts, source);
+        CspReporting.Queue(document, element, verdict.Violations);
+        return !verdict.Blocked;
+    }
 
     private static bool AllowsStyle(Element element, InlineStyleKind kind, string source)
     {
@@ -77,6 +95,11 @@ public static class InlineCsp
             ? list.CheckInline(InlineCheckType.Style, new InlineElement(ReflectedAttributes.GetNonce(element)), source)
             : list.CheckInline(InlineCheckType.StyleAttribute, InlineElement.None, source);
         StyleVerdicts.AddOrUpdate(element, new StyleVerdict(kind, source, !verdict.Blocked));
+        if (element.OwnerDocument is { } document)
+        {
+            CspReporting.Queue(document, element, verdict.Violations);
+        }
+
         return !verdict.Blocked;
     }
 
