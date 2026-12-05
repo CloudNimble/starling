@@ -29,9 +29,21 @@ internal static class StructuredClone
     private static readonly FrozenDictionary<JsTypedArrayKind, Value.ElementType> ElementTypes =
         ArrayKinds.ToFrozenDictionary(pair => pair.Value.Kind, pair => pair.Key);
 
-    public static Value Serialize(JsRealm realm, JsValue source)
+    public static Value Serialize(JsRealm realm, JsValue source) => Serialize(realm, source, transferred: null);
+
+    /// <summary>HTML StructuredSerializeInternal with a memory that already
+    /// maps each transferred object to its serialization.</summary>
+    public static Value Serialize(JsRealm realm, JsValue source, IReadOnlyDictionary<JsObject, Value>? transferred)
     {
         var seen = new Dictionary<JsObject, Value>(ReferenceEqualityComparer.Instance);
+        if (transferred is not null)
+        {
+            foreach (var (obj, value) in transferred)
+            {
+                seen.Add(obj, value);
+            }
+        }
+
         return Visit(source);
 
         Value Visit(JsValue value)
@@ -110,7 +122,11 @@ internal static class StructuredClone
         Value.Point QuadPoint(DomPoint point) => (Value.Point)Visit(IdlInterfaces.Wrap(realm, point));
     }
 
-    public static JsValue Deserialize(JsRealm realm, Value source)
+    public static JsValue Deserialize(JsRealm realm, Value source) => Deserialize(realm, source, ports: []);
+
+    /// <summary>HTML StructuredDeserialize, where a transferred port stands
+    /// for the entry of <paramref name="ports"/> at its index.</summary>
+    public static JsValue Deserialize(JsRealm realm, Value source, IReadOnlyList<JsObject> ports)
     {
         var seen = new Dictionary<Value, JsObject>(ReferenceEqualityComparer.Instance);
         return Visit(source);
@@ -147,6 +163,7 @@ internal static class StructuredClone
                 Value.Blob b => IdlInterfaces.Wrap(realm, new Net.WebBlob(b.Bytes.ToArray(), b.Type)).AsObject,
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
                 Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
+                Value.TransferredPort p => ports[p.Index],
                 _ => throw new InvalidOperationException(),
             };
             seen.Add(value, obj);
