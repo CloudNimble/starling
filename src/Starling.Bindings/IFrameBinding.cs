@@ -384,6 +384,24 @@ public static partial class IFrameBinding
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        if (!MayRead(parentEnv.DocumentUrl, resolved))
+        {
+            // HTML "display an error": the error document completes like any other, so
+            // the frame fires load whether or not the path exists.
+            IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+            ShowErrorDocument(EnsureContext(frame));
+            if (WindowEventLoop.For(parentRealm) is { } errorLoop)
+            {
+                errorLoop.Post(() => FireLoad(parentRealm, frame));
+            }
+            else
+            {
+                FireLoad(parentRealm, frame);
+            }
+
+            return;
+        }
+
         if (!MayLoad(frame, resolved))
         {
             ShowRefusal(frame);
@@ -533,6 +551,12 @@ public static partial class IFrameBinding
             if (!string.IsNullOrEmpty(src))
             {
                 var resolved = FrameResources.ResolveUrl(frameUrl, src);
+                if (!MayRead(frameUrl, resolved))
+                {
+                    IFrameBindingLog.SubframeRefused(parent.Log, resolved);
+                    continue;
+                }
+
                 try
                 {
                     var (body, _) = FrameResources.FetchAsync(parent.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
@@ -613,6 +637,14 @@ public static partial class IFrameBinding
 
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        if (!MayRead(parentEnv.DocumentUrl, resolved))
+        {
+            IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+            ShowErrorDocument(EnsureContext(frame));
+            FireLoad(parentRealm, frame);
+            return;
+        }
+
         if (!MayLoad(frame, resolved))
         {
             ShowRefusal(frame);

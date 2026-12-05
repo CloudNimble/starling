@@ -179,18 +179,95 @@ public sealed class LocalFileSubresourceTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/iframe-embed-object.html#process-the-iframe-attributes", "4.8.5")]
     public async Task An_http_page_cannot_frame_a_file()
     {
+        using var beacon = await ImageRouteServer.StartAsync();
+        File.WriteAllText(Path.Combine(_directory, "leak.html"), $$"""
+            <body style='margin:0;background:rgb(255,0,0)'>
+            <script>
+            parent.postMessage('ran', '*');
+            new Image().src = '{{beacon.Origin}}/beacon';
+            </script>
+            """);
         var (server, session) = await OpenAsync($$"""
-            <iframe src="{{FileUrl("leak.html")}}" style="position:absolute;top:0;left:0;width:60px;height:60px;border:0"></iframe>
+            <iframe id=frame src="{{FileUrl("leak.html")}}" style="position:absolute;top:0;left:0;width:60px;height:60px;border:0"></iframe>
+            <script>
+            var events = [];
+            addEventListener('message', function (e) { events.push('message:' + e.data); });
+            document.getElementById('frame').onload = function () { events.push('load'); };
+            addEventListener('load', function () {
+              setTimeout(function () {
+                var frame = document.getElementById('frame');
+                events.push('doc:' + (frame.contentDocument === null ? 'null' : 'object'));
+                document.getElementById('out').textContent = events.join(' ');
+              }, 100);
+            });
+            </script>
             """);
         using (server)
         {
             await using (session)
             {
+                var outcome = await SettleAsync(session);
                 using var frame = await session.RenderAsync();
                 var i = (20 * frame.Width + 20) * 4;
+
+                outcome.Should().Be("load doc:null", "the frame shows an empty error document, so no script of the file runs");
+                beacon.Hits("/beacon").Should().Be(0);
                 $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}".Should().NotBe("255,0,0");
             }
         }
+    }
+
+    [SpecFact]
+    [Spec("fetch", SchemeFetch, "4.3")]
+    public async Task An_http_page_cannot_tell_an_existing_file_frame_from_a_missing_one()
+    {
+        var script = $$"""
+            <script>
+            var frame = document.getElementById('frame');
+            var loads = 0;
+            frame.onload = function () { loads++; };
+            frame.onerror = function () { loads += 100; };
+            addEventListener('load', function () {
+              setTimeout(function () {
+                var win = frame.contentWindow;
+                document.getElementById('out').textContent = [loads, frame.contentDocument === null, frames.length, win === null].join(',');
+              }, 100);
+            });
+            </script>
+            """;
+        var (existingServer, existing) = await OpenAsync($"<iframe id=frame src='{FileUrl("leak.html")}'></iframe>" + script);
+        var (missingServer, missing) = await OpenAsync($"<iframe id=frame src='{FileUrl("missing.html")}'></iframe>" + script);
+        using (existingServer)
+        using (missingServer)
+        {
+            await using (existing)
+            await using (missing)
+            {
+                var existingOutcome = await SettleAsync(existing);
+                var missingOutcome = await SettleAsync(missing);
+
+                existingOutcome.Should().Be(missingOutcome);
+                existingOutcome.Should().Be("1,true,1,false");
+            }
+        }
+    }
+
+    [SpecFact]
+    [Spec("fetch", SchemeFetch, "4.3")]
+    public async Task A_file_page_still_frames_a_sibling_file()
+    {
+        File.WriteAllText(Path.Combine(_directory, "child.html"), "<script>parent.postMessage('ran', '*');</script>");
+        var page = Path.Combine(_directory, "page.html");
+        File.WriteAllText(page, """
+            <p id=out>waiting</p>
+            <script>addEventListener('message', function (e) { document.getElementById('out').textContent = e.data; });</script>
+            <iframe src="child.html"></iframe>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+
+        (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+
+        (await SettleAsync(session)).Should().Be("ran");
     }
 
     private static byte[] BundledFontBytes(string suffix)
