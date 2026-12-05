@@ -153,6 +153,10 @@ public sealed class Document : Node
 
     internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
 
+    /// <summary>True while <see cref="Node.MoveBefore"/> removes and reinserts
+    /// a node, so the custom element host treats the pair as one move.</summary>
+    internal bool IsMovingNodes { get; set; }
+
     internal void NoteStatePseudoClassChange(Element element, ElementStatePseudoClass pseudoClass)
         => NoteStyleChange(element, new StatePseudoClassChange(element, pseudoClass));
 

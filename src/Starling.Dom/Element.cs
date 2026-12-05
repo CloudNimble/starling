@@ -75,6 +75,22 @@ public class Element : Node
             ? CustomElementState.Undefined
             : CustomElementState.Uncustomized;
 
+    /// <summary>DOM "is value": the customized built-in element name given when
+    /// the element was created. Null when none was given. A later <c>is</c>
+    /// attribute change does not alter it.</summary>
+    public string? IsValue { get; private set; }
+
+    /// <summary>Sets the is value during element creation. An HTML element with
+    /// an is value waits as "undefined" for its upgrade.</summary>
+    internal void SetIsValue(string isValue)
+    {
+        IsValue = isValue;
+        if (Namespace == HtmlNamespace)
+        {
+            CustomElementState = CustomElementState.Undefined;
+        }
+    }
+
     /// <summary>DOM custom element state. The <c>:defined</c> pseudo-class
     /// matches an uncustomized or custom element.</summary>
     public CustomElementState CustomElementState
