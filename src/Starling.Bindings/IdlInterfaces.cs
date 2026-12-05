@@ -19,6 +19,7 @@ internal static class IdlInterfaces
         public readonly Dictionary<string, (JsObject InterfaceObject, JsObject Prototype)> ByName = new(StringComparer.Ordinal);
         public readonly Dictionary<Type, JsObject> PrototypeByImplementation = [];
         public readonly Dictionary<Type, Func<JsObject, object, PlatformObject>> WrapperFactories = [];
+        public readonly Dictionary<Type, Action<JsObject>> Unforgeables = [];
         public readonly ConditionalWeakTable<object, JsObject> Wrappers = [];
         public readonly HashSet<string> Groups = new(StringComparer.Ordinal);
     }
@@ -178,6 +179,19 @@ internal static class IdlInterfaces
             return JsValue.Undefined;
         }));
 
+    /// <summary>Web IDL §3.7.6 <c>[PutForwards]</c> setter: assigns
+    /// <paramref name="value"/> to the <paramref name="forward"/> property of
+    /// the attribute's current value <paramref name="target"/>.</summary>
+    public static void PutForwards(JsRealm realm, JsValue target, string forward, JsValue value)
+    {
+        if (!target.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError($"Cannot set '{forward}' on a value that is not an object."));
+        }
+
+        AbstractOperations.Set(realm.ActiveVm, target.AsObject, forward, value);
+    }
+
     /// <summary>Web IDL §3.7.9: the iterator of an interface with an indexed property
     /// getter is <c>%Array.prototype.values%</c>.</summary>
     public static void ArrayValuesIterator(JsRealm realm, JsObject prototype) =>
@@ -211,6 +225,27 @@ internal static class IdlInterfaces
     public static void RegisterWrapper<T>(JsRealm realm, Func<JsObject, T, PlatformObject> create) where T : class =>
         State(realm).WrapperFactories.TryAdd(typeof(T), (prototype, implementation) => create(prototype, (T)implementation));
 
+    /// <summary>Web IDL §3.7.6: <paramref name="install"/> defines the [LegacyUnforgeable]
+    /// members on each new wrapper, which then become non-configurable.</summary>
+    public static void RegisterUnforgeable<T>(JsRealm realm, Action<JsObject> install) where T : class =>
+        State(realm).Unforgeables.TryAdd(typeof(T), install);
+
+    private static void DefineUnforgeable(JsObject wrapper, Action<JsObject> install)
+    {
+        install(wrapper);
+        foreach (var key in wrapper.OwnPropertyKeys.ToList())
+        {
+            if (wrapper.GetOwnPropertyDescriptor(key) is not { } descriptor)
+            {
+                continue;
+            }
+
+            wrapper.DefineOwnProperty(key, descriptor.IsAccessor
+                ? PropertyDescriptor.Accessor(descriptor.Getter, descriptor.Setter, enumerable: true, configurable: false)
+                : PropertyDescriptor.Data(descriptor.Value, writable: false, enumerable: true, configurable: false));
+        }
+    }
+
     /// <summary>The wrapper of <paramref name="implementation"/> in this realm,
     /// or JS null. The runtime type of the object is the implementation type of
     /// a defined interface.</summary>
@@ -234,9 +269,36 @@ internal static class IdlInterfaces
         var wrapper = Nearest(state.WrapperFactories, implementation.GetType()) is { } create
             ? create(prototype, implementation)
             : new PlatformObject(realm, prototype, implementation);
+        if (Nearest(state.Unforgeables, implementation.GetType()) is { } unforgeable)
+        {
+            DefineUnforgeable(wrapper, unforgeable);
+        }
+
         state.Wrappers.Add(implementation, wrapper);
         return JsValue.Object(wrapper);
     }
+
+    /// <summary>The prototype of the interface bound to <paramref name="type"/>
+    /// or its nearest base type that derives from <paramref name="root"/>; null
+    /// when none is bound in this realm.</summary>
+    public static JsObject? PrototypeBelow(JsRealm realm, Type type, Type root)
+    {
+        var byType = State(realm).PrototypeByImplementation;
+        for (Type? current = type; current is not null && current != root; current = current.BaseType)
+        {
+            if (byType.TryGetValue(current, out var prototype))
+            {
+                return prototype;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether a generated interface of this realm binds the runtime type of
+    /// <paramref name="implementation"/> or one of its base types.</summary>
+    public static bool IsBound(JsRealm realm, object implementation) =>
+        Nearest(State(realm).PrototypeByImplementation, implementation.GetType()) is not null;
 
     private static TValue? Nearest<TValue>(Dictionary<Type, TValue> byType, Type? type)
         where TValue : class
@@ -275,6 +337,10 @@ internal static class IdlInterfaces
             catch (DomRangeException ex)
             {
                 throw DomExceptionBinding.Throw(RelevantRealm(realm, thisValue), ex.DomName, ex.Message);
+            }
+            catch (WebIdlTypeError ex)
+            {
+                throw new JsThrow(realm.NewTypeError(ex.Message));
             }
             catch (Net.Http.InvalidHeaderException ex)
             {

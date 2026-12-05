@@ -54,6 +54,13 @@ internal static class IdlMarshal
             $"Failed to execute '{op}' on '{iface}': Illegal invocation"));
     }
 
+    /// <summary>Unwrap an element receiver that implements <paramref name="iface"/>, or throw a JS
+    /// TypeError (illegal invocation).</summary>
+    public static Element ElementReceiver(JsRealm realm, JsValue thisV, string iface, string op) =>
+        Unwrap<Element>(thisV) is { } element && ElementInterfaces.Implements(element, iface)
+            ? element
+            : throw new JsThrow(realm.NewTypeError($"Failed to execute '{op}' on '{iface}': Illegal invocation"));
+
     /// <summary>Convert a required interface argument to a non-null
     /// <typeparamref name="T"/>, or throw a JS TypeError.</summary>
     public static T RequireInterface<T>(JsRealm realm, JsValue[] args, int index, string op, string typeName, int requiredCount)
@@ -163,6 +170,26 @@ internal static class IdlMarshal
     /// bits in an <see cref="int"/>, so a value above 2^31 − 1 is negative.</summary>
     public static int ToUnsignedLong(JsRealm realm, JsValue value) => unchecked((int)AbstractOperations.ToUint32(realm, value));
 
+    /// <summary>Web IDL §3.2.4.7 <c>[EnforceRange] unsigned long</c>: a TypeError for a
+    /// value that is not finite or lies outside 0 to 2^32 − 1. The result holds the
+    /// 32 bits in an <see cref="int"/>.</summary>
+    public static int ToUnsignedLongEnforceRange(JsRealm realm, JsValue value)
+    {
+        var number = AbstractOperations.ToNumber(realm, value);
+        if (!double.IsFinite(number))
+        {
+            throw new JsThrow(realm.NewTypeError("The value is not a finite number."));
+        }
+
+        number = Math.Truncate(number);
+        if (number is < 0 or > uint.MaxValue)
+        {
+            throw new JsThrow(realm.NewTypeError("The value is outside the range of unsigned long."));
+        }
+
+        return unchecked((int)(uint)number);
+    }
+
     /// <summary>Web IDL §3.2.4.5 <c>unsigned short</c>.</summary>
     public static int ToUnsignedShort(JsRealm realm, JsValue value) => unchecked((ushort)AbstractOperations.ToUint32(realm, value));
 
@@ -180,6 +207,16 @@ internal static class IdlMarshal
         return double.IsFinite(number)
             ? number
             : throw new JsThrow(realm.NewTypeError("The value is not a finite double."));
+    }
+
+    /// <summary>Web IDL §3.2.8: a restricted <c>float</c>. A value that is not
+    /// finite, or that rounds to an infinite single, throws a TypeError.</summary>
+    public static float ToFloat(JsRealm realm, JsValue value)
+    {
+        float number = (float)AbstractOperations.ToNumber(realm, value);
+        return float.IsFinite(number)
+            ? number
+            : throw new JsThrow(realm.NewTypeError("The value is not a finite float."));
     }
 
     /// <summary>Web IDL §3.2.17: the object that holds the members of a

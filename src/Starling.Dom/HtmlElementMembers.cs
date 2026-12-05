@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Dom.Events;
-
 namespace Starling.Dom;
 
+/// <summary>The HTMLElement and form control members that the generated bindings call.</summary>
 public static class HtmlElementMembers
 {
     extension(Element element)
@@ -19,16 +18,16 @@ public static class HtmlElementMembers
             set => HtmlFormControls.SetChecked(element, value);
         }
 
-        public bool Selected
+        public bool Indeterminate
         {
-            get => element.HasAttribute("selected");
-            set => element.ToggleAttribute("selected", value);
+            get => HtmlFormControls.Indeterminate(element);
+            set => HtmlFormControls.SetIndeterminate(element, value);
         }
 
-        public bool Disabled
+        public bool Selected
         {
-            get => element.HasAttribute("disabled");
-            set => element.ToggleAttribute("disabled", value);
+            get => HtmlFormControls.OptionSelected(element);
+            set => HtmlFormControls.SetOptionSelected(element, value);
         }
 
         public bool Async
@@ -37,61 +36,145 @@ public static class HtmlElementMembers
             set => element.ToggleAttribute("async", value);
         }
 
-        public string ButtonType
+        public Element? Form => HtmlFormControls.FormOf(element);
+
+        public string ControlType => element.LocalName switch
         {
-            get => HtmlFormControls.InputType(element);
-            set => element.SetAttribute("type", value);
+            "select" => element.HasAttribute("multiple") ? "select-multiple" : "select-one",
+            _ => element.LocalName,
+        };
+
+        public string ControlDefaultValue
+        {
+            get => HtmlFormControls.DefaultValue(element);
+            set => HtmlFormControls.SetDefaultValue(element, value);
         }
 
-        public Element? Form => HtmlFormControls.FormOwner(element);
+        public int TextLength => HtmlFormControls.TextLength(element);
+
+        public Element? SuggestionList => HtmlFormControls.List(element);
+
+        public Element? LabelControl => HtmlFormControls.LabeledControl(element);
+
+        // ---- constraint validation ------------------------------------------------------
+
         public bool WillValidate => HtmlFormControls.WillValidate(element);
+        public ValidityState Validity => HtmlFormControls.ValidityStateOf(element);
         public string ValidationMessage => HtmlFormControls.ValidationMessage(element);
         public bool CheckValidity() => HtmlFormControls.CheckValidity(element);
-        public void SetCustomValidity(string message) => element.CustomValidationMessage = message;
+        public bool ReportValidity() => HtmlFormControls.ReportValidity(element);
+        public void SetCustomValidity(string message) => HtmlFormControls.SetCustomValidity(element, message);
+
+        // ---- text selection -------------------------------------------------------------
 
         public int? ControlSelectionStart
         {
-            get => HtmlFormControls.IsTextControl(element) ? element.SelectionStart : null;
-            set => HtmlFormControls.SetSelectionRange(element, value ?? 0, element.SelectionEnd, element.SelectionDirection);
+            get => HtmlFormControls.SelectionStartOf(element);
+            set => HtmlFormControls.SetSelectionStart(element, value ?? 0);
         }
 
         public int? ControlSelectionEnd
         {
-            get => HtmlFormControls.IsTextControl(element) ? element.SelectionEnd : null;
-            set => HtmlFormControls.SetSelectionRange(element, element.SelectionStart, value ?? 0, element.SelectionDirection);
+            get => HtmlFormControls.SelectionEndOf(element);
+            set => HtmlFormControls.SetSelectionEnd(element, value ?? 0);
         }
 
-        public int SelectedIndex
+        public string? ControlSelectionDirection
         {
-            get => GetSelectedIndex(element);
-            set => SetSelectedIndex(element, value);
+            get => HtmlFormControls.SelectionDirectionOf(element);
+            set => HtmlFormControls.SetSelectionDirection(element, value ?? "none");
+        }
+
+        public int TextAreaSelectionStart
+        {
+            get => element.SelectionStart;
+            set => HtmlFormControls.SetSelectionStart(element, value);
+        }
+
+        public int TextAreaSelectionEnd
+        {
+            get => element.SelectionEnd;
+            set => HtmlFormControls.SetSelectionEnd(element, value);
+        }
+
+        public string TextAreaSelectionDirection
+        {
+            get => element.SelectionDirection;
+            set => HtmlFormControls.SetSelectionDirection(element, value);
         }
 
         public void SetSelectionRange(int start, int end, string? direction) =>
-            HtmlFormControls.SetSelectionRange(element, start, end, direction ?? "none");
+            HtmlFormControls.SetSelectionRangeChecked(element, unchecked((uint)start), unchecked((uint)end), direction);
+
+        public void SelectText() => HtmlFormControls.SelectAll(element);
+
+        // ---- numbers --------------------------------------------------------------------
+
+        public void StepUp(int n) => HtmlFormControls.StepBy(element, n, up: true);
+
+        public void StepDown(int n) => HtmlFormControls.StepBy(element, n, up: false);
+
+        public double ProgressValue
+        {
+            get => HtmlElementAttributes.ProgressValue(element);
+            set => element.SetAttribute("value", HtmlInputTypes.FormatFloat(value));
+        }
+
+        public double ProgressPosition => HtmlElementAttributes.ProgressPosition(element);
+
+        // ---- select and option ----------------------------------------------------------
+
+        public int SelectedIndex
+        {
+            get => HtmlFormControls.SelectedIndex(element);
+            set => HtmlFormControls.SetSelectedIndex(element, value);
+        }
+
+        public int SelectLength
+        {
+            get => HtmlFormControls.Options(element).Count;
+            set => HtmlOptionsCollection.For(element).SetLength(value);
+        }
+
+        public Element? SelectItem(int index) => HtmlOptionsCollection.For(element).Item(index);
+
+        public Element? SelectNamedItem(string name) => HtmlOptionsCollection.For(element).NamedItem(name);
+
+        public string OptionTextContent
+        {
+            get => HtmlFormControls.OptionText(element);
+            set => element.TextContent = value;
+        }
+
+        public int OptionIndex => HtmlFormControls.OptionIndex(element);
+
+        // ---- forms ------------------------------------------------------------------------
+
+        public int FormLength => HtmlFormControls.FormElements(element).Count;
 
         public void Submit()
         {
             if (element.LocalName == "form")
             {
-                HtmlFormControls.RecordAutocompleteSubmission(element);
+                HtmlActivation.Submit(element, element, submittedFromSubmitMethod: true);
             }
         }
 
+        /// <summary>requestSubmit(). A null submitter means the form submits itself.</summary>
+        /// <exception cref="DomException">NotFoundError when the submitter's form owner is another form.</exception>
         public void RequestSubmit(Element? submitter)
         {
-            if (element.LocalName != "form" || !DispatchInvalidEvents(element))
+            if (submitter is not null && !ReferenceEquals(HtmlFormControls.FormOwner(submitter), element))
             {
-                return;
+                throw DomException.Create("NotFoundError", "The submitter is not owned by this form.");
             }
 
-            var ev = new Event("submit", new EventInit(Bubbles: true, Cancelable: true));
-            element.DispatchEvent(ev);
-            if (!ev.DefaultPrevented)
-            {
-                element.Submit();
-            }
+            HtmlActivation.Submit(element, submitter ?? element, submittedFromSubmitMethod: false);
         }
+
+        public void Reset() => HtmlActivation.Reset(element);
+
+        // ---- HTMLElement --------------------------------------------------------------------
 
         public void Click() => HtmlActivation.Click(element);
 
@@ -110,79 +193,49 @@ public static class HtmlElementMembers
                 doc.FocusedElement = null;
             }
         }
-    }
-    private static int GetSelectedIndex(Element element)
-    {
-        if (element.LocalName != "select")
+
+        public bool Translate
         {
-            return -1;
+            get => HtmlElementAttributes.TranslationEnabled(element);
+            set => element.SetAttribute("translate", value ? "yes" : "no");
         }
 
-        var index = 0;
-        var fallback = -1;
-        foreach (var option in element.DescendantElements())
+        public bool Draggable
         {
-            if (option.LocalName != "option")
-            {
-                continue;
-            }
-
-            if (fallback < 0)
-            {
-                fallback = index;
-            }
-
-            if (option.HasAttribute("selected"))
-            {
-                return index;
-            }
-
-            index++;
-        }
-        return fallback;
-    }
-
-    private static void SetSelectedIndex(Element element, int selectedIndex)
-    {
-        if (element.LocalName != "select")
-        {
-            return;
+            get => HtmlElementAttributes.Draggable(element);
+            set => element.SetAttribute("draggable", value ? "true" : "false");
         }
 
-        var index = 0;
-        foreach (var option in element.DescendantElements())
+        public bool Spellcheck
         {
-            if (option.LocalName != "option")
-            {
-                continue;
-            }
-
-            if (index == selectedIndex)
-            {
-                option.SetAttribute("selected", string.Empty);
-            }
-            else if (!element.HasAttribute("multiple"))
-            {
-                option.RemoveAttribute("selected");
-            }
-
-            index++;
+            get => HtmlElementAttributes.Spellcheck(element);
+            set => element.SetAttribute("spellcheck", value ? "true" : "false");
         }
-    }
 
-    private static bool DispatchInvalidEvents(Element form)
-    {
-        var valid = true;
-        foreach (var control in HtmlFormControls.FormControls(form))
+        public bool Autocorrect
         {
-            if (HtmlFormControls.Validity(control).Valid)
-            {
-                continue;
-            }
-
-            valid = false;
-            control.DispatchEvent(new Event("invalid", new EventInit(Cancelable: true)));
+            get => HtmlElementAttributes.Autocorrect(element);
+            set => element.SetAttribute("autocorrect", value ? "on" : "off");
         }
-        return valid;
+
+        public string WritingSuggestions
+        {
+            get => HtmlElementAttributes.WritingSuggestions(element) ? "true" : "false";
+            set => element.SetAttribute("writingsuggestions", value);
+        }
+
+        public string Autocapitalize
+        {
+            get => HtmlElementAttributes.Autocapitalize(element);
+            set => element.SetAttribute("autocapitalize", value);
+        }
+
+        public string ContentEditable
+        {
+            get => HtmlElementAttributes.ContentEditable(element);
+            set => HtmlElementAttributes.SetContentEditable(element, value);
+        }
+
+        public bool IsContentEditable => HtmlElementAttributes.IsContentEditable(element);
     }
 }

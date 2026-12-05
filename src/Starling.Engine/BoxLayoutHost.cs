@@ -408,7 +408,8 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 OffsetTop: top,
                 OffsetLeft: left,
                 ClientWidth: Math.Max(0, frame.Width - border.Horizontal),
-                ClientHeight: Math.Max(0, frame.Height - border.Vertical));
+                ClientHeight: Math.Max(0, frame.Height - border.Vertical),
+                OffsetParent: OffsetParent(box)?.Element);
             return true;
         }
         metrics = default;

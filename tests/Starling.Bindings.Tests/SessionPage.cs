@@ -21,8 +21,15 @@ internal sealed class SessionPage : IDisposable
     private readonly Element _html;
 
     public SessionPage()
+        : this(WindowState.Create(Url))
     {
-        var document = Document = new Document();
+    }
+
+    /// <summary>A page whose window shares <paramref name="windowState"/>, and so its storage, with other pages.</summary>
+    public SessionPage(WindowState windowState)
+    {
+        var document = new Document();
+        Document = document;
         _html = document.CreateElement("html");
         document.AppendChild(_html);
         _html.AppendChild(document.CreateElement("head"));
@@ -36,7 +43,7 @@ internal sealed class SessionPage : IDisposable
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
-            WindowState = WindowState.Create(Url),
+            WindowState = windowState,
             DevicePixelRatio = 1,
         });
         Session.ConsoleSink = (level, message) =>
@@ -64,6 +71,26 @@ internal sealed class SessionPage : IDisposable
     public string[] Log => _html.GetAttribute("data-log")?.Split(';') ?? [];
 
     public void Run(string source) => Session.RunClassicScript(source, "https://example.test/app/test.js");
+
+    /// <summary>Pumps, waiting on real time while the session is idle, until
+    /// the log has <paramref name="count"/> entries. Network results arrive
+    /// from the thread pool.</summary>
+    public async Task PumpUntilLogged(int count, int timeoutMs = 10_000)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (Log.Length < count)
+        {
+            if (clock.ElapsedMilliseconds > timeoutMs)
+            {
+                throw new TimeoutException($"Log: {string.Join(" | ", Log)}. Errors: {string.Join(" | ", Errors)}");
+            }
+
+            if (!Session.PumpOnce())
+            {
+                await Task.Delay(5);
+            }
+        }
+    }
 
     /// <summary>Pump until the session reports idle.</summary>
     public void PumpUntilIdle()

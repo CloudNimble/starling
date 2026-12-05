@@ -172,8 +172,8 @@ internal static partial class DomTreeBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "id").Id), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "id").Id = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "className", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "className").ClassName), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "className").ClassName = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Getter(realm, prototype, "classList", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList));
+        IdlInterfaces.Accessor(realm, prototype, "classList", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList), "value", value));
         IdlInterfaces.Accessor(realm, prototype, "slot", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>

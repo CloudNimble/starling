@@ -412,5 +412,47 @@
     ],
     "missing": "subtitles",
     "invalid": "metadata"
+  },
+  {
+    "interface": "SVGImageElement",
+    "attribute": "crossOrigin",
+    "contentAttribute": "crossorigin",
+    "keywords": [
+      "anonymous",
+      "use-credentials"
+    ],
+    "missing": null,
+    "invalid": "anonymous",
+    "empty": "anonymous"
+  },
+  {
+    "interface": "SVGScriptElement",
+    "attribute": "crossOrigin",
+    "contentAttribute": "crossorigin",
+    "keywords": [
+      "anonymous",
+      "use-credentials"
+    ],
+    "missing": null,
+    "invalid": "anonymous",
+    "empty": "anonymous"
+  },
+  {
+    "interface": "SVGAElement",
+    "attribute": "referrerPolicy",
+    "contentAttribute": "referrerpolicy",
+    "keywords": [
+      "",
+      "no-referrer",
+      "no-referrer-when-downgrade",
+      "same-origin",
+      "origin",
+      "strict-origin",
+      "origin-when-cross-origin",
+      "strict-origin-when-cross-origin",
+      "unsafe-url"
+    ],
+    "missing": "",
+    "invalid": ""
   }
 ]

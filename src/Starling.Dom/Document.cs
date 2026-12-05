@@ -153,6 +153,10 @@ public sealed class Document : Node
 
     internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
 
+    // Checkedness, selectedness and the indeterminate flag feed :checked, :indeterminate and
+    // :default. The log has no case for them, so the write forces a full restyle.
+    internal void NoteFormStateChange(Element element) => NoteStyleChange(element, change: null);
+
     internal void NoteChildInserted(Node parent, Node child)
         => NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
 
@@ -395,6 +399,12 @@ public sealed class Document : Node
     /// </summary>
     public Element? FocusedElement { get; set; }
 
+    public Events.PointerCaptureState PointerCapture { get; } = new();
+
+    /// <summary>The host event target of the document's Window, or null for a
+    /// document without a browsing context. UI events use it as their <c>view</c>.</summary>
+    public Events.EventTarget? WindowTarget { get; set; }
+
     /// <summary>HTML <c>document.currentScript</c>: the classic script element
     /// that is running, or null for module scripts and outside script
     /// execution. The script host sets and restores it around each run.</summary>
@@ -602,6 +612,8 @@ public sealed class Document : Node
     {
         Element e = IsHtmlTemplate(tagName, @namespace)
             ? new HtmlTemplateElement(tagName, @namespace)
+            : @namespace == Svg.SvgElement.SvgNamespace
+            ? Element.CreateNamespaced(@namespace, tagName)
             : new Element(tagName, @namespace);
         e.OwnerDocument = this;
         return e;

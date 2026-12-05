@@ -21,8 +21,7 @@ public static class NodeClone
         var doc = source.OwnerDocument ?? (source as Document);
         return source switch
         {
-            Element el when doc is not null => CloneElement(doc, el),
-            Element el => new Element(el.TagName, el.Namespace),
+            Element el => CloneElementWithState(doc, el),
             CData cd => doc?.CreateCDataSection(cd.Data) ?? new CData(cd.Data),
             Text t => doc?.CreateTextNode(t.Data) ?? new Text(t.Data),
             Comment c => doc?.CreateComment(c.Data) ?? new Comment(c.Data),
@@ -72,6 +71,15 @@ public static class NodeClone
         {
             copy.Content.AppendChild(Deep(c));
         }
+    }
+
+    private static Element CloneElementWithState(Document? doc, Element el)
+    {
+        var clone = doc is not null ? CloneElement(doc, el)
+            : el.Namespace == Element.HtmlNamespace ? new Element(el.TagName, el.Namespace)
+            : Element.CreateNamespaced(el.Namespace, el.TagName);
+        HtmlFormControls.CloneState(el, clone);
+        return clone;
     }
 
     private static Element CloneElement(Document doc, Element el)

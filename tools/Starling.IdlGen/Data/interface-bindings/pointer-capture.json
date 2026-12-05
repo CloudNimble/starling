@@ -1,0 +1,10 @@
+{
+  "name": "PointerCapture",
+  "interfaces": [],
+  "extensions": [
+    { "interface": "Element", "members": ["setPointerCapture", "releasePointerCapture", "hasPointerCapture"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [],
+  "notImplemented": []
+}

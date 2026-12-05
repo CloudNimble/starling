@@ -74,7 +74,7 @@ public sealed class CssomCascadeTests
         adopted.DeleteRule(1);
         adopted.DeleteRule(0);
         var styleSheet = page.Document.GetElementsByTagName("style").First().Sheet!;
-        styleSheet.Rules[1]!.Style.SetProperty("background", "rgb(255, 255, 0)", null);
+        ((CssomStyleRule)styleSheet.CssRules.Item(1)!).Style.SetProperty("background", "rgb(255, 255, 0)", null);
         var png = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.png");
         try
         {
@@ -370,6 +370,69 @@ public sealed class CssomCascadeTests
 
         page.Document.GetElementById("out")!.TextContent.Should()
             .Be("set:20px markup:30px distinct:20px typed:40px 20px 5px 40px");
+    }
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#css-rules", section: "6.4")]
+    [Spec("css-nesting-1", "https://drafts.csswg.org/css-nesting-1/#cssom", section: "5")]
+    [SpecFact]
+    public async Task Rule_tree_edits_change_computed_style()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, """
+            <!doctype html><html><head><style>
+            #a { width: 1px; }
+            #b { width: 1px; }
+            @media print { #c { width: 30px; } }
+            .d { width: 1px; }
+            @layer base { #e { width: 1px; } }
+            @keyframes grow { from { width: 1px; } to { width: 1px; } }
+            </style><style id="other">#f { width: 60px; }</style></head>
+            <body><div id="a"></div><div id="b" class="x"></div><div id="c"></div><div id="d" class="d"><span class="inner"></span></div>
+            <div id="e"></div><div id="f"></div><p id="out"></p>
+            <script>
+                var rules = document.styleSheets[0].cssRules, width = function (id) { return getComputedStyle(document.getElementById(id)).width; };
+                var out = [];
+                rules[0].style.setProperty('width', '10px');
+                out.push(width('a'));
+                rules[1].selectorText = '.x';
+                rules[1].style.width = '20px';
+                out.push(width('b'));
+                rules[2].media.mediaText = 'all';
+                out.push(width('c'));
+                rules[3].insertRule('& .inner { display: block; width: 40px; }', 0);
+                out.push(getComputedStyle(document.querySelector('.inner')).width);
+                rules[4].insertRule('#e { width: 50px; }', 1);
+                out.push(width('e'));
+                document.getElementById('other').sheet.media.mediaText = 'print';
+                out.push(width('f'));
+                rules[3].insertRule('width: 45px', 1);
+                out.push(width('d'));
+                document.styleSheets[0].deleteRule(0);
+                out.push(width('a'));
+                document.getElementById('out').textContent = out.join(' ');
+            </script></body></html>
+            """);
+
+        page.Document.GetElementById("out")!.TextContent.Should().Be("10px 20px 30px 40px 50px auto 45px auto");
+    }
+
+    [Spec("css-counter-styles-3", "https://drafts.csswg.org/css-counter-styles-3/#the-csscounterstylerule-interface", section: "9")]
+    [SpecFact]
+    public async Task Counter_style_rule_edits_change_rendered_counters()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, """
+            <!doctype html><html><head><style>
+            @counter-style thumbs { system: cyclic; symbols: a b; suffix: " "; }
+            </style></head><body><script>
+                var rule = document.styleSheets[0].cssRules[0];
+                rule.suffix = '") "';
+                rule.symbols = 'x y z';
+            </script></body></html>
+            """);
+
+        engine.RefreshStyleSheets(page);
+        page.Style.CounterStyles.Render("thumbs", 2).Should().Be("y) ");
     }
 
     private static readonly (byte, byte, byte) Red = (255, 0, 0);

@@ -47,7 +47,7 @@ internal static partial class ResizeObservationBindings
         JsValue Sizes(ResizeObserverSize size) => IdlMarshal.FrozenArray(realm, [IdlInterfaces.Wrap(realm, size)]);
         return new EntryValues
         {
-            ContentRect = JsValue.Object(NodeBindings.BuildDomRect(realm, e.ContentRect)),
+            ContentRect = GeometryBindings.WrapReadOnlyRect(realm, e.ContentRect),
             BorderBoxSize = Sizes(e.BorderBoxSize),
             ContentBoxSize = Sizes(e.ContentBoxSize),
             DevicePixelContentBoxSize = Sizes(e.DevicePixelContentBoxSize),
