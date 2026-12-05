@@ -2,6 +2,8 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
+
 namespace Starling.Js.Tests.Runtime;
 
 [TestClass]
@@ -28,9 +30,17 @@ public class JsVmTests
         Eval("10 / 4;").AsNumber.Should().Be(2.5);
     }
 
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-numeric-types-number-remainder", "6.1.6.1.6 Number::remainder")]
     [TestMethod]
     public void Modulo()
-        => Eval("10 % 3;").AsNumber.Should().Be(1);
+    {
+        Eval("10 % 3;").AsNumber.Should().Be(1);
+        Eval("""
+            var z = -0, n = -7, big = 4294967296;
+            [Object.is(z % 5, -0), Object.is(-1 % 1, -0), Object.is(n % 7, -0), Object.is(0 % 5, 0),
+             n % 3, 7 % -3, 5.5 % 2, big % 3, 2147483647 % 2147483647, 5 % 0, 0 % 0, 3 % Infinity].join();
+            """).AsString.Should().Be("true,true,true,true,-1,1,1.5,1,0,NaN,NaN,3");
+    }
 
     [TestMethod]
     public void Exponentiation_right_associative()

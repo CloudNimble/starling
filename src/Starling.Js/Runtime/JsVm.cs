@@ -1418,28 +1418,56 @@ public sealed partial class JsVm
                         }
 
                     // ----- Arithmetic -----
+                    // Number operands take TryNumberBinary / TryNumberStep;
+                    // other operands go through JsAdd / ExecArith / ExecCompare.
                     case Opcode.Add:
                         {
+                            if (TryNumberBinary(op, stack, sp))
+                            {
+                                sp--;
+                                break;
+                            }
+
                             var b = Pop(stack, ref sp);
                             var a = Pop(stack, ref sp);
                             Push(frame, ref stack, ref sp, ref maxSp, JsAdd(a, b));
                             break;
                         }
+                    case Opcode.Sub:
+                    case Opcode.Mul:
+                    case Opcode.Mod:
+                    case Opcode.BitAnd:
+                    case Opcode.BitOr:
+                        if (TryNumberBinary(op, stack, sp))
+                        {
+                            sp--;
+                            break;
+                        }
+
+                        ExecArith(op, frame, ref stack, ref sp, ref maxSp);
+                        break;
+                    case Opcode.Inc:
+                        if (!TryNumberStep(stack, sp, 1))
+                        {
+                            ExecArith(op, frame, ref stack, ref sp, ref maxSp);
+                        }
+
+                        break;
+                    case Opcode.Dec:
+                        if (!TryNumberStep(stack, sp, -1))
+                        {
+                            ExecArith(op, frame, ref stack, ref sp, ref maxSp);
+                        }
+
+                        break;
                     // Numeric/bitwise operators — executed out-of-line so
                     // their per-arm locals stay off this frame (see ExecArith;
                     // same reasoning as DispatchCold).
-                    case Opcode.Sub:
-                    case Opcode.Mul:
                     case Opcode.Div:
-                    case Opcode.Mod:
                     case Opcode.Pow:
                     case Opcode.Neg:
                     case Opcode.UnaryPlus:
                     case Opcode.ToNumeric:
-                    case Opcode.Inc:
-                    case Opcode.Dec:
-                    case Opcode.BitOr:
-                    case Opcode.BitAnd:
                     case Opcode.BitXor:
                     case Opcode.BitNot:
                     case Opcode.Shl:
@@ -1448,17 +1476,26 @@ public sealed partial class JsVm
                         ExecArith(op, frame, ref stack, ref sp, ref maxSp);
                         break;
 
-                    // Comparison / typeof / instanceof / in — executed
-                    // out-of-line so their per-arm locals stay off this frame
-                    // (see ExecCompare; same reasoning as DispatchCold).
-                    case Opcode.Eq:
-                    case Opcode.NEq:
                     case Opcode.StrictEq:
                     case Opcode.StrictNEq:
                     case Opcode.Lt:
                     case Opcode.LtEq:
                     case Opcode.Gt:
                     case Opcode.GtEq:
+                        if (TryNumberBinary(op, stack, sp))
+                        {
+                            sp--;
+                            break;
+                        }
+
+                        ExecCompare(op, frame, ref stack, ref sp, ref maxSp);
+                        break;
+
+                    // Comparison / typeof / instanceof / in — executed
+                    // out-of-line so their per-arm locals stay off this frame
+                    // (see ExecCompare; same reasoning as DispatchCold).
+                    case Opcode.Eq:
+                    case Opcode.NEq:
                     case Opcode.TypeOf:
                     case Opcode.Instanceof:
                     case Opcode.In:
@@ -4690,6 +4727,86 @@ public sealed partial class JsVm
     }
 
 
+    /// <summary>Applies <paramref name="op"/> to the two Number operands on top
+    /// of <paramref name="stack"/> and writes the result over the left one.
+    /// Returns false, leaving the stack unchanged, when either operand is not a
+    /// Number. Out of line: Dispatch has no inlining capacity left at its
+    /// operator arms, and a call adds nothing to its native frame.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryNumberBinary(Opcode op, JsValue[] stack, int sp)
+    {
+        ref var left = ref stack[sp - 2];
+        ref readonly var right = ref stack[sp - 1];
+        if (left.Kind != JsValueKind.Number || right.Kind != JsValueKind.Number)
+        {
+            return false;
+        }
+
+        var a = left.NumericPayload;
+        var b = right.NumericPayload;
+        switch (op)
+        {
+            case Opcode.Add:
+                left = JsValue.Number(a + b);
+                break;
+            case Opcode.Sub:
+                left = JsValue.Number(a - b);
+                break;
+            case Opcode.Mul:
+                left = JsValue.Number(a * b);
+                break;
+            case Opcode.Mod:
+                left = JsValue.Number(NumberRemainder(a, b));
+                break;
+            case Opcode.BitAnd:
+                left = JsValue.Number(NumberToInt32(a) & NumberToInt32(b));
+                break;
+            case Opcode.BitOr:
+                left = JsValue.Number(NumberToInt32(a) | NumberToInt32(b));
+                break;
+            // A NaN operand makes every C# comparison but != false, as in JS.
+            case Opcode.StrictEq:
+                left = JsValue.Boolean(a == b);
+                break;
+            case Opcode.StrictNEq:
+                left = JsValue.Boolean(a != b);
+                break;
+            case Opcode.Lt:
+                left = JsValue.Boolean(a < b);
+                break;
+            case Opcode.LtEq:
+                left = JsValue.Boolean(a <= b);
+                break;
+            case Opcode.Gt:
+                left = JsValue.Boolean(a > b);
+                break;
+            case Opcode.GtEq:
+                left = JsValue.Boolean(a >= b);
+                break;
+            default:
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Adds <paramref name="step"/> to a Number on top of
+    /// <paramref name="stack"/> in place. Returns false, leaving the stack
+    /// unchanged, for any other operand. Out of line for the same reason as
+    /// <see cref="TryNumberBinary"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryNumberStep(JsValue[] stack, int sp, double step)
+    {
+        ref var top = ref stack[sp - 1];
+        if (top.Kind != JsValueKind.Number)
+        {
+            return false;
+        }
+
+        top = JsValue.Number(top.NumericPayload + step);
+        return true;
+    }
+
     /// <summary>wp:M3-84 Stage A — numeric/bitwise operator arms, out-of-line
     /// for the same reason as <see cref="DispatchCold"/>: every IL local in
     /// the dispatch method costs a permanent native stack slot per barrier, and these
@@ -6330,9 +6447,18 @@ public sealed partial class JsVm
         return ceil <= b;
     }
 
-    private static int ToInt32(JsValue v)
+    private static int ToInt32(JsValue v) => DoubleToInt32(JsValue.ToNumber(v));
+
+    /// <summary>§7.1.6 ToInt32 of a Number, with an inline path for int32 values.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int NumberToInt32(double d)
     {
-        var d = JsValue.ToNumber(v);
+        var i = (int)d;
+        return i == d ? i : DoubleToInt32(d);
+    }
+
+    private static int DoubleToInt32(double d)
+    {
         if (double.IsNaN(d) || double.IsInfinity(d) || d == 0)
         {
             return 0;
@@ -6341,6 +6467,23 @@ public sealed partial class JsVm
         var i = Math.Truncate(d);
         var mod = i - Math.Floor(i / 4294967296.0) * 4294967296.0;
         return unchecked((int)(uint)mod);
+    }
+
+    /// <summary>§6.1.6.1.6 Number::remainder.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double NumberRemainder(double n, double d)
+    {
+        // Integer remainder avoids fmod. It is exact for int32 operands with a
+        // positive divisor and a dividend that is not negative; fmod keeps the
+        // sign of a -0 dividend, so -0 takes the double path.
+        var ni = (int)n;
+        var di = (int)d;
+        if (ni == n && di == d && di > 0 && !double.IsNegative(n))
+        {
+            return ni % di;
+        }
+
+        return n % d;
     }
 
     /// <summary>§13.6 ApplyStringOrNumericBinaryOperator step 1 (and ToNumeric
