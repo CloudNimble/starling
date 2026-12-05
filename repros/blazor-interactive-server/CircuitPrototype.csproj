@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>CircuitPrototype</RootNamespace>
+    <AssemblyName>CircuitPrototype</AssemblyName>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Starling.Engine" Version="0.5.0" />
+  </ItemGroup>
+
+</Project>

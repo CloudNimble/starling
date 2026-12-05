@@ -1,0 +1,3 @@
+<Project>
+  <!-- Keep this prototype off the Breakdance test-entry-point machinery in ../Directory.Build.targets. -->
+</Project>

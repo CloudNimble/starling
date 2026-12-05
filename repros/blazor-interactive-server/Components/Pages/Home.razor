@@ -1,0 +1,19 @@
+@page "/"
+
+<h1>Typeahead circuit probe</h1>
+<p>
+    Interactive Server typeahead. Typing filters fruit after a short debounce; clicking a match selects it.
+    That path only works when a Blazor circuit is alive.
+</p>
+<Typeahead Options="Fruit" Debounce="TimeSpan.FromMilliseconds(50)" Placeholder="Search fruit" />
+
+@code {
+    private static readonly IReadOnlyList<string> Fruit =
+    [
+        "Apple",
+        "Apricot",
+        "Banana",
+        "Blueberry",
+        "Cherry"
+    ];
+}

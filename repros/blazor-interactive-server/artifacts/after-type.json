@@ -1,0 +1,12 @@
+{
+  "console": [
+    "PageConsoleEntry { Timestamp = 12/5/2026 11:16:47 PM \u002B00:00, Level = Information, Message = [Info] [2026-12-05T23:16:46.726Z] Information: Normalizing \u0027_blazor\u0027 to \u0027http://127.0.0.1:65234/_blazor\u0027. }",
+    "PageConsoleEntry { Timestamp = 12/5/2026 11:16:47 PM \u002B00:00, Level = Information, Message = [Info] [2026-12-05T23:16:46.726Z] Information: WebSocket connected to ws://127.0.0.1:65234/_blazor?id=UwBNWbGwitkFhs0pAbxbKw. }"
+  ],
+  "network": [
+    "PageNetworkEntry { Url = http://127.0.0.1:65234/, Method = GET, StatusCode = 200, Duration = 00:00:00.0117699, Error =  }"
+  ],
+  "body": [
+    "\u003Cbody\u003E\u003C!--!--\u003E\u003C!--!--\u003E\u003C!--!--\u003E\u003C!--!--\u003E\u003C!--!--\u003E\u003C!--!--\u003E\u003Ch1\u003ETypeahead circuit probe\u003C/h1\u003E\n\u003C!--!--\u003E\u003Cp\u003E\n    Interactive Server typeahead. Typing filters fruit after a short debounce; clicking a match selects it.\n    That path only works when a Blazor circuit is alive.\n\u003C/p\u003E\n\u003C!--!--\u003E\u003Cdiv class=\u0022typeahead\u0022\u003E\u003Clabel\u003E\u003C!--!--\u003E\n        Search\n        \u003Cinput role=\u0022combobox\u0022 aria-autocomplete=\u0022list\u0022 placeholder=\u0022Search fruit\u0022\u003E\u003C/label\u003E\u003C/div\u003E\n    \u003Cscript src=\u0022_framework/blazor.web.js\u0022\u003E\u003C/script\u003E\u003C/body\u003E"
+  ]
+}
