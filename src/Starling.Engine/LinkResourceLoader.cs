@@ -282,7 +282,7 @@ internal sealed class LinkResourceLoader
             BlobUrlEntry = null,
             Headers = new HttpHeaders(),
             Body = null,
-            Origin = UrlComponents.Origin(_baseUrl),
+            Origin = Origin.Of(_baseUrl),
             Referrer = _baseUrl is { IsHttp: true } or { IsHttps: true } ? _baseUrl : null,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Mode = cors ? RequestMode.Cors : RequestMode.NoCors,
