@@ -110,6 +110,46 @@ internal static partial class HtmlDomBindings
         return JsValue.Undefined;
     }
 
+    private static partial JsValue HTMLInputElementShowPicker(JsRealm realm, Element self, JsObject wrapper) =>
+        ShowPicker(realm, self);
+
+    private static partial JsValue HTMLSelectElementShowPicker(JsRealm realm, Element self, JsObject wrapper)
+    {
+        var elementRealm = RelevantRealm(realm, self);
+        RequirePickerAllowed(elementRealm, self);
+        if (WindowBinding.LayoutHostForRealm(elementRealm)?.TryGetOffsetMetrics(self, out _) != true)
+        {
+            throw DomExceptionBinding.Throw(elementRealm, "NotSupportedError", "Failed to execute 'showPicker': the select is not being rendered.");
+        }
+
+        return JsValue.Undefined;
+    }
+
+    // HTML §4.10.5.4 showPicker(). The cross-origin SecurityError step is not taken: Starling has
+    // no top-level origin to compare a frame with. The last step, "show the picker, if
+    // applicable", does nothing because Starling has no picker UI.
+    private static JsValue ShowPicker(JsRealm realm, Element self)
+    {
+        RequirePickerAllowed(RelevantRealm(realm, self), self);
+        return JsValue.Undefined;
+    }
+
+    private static void RequirePickerAllowed(JsRealm realm, Element self)
+    {
+        if (!HtmlFormControls.IsMutable(self))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "Failed to execute 'showPicker': the element is not mutable.");
+        }
+
+        if (!WindowBinding.HasTransientActivation(realm))
+        {
+            throw DomExceptionBinding.Throw(realm, "NotAllowedError", "Failed to execute 'showPicker': it requires a user gesture.");
+        }
+    }
+
+    private static JsRealm RelevantRealm(JsRealm realm, Element self) =>
+        self.OwnerDocument is { } document ? IFrameBinding.RealmForDocument(realm, document) ?? realm : realm;
+
     private static partial JsValue HTMLSelectElementOptions(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, HtmlOptionsCollection.For(self));
 

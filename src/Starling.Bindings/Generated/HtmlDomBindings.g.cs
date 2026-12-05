@@ -623,6 +623,11 @@ internal static partial class HtmlDomBindings
             self.SetSelectionRange(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
+        IdlInterfaces.Operation(realm, prototype, "showPicker", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLInputElement", "showPicker");
+            return HTMLInputElementShowPicker(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallHTMLButtonElement(JsRealm realm)
@@ -726,6 +731,11 @@ internal static partial class HtmlDomBindings
         });
         IdlInterfaces.Getter(realm, prototype, "labels", thisValue =>
             HTMLSelectElementLabels(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "labels"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "showPicker", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "showPicker");
+            return HTMLSelectElementShowPicker(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallHTMLTextAreaElement(JsRealm realm)
@@ -1302,6 +1312,8 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLInputElementSetRangeText(JsRealm realm, Element self, JsValue[] args);
 
+    private static partial JsValue HTMLInputElementShowPicker(JsRealm realm, Element self, JsObject wrapper);
+
     private static partial JsValue HTMLButtonElementLabels(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLSelectElementOptions(JsRealm realm, Element self, JsObject wrapper);
@@ -1313,6 +1325,8 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLSelectElementSelectedOptions(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLSelectElementLabels(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLSelectElementShowPicker(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLTextAreaElementLabels(JsRealm realm, Element self, JsObject wrapper);
 

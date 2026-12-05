@@ -851,6 +851,14 @@ public static partial class HtmlFormControls
         return !(element.LocalName == "input" && InputType(element) == "password");
     }
 
+    /// <summary>HTML mutability of an input or select: not disabled, and for an input not
+    /// readonly where readonly applies.</summary>
+    public static bool IsMutable(Element element) =>
+        !IsActuallyDisabled(element)
+        && !(element.LocalName == "input"
+            && HtmlInputTypes.SupportsReadOnly(InputType(element))
+            && element.HasAttribute("readonly"));
+
     /// <summary>HTML §4.10.18.5: disabled by its own attribute, or inside a disabled fieldset
     /// but not inside that fieldset's first legend.</summary>
     public static bool IsActuallyDisabled(Element element)

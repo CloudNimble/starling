@@ -583,6 +583,10 @@ public static class WindowBinding
         }
     }
 
+    /// <summary>HTML transient activation of the realm's window. A realm without a window has none.</summary>
+    internal static bool HasTransientActivation(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) && parts.Host.Navigator.UserActivation.IsActive;
+
     /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
     /// it to the window target for host-driven document loading.</summary>
     public static void FireDomContentLoaded(JsRuntime runtime)

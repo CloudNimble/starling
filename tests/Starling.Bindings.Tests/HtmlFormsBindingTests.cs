@@ -195,7 +195,86 @@ public sealed class HtmlFormsBindingTests
             """).Should().Be("true:true,true,b");
     }
 
+    [Spec("html", "https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#dom-htmloptionscollection-length", "2.7.2.3")]
+    [SpecFact]
+    public void Options_length_above_100000_changes_nothing()
+    {
+        Run("""
+            var s = document.createElement('select');
+            s.add(new Option('A'));
+            s.options.length = 2 ** 31;
+            var a = s.length;
+            s.length = 4294967295;
+            var b = s.length;
+            s.options.length = 100001;
+            result = [a, b, s.length].join();
+            """).Should().Be("1,1,1");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/forms.html#the-form-element", "4.10.3")]
+    [SpecFact]
+    public void Form_control_named_submit_shadows_the_method_until_it_leaves()
+    {
+        Run("""
+            document.body.innerHTML = '<form><input name=submit></form>';
+            var f = document.forms[0];
+            var shadowed = f.submit instanceof HTMLInputElement;
+            f.firstChild.remove();
+            result = [shadowed, typeof f.submit].join();
+            """).Should().Be("true,function");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/forms.html#the-form-element", "4.10.3")]
+    [SpecFact]
+    public void Repeated_reads_on_a_large_form_build_its_control_list_once()
+    {
+        var (runtime, _) = Env();
+        Eval(runtime, """
+            var html = '<form>';
+            for (var i = 0; i < 5000; i++) { html += '<input name=c' + i + '>'; }
+            document.body.innerHTML = html + '</form>';
+            var form = document.forms[0];
+            form.submit; form.elements;
+            """);
+        using var metrics = new SnapshotCounter();
+
+        var result = Eval(runtime, """
+            var hits = 0;
+            for (var i = 0; i < 10000; i++) {
+              if (typeof form.submit === 'function' && form.elements.length === 5000) { hits++; }
+            }
+            result = hits + ',' + (form.c4999 === form.elements[4999]);
+            """);
+
+        result.Should().Be("10000,true");
+        metrics.Rebuilds.Should().BeLessThan(10);
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#dom-input-showpicker", "4.10.5.4")]
+    [SpecFact]
+    public void ShowPicker_requires_a_mutable_control_and_transient_activation()
+    {
+        var (runtime, _) = Env();
+        Eval(runtime, """
+            var i = document.createElement('input');
+            var d = document.createElement('input');
+            d.disabled = true;
+            function name(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+            result = [name(function () { d.showPicker(); }), name(function () { i.showPicker(); })].join();
+            """).Should().Be("InvalidStateError,NotAllowedError");
+
+        WindowBinding.NotifyUserActivation(runtime, new Dom.Events.MouseEvent("mousedown"));
+
+        Eval(runtime, "result = name(function () { i.showPicker(); });").Should().Be("ok");
+    }
+
     private static string Run(string source)
+    {
+        var (runtime, _) = Env();
+        return Eval(runtime, source);
+    }
+
+    private static (JsRuntime Runtime, Document Document) Env()
     {
         var doc = new Document();
         var html = doc.CreateElement("html");
@@ -204,8 +283,39 @@ public sealed class HtmlFormsBindingTests
         html.AppendChild(body);
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
+        return (runtime, doc);
+    }
+
+    private static string Eval(JsRuntime runtime, string source)
+    {
         var program = new JsParser(source).ParseProgram();
         new JsVm(runtime).Run(JsCompiler.Compile(program));
         return JsValue.ToStringValue(runtime.GetGlobal("result"));
+    }
+
+    // Counts rebuilds of a form's control list. Other tests running at the same time can add a
+    // few, so callers assert an upper bound.
+    private sealed class SnapshotCounter : IDisposable
+    {
+        private readonly System.Diagnostics.Metrics.MeterListener _listener = new();
+        private long _rebuilds;
+
+        public SnapshotCounter()
+        {
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == Common.Diagnostics.StarlingTelemetry.SourceName
+                    && instrument.Name == "dom.form_controls.snapshot")
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<double>((_, _, _, _) => Interlocked.Increment(ref _rebuilds));
+            _listener.Start();
+        }
+
+        public long Rebuilds => Interlocked.Read(ref _rebuilds);
+
+        public void Dispose() => _listener.Dispose();
     }
 }
