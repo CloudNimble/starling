@@ -54,6 +54,7 @@ public sealed class DomMatrixTests
         Parse("none").IsIdentity.Should().BeTrue();
         Parse("").IsIdentity.Should().BeTrue();
         Parse("rotate(0) skewX(0)").IsIdentity.Should().BeTrue();
+        Parse("scale(50%)").A.Should().Be(0.5);
     }
 
     [Spec("geometry", "https://drafts.csswg.org/geometry/#parse-a-string-into-an-abstract-matrix", "6.2")]
@@ -65,6 +66,7 @@ public sealed class DomMatrixTests
             "translate(1em)", "translateX(10vw)", "translate(10%)", "translate3d(10%, 0, 0)", "translateZ(1rem)",
             "inherit", "initial", "auto", " ", "scale(2) bogus(1)", "scale(2), scale(3)", "scale()", "translate(1px 2px)",
             "matrix(1, 0, 0, 1, 0)", "matrix3d(1, 0, 0, 0)", "rotate(10px)", "perspective(-1px)",
+            "matrix(100%, 0, 0, 100%, 0, 0)",
         ];
 
         foreach (string text in invalid)

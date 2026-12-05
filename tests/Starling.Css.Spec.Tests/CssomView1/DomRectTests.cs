@@ -149,11 +149,11 @@ public sealed class DomRectTests
     }
 
     /// <summary>
-    /// §DOMRect: the constructor's default arguments yield a zero rect.
+    /// §DOMRect: a zero rect has zero edges. Script-level defaults are in GeometryBindingTests.
     /// </summary>
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#domrect")]
     [SpecFact]
-    public void Mutable_DefaultArguments_AllZero()
+    public void Mutable_ZeroRect_AllEdgesZero()
     {
         var r = new DomRect(0, 0, 0, 0);
 

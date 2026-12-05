@@ -70,10 +70,11 @@ internal static class TransformListParser
     private static bool TryParse2D(CssFunctionValue function, [NotNullWhen(true)] out double[]? matrix)
     {
         matrix = null;
-        bool translate = function.Name is "translate" or "translatex" or "translatey";
+        // Only the scale functions take a percentage; the shared parser also lets matrix() take one.
+        bool scale = function.Name is "scale" or "scalex" or "scaley";
         foreach (var argument in function.Arguments)
         {
-            if (argument is CssLength { Unit: var unit } && !unit.IsAbsolute() || translate && argument is CssPercentage)
+            if (argument is CssLength { Unit: var unit } && !unit.IsAbsolute() || !scale && argument is CssPercentage)
             {
                 return false;
             }
