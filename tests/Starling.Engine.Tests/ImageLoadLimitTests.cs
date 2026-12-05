@@ -16,9 +16,10 @@ public sealed class ImageLoadLimitTests
     {
         using var client = new StarlingHttpClient();
         var document = HtmlParser.Parse("<body>" + string.Concat(paths.Select(p => $"<img src=\"{p}\">")) + "</body>");
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, limits);
+        var page = UrlParser.Parse(server.Origin + "/").Value;
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), limits);
 
-        await fetcher.FetchAllAsync(document, UrlParser.Parse(server.Origin + "/").Value, CancellationToken.None);
+        await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 
         return document.GetElementsByTagName("img").Select(img => fetcher.TryResolve(img, out _)).ToList();
     }
@@ -63,9 +64,10 @@ public sealed class ImageLoadLimitTests
         using var server = new ConcurrencyTrackingServer(routes);
         using var client = new StarlingHttpClient();
         var document = HtmlParser.Parse("<body>" + string.Concat(paths.Select(p => $"<img src=\"{p}\">")) + "</body>");
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new ImageLoadLimits(2, 1 << 20, 1 << 30));
+        var page = UrlParser.Parse($"http://127.0.0.1:{server.Port}/").Value;
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), new ImageLoadLimits(2, 1 << 20, 1 << 30));
 
-        await fetcher.FetchAllAsync(document, UrlParser.Parse($"http://127.0.0.1:{server.Port}/").Value, CancellationToken.None);
+        await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 
         document.GetElementsByTagName("img").All(img => fetcher.TryResolve(img, out _)).Should().BeTrue();
         server.MaxConcurrency.Should().BeLessThanOrEqualTo(2);

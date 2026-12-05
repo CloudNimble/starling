@@ -586,4 +586,28 @@ public sealed class FetchAlgorithmTests
 
         public void Advance(TimeSpan by) => _now += by;
     }
+
+    [SpecFact]
+    [Spec(Spec, MainFetch, MainFetchSection)]
+    public async Task A_subresource_body_that_stalls_ends_at_the_request_timeout()
+    {
+        using var release = new CancellationTokenSource();
+        await using var server = FetchServer.Start(async ctx =>
+        {
+            ctx.Response.ContentLength64 = 100;
+            await ctx.Response.OutputStream.WriteAsync("partial"u8.ToArray());
+            await ctx.Response.OutputStream.FlushAsync();
+            await Task.Delay(Timeout.Infinite, release.Token).ContinueWith(static _ => { }, TaskScheduler.Default);
+        });
+        using var client = new StarlingHttpClient(new StarlingHttpClientOptions { RequestTimeout = TimeSpan.FromMilliseconds(500) });
+
+        var fetch = client.FetchSubresourceAsync(Request(server.Origin + "/slow", server.Origin), 1 << 20, CancellationToken.None);
+        var finished = await Task.WhenAny(fetch, Task.Delay(TimeSpan.FromSeconds(10)));
+        await release.CancelAsync();
+
+        finished.Should().BeSameAs(fetch);
+        var result = await fetch;
+        result.IsErr.Should().BeTrue();
+        result.Error.Kind.Should().Be(FetchFailureKind.Transport);
+    }
 }

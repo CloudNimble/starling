@@ -20,9 +20,10 @@ public sealed class BlobUrlImageTests
         string url = client.BlobUrls.Add(new WebBlob(svg, "image/svg+xml"), Origin.Of(UrlParser.Parse("https://page.test").Value), new object());
         var document = HtmlParser.Parse($"""<body><img src="{url}"><img src="blob:https://page.test/00000000-0000-0000-0000-000000000000"></body>""");
         var images = document.GetElementsByTagName("img").ToList();
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, ImageLoadLimits.Default);
+        var page = UrlParser.Parse("https://page.test/").Value;
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), ImageLoadLimits.Default);
 
-        await fetcher.FetchAllAsync(document, UrlParser.Parse("https://page.test/").Value, CancellationToken.None);
+        await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 
         fetcher.TryResolve(images[0], out var loaded).Should().BeTrue();
         loaded.Width.Should().Be(7);

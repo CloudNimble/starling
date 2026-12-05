@@ -68,4 +68,27 @@ public sealed class ResourceCancellationTests
             await server.Aborted(path).WaitAsync(TimeSpan.FromSeconds(10));
         }
     }
+
+    [SpecFact]
+    [Spec("html", Unload, "7.5")]
+    [DataRow("image")]
+    [DataRow("stylesheet")]
+    public async Task Waiting_for_a_held_fetch_ends_when_the_token_is_cancelled(string kind)
+    {
+        var (server, session, path) = await StartHeldFetchAsync(kind);
+        using (server)
+        {
+            await using (session)
+            {
+                using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+                var wait = session.WaitForResourceFetchesAsync(cancel.Token);
+
+                (await Task.WhenAny(wait, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(wait);
+                await wait.Invoking(static w => w).Should().ThrowAsync<OperationCanceledException>();
+
+                server.Release(path);
+                await session.WaitForResourceFetchesAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+    }
 }

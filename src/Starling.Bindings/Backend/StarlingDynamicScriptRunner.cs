@@ -8,6 +8,7 @@ using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
+using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Backend;
 
@@ -32,13 +33,13 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ILogger _jsConsoleLog;
     private readonly JsRuntime _runtime;
     private readonly StarlingUrl _baseUrl;
-    private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
+    private readonly Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> _fetch;
 
     private readonly Queue<Element> _pending = new();
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
-        Func<StarlingUrl, CancellationToken, Task<string?>> fetch)
+        Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> fetch)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingDynamicScriptRunner>();
@@ -114,7 +115,7 @@ internal sealed class StarlingDynamicScriptRunner
         string? source;
         try
         {
-            source = await _fetch(absolute, ct).ConfigureAwait(false);
+            source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
