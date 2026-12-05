@@ -21,6 +21,21 @@ namespace Starling.Bindings;
 /// </remarks>
 public static class TimersBinding
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, WindowTimers> RealmTimers = [];
+
+    /// <summary>Run <paramref name="task"/> from the realm's timer list after <paramref name="delayMs"/>, on the
+    /// same clock as <c>setTimeout</c>. Returns false when no event loop drives the realm.</summary>
+    internal static bool TrySetTimeout(JsRealm realm, Action task, int delayMs)
+    {
+        if (!RealmTimers.TryGetValue(realm, out var timers))
+        {
+            return false;
+        }
+
+        timers.SetTimeout(task, delayMs);
+        return true;
+    }
+
     public static void Install(JsRuntime runtime, WebEventLoop loop)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -28,6 +43,7 @@ public static class TimersBinding
 
         var realm = runtime.Realm;
         var timers = new WindowTimers(loop);
+        RealmTimers.AddOrUpdate(realm, timers);
 
         var setTimeout = new JsNativeFunction(realm, "setTimeout", 1, (_, args) =>
         {

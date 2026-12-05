@@ -60,7 +60,10 @@ public sealed partial class StarlingEngine
             history.Redirect(documentUrl);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetchTiming });
+            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetchTiming })
+        {
+            RequestNavigation = options.NavigationRequested,
+        };
     }
 
     // Navigation Timing "navigation type": the Navigation API type of the activation, in the older vocabulary.
@@ -761,7 +764,9 @@ public sealed partial class StarlingEngine
                 // blocking scripts and CSS/fonts can delay first paint, but
                 // images and defer/async/module scripts settle after the first
                 // visible frame.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes;
+                // A session that follows page navigations needs the script session on every document: links, forms and
+                // refresh run their navigation steps there.
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null;
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, baseUrl: u, ct)
@@ -1701,9 +1706,23 @@ public sealed partial class StarlingEngine
         }
 
         var label = script.IsInline ? "<inline>" : (script.BaseUrl?.ToString() ?? "<unknown>");
+        var markup = Html.DynamicMarkupInsertion.For(s.Document);
         try
         {
-            s.Session.RunClassicScript(script.Source, label, script.Element);
+            // HTML §13.2.6.4.8: a parser-blocking script runs with the insertion
+            // point just after it. Async and defer scripts are external and run
+            // with no insertion point, where document.write does nothing.
+            if (script.Disposition == ScriptDisposition.None)
+            {
+                using var parserScript = markup.EnterPageParserScript(script.Element, external: !script.IsInline);
+                s.Session.RunClassicScript(script.Source, label, script.Element);
+            }
+            else
+            {
+                using var external = markup.EnterExternalScript();
+                s.Session.RunClassicScript(script.Source, label, script.Element);
+            }
+
             StarlingTelemetry.Counter("engine.script.ok", 1);
         }
         catch (ScriptThrow ex)
@@ -2315,6 +2334,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public const float DefaultFontSize = 16f;
 
     internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
+
+    /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
+    internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 

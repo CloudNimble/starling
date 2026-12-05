@@ -380,9 +380,13 @@ public sealed class NavigationPrecommitController(NavigateEvent navigateEvent)
     public NavigateEvent Event { get; } = navigateEvent;
 }
 
-/// <summary>Where an HTML form submission navigates. <see cref="PostEntries"/> is null for a GET.</summary>
-public sealed record FormNavigation(string Url, IReadOnlyList<FormEntry>? PostEntries)
+/// <summary>Where an HTML form submission navigates. <see cref="Post"/> is null for a GET.</summary>
+public sealed record FormNavigation(string Url, FormPostBody? Post)
 {
+    private const string UrlEncodedType = "application/x-www-form-urlencoded";
+    private const string MultipartType = "multipart/form-data";
+    private const string PlainTextType = "text/plain";
+
     /// <summary>HTML "form submission algorithm" steps that choose the target URL. Returns null when the
     /// submission does not navigate, such as for a dialog form or a scheme Starling cannot load.</summary>
     public static FormNavigation? Build(Element form, Element submitter, string documentUrl)
@@ -416,7 +420,7 @@ public sealed record FormNavigation(string Url, IReadOnlyList<FormEntry>? PostEn
         var entries = HtmlFormControls.ConstructEntryList(form, ReferenceEquals(submitter, form) ? null : submitter);
         return action.Scheme switch
         {
-            "http" or "https" when post => new FormNavigation(action.ToString(), entries),
+            "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"))),
             "http" or "https" or "file" when !post => new FormNavigation((action with { Query = UrlEncode(entries) }).ToString(), null),
             _ => null,
         };
@@ -426,6 +430,33 @@ public sealed record FormNavigation(string Url, IReadOnlyList<FormEntry>? PostEn
         !ReferenceEquals(submitter, form) && submitter.HasAttribute(submitterName)
             ? submitter.GetAttribute(submitterName)
             : form.GetAttribute(formName);
+
+    // HTML "form submission algorithm", the "Submit as entity body" steps. An unknown enctype is urlencoded.
+    private static FormPostBody Encode(IReadOnlyList<FormEntry> entries, string? enctype)
+    {
+        switch (enctype?.Trim().ToLowerInvariant())
+        {
+            case MultipartType:
+                var data = new Starling.Net.WebFormData();
+                foreach (var entry in entries)
+                {
+                    data.Append(entry.Name, entry.Value);
+                }
+
+                var body = data.SerializeMultipart(out var contentType);
+                return new FormPostBody(entries, body, contentType);
+            case PlainTextType:
+                var text = new System.Text.StringBuilder();
+                foreach (var entry in entries)
+                {
+                    text.Append(entry.Name).Append('=').Append(entry.Value).Append("\r\n");
+                }
+
+                return new FormPostBody(entries, System.Text.Encoding.UTF8.GetBytes(text.ToString()), PlainTextType);
+            default:
+                return new FormPostBody(entries, System.Text.Encoding.UTF8.GetBytes(UrlEncode(entries)), UrlEncodedType);
+        }
+    }
 
     // URL Standard "application/x-www-form-urlencoded serializer" with UTF-8.
     private static string UrlEncode(IReadOnlyList<FormEntry> entries)

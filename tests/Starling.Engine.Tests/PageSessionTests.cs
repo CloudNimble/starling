@@ -38,7 +38,7 @@ public sealed class PageSessionTests
             document.querySelector('title').textContent = history.state.tag;
             </script>
             """);
-        var two = files.Write("two.html", "<title></title><script>history.go(-2); document.querySelector('title').textContent = String(history.length)</script>");
+        var two = files.Write("two.html", "<title></title><script>document.querySelector('title').textContent = String(history.length)</script>");
         await using var session = new PageSession();
         (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
         var loaded = (await session.NavigateAsync(two)).Value;
@@ -792,8 +792,10 @@ public sealed class PageSessionTests
         await using var session = new PageSession();
         (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
 
-        var state = (await session.ClickAsync("#go")).Value;
+        var clicked = (await session.ClickAsync("#go")).Value;
+        var state = await session.AdvanceAsync();
 
+        clicked.Title.Should().BeNull();
         state.Title.Should().Be("1:#part");
         state.History.Should().Equal(first, first + "#part");
     }
@@ -1170,6 +1172,87 @@ public sealed class PageSessionTests
         two.Title.Should().Be("push one.html");
         back.Title.Should().Be("traverse two.html");
         reload.Title.Should().Be("reload one.html");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss", "6.12.4")]
+    public async Task Escape_and_clicks_outside_dismiss_an_auto_popover()
+    {
+        using var files = new Pages();
+        var url = files.Write("popover.html", """
+            <button id=open popovertarget=p>open</button>
+            <div id=outside>outside</div>
+            <div id=p popover><span id=inside>inside</span></div>
+            <div id=m popover=manual>manual</div>
+            <p id=log></p>
+            <script>
+            document.getElementById('m').showPopover();
+            document.getElementById('p').addEventListener('toggle', function (e) {
+              var log = document.getElementById('log');
+              log.textContent += e.newState + ' ';
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#inside");
+        var keptOpen = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#outside");
+        await session.AdvanceAsync();
+        var afterOutside = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+
+        (keptOpen, afterOutside).Should().Be((1, 0));
+        (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
+        (await session.QueryAsync("#m:popover-open")).Should().HaveCount(1);
+        (await session.QueryAsync("#log")).Single().Text.Trim().Should().Be("open closed open closed");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interactive-elements.html#the-dialog-element", "4.11.4")]
+    public async Task A_modal_dialog_blocks_clicks_outside_and_closes_on_Escape()
+    {
+        using var files = new Pages();
+        var url = files.Write("dialog.html", """
+            <button id=outside>outside</button>
+            <button id=openany>open any</button>
+            <dialog id=d><button id=inside>inside</button></dialog>
+            <dialog id=any closedby=any>any</dialog>
+            <p id=log></p>
+            <script>
+            var log = document.getElementById('log');
+            function note(text) { log.textContent += text + ' '; }
+            document.getElementById('outside').addEventListener('click', function () { note('outside'); });
+            document.getElementById('inside').addEventListener('click', function () { note('inside'); });
+            var d = document.getElementById('d');
+            d.addEventListener('click', function (e) { if (e.target === d) { note('backdrop'); } });
+            d.addEventListener('cancel', function () { note('cancel'); });
+            d.addEventListener('close', function () { note('close'); });
+            document.getElementById('any').addEventListener('close', function () { note('any-close'); });
+            document.getElementById('openany').addEventListener('click', function () { document.getElementById('any').showModal(); });
+            d.showModal();
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#outside");
+        await session.ClickAsync("#inside");
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#outside");
+        await session.ClickAsync("#openany");
+        await session.ClickAsync("#outside");
+        await session.AdvanceAsync();
+
+        (await session.QueryAsync("#log")).Single().Text.Trim().Should().Be("backdrop inside cancel close outside any-close");
+        (await session.QueryAsync("dialog[open]")).Should().BeEmpty();
     }
 
     private sealed class Pages : IDisposable

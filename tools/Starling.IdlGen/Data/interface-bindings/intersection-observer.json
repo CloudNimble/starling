@@ -1,9 +1,9 @@
 {
   "name": "IntersectionObservation",
   "callbacks": ["IntersectionObserverCallback"],
-  "interfaces": [{ "name": "IntersectionObserver", "implementation": "IntersectionObserver" }],
+  "interfaces": [{ "name": "IntersectionObserver", "implementation": "IntersectionObserver" }, { "name": "IntersectionObserverEntry", "implementation": "IntersectionObserverEntry" }],
   "extensions": [],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["IntersectionObserver.constructor", "IntersectionObserver.observe", "IntersectionObserver.root", "IntersectionObserver.thresholds", "IntersectionObserver.takeRecords"],
+  "escapeHatches": ["IntersectionObserver.constructor", "IntersectionObserver.observe", "IntersectionObserver.root", "IntersectionObserver.thresholds", "IntersectionObserver.takeRecords", "IntersectionObserverEntry.constructor"],
   "notImplemented": ["IntersectionObserver.scrollMargin", "IntersectionObserver.delay", "IntersectionObserver.trackVisibility"]
 }

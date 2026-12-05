@@ -26,6 +26,22 @@ public sealed class AnimationFrameBindingTests
     }
 
     [TestMethod]
+    public void Rendering_steps_run_once_before_the_frames_animation_callbacks()
+    {
+        var loop = new WebEventLoop();
+        var order = new List<string>();
+        loop.RequestAnimationFrame(_ => order.Add("raf"));
+        loop.QueueRenderingStep(() => order.Add("step"));
+
+        loop.PendingAnimationFrameCount.Should().Be(2);
+        loop.RunFrame(16);
+        loop.RunFrame(32);
+
+        order.Should().Equal("step", "raf");
+        loop.PendingAnimationFrameCount.Should().Be(0);
+    }
+
+    [TestMethod]
     public void CancelAnimationFrame_stops_callback()
     {
         var (runtime, loop, _) = NewHost();

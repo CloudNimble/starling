@@ -75,6 +75,7 @@ public static class WindowBinding
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
+        HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         var initialUrl = address.InitialUrl;
         if (options.LayoutHost is { } layoutHost)
         {
@@ -259,6 +260,7 @@ public static class WindowBinding
         GeometryBindings.InstallWindow(realm);
         SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
+        DomParsingBindings.InstallParseHtmlUnsafe(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
 
@@ -383,7 +385,13 @@ public static class WindowBinding
             },
             () =>
             {
-                if (NavigationBindings.For(doc) is not { } navigation || navigation.Reload(UserInvolvement.None, null, null))
+                var outcome = NavigationOutcome.CrossDocument;
+                if (NavigationBindings.For(doc) is { } navigation)
+                {
+                    navigation.Run(() => outcome = navigation.Reload(UserInvolvement.None, null, null));
+                }
+
+                if (outcome == NavigationOutcome.CrossDocument)
                 {
                     realm.ConsoleSink(ConsoleLevel.Warn, "location.reload() ignored: reloading is not wired.");
                 }
@@ -456,10 +464,7 @@ public static class WindowBinding
             return false;
         }
 
-        var outcome = NavigationOutcome.Handled;
-        navigation.Run(() => outcome = navigation.Navigate(target,
-            replace ? NavigationHistoryBehavior.Replace : NavigationHistoryBehavior.Auto, UserInvolvement.None, null, null, null, null));
-        return outcome == NavigationOutcome.Handled;
+        return navigation.NavigateLocation(target, replace) == NavigationOutcome.Handled;
     }
 
     internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
@@ -669,8 +674,18 @@ public static class WindowBinding
     public static void FireLoad(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, new Event("load"));
-        FirePageTransition(runtime.Realm, "pageshow");
+        var realm = runtime.Realm;
+        if (NavigationBindings.For(AssociatedDocument(realm)) is { } navigation)
+        {
+            navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load")));
+            navigation.StartDeclarativeRefresh();
+        }
+        else
+        {
+            FireWindowEvent(realm, new Event("load"));
+        }
+
+        FirePageTransition(realm, "pageshow");
     }
 
     public static void FireBeforeUnload(JsRuntime runtime)

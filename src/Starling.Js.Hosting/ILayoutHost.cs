@@ -146,6 +146,13 @@ public interface ILayoutHost
     /// box is there or the host cannot hit-test.
     /// </summary>
     Element? HitTest(double x, double y) => null;
+
+    /// <summary>
+    /// The element of every box at a viewport point, topmost first, each
+    /// once. Empty when no box is there. Default: empty, as a host that
+    /// cannot hit-test finds no box.
+    /// </summary>
+    IReadOnlyList<Element> HitTestAll(double x, double y) => [];
 }
 
 /// <summary>Box sizes returned by <see cref="ILayoutHost.TryGetBoxSizes"/>, in

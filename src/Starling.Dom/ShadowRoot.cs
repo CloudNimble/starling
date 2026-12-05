@@ -53,6 +53,10 @@ public sealed class ShadowRoot : DocumentFragment
 
     public Element Host { get; }
 
+    /// <summary>DOM "available to element internals": the root was attached
+    /// while its host was precustomized or custom.</summary>
+    public bool AvailableToElementInternals { get; internal init; }
+
     /// <summary>Closed mode hides the root from script-facing members only,
     /// such as <see cref="Element.OpenShadowRoot"/>. Engine code sees every
     /// root.</summary>

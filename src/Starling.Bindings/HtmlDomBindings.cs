@@ -19,9 +19,15 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args)
     {
         var name = IdlMarshal.RequireString(realm, args, 0, "createElement", 1);
+        var isValue = CustomElementsBinding.IsOption(realm, args, 1);
         try
         {
             var element = self.CreateNamedElement(name);
+            if (isValue is not null)
+            {
+                element.SetIsValue(isValue);
+            }
+
             return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
@@ -34,9 +40,16 @@ internal static partial class HtmlDomBindings
     {
         var ns = IdlMarshal.RequireNullableString(realm, args, 0, "createElementNS", 2);
         var name = IdlMarshal.RequireString(realm, args, 1, "createElementNS", 2);
+        var isValue = CustomElementsBinding.IsOption(realm, args, 2);
         try
         {
             var element = self.CreateQualifiedElement(ns, name);
+            if (isValue is not null)
+            {
+                element.SetIsValue(isValue);
+            }
+
+
             return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
@@ -90,6 +103,9 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ScrollingElement(LayoutHostFor(realm, self), self));
+
+    private static partial JsValue DocumentElementsFromPoint(JsRealm realm, Document self, JsObject wrapper, double x, double y) =>
+        NodeBindings.MakeArray(realm, [.. CssomViewQueries.ElementsFromPoint(LayoutHostFor(realm, self), self, x, y).Select(e => JsValue.Object(DomWrappers.Wrap(realm, e)))]);
 
     private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double x, double y) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ElementFromPoint(LayoutHostFor(realm, self), self, x, y));
@@ -186,6 +202,36 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLElementOffsetTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetTop);
     private static partial JsValue HTMLElementOffsetWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetWidth);
     private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetHeight);
+    private static partial JsValue ElementClientTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "top"));
+    private static partial JsValue ElementClientLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "left"));
+
+    // CSSOM View §7 clientTop and clientLeft: zero without a box or for an
+    // inline box, else the border width. Scrollbars overlay the padding box,
+    // so none sits between the border and padding edges.
+    private static int ClientEdge(JsRealm realm, Element self, string side)
+    {
+        if (WindowBinding.LayoutHostForRealm(realm) is not { } host
+            || !host.TryGetBoxSizes(self, out _)
+            || host.GetComputedProperty(self, "display") == "inline")
+        {
+            return 0;
+        }
+
+        // CSS Backgrounds §3.3: the computed width is zero when the style is
+        // none or hidden. The resolved width the host reports ignores that.
+        if (host.GetComputedProperty(self, $"border-{side}-style") is "none" or "hidden")
+        {
+            return 0;
+        }
+
+        var width = host.GetComputedProperty(self, $"border-{side}-width");
+        return width.EndsWith("px", StringComparison.Ordinal)
+            && double.TryParse(width.AsSpan(0, width.Length - 2), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px)
+            && double.IsFinite(px)
+            ? (int)Math.Truncate(px)
+            : 0;
+    }
+
     private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientWidth);
     private static partial JsValue ElementClientHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientHeight);
 
@@ -205,4 +251,21 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementScrollTo(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, false);
     private static partial JsValue ElementScrollBy(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, true);
     private static partial JsValue ElementScrollIntoView(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollIntoView(realm, self, args);
+
+    private static partial JsValue DocumentAll(JsRealm realm, Document self, JsObject wrapper) => IdlInterfaces.Wrap(realm, self.All);
+
+    // HTML §16.3.4: clear(), captureEvents() and releaseEvents() must do nothing.
+    private static partial JsValue DocumentClear(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+    private static partial JsValue DocumentCaptureEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+    private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+
+    // execCommand §"Methods to query and execute commands": Starling has no
+    // editing, and a command that does nothing must not be supported. Each
+    // method then answers as for an unsupported command.
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string commandId, bool showUI, string value) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandIndeterm(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandState(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.String(string.Empty);
 }

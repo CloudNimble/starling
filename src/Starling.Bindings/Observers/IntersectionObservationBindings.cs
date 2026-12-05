@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Geometry;
 using Starling.Bindings.Observers;
 using Starling.Dom;
 using Starling.Js.Hosting;
@@ -23,4 +24,34 @@ internal static partial class IntersectionObservationBindings
     }
     // Host updates deliver their batch synchronously; no entries remain queued between calls.
     private static partial JsValue IntersectionObserverTakeRecords(JsRealm realm, IntersectionObserver self, JsObject wrapper) => JsValue.Object(new JsArray(realm));
+
+    /// <summary>Intersection Observer §2.4 <c>IntersectionObserverEntry</c>
+    /// constructor. Converts IntersectionObserverEntryInit, members in
+    /// lexicographic order, every one required.</summary>
+    private static partial Func<IntersectionObserverEntry> ConstructIntersectionObserverEntry(JsRealm realm, JsValue[] args)
+    {
+        const string type = "IntersectionObserverEntryInit";
+        var init = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), type);
+        var boundingClientRect = GeometryBindings.ToRectInit(realm, IdlMarshal.RequiredMember(realm, init, type, "boundingClientRect"));
+        var intersectionRatio = IdlMarshal.ToDouble(realm, IdlMarshal.RequiredMember(realm, init, type, "intersectionRatio"));
+        var intersectionRect = GeometryBindings.ToRectInit(realm, IdlMarshal.RequiredMember(realm, init, type, "intersectionRect"));
+        var isIntersecting = JsValue.ToBoolean(IdlMarshal.RequiredMember(realm, init, type, "isIntersecting"));
+        var isVisible = JsValue.ToBoolean(IdlMarshal.RequiredMember(realm, init, type, "isVisible"));
+        var rootBoundsValue = IdlMarshal.RequiredMember(realm, init, type, "rootBounds");
+        var rootBounds = rootBoundsValue.IsNull ? null : GeometryBindings.ToRectInit(realm, rootBoundsValue);
+        var target = IdlMarshal.ToInterface<Element>(realm, IdlMarshal.RequiredMember(realm, init, type, "target"), "Element");
+        var time = IdlMarshal.ToDouble(realm, IdlMarshal.RequiredMember(realm, init, type, "time"));
+        GeometryBindings.InstallWindow(realm);
+        return () => new IntersectionObserverEntry
+        {
+            Time = time,
+            RootBounds = rootBounds is null ? null : DomRectReadOnly.FromRect(rootBounds),
+            BoundingClientRect = DomRectReadOnly.FromRect(boundingClientRect),
+            IntersectionRect = DomRectReadOnly.FromRect(intersectionRect),
+            IsIntersecting = isIntersecting,
+            IsVisible = isVisible,
+            IntersectionRatio = intersectionRatio,
+            Target = target,
+        };
+    }
 }

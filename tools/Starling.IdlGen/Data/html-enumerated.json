@@ -72,6 +72,18 @@
     "invalid": "submit"
   },
   {
+    "interface": "HTMLButtonElement",
+    "attribute": "popoverTargetAction",
+    "contentAttribute": "popovertargetaction",
+    "keywords": [
+      "toggle",
+      "show",
+      "hide"
+    ],
+    "missing": "toggle",
+    "invalid": "toggle"
+  },
+  {
     "interface": "HTMLElement",
     "attribute": "dir",
     "contentAttribute": "dir",
@@ -277,6 +289,18 @@
     ],
     "missing": "text",
     "invalid": "text"
+  },
+  {
+    "interface": "HTMLInputElement",
+    "attribute": "popoverTargetAction",
+    "contentAttribute": "popovertargetaction",
+    "keywords": [
+      "toggle",
+      "show",
+      "hide"
+    ],
+    "missing": "toggle",
+    "invalid": "toggle"
   },
   {
     "interface": "HTMLLinkElement",

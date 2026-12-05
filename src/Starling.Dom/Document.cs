@@ -153,6 +153,9 @@ public sealed class Document : Node
 
     internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
 
+    internal void NoteStatePseudoClassChange(Element element, ElementStatePseudoClass pseudoClass)
+        => NoteStyleChange(element, new StatePseudoClassChange(element, pseudoClass));
+
     // Checkedness, selectedness and the indeterminate flag feed :checked, :indeterminate and
     // :default. The log has no case for them, so the write forces a full restyle.
     internal void NoteFormStateChange(Element element) => NoteStyleChange(element, change: null);
@@ -169,7 +172,7 @@ public sealed class Document : Node
         }
     }
 
-    internal void NoteCharacterDataChange(CharacterData node, string oldData)
+    internal void NoteCharacterDataChange(CharacterData node, int oldLength)
     {
         switch (node)
         {
@@ -177,7 +180,7 @@ public sealed class Document : Node
                 // No selector or property reads a comment.
                 break;
             case Text text:
-                NoteStyleChange(text, new TextChange(text, oldData.Length == 0));
+                NoteStyleChange(text, new TextChange(text, oldLength == 0));
                 break;
             default:
                 NoteStyleChange(node, change: null);
@@ -507,9 +510,9 @@ public sealed class Document : Node
     internal Action<Node, IReadOnlyList<Node>?, IReadOnlyList<Node>?, Node?, Node?>? ChildListMutated { get; set; }
 
     /// <summary>Fired after a CharacterData (Text/Comment/CDATA) data change:
-    /// (target, oldData). Subscribed by MutationObserverBinding for characterData
+    /// (target, a reader of the old data). Subscribed by MutationObserverBinding for characterData
     /// MutationRecords.</summary>
-    internal Action<Node, string>? CharacterDataMutated { get; set; }
+    internal Action<Node, Func<string>>? CharacterDataMutated { get; set; }
 
     /// <summary>HTML iframe "removing steps": called once for each <c>iframe</c>
     /// or <c>frame</c> element that leaves this document's tree, after it is
