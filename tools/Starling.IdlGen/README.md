@@ -51,8 +51,8 @@ must leave `git diff` clean. The build of `Starling.Bindings` checks every
 generated call against the implementation types. A missing C# member or a
 wrong parameter type fails that build.
 
-`emit` overwrites the files of current groups. It does not delete the
-`.g.cs` file of a group you remove or rename. Delete that file yourself.
+`emit` deletes each `*Bindings.g.cs` file in `Generated/` that no group
+produces, such as the file of a removed or renamed group.
 
 ## Add an interface
 
@@ -100,7 +100,7 @@ Where the member lands:
 | Data | Property location |
 | --- | --- |
 | Member of an `interfaces` entry | `Interface.prototype` |
-| `[LegacyUnforgeable]` member of an `interfaces` entry | An own property of each instance, made non-configurable |
+| `[LegacyUnforgeable]` member of an `interfaces` or `extensions` entry | An own property of each instance, made non-configurable. Not on a `[Global]` interface. |
 | Static operation of an `interfaces` entry | The interface object |
 | `extensions` entry | The existing `Interface.prototype` |
 | `extensions` entry with `"target": "Element"` | `Element.prototype`. The IDL of `interface` sets the conversions. |
@@ -110,9 +110,14 @@ Where the member lands:
 
 An extension member on an HTML or MathML element interface checks the
 receiver's brand. These elements share the `Element` implementation type, so
-the receiver check asks whether the element implements that interface. An extension with a
-`target` does not check the brand. Its receiver only needs the target's
-implementation type.
+the receiver check asks whether the element implements that interface. An
+extension with a `target` does not check the brand. Its receiver only needs
+the target's implementation type.
+
+A group binds for `Window` and for dedicated workers. When an interface is
+exposed in both, a member that `[Exposed]` limits to one of them is installed
+only there. `emit` fails for a member of an exposed interface that is exposed
+in neither.
 
 Static operations must be escape hatches. Static attributes are not
 supported.
@@ -404,8 +409,8 @@ Arguments and attribute setters:
 | `float` | Rejects values that are not finite as a `float` |
 | `unrestricted float` | Accepts any number |
 | `DOMString`, `CSSOMString`, `ByteString`, `USVString` | `string`. `[LegacyNullToEmptyString]` turns null into the empty string. |
-| Nullable `DOMString`, `CSSOMString`, `USVString`, `long`, `unsigned long`, `unsigned short`, `double` | `null` for null or undefined |
-| An interface with an implementation type | The unwrapped object. An optional `HTML…` argument or a setter value checks the element's brand. |
+| Nullable `DOMString`, `CSSOMString`, `USVString`, `long`, `unsigned long`, `unsigned short`, `double`, `float` and their unrestricted forms | `null` for null or undefined. `float` binds as `float?`. |
+| An interface with an implementation type | The unwrapped object. An `HTML…` or `MathMLElement` type checks the element's brand. |
 | A dictionary with no parent whose members are required, or are booleans that default to `false` | A generated reader that reads members in lexicographic order |
 | A callback type in `callbacks` | `{Name}Adapter` |
 | `AllowSharedBufferSource`, `[AllowShared] Uint8Array` | `ReadOnlySpan<byte>`, `Span<byte>` |
@@ -430,7 +435,8 @@ Results and attribute getters:
 | A dictionary whose members are all `unsigned long long` | A plain object, members in lexicographic order |
 
 Optional arguments that are `undefined` take their IDL default. With no
-default, the implementation gets `null`. An enumeration attribute maps to a C#
+default, the implementation gets `null`, and a numeric parameter such as
+`float` becomes nullable (`float?`). An enumeration attribute maps to a C#
 enum with Pascal-case values. Its setter ignores unknown strings. Enumeration
 arguments have no conversion.
 
@@ -455,11 +461,11 @@ becomes an array created in the callback's realm.
 
 | Extended attribute | Effect |
 | --- | --- |
-| `[Exposed]` | Selects the `Window` and dedicated worker surfaces for declarative members and the baseline. Group bindings ignore it, including on members. |
+| `[Exposed]` | Selects the `Window` and dedicated worker surfaces. A group member exposed in only one of them is installed only there. |
 | `[Global]` | Extension members and declarative members go on the global object |
-| `[LegacyUnforgeable]` | Own property of each instance, for members of `interfaces` entries only |
+| `[LegacyUnforgeable]` | Own property of each instance, except on a `[Global]` interface |
 | `[Replaceable]` | Assignment to the read-only attribute defines an own data property on the receiver. Applies to escape-hatch attributes too. |
-| `[PutForwards]` | Assignment sets the named attribute of the current value. Typed attributes only. |
+| `[PutForwards]` | Assignment sets the named attribute of the current value. Applies to escape-hatch attributes too. |
 | `[SameObject]` | The getter returns its first value for each receiver on every later read |
 | `[LegacyLenientSetter]` | The setter checks the receiver, then ignores the value |
 | `[Unscopable]` | The member name goes into the prototype's `@@unscopables` object |
