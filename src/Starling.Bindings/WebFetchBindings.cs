@@ -10,7 +10,7 @@ internal static partial class WebFetchBindings
     private static partial Func<FetchRequest> ConstructRequest(JsRealm realm, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 1, "Request", "constructor");
-        return FetchBinding.PrepareRequest(realm, args[0], IdlMarshal.Argument(args, 1), WindowBinding.AssociatedDocument(realm));
+        return FetchBinding.PrepareRequest(realm, args[0], IdlMarshal.Argument(args, 1), FetchBinding.ClientDocument(realm));
     }
 
     private static partial Func<FetchResponse> ConstructResponse(JsRealm realm, JsValue[] args)

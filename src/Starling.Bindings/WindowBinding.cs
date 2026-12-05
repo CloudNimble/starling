@@ -284,6 +284,10 @@ public static class WindowBinding
     internal static JsRuntime? RuntimeForRealm(JsRealm realm)
         => RealmToRuntime.TryGetValue(realm, out var r) ? r : null;
 
+    /// <summary>Make <see cref="RuntimeForRealm"/> find a realm that has no
+    /// Window, such as a worker's.</summary>
+    internal static void RegisterRuntime(JsRuntime runtime) => RealmToRuntime.AddOrUpdate(runtime.Realm, runtime);
+
     /// <summary>Resolve the optional layout host for the realm. Bindings
     /// that surface layout-readback APIs (rect, offsets, computed style)
     /// call this; a null result means no snapshot was supplied, and the
@@ -587,6 +591,10 @@ public static class WindowBinding
     /// <summary>HTML transient activation of the realm's window. A realm without a window has none.</summary>
     internal static bool HasTransientActivation(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) && parts.Host.Navigator.UserActivation.IsActive;
+
+    /// <summary>The navigator of the realm's window, or null for a realm without one.</summary>
+    internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) ? parts.Host.Navigator : null;
 
     /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
     /// it to the window target for host-driven document loading.</summary>

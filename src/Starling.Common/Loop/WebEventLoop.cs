@@ -23,20 +23,49 @@ public sealed class WebEventLoop
     private int _nextTimerId = 1;
     private int _nextRafId = 1;
     private int _nextIdleCallbackId = 1;
+    private readonly Func<long>? _clock;
     private long _sequence;
 
     private const int MaxIdlePeriodMilliseconds = 50;
 
-    public long NowMilliseconds => _nowMs;
+    /// <summary>A loop whose clock moves only through <see cref="RunFrame"/>
+    /// and <see cref="AdvanceBy"/>.</summary>
+    public WebEventLoop()
+    {
+    }
+
+    /// <summary>A loop whose clock follows <paramref name="clock"/>, in
+    /// milliseconds. Timers measure their delay from the clock's time when
+    /// they are set.</summary>
+    public WebEventLoop(Func<long> clock)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        _clock = clock;
+    }
+
+    public long NowMilliseconds
+    {
+        get
+        {
+            SyncClock();
+            return _nowMs;
+        }
+    }
     public int PendingTimerCount => _timers.Count;
     public int PendingMicrotaskCount => _microtasks.Count;
     public int PendingAnimationFrameCount => _animationCallbacks.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
 
+<<<<<<< HEAD
     /// <summary>The HTML "update animations and send events" step of each
     /// frame, run with the frame time before the animation frame callbacks.
     /// Null when nothing animates.</summary>
     public Action<double>? UpdateAnimations { get; set; }
+=======
+    /// <summary>The clock time at which the earliest pending timer is due, or
+    /// null when no timer is pending.</summary>
+    public long? NextTimerDueMilliseconds => _timers.TryPeek(out _, out var key) ? key.DueMilliseconds : null;
+>>>>>>> push/workers
 
     public void QueueMicrotask(Action callback)
     {
@@ -52,6 +81,7 @@ public sealed class WebEventLoop
             delayMilliseconds = 0;
         }
 
+        SyncClock();
         var task = new TimerTask(_nextTimerId++, callback, Cancelled: false);
         _timers.Enqueue(task, new TimerKey(_nowMs + delayMilliseconds, _sequence++));
         return task.Id;
@@ -124,6 +154,31 @@ public sealed class WebEventLoop
     /// was removed.</summary>
     public bool CancelIdleCallback(int handle) =>
         _idleRequests.RemoveAll(c => c.Id == handle) + _runnableIdleCallbacks.RemoveAll(c => c.Id == handle) > 0;
+
+    /// <summary>Run the earliest timer that is due at the current clock time,
+    /// then drain microtasks. Returns false when no timer is due. A host that
+    /// also runs other tasks calls it once per turn, so a timer that keeps
+    /// rescheduling itself with no delay cannot starve those tasks.</summary>
+    public bool RunNextDueTimer()
+    {
+        SyncClock();
+        if (!_timers.TryPeek(out _, out var key) || key.DueMilliseconds > _nowMs)
+        {
+            return false;
+        }
+
+        _timers.Dequeue().Callback();
+        DrainMicrotasks();
+        return true;
+    }
+
+    private void SyncClock()
+    {
+        if (_clock is not null)
+        {
+            _nowMs = Math.Max(_nowMs, _clock());
+        }
+    }
 
     public void AdvanceBy(int milliseconds)
     {
