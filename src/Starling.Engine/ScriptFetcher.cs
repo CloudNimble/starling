@@ -208,7 +208,7 @@ internal sealed class ScriptFetcher : IDisposable
         foreach (var (element, isModule, task) in pending)
         {
             _loadedElements.Add(element);
-            var loaded = task.Result; // completed; null = not runnable / fetch failed
+            var loaded = task.Result; // completed; null = never runs
             if (loaded is null)
             {
                 continue;
@@ -228,9 +228,8 @@ internal sealed class ScriptFetcher : IDisposable
     /// <summary>
     /// Resolve and (for an external <c>src</c>) fetch a single classic
     /// <c>&lt;script&gt;</c> into a <see cref="LoadedScript"/>, or return
-    /// <c>null</c> if it is not runnable (non-classic type, empty inline, or a
-    /// fetch failure). Shared by the document-order collection pass and the
-    /// runtime-injection path so both flow through the same resolve/fetch logic.
+    /// <c>null</c> if it never runs (non-classic type or empty inline). A
+    /// failed fetch returns a <see cref="LoadedScriptKind.Failed"/> script.
     /// </summary>
     public async Task<LoadedScript?> LoadAsync(Element script, StarlingUrl? baseUrl, CancellationToken ct)
     {
@@ -260,13 +259,13 @@ internal sealed class ScriptFetcher : IDisposable
         if (absolute is null)
         {
             ScriptFetcherLog.CannotResolveScriptSrc(_log, src);
-            return null;
+            return Failed(script, disposition);
         }
 
         var source = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ct).ConfigureAwait(false);
         if (source is null)
         {
-            return null;
+            return Failed(script, disposition);
         }
 
         ScriptFetcherLog.ExternalScriptLoaded(_log, disposition.ToString(), source.Length);
@@ -360,7 +359,7 @@ internal sealed class ScriptFetcher : IDisposable
         if (absolute is null)
         {
             ScriptFetcherLog.CannotResolveModuleScriptSrc(_log, src);
-            return null;
+            return Failed(script, ScriptDisposition.Defer);
         }
 
         // Pre-warm the fetch cache so the loader's host can reuse the body. We
@@ -369,7 +368,7 @@ internal sealed class ScriptFetcher : IDisposable
         var source = await FetchAsync(absolute, ModuleMode(script), ct).ConfigureAwait(false);
         if (source is null)
         {
-            return null;
+            return Failed(script, ScriptDisposition.Defer);
         }
 
         return new LoadedScript(script, source, absolute, IsInline: false, ScriptDisposition.Defer)
@@ -377,6 +376,12 @@ internal sealed class ScriptFetcher : IDisposable
             Kind = LoadedScriptKind.Module,
         };
     }
+
+    /// <summary>HTML §4.12.1.1: a script whose <c>src</c> does not parse or
+    /// whose fetch fails keeps its place in the run order, where the element
+    /// gets an <c>error</c> event instead of running.</summary>
+    private static LoadedScript Failed(Element script, ScriptDisposition disposition)
+        => new(script, string.Empty, null, IsInline: false, disposition) { Kind = LoadedScriptKind.Failed };
 
     /// <summary>Fetch a module's source through the engine's shared script-fetch
     /// path (file:// + http), reusing the URL cache. Exposed for the engine's
@@ -594,6 +599,10 @@ internal enum LoadedScriptKind
     /// <summary><c>type="importmap"</c>: the session merges it into the
     /// document's import map instead of running it.</summary>
     ImportMap,
+
+    /// <summary>The <c>src</c> did not parse or the fetch failed. The engine
+    /// fires <c>error</c> at the element where it would have run.</summary>
+    Failed,
 }
 
 /// <summary>HTML §4.12.1 classic-script execution ordering.</summary>

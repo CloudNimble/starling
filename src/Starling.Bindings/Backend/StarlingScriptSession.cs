@@ -319,10 +319,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    public async Task RunModuleScriptAsync(StarlingUrl url, string source, CancellationToken ct)
+    public async Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
 
         // Entry modules with a real URL load from that URL; an inline module
@@ -331,6 +332,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
 
         Exception? captured = null;
+        var fetched = true;
         // HTML §4.12.1 "execute the script element": currentScript is null
         // while a module script runs.
         var previousScript = _document.CurrentScript;
@@ -340,15 +342,23 @@ internal sealed class StarlingScriptSession : IScriptSession
             using var module = Html.DynamicMarkupInsertion.For(_document).EnterExternalScript();
             try
             {
+                string key;
                 if (isInline)
                 {
-                    var key = _moduleHost.RegisterInlineModule(source);
-                    _moduleLoader.LoadAndEvaluate(key);
+                    key = _moduleHost.RegisterInlineModule(source);
                 }
                 else
                 {
                     _moduleHost.PrimeSource(url.ToString(), source);
-                    _moduleLoader.LoadAndEvaluate(url.ToString());
+                    key = url.ToString();
+                }
+
+                // HTML §8.1.4.2: a graph with a module that cannot be fetched
+                // has a null result, and the element gets error instead.
+                fetched = _moduleLoader.FetchScriptGraph(key);
+                if (fetched)
+                {
+                    _moduleLoader.LoadAndEvaluate(key);
                 }
             }
             catch (JsThrow ex)
@@ -363,6 +373,15 @@ internal sealed class StarlingScriptSession : IScriptSession
                 _document.CurrentScript = previousScript;
             }
         });
+
+        if (!fetched)
+        {
+            DispatchEvent(element, new Event("error"));
+        }
+        else if (!isInline)
+        {
+            DispatchEvent(element, new Event("load"));
+        }
 
         if (captured is not null)
         {

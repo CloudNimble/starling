@@ -105,8 +105,11 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Evaluate <paramref name="source"/> as the entry of an ES module
     /// graph rooted at <paramref name="url"/>. Imported modules are fetched via
-    /// the session's <see cref="ScriptFetcherDelegate"/>.</summary>
-    Task RunModuleScriptAsync(StarlingUrl url, string source, CancellationToken ct);
+    /// the session's <see cref="ScriptFetcherDelegate"/>. When a module in the
+    /// graph cannot be fetched, <paramref name="element"/> gets an
+    /// <c>error</c> event and nothing runs. An external module fires
+    /// <c>load</c> at it after evaluation.</summary>
+    Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct);
 
     /// <summary>Add the JavaScript module at <paramref name="url"/> to the
     /// module map without linking or evaluating it, fetching it through the
