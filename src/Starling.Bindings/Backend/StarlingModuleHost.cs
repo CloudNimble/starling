@@ -129,20 +129,9 @@ internal sealed class StarlingModuleHost : IModuleHost
 
         if (url.IsFile)
         {
-            var path = url.ToFileSystemPath();
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            try
-            {
-                return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
-            }
-            catch (IOException)
-            {
-                return null;
-            }
+            var file = await GuardedFetch.ReadRegularFileAsync(url.ToFileSystemPath(), GuardedFetch.MaxResponseBytes, cancellationToken)
+                .ConfigureAwait(false);
+            return file.IsOk ? file.Value : null;
         }
 
         if (url.IsHttp || url.IsHttps || url.IsBlob)

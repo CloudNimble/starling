@@ -170,8 +170,9 @@ internal static class FontFaceBinding
             if (url.IsFile)
             {
                 // Only a page loaded from a file may read local files.
-                var file = new FileInfo(url.ToFileSystemPath());
-                return allowFiles && file.Exists && file.Length <= MaxFontBytes ? await File.ReadAllBytesAsync(file.FullName).ConfigureAwait(false) : null;
+                return allowFiles && await GuardedFetch.ReadRegularFileAsync(url.ToFileSystemPath(), MaxFontBytes, default).ConfigureAwait(false) is { IsOk: true } file
+                    ? file.Value
+                    : null;
             }
 
             if ((url.IsHttp || url.IsHttps || url.IsBlob) && http is not null)

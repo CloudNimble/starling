@@ -305,11 +305,14 @@ public sealed class LocalFileSubresourceTests
 
     [SpecFact]
     [Spec("fetch", SchemeFetch, "4.3")]
-    [DataRow("file:///dev/zero")]
-    [DataRow("pipe")]
-    public async Task A_file_page_stylesheet_from_a_device_or_a_pipe_fails_without_waiting(string target)
+    [DataRow("device", "error")]
+    [DataRow("pipe", "error")]
+    [DataRow("link-to-pipe", "error")]
+    [DataRow("link-to-device", "error")]
+    [DataRow("empty", "load")]
+    public async Task A_file_page_reads_only_regular_files_as_stylesheets(string kind, string outcome)
     {
-        var href = target == "pipe" ? LocalFiles.Pipe(Path.Combine(_directory, "pipe.css")) : target;
+        var href = LocalFiles.Make(kind, _directory, "target.css");
         var page = Path.Combine(_directory, "page.html");
         File.WriteAllText(page, $$"""
             <p id=out>waiting</p>
@@ -324,13 +327,13 @@ public sealed class LocalFileSubresourceTests
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
 
-        var outcome = await Task.Run(async () =>
+        var shown = await Task.Run(async () =>
         {
             (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
             return await SettleAsync(session);
         }).WaitAsync(TimeSpan.FromSeconds(10));
 
-        outcome.Should().Be("error");
+        shown.Should().Be(outcome);
     }
 
     [SpecFact]

@@ -178,8 +178,13 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "read_file"))
                 {
-                    var bytes = File.ReadAllBytes(path);
-                    html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
+                    var file = await GuardedFetch.ReadRegularFileAsync(path, Array.MaxLength, ct).ConfigureAwait(false);
+                    if (file.IsErr)
+                    {
+                        return Fail(file.Error);
+                    }
+
+                    html = HtmlEncodingSniffer.Decode(contentType: null, file.Value);
                     Activity.Current?.SetTag("file.path", path);
                     Activity.Current?.SetTag("html.bytes", html.Text.Length);
                 }
@@ -686,8 +691,13 @@ public sealed partial class StarlingEngine
                         return Result<LaidOutPage, RenderError>.Err(new RenderError($"File not found: {path}"));
                     }
 
-                    var bytes = File.ReadAllBytes(path);
-                    html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
+                    var file = await GuardedFetch.ReadRegularFileAsync(path, Array.MaxLength, ct).ConfigureAwait(false);
+                    if (file.IsErr)
+                    {
+                        return Result<LaidOutPage, RenderError>.Err(new RenderError(file.Error));
+                    }
+
+                    html = HtmlEncodingSniffer.Decode(contentType: null, file.Value);
                 }
                 else if (u.IsHttp || u.IsHttps)
                 {

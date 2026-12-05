@@ -12,8 +12,7 @@ namespace Starling.Bindings;
 
 public static partial class IFrameBinding
 {
-    // A fetch that blocks the page's event loop ends after this long, whatever
-    // the server does.
+    // The fetches of one frame load that block the page's event loop end after this long.
     private static readonly TimeSpan BlockingFetchLimit = TimeSpan.FromSeconds(10);
 
     private static readonly ConditionalWeakTable<Element, CancellationTokenSource> FrameFetches = new();
@@ -64,13 +63,27 @@ public static partial class IFrameBinding
         fetch.Dispose();
     }
 
+    // Built on the event loop: the fetch runs on a worker, which must not read the realm.
+    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent) =>
+        ParseUrl(parent.DocumentUrl) is { } documentUrl ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm)) : null;
+
     private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
-        JsRealm parentRealm, ParentEnv parent, string url, CancellationToken ct) =>
-        ParseUrl(url) is { } target && ParseUrl(parent.DocumentUrl) is { } documentUrl
-            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm)), ct)
+        FetchClient? client, ParentEnv parent, string url, CancellationToken ct) =>
+        client is not null && ParseUrl(url) is { } target
+            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, client, ct)
             : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
 
-    // A classic script of a frame document, fetched for the frame's own origin.
+    // The page's event loop waits for a frame load's blocking fetches, so they
+    // share one deadline, whatever the server does.
+    private static CancellationTokenSource BlockingDeadline(CancellationToken ct)
+    {
+        var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(BlockingFetchLimit);
+        return deadline;
+    }
+
+    // A classic script of a frame document, fetched for the frame's own origin
+    // while the event loop waits. ct carries the load's blocking deadline.
     private static string FetchFrameScript(BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, CancellationToken ct)
     {
         if (ParseUrl(url) is not { } target || ParseUrl(frameUrl) is not { } documentUrl || ctx.Runtime is not { } runtime)
@@ -79,20 +92,10 @@ public static partial class IFrameBinding
         }
 
         var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm));
-        var fetched = WaitBounded(
-            token => GuardedFetch.FetchSubresourceAsync(
-                () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
-                target, client, CorsSettings.NoCors, "*/*", token),
-            ct);
+        var fetched = GuardedFetch.FetchSubresourceAsync(
+            () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
+            target, client, CorsSettings.NoCors, "*/*", ct).GetAwaiter().GetResult();
         return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
-    }
-
-    // Waits on the event loop for a fetch that the frame, the page or the limit ends.
-    private static T WaitBounded<T>(Func<CancellationToken, Task<T>> fetch, CancellationToken ct)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(BlockingFetchLimit);
-        return fetch(limit.Token).GetAwaiter().GetResult();
     }
 
     private static StarlingUrl? ParseUrl(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : null;

@@ -259,16 +259,15 @@ public static class FetchBinding
             {
                 error = $"File not found: {path}";
             }
+            else if (head)
+            {
+                bytes = [];
+            }
             else
             {
-                try
-                {
-                    bytes = head ? [] : await File.ReadAllBytesAsync(path).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    error = ex.Message;
-                }
+                var file = await GuardedFetch.ReadRegularFileAsync(path, GuardedFetch.MaxResponseBytes, default).ConfigureAwait(false);
+                bytes = file.IsOk ? file.Value : null;
+                error = file.IsOk ? null : file.Error;
             }
 
             realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>

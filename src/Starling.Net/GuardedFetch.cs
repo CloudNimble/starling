@@ -143,41 +143,57 @@ public static class GuardedFetch
     }
 
     /// <summary>Reads the regular file at <paramref name="url"/> for a document at
-    /// <paramref name="documentUrl"/>. Refuses a page that is not a file, and a
-    /// directory, device, pipe or socket without reading from it.</summary>
+    /// <paramref name="documentUrl"/>. Refuses a page that is not a file.</summary>
     /// <param name="url">A <c>file:</c> URL.</param>
     /// <param name="documentUrl">The URL of the document that reads the file.</param>
     /// <param name="maxBytes">The largest file to read.</param>
     /// <param name="ct">Cancels the read, which then throws <see cref="OperationCanceledException"/>.</param>
-    public static async Task<Result<byte[], string>> ReadFileAsync(StarlingUrl url, StarlingUrl documentUrl, int maxBytes, CancellationToken ct)
+    public static Task<Result<byte[], string>> ReadFileAsync(StarlingUrl url, StarlingUrl documentUrl, int maxBytes, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(documentUrl);
-        if (!url.IsFile || !MayRead(documentUrl, url))
-        {
-            return Result<byte[], string>.Err("A page that is not a local file cannot read local files.");
-        }
+        return url.IsFile && MayRead(documentUrl, url)
+            ? ReadRegularFileAsync(url.ToFileSystemPath(), maxBytes, ct)
+            : Task.FromResult(Result<byte[], string>.Err("A page that is not a local file cannot read local files."));
+    }
 
-        var info = new FileInfo(url.ToFileSystemPath());
-
-        // Pipes, devices and sockets report no length. They are refused before
-        // they are opened, because opening a pipe waits for a writer.
-        if (!info.Exists || info.Length == 0)
-        {
-            return Result<byte[], string>.Err($"{info.FullName} is not a regular file with content.");
-        }
-
-        if (info.Length > maxBytes)
-        {
-            return Result<byte[], string>.Err($"{info.FullName} is larger than {maxBytes} bytes.");
-        }
-
+    /// <summary>Reads the regular file at <paramref name="path"/>, following links.
+    /// Refuses a directory, device, pipe or socket without reading from it, and a
+    /// file longer than <paramref name="maxBytes"/>. The caller has already
+    /// decided that the reader may read local files.</summary>
+    /// <param name="path">The file's path.</param>
+    /// <param name="maxBytes">The largest file to read.</param>
+    /// <param name="ct">Cancels the read, which then throws <see cref="OperationCanceledException"/>.</param>
+    public static async Task<Result<byte[], string>> ReadRegularFileAsync(string path, int maxBytes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(path);
         try
         {
-            using var handle = File.OpenHandle(info.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.Asynchronous);
+            var info = new FileInfo(path);
+            // A link reports the length of its own target path, so check the file it leads to.
+            if (info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is FileInfo target)
+            {
+                info = target;
+            }
+
+            if (!info.Exists)
+            {
+                return Result<byte[], string>.Err($"{info.FullName} is not a regular file.");
+            }
+
+            if (info.Length > maxBytes)
+            {
+                return Result<byte[], string>.Err($"{info.FullName} is larger than {maxBytes} bytes.");
+            }
+
+            // Pipes, devices and sockets report no length, and opening a pipe to read
+            // waits for a writer. Opening for read and write never waits, so an empty
+            // entry opens that way and its handle shows what it is before any read.
+            var access = info.Length == 0 ? FileAccess.ReadWrite : FileAccess.Read;
+            using var handle = File.OpenHandle(info.FullName, FileMode.Open, access, FileShare.Read, FileOptions.Asynchronous);
             if (handle.Type != FileHandleType.RegularFile)
             {
-                return Result<byte[], string>.Err($"{info.FullName} is not a regular file with content.");
+                return Result<byte[], string>.Err($"{info.FullName} is not a regular file.");
             }
 
             var length = RandomAccess.GetLength(handle);

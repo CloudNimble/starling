@@ -180,20 +180,13 @@ public static class WorkerScriptFetch
             return Fail($"File not found: {path}");
         }
 
-        if (new FileInfo(path).Length > MaxScriptBytes)
+        var file = await GuardedFetch.ReadRegularFileAsync(path, MaxScriptBytes, ct).ConfigureAwait(false);
+        if (file.IsErr)
         {
-            return Fail($"{path} is larger than {MaxScriptBytes} bytes");
+            return Fail(file.Error);
         }
 
-        byte[] bytes;
-        try
-        {
-            bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-        }
-        catch (IOException ex)
-        {
-            return Fail(ex.Message);
-        }
+        var bytes = file.Value;
 
         // A file has no Content-Type. Fetch leaves file: responses to the
         // implementation, which types a script file by its extension.

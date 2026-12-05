@@ -423,6 +423,7 @@ public static partial class IFrameBinding
         var loop = WindowEventLoop.For(parentRealm);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
         var token = fetch.Token;
+        var client = FrameClient(parentRealm, parentEnv);
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
@@ -433,7 +434,7 @@ public static partial class IFrameBinding
             var fetched = Result<DocumentBody, string>.Err("The fetch was aborted.");
             try
             {
-                fetched = await FetchFrameDocumentAsync(parentRealm, parentEnv, resolved, token).ConfigureAwait(false);
+                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -452,8 +453,8 @@ public static partial class IFrameBinding
                 {
                     try
                     {
-                        // The frame's scripts load under the same token.
-                        Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, token);
+                        using var deadline = BlockingDeadline(token);
+                        Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, deadline.Token);
                     }
                     catch (Exception ex)
                     {
@@ -690,13 +691,14 @@ public static partial class IFrameBinding
 
         var ctx = EnsureContext(frame);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
+        using var deadline = BlockingDeadline(fetch.Token);
         var aborted = false;
         try
         {
             Result<DocumentBody, string> fetched;
             try
             {
-                fetched = WaitBounded(token => FetchFrameDocumentAsync(parentRealm, parentEnv, resolved, token), fetch.Token);
+                fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv), parentEnv, resolved, deadline.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException ex)
             {
@@ -708,7 +710,7 @@ public static partial class IFrameBinding
             session = null;
             if (!aborted)
             {
-                Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, fetch.Token);
+                Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, deadline.Token);
             }
         }
         catch (Exception ex)
