@@ -1468,7 +1468,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // started the navigation belongs to this document's origin.
     private void NavigateToJavaScriptUrl(string url, Url.Origin initiator)
     {
-        if (initiator != OwnOrigin)
+        if (initiator != OwnOrigin || DocumentSandboxing.ScriptingDisabled(Document))
         {
             return;
         }

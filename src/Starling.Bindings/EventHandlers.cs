@@ -244,13 +244,13 @@ internal static class EventHandlers
             return handler.Callback;
         }
 
-        // Scripting is disabled for a document without a browsing context, so
-        // its handlers stay raw and do not run.
+        // Scripting is disabled for a document without a browsing context or
+        // whose sandbox blocks scripts, so its handlers stay raw and do not run.
         var document = handler.RawElement?.OwnerDocument ?? handler.RawDocument;
         var realm = handler.RawElement is null
             ? handler.Realm
             : document is null ? null : WindowBinding.ActiveRealm(handler.Realm, document);
-        if (realm is null || document is null)
+        if (realm is null || document is null || DocumentSandboxing.ScriptingDisabled(document))
         {
             return JsValue.Null;
         }

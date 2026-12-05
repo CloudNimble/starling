@@ -157,6 +157,11 @@ public static class TimersBinding
     private static void RunStringHandler(JsRuntime runtime, string source)
     {
         var realm = runtime.Realm;
+        if (WindowBinding.IsScriptingDisabled(realm))
+        {
+            return;
+        }
+
         runtime.WithActiveVm(() =>
         {
             try
