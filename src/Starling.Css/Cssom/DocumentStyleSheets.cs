@@ -100,6 +100,13 @@ public static class DocumentStyleSheets
 
                 // TextContent allocates a new string on each read, so compare values.
                 var source = element.TextContent ?? string.Empty;
+
+                // HTML "update a style block": a style the policy blocks has no sheet.
+                if (!InlineStylePolicy.Allows(element, InlineStyleKind.StyleElement, source))
+                {
+                    return null;
+                }
+
                 if (!ElementSheets.TryGetValue(element, out var entry) || !string.Equals(entry.Source, source, StringComparison.Ordinal))
                 {
                     entry = new(source, new CssomStyleSheet(CssParser.ParseStyleSheet(source, StyleOrigin.Author), element, href: null, originClean: true));

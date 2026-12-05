@@ -264,6 +264,7 @@ public static class GeneratorIntrinsics
 
             var paramList = string.Join(",", parameters);
             var body = args.Length > 0 ? AbstractOperations.ToStringJs(vm, args[^1]) : "";
+            realm.EnsureCanCompileStrings(keyword + " anonymous(" + paramList + "\n) {\n" + body + "\n}");
             FunctionCtor.CheckDynamicFunctionParts(realm, keyword, paramList, body);
             var source = "(" + keyword + " anonymous(" + paramList + "\n) {\n" + body + "\n})";
             var fn = Globals.RunGlobalSource(realm, source, "<anonymous>");

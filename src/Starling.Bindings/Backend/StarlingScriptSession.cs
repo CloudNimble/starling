@@ -172,7 +172,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime, _baseUrl,
-            (url, cors, token) => _fetcher(url, cors, token),
+            (url, cors, metadata, csp, token) => _fetcher(url, cors, metadata, csp, token),
+            () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             RunModuleScriptAsync);
         ScriptSrcHook.Register(_runtime.Realm, script =>
         {
@@ -182,15 +183,23 @@ internal sealed class StarlingScriptSession : IScriptSession
             }
         });
 
-        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
-        _moduleHost = new StarlingModuleHost(
-            _baseUrl, async (url, token) => (await _fetcher(url, CorsSettings.Anonymous, token).ConfigureAwait(false))?.Text, options.Http);
+        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
+        // with the nonce of the script element whose graph is being fetched.
+        _moduleHost = new StarlingModuleHost(_baseUrl,
+            async (url, token) => (await _fetcher(url, CorsSettings.Anonymous,
+                new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
+                EnvironmentPolicies.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
+            options.Http,
+            () => EnvironmentPolicies.Of(_runtime.Realm, _document));
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
         Sessions.AddOrUpdate(_runtime.Realm, this);
         IFrameBinding.RegisterWindowFactory(_runtime.Realm, CreateFrameWindow);
     }
+
+    // The nonce of the module script whose graph is being fetched, "" otherwise.
+    private string _graphNonce = "";
 
     private StarlingScriptSession Root => _parent?.Root ?? this;
 
@@ -216,7 +225,16 @@ internal sealed class StarlingScriptSession : IScriptSession
         }, this);
         _frames.Add(frame);
         // HTML "prepare the script element" for scripts that frame script inserts.
-        context.Document.NodeConnected = frame.OnScriptElementConnected;
+        context.Document.NodeConnected = node =>
+        {
+            if (node is Element element)
+            {
+                DocumentCsp.MetaInserted(element);
+                InlineCsp.ElementConnected(element);
+            }
+
+            frame.OnScriptElementConnected(node);
+        };
         return frame._runtime;
     }
 
@@ -465,6 +483,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         // element"): document.currentScript is the element while it runs, then
         // the previous value. Shadow-root scripts would report null, but this
         // DOM has no shadow roots.
+        // HTML "prepare the script element" step 19: an inline script runs only if CSP allows it.
+        if (element is { LocalName: "script" } script && !script.HasAttribute("src") && !InlineCsp.AllowsScript(script, source))
+        {
+            return;
+        }
+
         var previousScript = _document.CurrentScript;
         _document.CurrentScript = element;
         try
@@ -545,6 +569,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // (url == baseUrl with source provided) is registered under a synthetic
         // key so its imports resolve against the document base.
         var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
+        if (isInline && !InlineCsp.AllowsScript(element, source))
+        {
+            return;
+        }
 
         Exception? captured = null;
         var fetched = true;
@@ -570,10 +598,19 @@ internal sealed class StarlingScriptSession : IScriptSession
 
                 // HTML §8.1.4.2: a graph with a module that cannot be fetched
                 // has a null result, and the element gets error instead.
-                fetched = _moduleLoader.FetchScriptGraph(key);
-                if (fetched)
+                // The fetch is synchronous, so the nonce belongs to this graph alone.
+                _graphNonce = Dom.ReflectedAttributes.GetNonce(element);
+                try
                 {
-                    _moduleLoader.LoadAndEvaluate(key);
+                    fetched = _moduleLoader.FetchScriptGraph(key);
+                    if (fetched)
+                    {
+                        _moduleLoader.LoadAndEvaluate(key);
+                    }
+                }
+                finally
+                {
+                    _graphNonce = "";
                 }
             }
             catch (JsThrow ex)

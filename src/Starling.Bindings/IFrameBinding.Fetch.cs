@@ -64,13 +64,17 @@ public static partial class IFrameBinding
     }
 
     // Built on the event loop: the fetch runs on a worker, which must not read the realm.
-    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent) =>
-        ParseUrl(parent.DocumentUrl) is { } documentUrl ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm)) : null;
+    // [Fetch] the request takes a copy of the container's policies when it starts.
+    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent, Element frame) =>
+        ParseUrl(parent.DocumentUrl) is { } documentUrl
+            ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm), EnvironmentPolicies.ForElement(parentRealm, frame).Snapshot())
+            : null;
 
+    // frame-src checks the URL and every redirect hop inside the guarded fetch.
     private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
-        FetchClient? client, ParentEnv parent, string url, CancellationToken ct) =>
+        FetchClient? client, ParentEnv parent, string url, Element frame, CancellationToken ct) =>
         client is not null && ParseUrl(url) is { } target
-            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, client, ct)
+            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, client, FrameDestination(frame), ct)
             : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
 
     // The page's event loop waits for a frame load's blocking fetches, so they
@@ -84,17 +88,22 @@ public static partial class IFrameBinding
 
     // A classic script of a frame document, fetched for the frame's own origin
     // while the event loop waits. ct carries the load's blocking deadline.
-    private static string FetchFrameScript(BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, CancellationToken ct)
+    private static string FetchFrameScript(
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, Element script, CancellationToken ct)
     {
         if (ParseUrl(url) is not { } target || ParseUrl(frameUrl) is not { } documentUrl || ctx.Runtime is not { } runtime)
         {
             throw new IOException($"'{url}' is not a URL.");
         }
 
-        var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm));
+        // HTML "prepare the script element": the parser's request carries the element's nonce.
+        var csp = Js.Hosting.DocumentCsp.ForElement(script) ?? EnvironmentPolicies.Of(runtime.Realm, ctx.Document);
+        var metadata = new Net.Csp.RequestMetadata(
+            Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.ParserInserted);
+        var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm), csp.Snapshot());
         var fetched = GuardedFetch.FetchSubresourceAsync(
             () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
-            target, client, CorsSettings.NoCors, "*/*", ct).GetAwaiter().GetResult();
+            target, client, CorsSettings.NoCors, "*/*", metadata, ct).GetAwaiter().GetResult();
         return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
     }
 

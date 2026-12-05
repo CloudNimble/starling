@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
@@ -75,16 +76,18 @@ public sealed class ScriptEventSource
     }
 
     /// <summary>Starts fetching the stream. <paramref name="origin"/> is the
-    /// document's serialized origin. <paramref name="dispatch"/> runs in posted
-    /// tasks and fires the event on the script object.</summary>
-    public void Connect(ScriptTaskHost host, Origin origin, Action<EventSourceEvent> dispatch)
+    /// document's serialized origin and <paramref name="csp"/> its CSP list.
+    /// <paramref name="dispatch"/> runs in posted tasks and fires the event on
+    /// the script object.</summary>
+    public void Connect(ScriptTaskHost host, Origin origin, CspList csp, Action<EventSourceEvent> dispatch)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(origin);
+        ArgumentNullException.ThrowIfNull(csp);
         ArgumentNullException.ThrowIfNull(dispatch);
         var token = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, host.Lifetime).Token;
         var firstRequest = host.TrackPending();
-        _ = Task.Run(() => RunAsync(host, origin, firstRequest, dispatch, token), CancellationToken.None);
+        _ = Task.Run(() => RunAsync(host, origin, csp, firstRequest, dispatch, token), CancellationToken.None);
     }
 
     /// <summary><c>close()</c>: stops the fetch and any reconnection. Tasks
@@ -95,7 +98,7 @@ public sealed class ScriptEventSource
         _closed.Cancel();
     }
 
-    private async Task RunAsync(ScriptTaskHost host, Origin origin, IDisposable firstRequest, Action<EventSourceEvent> dispatch, CancellationToken ct)
+    private async Task RunAsync(ScriptTaskHost host, Origin origin, CspList csp, IDisposable firstRequest, Action<EventSourceEvent> dispatch, CancellationToken ct)
     {
         var parser = new EventStreamParser();
         var items = new List<EventStreamItem>();
@@ -108,7 +111,7 @@ public sealed class ScriptEventSource
                 Task<bool> reestablished;
                 using (Interlocked.Exchange(ref firstRequest!, null) ?? host.TrackPending())
                 {
-                    var opening = await OpenAsync(host.Client, origin, parser.LastEventId, ct).ConfigureAwait(false);
+                    var opening = await OpenAsync(host.Client, origin, csp, parser.LastEventId, ct).ConfigureAwait(false);
                     if (opening is Opening.Failed)
                     {
                         PostFail(host, dispatch);
@@ -276,7 +279,7 @@ public sealed class ScriptEventSource
     /// <remarks>The credentials mode is "include" with <see cref="WithCredentials"/>
     /// and "same-origin" otherwise, so a cross-origin request without it sends
     /// and stores no cookies.</remarks>
-    private async Task<Opening> OpenAsync(StarlingHttpClient client, Origin documentOrigin, string lastEventId, CancellationToken ct)
+    private async Task<Opening> OpenAsync(StarlingHttpClient client, Origin documentOrigin, CspList csp, string lastEventId, CancellationToken ct)
     {
         var headers = new HttpHeaders();
         headers.Set("Accept", "text/event-stream");
@@ -301,6 +304,8 @@ public sealed class ScriptEventSource
             Cache = RequestCache.NoStore,
             Integrity = "",
             UnsafeRequest = false,
+            Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
+            Csp = csp,
         }, ct).ConfigureAwait(false);
         if (result.IsErr)
         {

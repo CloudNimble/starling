@@ -7,6 +7,7 @@ using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Runtime;
 using Starling.Loop;
+using Starling.Net.Csp;
 using Starling.Net;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
@@ -328,6 +329,8 @@ internal static partial class WebXhrBindings
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = true,
+            Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
+            Csp = EnvironmentPolicies.ForRequest(realm, x.Document),
         };
 
         var cts = new CancellationTokenSource();

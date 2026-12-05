@@ -451,6 +451,47 @@ internal static partial class EventsBindings
         return () => new HashChangeEvent(type, eventInit) { NewURL = newUrl, OldURL = oldUrl };
     }
 
+    private static partial JsValue SecurityPolicyViolationEventDisposition(JsRealm realm, SecurityPolicyViolationEvent self, JsObject wrapper) =>
+        JsValue.String(self.Disposition == ViolationDisposition.Report ? "report" : "enforce");
+
+    private static partial Func<SecurityPolicyViolationEvent> ConstructSecurityPolicyViolationEvent(JsRealm realm, JsValue[] args)
+    {
+        var (type, init) = Arguments(realm, args, "SecurityPolicyViolationEvent", "SecurityPolicyViolationEventInit");
+        var eventInit = init.EventInit();
+        var blockedUri = init.UsvString("blockedURI");
+        var columnNumber = (uint)init.UnsignedLong("columnNumber");
+        var disposition = init.String("disposition") switch
+        {
+            "" or "enforce" => ViolationDisposition.Enforce,
+            "report" => ViolationDisposition.Report,
+            var other => throw new JsThrow(realm.NewTypeError($"'{other}' is not a valid SecurityPolicyViolationEventDisposition.")),
+        };
+        var documentUri = init.UsvString("documentURI");
+        var effectiveDirective = init.String("effectiveDirective");
+        var lineNumber = (uint)init.UnsignedLong("lineNumber");
+        var originalPolicy = init.String("originalPolicy");
+        var referrer = init.UsvString("referrer");
+        var sample = init.String("sample");
+        var sourceFile = init.UsvString("sourceFile");
+        var statusCode = unchecked((ushort)init.UnsignedLong("statusCode"));
+        var violatedDirective = init.String("violatedDirective");
+        return () => new SecurityPolicyViolationEvent(type, eventInit)
+        {
+            BlockedURI = blockedUri,
+            ColumnNumber = columnNumber,
+            Disposition = disposition,
+            DocumentURI = documentUri,
+            EffectiveDirective = effectiveDirective,
+            LineNumber = lineNumber,
+            OriginalPolicy = originalPolicy,
+            Referrer = referrer,
+            Sample = sample,
+            SourceFile = sourceFile,
+            StatusCode = statusCode,
+            ViolatedDirective = violatedDirective,
+        };
+    }
+
     private static partial Func<StorageEvent> ConstructStorageEvent(JsRealm realm, JsValue[] args)
     {
         var (type, init) = Arguments(realm, args, "StorageEvent", "StorageEventInit");

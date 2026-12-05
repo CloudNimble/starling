@@ -9,6 +9,7 @@ using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout.Tree;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Paint.Svg;
@@ -509,6 +510,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         var key = cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
         if (_fetched.TryGetValue(key, out var cached))
         {
+            // A meta policy can arrive after the first fetch, so a cached image is checked again.
+            if (SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl))
+            {
+                return null;
+            }
+
             Touch(cached.Image, fromCss: false);
             return cached;
         }
@@ -521,7 +528,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         {
             if (_fetched.TryGetValue(key, out cached))
             {
-                return cached;
+                return SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl) ? null : cached;
             }
 
             if (await ReadAsync(url, cors, ct).ConfigureAwait(false) is not { } body)
@@ -554,7 +561,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return null;
             }
 
-            var fetched = new FetchedImage(decoded, body.CorsSameOrigin);
+            var fetched = new FetchedImage(decoded, body.CorsSameOrigin, body.ResponseUrl);
             _fetched[key] = fetched;
             if (cors == ImageCorsMode.NoCors)
             {
@@ -577,9 +584,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
     }
 
-    private async Task<(byte[] Bytes, bool CorsSameOrigin)?> ReadAsync(
+    private static readonly RequestMetadata ImageRequest = RequestMetadata.ScriptApi(RequestDestination.Image);
+
+    private async Task<(byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl)?> ReadAsync(
         StarlingUrl url, ImageCorsMode cors, CancellationToken ct)
     {
+        // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
+        if ((url.IsFile || url.IsData) && _client.Csp.BlocksRequest(ImageRequest, "", url, url, 0))
+        {
+            return null;
+        }
+
         if (url.IsFile)
         {
             var file = await GuardedFetch.ReadFileAsync(url, _client.Url, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
@@ -590,7 +605,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             }
 
             // A file: document has an opaque origin, so its images taint a canvas.
-            return (file.Value, false);
+            return (file.Value, false, url);
         }
 
         if (url.IsData)
@@ -603,7 +618,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return null;
             }
 
-            return (payload.Bytes, true);
+            return (payload.Bytes, true, url);
         }
 
         if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
@@ -632,6 +647,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            Metadata = ImageRequest,
+            Csp = _client.Csp,
         };
         var response = await _sharedHttp.FetchSubresourceAsync(request, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
@@ -647,7 +664,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             return null;
         }
 
-        return (response.Value.Body, response.Value.Type != ResponseType.Opaque);
+        return (response.Value.Body, response.Value.Type != ResponseType.Opaque, response.Value.Url);
     }
 
     /// <summary>Decodes an SVG with the managed rasterizer and any other

@@ -388,6 +388,7 @@ public static class WebAssemblyBinding
 
     private static WasmModule DecodeModule(JsRealm realm, JsObject compileErrorProto, JsValue value)
     {
+        EnsureMayCompile(realm, compileErrorProto);
         try
         {
             return WasmModule.FromBytes(SharedEngine, "starling", CoreWebApiBinding.BytesFromBufferSource(realm, value));
@@ -404,6 +405,7 @@ public static class WebAssemblyBinding
 
     private static WasmModule DecodeModule(JsRealm realm, JsObject compileErrorProto, byte[] bytes)
     {
+        EnsureMayCompile(realm, compileErrorProto);
         try
         {
             return WasmModule.FromBytes(SharedEngine, "starling", bytes);
@@ -411,6 +413,16 @@ public static class WebAssemblyBinding
         catch (Exception ex)
         {
             throw new JsThrow(NewWasmError(compileErrorProto, ex.Message));
+        }
+    }
+
+    // [WASM-JS-API] "compile a WebAssembly module" runs HostEnsureCanCompileWasmBytes first.
+    private static void EnsureMayCompile(JsRealm realm, JsObject compileErrorProto)
+    {
+        if (!StringCompilation.AllowsWasm(realm))
+        {
+            throw new JsThrow(NewWasmError(compileErrorProto,
+                "Refused to compile WebAssembly because neither 'unsafe-eval' nor 'wasm-unsafe-eval' is an allowed source of script."));
         }
     }
 

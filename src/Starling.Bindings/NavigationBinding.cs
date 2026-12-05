@@ -791,6 +791,11 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return false;
         }
 
+        if (Url.UrlParser.Parse(target.Url) is { IsOk: true } action && !DocumentDirectives.AllowsFormAction(Document, action.Value))
+        {
+            return true;
+        }
+
         // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
         var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
         var outcome = NavigationOutcome.Handled;
@@ -1469,6 +1474,12 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     private void NavigateToJavaScriptUrl(string url, Url.Origin initiator)
     {
         if (initiator != OwnOrigin || DocumentSandboxing.ScriptingDisabled(Document))
+        {
+            return;
+        }
+
+        // CSP §4.2.4 "Should navigation request of type be blocked": a javascript: URL is inline script.
+        if (!InlineCsp.AllowsJavaScriptUrl(Document, url))
         {
             return;
         }

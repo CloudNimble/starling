@@ -37,8 +37,9 @@ public sealed class ModuleHostBytesTests
             """;
         var runtime = new JsRuntime();
         using var http = new StarlingHttpClient();
-        var host = new StarlingModuleHost(UrlParser.Parse(server.BaseUrl + "/index.html").Value, (url, _) =>
-            Task.FromResult<string?>(url.Path.EndsWith("/entry.js", StringComparison.Ordinal) ? entry : null), http);
+        var documentUrl = UrlParser.Parse(server.BaseUrl + "/index.html").Value;
+        var host = new StarlingModuleHost(documentUrl, (url, _) =>
+            Task.FromResult<string?>(url.Path.EndsWith("/entry.js", StringComparison.Ordinal) ? entry : null), http, () => NoPolicy(documentUrl));
 
         await Task.Run(() => new ModuleLoader(runtime, host).LoadAndEvaluate("./entry.js"));
 
@@ -69,5 +70,8 @@ public sealed class ModuleHostBytesTests
 
     private static StarlingModuleHost NewHost(StarlingHttpClient http) =>
         new(UrlParser.Parse("http://127.0.0.1/").Value,
-            (_, _) => Task.FromResult<string?>(null), http);
+            (_, _) => Task.FromResult<string?>(null), http, () => NoPolicy(UrlParser.Parse("http://127.0.0.1/").Value));
+
+    private static Starling.Net.Csp.CspList NoPolicy(global::Starling.Url.Url url) =>
+        new(Starling.Net.Csp.CspSelfOrigin.Of(global::Starling.Url.Origin.Of(url), url), []);
 }

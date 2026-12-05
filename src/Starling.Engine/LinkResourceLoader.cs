@@ -5,6 +5,7 @@ using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -368,7 +369,7 @@ internal sealed class LinkResourceLoader
             // subresources, the imported sheets. A failed import does not fail
             // the link, as CSSOM gives it no effect on the importing sheet.
             var cancel = CancellationTokenSource.CreateLinkedTokenSource(_ct);
-            var sheetFetch = LoadLinkSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link), cancel.Token);
+            var sheetFetch = LoadLinkSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link), link, cancel.Token);
             return new Request(link, sheetFetch, () =>
             {
                 var loaded = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
@@ -410,7 +411,8 @@ internal sealed class LinkResourceLoader
 
         var url = parsed.Value;
         var moduleFetch = _scripts.FetchSourceAsync(
-            url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous, _ct);
+            url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous,
+            SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp, _ct);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is not null && _session.PreloadModule(url), null);
     }
@@ -429,9 +431,10 @@ internal sealed class LinkResourceLoader
         var url = parsed.Value;
         var fetch = asValue.ToLowerInvariant() switch
         {
-            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), _ct)),
-            "script" => Succeeded(_scripts.FetchSourceAsync(url, SubresourceFetch.ModeOf(link), _ct)),
-            var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link)),
+            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), link, _ct)),
+            "script" => Succeeded(_scripts.FetchSourceAsync(url, SubresourceFetch.ModeOf(link),
+                SubresourceFetch.MetadataOf(link, RequestDestination.Script), SubresourceFetch.ClientFor(_client, link).Csp, _ct)),
+            var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link), link),
         };
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);
 
@@ -439,7 +442,25 @@ internal sealed class LinkResourceLoader
             await fetch.ConfigureAwait(false) is not null;
     }
 
-    private async Task<bool> FetchPreloadAsync(StarlingUrl url, string destination, CorsSettings cors)
+    // [Fetch] the destination of a preload request is its "as" keyword.
+    private static RequestDestination PreloadDestination(string destination) => destination.ToLowerInvariant() switch
+    {
+        "audio" => RequestDestination.Audio,
+        "embed" => RequestDestination.Embed,
+        "frame" => RequestDestination.Frame,
+        "iframe" => RequestDestination.IFrame,
+        "font" => RequestDestination.Font,
+        "image" => RequestDestination.Image,
+        "manifest" => RequestDestination.Manifest,
+        "object" => RequestDestination.Object,
+        "track" => RequestDestination.Track,
+        "video" => RequestDestination.Video,
+        "worker" => RequestDestination.Worker,
+        "sharedworker" => RequestDestination.SharedWorker,
+        _ => RequestDestination.Empty,
+    };
+
+    private async Task<bool> FetchPreloadAsync(StarlingUrl url, string destination, CorsSettings cors, Element link)
     {
         // HTML §2.5.4 "create a potential-CORS request": fonts and fetches are always CORS.
         if (cors == CorsSettings.NoCors
@@ -448,13 +469,14 @@ internal sealed class LinkResourceLoader
             cors = CorsSettings.Anonymous;
         }
 
-        var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, _client, cors, "*/*", _ct).ConfigureAwait(false);
+        var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
+            SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), _ct).ConfigureAwait(false);
         return fetched.IsOk;
     }
 
-    private async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl sheetUrl, CorsSettings mode, CancellationToken ct)
+    private async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl sheetUrl, CorsSettings mode, Element link, CancellationToken ct)
     {
-        var fetched = await _stylesheets.FetchSheetAsync(sheetUrl, mode, ct).ConfigureAwait(false);
+        var fetched = await _stylesheets.FetchSheetAsync(sheetUrl, mode, link, ct).ConfigureAwait(false);
         if (fetched is null)
         {
             return null;

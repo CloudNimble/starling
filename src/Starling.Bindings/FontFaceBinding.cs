@@ -110,6 +110,7 @@ internal static class FontFaceBinding
             ? parsed.Value
             : WebSocketBinding.BaseUrl(realm, page.Document);
         var origin = EnvironmentOrigins.Of(realm, page.Document);
+        var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
@@ -133,7 +134,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, origin).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, origin, csp).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -156,11 +157,18 @@ internal static class FontFaceBinding
 
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
-    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin)
+    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Net.Csp.CspList csp)
     {
         var url = request.Url;
+        var metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font);
         try
         {
+            // [Fetch] main fetch checks CSP before it answers a data: URL too.
+            if (url.IsData && csp.BlocksRequest(metadata, "", url, url, 0))
+            {
+                return null;
+            }
+
             if (url.IsData)
             {
                 return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
@@ -186,6 +194,8 @@ internal static class FontFaceBinding
                         Cache = Net.Fetch.RequestCache.Default,
                         Integrity = "",
                         UnsafeRequest = false,
+                        Metadata = metadata,
+                        Csp = csp,
                     },
                     MaxFontBytes,
                     CancellationToken.None).ConfigureAwait(false);

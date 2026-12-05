@@ -9,6 +9,7 @@ using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Paint;
 using Starling.Url;
@@ -33,7 +34,7 @@ internal sealed class FontFaceFetcher : IDisposable
     private readonly Func<StarlingHttpClient> _httpFactory;
     // Concurrent because FetchAllAsync warms the url() fetches in parallel;
     // their cache writes (on the network continuation) can race.
-    private readonly ConcurrentDictionary<string, byte[]> _byUrl = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (byte[] Bytes, StarlingUrl Url)> _byUrl = new(StringComparer.Ordinal);
     private StarlingHttpClient? _sharedHttp;
     private readonly bool _ownsHttp;
 
@@ -298,9 +299,10 @@ internal sealed class FontFaceFetcher : IDisposable
         }
 
         var key = absolute.ToString();
+        var metadata = RequestMetadata.ScriptApi(RequestDestination.Font);
         if (_byUrl.TryGetValue(key, out var cached))
         {
-            return cached;
+            return SubresourceFetch.BlockedForCachedResponse(_client, metadata, absolute, cached.Url) ? null : cached.Bytes;
         }
 
         using var _ = StarlingTelemetry.Span("engine", "fetch_font");
@@ -311,7 +313,7 @@ internal sealed class FontFaceFetcher : IDisposable
         // with them, and script never reads their bytes.
         var mode = absolute.IsFile ? CorsSettings.NoCors : CorsSettings.Anonymous;
         var fetched = await GuardedFetch.FetchSubresourceAsync(
-            () => _sharedHttp ??= _httpFactory(), absolute, _client, mode, "*/*", ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), absolute, _client, mode, "*/*", metadata, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             FontFaceFetcherLog.FontFetchFailed(_log, key, fetched.Error);
@@ -320,7 +322,7 @@ internal sealed class FontFaceFetcher : IDisposable
         }
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
-        _byUrl[key] = fetched.Value.Bytes;
+        _byUrl[key] = (fetched.Value.Bytes, fetched.Value.Url);
         return fetched.Value.Bytes;
     }
 

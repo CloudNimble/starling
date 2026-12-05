@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Layout.Text;
-using Starling.Net;
 using Starling.Paint;
 using Starling.Spec;
 using Starling.Url;
@@ -206,7 +205,7 @@ public sealed class FontFaceFetcherTests
         using var fetcher = new FontFaceFetcher(
             NullLoggerFactory.Instance,
             () => throw new InvalidOperationException("file: sources must not reach the HTTP client"),
-            new FetchClient(sheetUrl, Origin.Of(sheetUrl)));
+            TestFetchClients.Create(sheetUrl, Origin.Of(sheetUrl)));
 
         await fetcher.FetchAllAsync([(CssParser.ParseStyleSheet(css), sheetUrl)], MediaContext.Default, registry, CancellationToken.None);
         return registry;

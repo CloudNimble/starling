@@ -80,6 +80,13 @@ public sealed partial class JsRealm
     /// <c>eval</c> stands for, or null when <c>eval</c> returns the object unchanged.</summary>
     public Func<JsObject, string?>? HostGetCodeForEval { get; set; }
 
+    /// <summary>ECMA-262 HostEnsureCanCompileStrings: called with the code
+    /// before <c>eval</c> or a dynamic function constructor parses a string. It
+    /// throws to refuse. Null allows every string.</summary>
+    public Action<string>? HostEnsureCanCompileStrings { get; set; }
+
+    internal void EnsureCanCompileStrings(string code) => HostEnsureCanCompileStrings?.Invoke(code);
+
     // ECMA-262 §19.2.1.1 PerformEval steps 2 and 3.
     internal JsValue CodeForEval(JsValue x) =>
         x.IsObject && HostGetCodeForEval?.Invoke(x.AsObject) is { } code ? JsValue.String(code) : x;

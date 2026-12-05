@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using AwesomeAssertions;
+using Starling.Net.Csp;
 using Starling.Net.Http;
 using Starling.Net.Http.Cookies;
 using Starling.Url;
@@ -16,6 +17,38 @@ namespace Starling.Net.Tests.WebSockets;
 [TestClass]
 public sealed class WebSocketTransportTests
 {
+    private static readonly CspList NoPolicy = Policy("https://page.test/", "");
+
+    private static CspList Policy(string page, string policy)
+    {
+        var url = UrlParser.Parse(page).Value;
+        return new CspList(CspSelfOrigin.Of(Origin.Of(url), url),
+            policy.Length == 0 ? [] : [ContentSecurityPolicy.Parse(policy, CspDisposition.Enforce, CspSource.Header)]);
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("csp3", "https://w3c.github.io/webappsec-csp/#should-block-request", "4.1.2 Should request be blocked by Content Security Policy?")]
+    public async Task Connect_src_self_allows_the_page_host_over_ws_and_blocks_another_before_the_handshake()
+    {
+        var handshakes = 0;
+        await using var server = LoopbackServer.Start(async ctx =>
+        {
+            Interlocked.Increment(ref handshakes);
+            var ws = (await ctx.AcceptWebSocketAsync(null)).WebSocket;
+            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        });
+        using var client = new StarlingHttpClient();
+
+        var blocked = await client.ConnectWebSocketAsync(Ws(server.Port), [], "null", Policy("http://127.0.0.1:1/", "connect-src 'self'"), CancellationToken.None);
+        var allowed = await client.ConnectWebSocketAsync(Ws(server.Port), [], "null", Policy(Http(server.Port).ToString(), "connect-src 'self'"), CancellationToken.None);
+
+        blocked.IsErr.Should().BeTrue();
+        blocked.Error.Should().Be(NetworkError.BlockedByContentSecurityPolicy);
+        allowed.IsOk.Should().BeTrue();
+        handshakes.Should().Be(1);
+        allowed.Value.Dispose();
+    }
+
     [TestMethod]
     public async Task Handshake_sends_origin_cookies_and_user_agent_and_stores_set_cookie()
     {
@@ -35,7 +68,7 @@ public sealed class WebSocketTransportTests
         jar.StoreFromHeaders(Http(server.Port), ["sid=abc; Path=/"]);
         using var client = new StarlingHttpClient(new StarlingHttpClientOptions { CookieJar = jar });
 
-        var result = await client.ConnectWebSocketAsync(Ws(server.Port), ["chat", "other"], "https://page.test", CancellationToken.None);
+        var result = await client.ConnectWebSocketAsync(Ws(server.Port), ["chat", "other"], "https://page.test", NoPolicy, CancellationToken.None);
 
         result.IsOk.Should().BeTrue();
         using var connection = result.Value;
@@ -57,7 +90,7 @@ public sealed class WebSocketTransportTests
         });
         using var client = new StarlingHttpClient();
 
-        var result = await client.ConnectWebSocketAsync(Ws(server.Port), [], "null", CancellationToken.None);
+        var result = await client.ConnectWebSocketAsync(Ws(server.Port), [], "null", NoPolicy, CancellationToken.None);
 
         result.IsErr.Should().BeTrue();
     }
@@ -73,7 +106,7 @@ public sealed class WebSocketTransportTests
             ws.Abort();
         });
         var client = new StarlingHttpClient();
-        var connection = (await client.ConnectWebSocketAsync(Ws(server.Port), [], "null", CancellationToken.None)).Value;
+        var connection = (await client.ConnectWebSocketAsync(Ws(server.Port), [], "null", NoPolicy, CancellationToken.None)).Value;
 
         client.Dispose();
 

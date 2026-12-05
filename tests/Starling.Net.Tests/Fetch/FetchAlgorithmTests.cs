@@ -3,6 +3,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using AwesomeAssertions;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Net.Http.Cookies;
@@ -548,14 +549,16 @@ public sealed class FetchAlgorithmTests
         result.Error.Kind.Should().Be(FetchFailureKind.Transport);
     }
 
-    internal static NetworkRequest Request(string url, string origin = PageOrigin) => new()
+    internal static NetworkRequest Request(string url, string origin = PageOrigin) => Request(url, origin, NoPolicy(origin));
+
+    internal static NetworkRequest Request(string url, string origin, CspList csp) => new()
     {
         Method = "GET",
         Url = UrlParser.Parse(url).Value,
         BlobUrlEntry = null,
         Headers = new HttpHeaders(),
         Body = null,
-        Origin = Starling.Url.Origin.Of(UrlParser.Parse(origin).Value),
+        Origin = csp.SelfOrigin.Origin,
         Referrer = null,
         ReferrerPolicy = ReferrerPolicy.Unset,
         Mode = RequestMode.Cors,
@@ -564,7 +567,15 @@ public sealed class FetchAlgorithmTests
         Cache = RequestCache.Default,
         Integrity = "",
         UnsafeRequest = true,
+        Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
+        Csp = csp,
     };
+
+    private static CspList NoPolicy(string origin)
+    {
+        var url = UrlParser.Parse(origin).Value;
+        return new CspList(CspSelfOrigin.Of(Starling.Url.Origin.Of(url), url), []);
+    }
 
     private static async Task<string> ReadAsync(NetworkResponse response)
     {

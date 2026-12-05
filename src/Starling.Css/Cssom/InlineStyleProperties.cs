@@ -18,6 +18,7 @@ public static class InlineStyleProperties
                 }
                 else
                 {
+                    InlineStylePolicy.CssomWrote(element, value);
                     element.SetAttribute("style", value);
                 }
             }
@@ -132,7 +133,9 @@ public static class InlineStyleProperties
         }
         else
         {
-            element.SetAttribute("style", string.Join("; ", pairs.Select(p => $"{p.Key}: {p.Value}")));
+            var text = string.Join("; ", pairs.Select(p => $"{p.Key}: {p.Value}"));
+            InlineStylePolicy.CssomWrote(element, text);
+            element.SetAttribute("style", text);
         }
     }
 }

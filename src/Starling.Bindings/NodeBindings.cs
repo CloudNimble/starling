@@ -272,7 +272,7 @@ public static class NodeBindings
 
             var parent = Starling.Url.UrlParser.Parse(documentUrl).Match(url => url, _ => (Starling.Url.Url?)null);
             var resolved = Starling.Url.UrlParser.Parse(href, parent);
-            if (resolved.IsOk)
+            if (resolved.IsOk && DocumentDirectives.AllowsBase(el, resolved.Value))
             {
                 return resolved.Value.ToString();
             }

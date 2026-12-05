@@ -123,6 +123,7 @@ public static class FunctionCtor
             paramList = sb.ToString();
             body = AbstractOperations.ToStringJs(vm, args[^1]);
         }
+        realm.EnsureCanCompileStrings("function anonymous(" + paramList + "\n) {\n" + body + "\n}");
         CheckDynamicFunctionParts(realm, "function", paramList, body);
         // The newline before ')' guards against a `//`-comment in the last
         // parameter chunk; the newline before '}' likewise guards the body.

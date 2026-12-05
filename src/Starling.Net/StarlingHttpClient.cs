@@ -459,4 +459,7 @@ public enum NetworkError
 
     /// <summary>The body is longer than the caller's limit.</summary>
     ResponseTooLarge,
+
+    /// <summary>A Content Security Policy blocked the request.</summary>
+    BlockedByContentSecurityPolicy,
 }

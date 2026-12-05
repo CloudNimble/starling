@@ -425,7 +425,7 @@ public static partial class IFrameBinding
         var loop = WindowEventLoop.For(parentRealm);
         var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
         var token = fetch.Token;
-        var client = FrameClient(parentRealm, parentEnv);
+        var client = FrameClient(parentRealm, parentEnv, frame);
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
@@ -436,7 +436,7 @@ public static partial class IFrameBinding
             var fetched = Result<DocumentBody, string>.Err("The fetch was aborted.");
             try
             {
-                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, token).ConfigureAwait(false);
+                fetched = await FetchFrameDocumentAsync(client, parentEnv, resolved, frame, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -508,14 +508,15 @@ public static partial class IFrameBinding
 
         var body = fetched.Value;
         var url = body.Url.ToString();
-        if (!MayLoad(frame, url) || !AllowsEmbedding(parentRealm, frame, url, body.XFrameOptions))
+        // frame-ancestors and sandbox come from the final response, after redirects.
+        if (!MayLoad(frame, url) || !AllowsEmbedding(parentRealm, frame, url, body))
         {
             IFrameBindingLog.SubframeRefused(parent.Log, url);
             ShowErrorDocument(ctx, sandboxingFlags);
             return;
         }
 
-        LoadIntoFrame(ctx, parent, url, HtmlEncodingSniffer.Decode(body.ContentType, body.Bytes), body.ContentType, sandboxingFlags, ct);
+        LoadIntoFrame(ctx, parent, url, body, sandboxingFlags, ct);
     }
 
     // A frame load that waited for a slot runs if the frame still wants it.
@@ -548,11 +549,18 @@ public static partial class IFrameBinding
         AssignDocument(context, document, "about:blank", sandboxingFlags);
     }
 
+    private static Net.Csp.RequestDestination FrameDestination(Element frame) =>
+        frame.LocalName == "frame" ? Net.Csp.RequestDestination.Frame : Net.Csp.RequestDestination.IFrame;
+
     private static void LoadIntoFrame(
-        BrowsingContext ctx, ParentEnv parent, string url, DecodedHtml body, string contentType, SandboxingFlagSet sandboxingFlags,
+        BrowsingContext ctx, ParentEnv parent, string url, DocumentBody body, SandboxingFlagSet sandboxingFlags,
         CancellationToken ct)
     {
-        AssignDocument(ctx, FrameDocumentParser.Parse(body, contentType, sandboxingFlags), url, sandboxingFlags);
+        // The flags apply before parsing, so <noscript> parses with scripting disabled.
+        sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
+        var document = FrameDocumentParser.Parse(HtmlEncodingSniffer.Decode(body.ContentType, body.Bytes), body.ContentType, sandboxingFlags);
+        AssignDocument(ctx, document, url, sandboxingFlags);
+        EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
@@ -598,7 +606,7 @@ public static partial class IFrameBinding
 
                 try
                 {
-                    source = FetchFrameScript(ctx, parent, frameUrl, resolved, ct);
+                    source = FetchFrameScript(ctx, parent, frameUrl, resolved, sc, ct);
                     label = resolved;
                 }
                 catch (Exception ex)
@@ -611,6 +619,10 @@ public static partial class IFrameBinding
             {
                 source = sc.TextContent;
                 label = "<inline:" + frameUrl + ">";
+                if (!InlineCsp.AllowsScript(sc, source))
+                {
+                    continue;
+                }
             }
 
             if (session is not null)
@@ -704,7 +716,7 @@ public static partial class IFrameBinding
             Result<DocumentBody, string> fetched;
             try
             {
-                fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv), parentEnv, resolved, deadline.Token).GetAwaiter().GetResult();
+                fetched = FetchFrameDocumentAsync(FrameClient(parentRealm, parentEnv, frame), parentEnv, resolved, frame, deadline.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException ex)
             {

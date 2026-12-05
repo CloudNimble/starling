@@ -4,11 +4,13 @@ using Starling.Bindings.Backend;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Bytecode;
+using Starling.Js.Hosting;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Modules;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Url;
 using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 using StarlingUrl = global::Starling.Url.Url;
@@ -30,6 +32,8 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl,
     /// constructor parsed it, so revoking the URL afterwards does not stop the worker.</summary>
     public BlobUrlEntry? ScriptBlob { get; init; }
 
+    /// <summary>The policies of the document that creates the worker.</summary>
+    public required CspList CreatorPolicies { get; init; }
     /// <summary>[HTML] Whether the worker is a secure context: a dedicated
     /// worker is one exactly when its creator is.</summary>
     public required bool IsSecureContext { get; init; }
@@ -68,11 +72,14 @@ internal sealed class DedicatedWorkerScope
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http);
+        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, () => Policies);
         _modules = new ModuleLoader(_runtime, _moduleHost);
     }
 
     public JsRealm Realm { get; }
+
+    // Boot sets the worker's own list before any of its scripts run.
+    private CspList Policies => DocumentCsp.For(_clientDocument) ?? _start.CreatorPolicies;
 
     /// <summary>Runs first on the worker thread: create the realm and return
     /// the steps of the worker's event loop.</summary>
@@ -98,7 +105,7 @@ internal sealed class DedicatedWorkerScope
     public void Boot()
     {
         var kind = _start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
-        var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, _start.ClientOrigin, kind, _thread.Termination)
+        var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, _start.ClientOrigin, _start.CreatorPolicies, kind, _thread.Termination)
             .GetAwaiter().GetResult();
         if (fetched.IsErr)
         {
@@ -111,6 +118,12 @@ internal sealed class DedicatedWorkerScope
         var script = fetched.Value;
         _url = script.Url;
         WindowBinding.SetParsedDocumentUrl(_clientDocument, _url.ToString());
+
+        // HTML "run a worker": a worker from a local scheme copies its
+        // creator's policy container; any other worker takes its response's policies.
+        DocumentCsp.Set(_clientDocument, _start.ScriptUrl.IsData || _start.ScriptUrl.IsBlob
+            ? _start.CreatorPolicies.Clone()
+            : new CspList(CspSelfOrigin.Of(_origin, _url), script.Policies));
         _location = new WorkerLocation(_url);
         if (_start.IsModule)
         {
@@ -181,6 +194,8 @@ internal sealed class DedicatedWorkerScope
         CryptoBinding.Install(_runtime);
         FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _origin);
         WebAssemblyBinding.Install(_runtime);
+        // Violation events fire only in windows.
+        StringCompilation.Install(realm, () => Policies, static _ => { });
         GeometryBindings.Install(realm);
 
         InstallGlobalScope();
@@ -304,7 +319,7 @@ internal sealed class DedicatedWorkerScope
 
         foreach (var (url, blob) in urls)
         {
-            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, WorkerScriptKind.ImportedScript, _thread.Termination)
+            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, WorkerScriptKind.ImportedScript, _thread.Termination)
                 .GetAwaiter().GetResult();
             if (fetched.IsErr)
             {
@@ -379,7 +394,7 @@ internal sealed class DedicatedWorkerScope
     private async Task<string?> FetchModule(StarlingUrl url, CancellationToken ct)
     {
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
-        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, Policies, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
     }
 }

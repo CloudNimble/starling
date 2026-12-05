@@ -108,10 +108,10 @@ public sealed class ScriptWebSocket
     public BinaryType BinaryType { get; set; }
 
     /// <summary>Creates the socket and starts the opening handshake.
-    /// <paramref name="origin"/> is the document's serialized origin.
-    /// <paramref name="dispatch"/> runs in posted tasks and fires events on the
+    /// <paramref name="origin"/> is the document's serialized origin and
+    /// <paramref name="csp"/> its CSP list. <paramref name="dispatch"/> runs in posted tasks and fires events on the
     /// script object.</summary>
-    public static ScriptWebSocket Open(WebSocketTarget target, string origin, ScriptTaskHost host, Action<WebSocketEvent> dispatch)
+    public static ScriptWebSocket Open(WebSocketTarget target, string origin, Csp.CspList csp, ScriptTaskHost host, Action<WebSocketEvent> dispatch)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(origin);
@@ -121,7 +121,7 @@ public sealed class ScriptWebSocket
         // Count the handshake from the constructor on, so a page that checks
         // for idle right after creating the socket already sees it.
         var handshake = host.TrackPending();
-        _ = Task.Run(() => socket.RunAsync(origin, handshake), CancellationToken.None);
+        _ = Task.Run(() => socket.RunAsync(origin, csp, handshake), CancellationToken.None);
         return socket;
     }
 
@@ -194,7 +194,7 @@ public sealed class ScriptWebSocket
         return true;
     }
 
-    private async Task RunAsync(string origin, IDisposable handshake)
+    private async Task RunAsync(string origin, Csp.CspList csp, IDisposable handshake)
     {
         var lifetime = _host.Lifetime;
         WebSocketConnection connection;
@@ -203,7 +203,7 @@ public sealed class ScriptWebSocket
         {
             try
             {
-                var result = await _host.Client.ConnectWebSocketAsync(_target.Url, _target.Protocols, origin, connectCts.Token).ConfigureAwait(false);
+                var result = await _host.Client.ConnectWebSocketAsync(_target.Url, _target.Protocols, origin, csp, connectCts.Token).ConfigureAwait(false);
                 if (result.IsErr)
                 {
                     PostFinal(new WebSocketEvent.Failed());

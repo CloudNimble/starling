@@ -18,7 +18,7 @@ public sealed class ImageLoadLimitTests
         using var client = new StarlingHttpClient();
         var document = HtmlParser.Parse("<body>" + string.Concat(paths.Select(p => $"<img src=\"{p}\">")) + "</body>");
         var page = UrlParser.Parse(server.Origin + "/").Value;
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), limits);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, TestFetchClients.Create(page, Origin.Of(page)), limits);
 
         await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 
@@ -60,7 +60,7 @@ public sealed class ImageLoadLimitTests
         var document = HtmlParser.Parse("<body><img src=\"/a.svg\"></body>");
         var page = UrlParser.Parse(server.Origin + "/").Value;
         var pixels = new PixelBudget(600);
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), new ImageLoadLimits(1, 1 << 20, 1 << 30), frames: null, pixels);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, TestFetchClients.Create(page, Origin.Of(page)), new ImageLoadLimits(1, 1 << 20, 1 << 30), frames: null, pixels);
         var canvas = new PixelScope(pixels);
 
         // A canvas holds 400 of the 600 bytes, so the 400-byte image does not load until it lets go.
@@ -92,7 +92,7 @@ public sealed class ImageLoadLimitTests
         using var client = new StarlingHttpClient();
         var document = HtmlParser.Parse("<body>" + string.Concat(paths.Select(p => $"<img src=\"{p}\">")) + "</body>");
         var page = UrlParser.Parse($"http://127.0.0.1:{server.Port}/").Value;
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), new ImageLoadLimits(2, 1 << 20, 1 << 30));
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, TestFetchClients.Create(page, Origin.Of(page)), new ImageLoadLimits(2, 1 << 20, 1 << 30));
 
         await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 

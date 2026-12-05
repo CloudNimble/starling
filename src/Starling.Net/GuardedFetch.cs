@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Immutable;
 using Starling.Common;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
@@ -10,7 +12,8 @@ namespace Starling.Net;
 /// <summary>The document a resource is fetched for.</summary>
 /// <param name="Url">The document's URL. Only a <c>file:</c> document reads <c>file:</c> URLs.</param>
 /// <param name="Origin">The document's one origin record, so an opaque origin matches only itself.</param>
-public sealed record FetchClient(StarlingUrl Url, Origin Origin);
+/// <param name="Csp">The document's CSP list, which every fetch checks.</param>
+public sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp);
 
 /// <summary>A subresource response body.</summary>
 /// <param name="Bytes">The body, at most <see cref="GuardedFetch.MaxResponseBytes"/> long.</param>
@@ -24,7 +27,9 @@ public sealed record SubresourceBody(byte[] Bytes, string? ContentType, bool Cor
 /// <param name="ContentType">The Content-Type header, or the type that a file's extension implies.</param>
 /// <param name="XFrameOptions">The values of the <c>X-Frame-Options</c> headers. Empty for a file.</param>
 /// <param name="Url">The URL after redirects. The document takes its URL and origin from it.</param>
-public sealed record DocumentBody(byte[] Bytes, string ContentType, IReadOnlyList<string> XFrameOptions, StarlingUrl Url);
+/// <param name="Policies">The policies that the final response's CSP headers deliver. Empty for a file.</param>
+public sealed record DocumentBody(
+    byte[] Bytes, string ContentType, IReadOnlyList<string> XFrameOptions, StarlingUrl Url, ImmutableArray<ContentSecurityPolicy> Policies);
 
 /// <summary>
 /// The one fetch path for what a document loads: its style sheets, scripts,
@@ -52,14 +57,22 @@ public static class GuardedFetch
     /// <param name="client">The document the resource is fetched for.</param>
     /// <param name="mode">The element's CORS settings.</param>
     /// <param name="accept">The <c>Accept</c> header.</param>
+    /// <param name="metadata">The request's destination, nonce and parser metadata, for the CSP check.</param>
     /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
     public static async Task<Result<SubresourceBody, string>> FetchSubresourceAsync(
         Func<StarlingHttpClient> http, StarlingUrl url, FetchClient client, CorsSettings mode, string accept,
-        CancellationToken ct)
+        RequestMetadata metadata, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(client);
+        // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
+        // The network path checks every hop itself.
+        if ((url.IsData || url.IsFile) && client.Csp.BlocksRequest(metadata, "", url, url, 0))
+        {
+            return Result<SubresourceBody, string>.Err(CspList.BlockedMessage);
+        }
+
         if (url.IsData)
         {
             return DataUrl.TryDecode(url, out var payload) && payload.Bytes.Length <= MaxResponseBytes
@@ -89,7 +102,7 @@ public static class GuardedFetch
 
         var request = Request(url, client, accept,
             mode == CorsSettings.NoCors ? RequestMode.NoCors : RequestMode.Cors,
-            mode == CorsSettings.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include);
+            mode == CorsSettings.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include, metadata);
         var response = await http().FetchSubresourceAsync(request, MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
         {
@@ -110,19 +123,26 @@ public static class GuardedFetch
     /// included, is the same error.</summary>
     /// <param name="http">The client for an HTTP(S) or <c>blob:</c> URL, or null when the page has none.</param>
     /// <param name="url">The frame's URL.</param>
-    /// <param name="client">The document that contains the frame.</param>
+    /// <param name="client">The document that contains the frame, whose policies check every hop.</param>
+    /// <param name="destination">The frame's request destination: <c>iframe</c> or <c>frame</c>.</param>
     /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
     public static async Task<Result<DocumentBody, string>> FetchDocumentAsync(
-        StarlingHttpClient? http, StarlingUrl url, FetchClient client, CancellationToken ct)
+        StarlingHttpClient? http, StarlingUrl url, FetchClient client, RequestDestination destination, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(client);
+        var metadata = RequestMetadata.ScriptApi(destination);
         if (url.IsFile)
         {
+            if (client.Csp.BlocksRequest(metadata, "", url, url, 0))
+            {
+                return Result<DocumentBody, string>.Err(CspList.BlockedMessage);
+            }
+
             var file = await ReadFileAsync(url, client.Url, MaxResponseBytes, ct).ConfigureAwait(false);
             return file.IsErr
                 ? Result<DocumentBody, string>.Err(file.Error)
-                : Result<DocumentBody, string>.Ok(new DocumentBody(file.Value, TypeFromExtension(url.ToFileSystemPath()), [], url));
+                : Result<DocumentBody, string>.Ok(new DocumentBody(file.Value, TypeFromExtension(url.ToFileSystemPath()), [], url, []));
         }
 
         if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
@@ -136,7 +156,7 @@ public static class GuardedFetch
         }
 
         var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            RequestMode.Navigate, RequestCredentials.Include);
+            RequestMode.Navigate, RequestCredentials.Include, metadata);
         var response = await http.FetchDocumentAsync(request, MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
         {
@@ -145,7 +165,8 @@ public static class GuardedFetch
 
         var headers = response.Value.Headers;
         return Result<DocumentBody, string>.Ok(new DocumentBody(
-            response.Value.Body, headers.GetFirst("Content-Type") ?? "text/html", headers.GetAll("X-Frame-Options"), response.Value.Url));
+            response.Value.Body, headers.GetFirst("Content-Type") ?? "text/html", headers.GetAll("X-Frame-Options"), response.Value.Url,
+            CspList.PoliciesOf(headers)));
     }
 
     /// <summary>Reads the regular file at <paramref name="url"/> for a document at
@@ -226,7 +247,7 @@ public static class GuardedFetch
     }
 
     private static NetworkRequest Request(
-        StarlingUrl url, FetchClient client, string accept, RequestMode mode, RequestCredentials credentials)
+        StarlingUrl url, FetchClient client, string accept, RequestMode mode, RequestCredentials credentials, RequestMetadata metadata)
     {
         var headers = new HttpHeaders();
         headers.Set("Accept", accept);
@@ -246,6 +267,8 @@ public static class GuardedFetch
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            Metadata = metadata,
+            Csp = client.Csp,
         };
     }
 

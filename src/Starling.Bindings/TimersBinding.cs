@@ -165,6 +165,7 @@ public static class TimersBinding
         {
             try
             {
+                realm.HostEnsureCanCompileStrings?.Invoke(source);
                 var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram(), "<timer>");
                 new JsVm(runtime).Run(chunk);
             }

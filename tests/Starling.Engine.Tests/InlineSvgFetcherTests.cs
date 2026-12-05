@@ -5,7 +5,6 @@ using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Tree;
-using Starling.Net;
 using Starling.Spec;
 using Starling.Url;
 
@@ -63,7 +62,7 @@ public sealed class InlineSvgFetcherTests
 
         using var fetcher = new ImageFetcher(
             NullLoggerFactory.Instance,
-            () => throw new InvalidOperationException("inline svg must not hit the network"), new FetchClient(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
+            () => throw new InvalidOperationException("inline svg must not hit the network"), TestFetchClients.Create(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
 
         var ok = fetcher.TryResolveInlineSvg(svg, StylesOf("svg { color: rgb(0, 128, 255) }"), out var resolved);
 
@@ -95,7 +94,7 @@ public sealed class InlineSvgFetcherTests
         var svg = FirstSvg(
             """<body><svg width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="red"></rect></svg></body>""");
 
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), new FetchClient(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), TestFetchClients.Create(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
 
         var styles = StylesOf(string.Empty);
         fetcher.TryResolveInlineSvg(svg, styles, out var a).Should().BeTrue();
@@ -111,7 +110,7 @@ public sealed class InlineSvgFetcherTests
             """<body><svg width="40" height="10" viewBox="0 0 40 10"><path class="p" d="M0 0h10v10H0z"></path><path class="p" d="M20 0h10v10H20z"></path></svg></body>""");
         var styles = StylesOf(":root { --purple: #b870ff } .p:first-child { fill: var(--purple) } .p:nth-child(2) { fill: rgb(251, 143, 68) }");
 
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), new FetchClient(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), TestFetchClients.Create(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
         fetcher.TryResolveInlineSvg(svg, styles, out var image).Should().BeTrue();
 
         Pixel(image, 5, 5).Should().Be(((byte)184, (byte)112, (byte)255, (byte)255));
@@ -133,7 +132,7 @@ public sealed class InlineSvgFetcherTests
             """);
         var styles = StylesOf(":root { --canvas: #f2f5f3; --border: #d1d9e0 } .grid { fill: none; stroke-width: .5px }");
 
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), new FetchClient(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, () => throw new InvalidOperationException(), TestFetchClients.Create(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
         fetcher.TryResolveInlineSvg(svg, styles, out var image).Should().BeTrue();
 
         ShouldBeNear(Pixel(image, 10, 10), (242, 245, 243), "the canvas rect and the gradient over it share one color");
