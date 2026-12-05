@@ -56,14 +56,14 @@ public static class HtmlSerializer
             case Element element:
                 SerializeElement(element, sb);
                 break;
+            case CData cdata:
+                sb.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
+                break;
             case Text text:
                 AppendText(text.Data, parent, sb);
                 break;
             case Comment comment:
                 sb.Append("<!--").Append(comment.Data).Append("-->");
-                break;
-            case CData cdata:
-                sb.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
                 break;
             case ProcessingInstruction pi:
                 sb.Append("<?").Append(pi.Target).Append(' ').Append(pi.Data).Append('>');

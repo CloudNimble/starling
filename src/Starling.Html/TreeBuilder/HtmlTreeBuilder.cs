@@ -422,7 +422,7 @@ public sealed partial class HtmlTreeBuilder
         var prevNode = before is null ? parent.LastChild : before.PreviousSibling;
         if (prevNode is Text t)
         {
-            t.Data += data;
+            t.AppendData(data);
         }
         else
         {

@@ -4,7 +4,8 @@ namespace Starling.Dom;
 
 public sealed class DomTokenList : IReadOnlyList<string>
 {
-    private readonly Func<string> _getValue;
+    // Returns null when the associated attribute is absent.
+    private readonly Func<string?> _getValue;
     private readonly Action<string> _setValue;
 
     // Parse cache. Selector matching calls Contains for every class selector ×
@@ -16,7 +17,7 @@ public sealed class DomTokenList : IReadOnlyList<string>
     private string? _cachedRaw;
     private List<string>? _cachedTokens;
 
-    internal DomTokenList(Func<string> getValue, Action<string> setValue)
+    internal DomTokenList(Func<string?> getValue, Action<string> setValue)
     {
         _getValue = getValue;
         _setValue = setValue;
@@ -28,52 +29,75 @@ public sealed class DomTokenList : IReadOnlyList<string>
 
     public string Value
     {
-        get => _getValue(); set => _setValue(value);
+        get => _getValue() ?? string.Empty; set => _setValue(value);
     }
     public string? ItemAt(int index) => (uint)index < (uint)Count ? this[index] : null;
     public bool HasToken(string token) => IndexOfOrdinal(Tokens, token) >= 0;
 
+    /// <summary>DOM §7.1 toggle: removes a present token unless
+    /// <paramref name="force"/> is true, adds an absent one unless it is false,
+    /// and returns whether the token is now present. Writes the attribute only
+    /// when the token set changes.</summary>
     public bool Toggle(string token, bool? force)
     {
         ValidateWebToken(token);
-        bool include = force ?? !HasToken(token);
-        if (include)
+        var tokens = Tokens;
+        if (IndexOfOrdinal(tokens, token) >= 0)
         {
-            Add(token);
+            if (force == true)
+            {
+                return true;
+            }
+
+            RunUpdateSteps(Without(tokens, [token]));
+            return false;
         }
-        else
+
+        if (force == false)
         {
-            Remove(token);
+            return false;
         }
-        return include;
+
+        RunUpdateSteps(With(tokens, [token]));
+        return true;
     }
 
+    /// <summary>DOM §7.1 add: appends the absent tokens and always
+    /// re-serializes the attribute, which normalizes its whitespace and
+    /// duplicates.</summary>
     public void AddTokens(string[] tokens)
     {
         foreach (var token in tokens)
         {
             ValidateWebToken(token);
         }
-        foreach (var token in tokens)
-        {
-            Add(token);
-        }
+
+        RunUpdateSteps(With(Tokens, tokens));
     }
 
+    /// <summary>DOM §7.1 remove: drops the given tokens and always
+    /// re-serializes the attribute.</summary>
     public void RemoveTokens(string[] tokens)
     {
         foreach (var token in tokens)
         {
             ValidateWebToken(token);
         }
-        foreach (var token in tokens)
-        {
-            Remove(token);
-        }
+
+        RunUpdateSteps(Without(Tokens, tokens));
     }
 
     public bool ReplaceTokens(string oldToken, string newToken)
     {
+        ArgumentNullException.ThrowIfNull(oldToken);
+        ArgumentNullException.ThrowIfNull(newToken);
+
+        // An empty token in either argument outranks whitespace in the other.
+        if (oldToken.Length == 0 || newToken.Length == 0)
+        {
+            throw DomException.Create("SyntaxError", "The token must not be empty.");
+        }
+
         ValidateWebToken(oldToken);
         ValidateWebToken(newToken);
         return Replace(oldToken, newToken);
@@ -88,39 +112,18 @@ public sealed class DomTokenList : IReadOnlyList<string>
     public void Add(string token)
     {
         ValidateToken(token);
-        var tokens = Tokens;
-        if (IndexOfOrdinal(tokens, token) >= 0)
-        {
-            return;
-        }
-
-        var updated = new List<string>(tokens.Count + 1);
-        updated.AddRange(tokens);
-        updated.Add(token);
-        Write(updated);
+        RunUpdateSteps(With(Tokens, [token]));
     }
 
+    /// <summary>Removes <paramref name="token"/> and returns whether it was
+    /// present.</summary>
     public bool Remove(string token)
     {
         ValidateToken(token);
         var tokens = Tokens;
-        var idx = IndexOfOrdinal(tokens, token);
-        if (idx < 0)
-        {
-            return false;
-        }
-
-        var updated = new List<string>(tokens.Count - 1);
-        for (var i = 0; i < tokens.Count; i++)
-        {
-            if (i != idx)
-            {
-                updated.Add(tokens[i]);
-            }
-        }
-
-        Write(updated);
-        return true;
+        var present = IndexOfOrdinal(tokens, token) >= 0;
+        RunUpdateSteps(Without(tokens, [token]));
+        return present;
     }
 
     /// <summary>DOM §7.1 replace: swap <paramref name="oldToken"/> for
@@ -168,13 +171,13 @@ public sealed class DomTokenList : IReadOnlyList<string>
     {
         get
         {
-            var raw = _getValue();
+            var raw = _getValue() ?? string.Empty;
             if (_cachedTokens is not null && string.Equals(raw, _cachedRaw, StringComparison.Ordinal))
             {
                 return _cachedTokens;
             }
 
-            var split = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var split = raw.Split(AsciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
             var tokens = new List<string>(split.Length);
             foreach (var t in split)
             {
@@ -188,6 +191,49 @@ public sealed class DomTokenList : IReadOnlyList<string>
             _cachedTokens = tokens;
             return tokens;
         }
+    }
+
+    private static readonly char[] AsciiWhitespace = [' ', '\t', '\n', '\f', '\r'];
+
+    private static List<string> With(List<string> tokens, string[] added)
+    {
+        var updated = new List<string>(tokens.Count + added.Length);
+        updated.AddRange(tokens);
+        foreach (var token in added)
+        {
+            if (IndexOfOrdinal(updated, token) < 0)
+            {
+                updated.Add(token);
+            }
+        }
+
+        return updated;
+    }
+
+    private static List<string> Without(List<string> tokens, string[] removed)
+    {
+        var updated = new List<string>(tokens.Count);
+        foreach (var token in tokens)
+        {
+            if (Array.IndexOf(removed, token) < 0)
+            {
+                updated.Add(token);
+            }
+        }
+
+        return updated;
+    }
+
+    /// <summary>DOM §7.1 update steps: an absent attribute stays absent while
+    /// the token set is empty; otherwise the set is serialized into it.</summary>
+    private void RunUpdateSteps(List<string> tokens)
+    {
+        if (tokens.Count == 0 && _getValue() is null)
+        {
+            return;
+        }
+
+        Write(tokens);
     }
 
     /// <summary>Serializes <paramref name="tokens"/> into the attribute and

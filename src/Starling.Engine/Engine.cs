@@ -2258,9 +2258,6 @@ public sealed partial class StarlingEngine
             case Text text:
                 buffer.Append(text.Data);
                 return;
-            case CData cdata:
-                buffer.Append(cdata.Data);
-                return;
             // These elements are `display: none` in the UA stylesheet so they
             // contribute no rendered text. `noscript` is hidden when scripting
             // is enabled (WHATWG HTML §15.3.1) — the engine always runs JS, so

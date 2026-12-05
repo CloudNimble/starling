@@ -13,33 +13,14 @@ namespace Starling.Bindings;
 /// </summary>
 public static class NodeBindings
 {
-    // Per-realm CharacterData / Text / Comment / etc. prototypes, stored so
-    // DomWrappers.WrapNode can route wrappers to the correct prototype chain.
-    // The tuple holds (TextProto, CommentProto, CDataProto, DocFragProto, PIProto).
-    private static readonly ConditionalWeakTable<JsRealm, CharDataProtos> CharDataProtosPerRealm = new();
+    private static readonly ConditionalWeakTable<JsRealm, JsObject> CDataSectionPrototypes = new();
 
     // Per-realm prototypes for non-HTML element namespaces (SVGElement,
     // MathMLElement), consulted by DomWrappers when wrapping an element.
     internal static readonly ConditionalWeakTable<JsRealm, FrozenDictionary<string, JsObject>> ElementPrototypesByNamespace = new();
 
-    internal static JsObject? CharDataProtoFor(JsRealm realm, Node node)
-    {
-        if (!CharDataProtosPerRealm.TryGetValue(realm, out var p))
-        {
-            return null;
-        }
-
-        return node switch
-        {
-            Text => p.TextProto,
-            CData => p.CDataProto,
-            Comment => p.CommentProto,
-            ProcessingInstruction => p.PIProto,
-            DocumentFragment => p.DocFragProto,
-            CharacterData => p.CharDataProto,
-            _ => null,
-        };
-    }
+    internal static JsObject? CDataSectionPrototypeFor(JsRealm realm)
+        => CDataSectionPrototypes.TryGetValue(realm, out var proto) ? proto : null;
 
     public static void Install(JsRealm realm)
     {
@@ -192,9 +173,7 @@ public static class NodeBindings
             if (DomWrappers.UnwrapNode(thisV) is CharacterData cd)
             {
                 var s = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                var at = cd.Data.Length;
-                cd.Data += s;
-                Starling.Dom.DomRange.OnReplaceData(cd, at, 0, s.Length);
+                cd.AppendData(s);
             }
             return JsValue.Undefined;
         }, length: 1);
@@ -208,8 +187,7 @@ public static class NodeBindings
             var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
             var s = args.Length > 1 ? IdlMarshal.ToDomString(realm, args[1]) : "";
             offset = Math.Max(0, Math.Min(offset, cd.Data.Length));
-            cd.Data = cd.Data[..offset] + s + cd.Data[offset..];
-            Starling.Dom.DomRange.OnReplaceData(cd, offset, 0, s.Length);
+            cd.InsertData((uint)offset, s);
             return JsValue.Undefined;
         }, length: 2);
         EventTargetBinding.DefineMethod(realm, nodeProto, "deleteData", (thisV, args) =>
@@ -223,8 +201,7 @@ public static class NodeBindings
             var count = args.Length > 1 ? (int)JsValue.ToNumber(args[1]) : 0;
             offset = Math.Max(0, Math.Min(offset, cd.Data.Length));
             count = Math.Max(0, Math.Min(count, cd.Data.Length - offset));
-            cd.Data = cd.Data[..offset] + cd.Data[(offset + count)..];
-            Starling.Dom.DomRange.OnReplaceData(cd, offset, count, 0);
+            cd.DeleteData((uint)offset, (uint)count);
             return JsValue.Undefined;
         }, length: 2);
         EventTargetBinding.DefineMethod(realm, nodeProto, "replaceData", (thisV, args) =>
@@ -250,14 +227,9 @@ public static class NodeBindings
 
             var o = (int)offset;
             var realCount = (int)Math.Min(count, len - o);
-            cd.Data = cd.Data[..o] + s + cd.Data[(o + realCount)..];
-            Starling.Dom.DomRange.OnReplaceData(cd, o, realCount, s.Length);
+            cd.ReplaceData((uint)o, (uint)realCount, s);
             return JsValue.Undefined;
         }, length: 3);
-        // Text.splitText(offset) — splits text node at offset. Live-Range
-        // adjustment per DOM §5.3.4 "split a Text node": the second half
-        // moves to a new node, so ranges whose container is the original
-        // text with offset > splitOffset must re-target the new node.
         EventTargetBinding.DefineMethod(realm, nodeProto, "splitText", (thisV, args) =>
         {
             if (DomWrappers.UnwrapNode(thisV) is not Text text)
@@ -267,11 +239,7 @@ public static class NodeBindings
 
             var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
             offset = Math.Max(0, Math.Min(offset, text.Data.Length));
-            var newText = (text.OwnerDocument ?? new Document()).CreateTextNode(text.Data[offset..]);
-            text.Data = text.Data[..offset];
-            text.ParentNode?.InsertBefore(newText, text.NextSibling);
-            Starling.Dom.DomRange.OnSplitText(text, newText, offset);
-            return JsValue.Object(DomWrappers.Wrap(realm, newText));
+            return JsValue.Object(DomWrappers.Wrap(realm, text.SplitText((uint)offset)));
         }, length: 1);
         // Text.wholeText — concatenation of adjacent text nodes. Simple approximation.
         EventTargetBinding.DefineAccessor(realm, nodeProto, "wholeText",
@@ -733,9 +701,7 @@ public static class NodeBindings
                 if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
                 {
                     var s = args.Length > 0 && !args[0].IsNullish ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                    var oldLen = cd.Data.Length;
                     cd.Data = s;
-                    Starling.Dom.DomRange.OnReplaceData(cd, 0, oldLen, s.Length);
                 }
                 return JsValue.Undefined;
             });
@@ -746,9 +712,7 @@ public static class NodeBindings
                 if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
                 {
                     var s = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                    var oldLen = cd.Data.Length;
                     cd.Data = s;
-                    Starling.Dom.DomRange.OnReplaceData(cd, 0, oldLen, s.Length);
                 }
                 return JsValue.Undefined;
             });
@@ -787,6 +751,18 @@ public static class NodeBindings
         realm.TextConstructor = textCtor;
         realm.GlobalObject.DefineOwnProperty("Text",
             PropertyDescriptor.Data(JsValue.Object(textCtor), writable: true, enumerable: false, configurable: true));
+
+        // CDATASection prototype inherits from Text.prototype (DOM §4.12).
+        var cdataProto = new JsObject(textProto);
+        var cdataCtor = MakeIllegalCtor(realm, "CDATASection");
+        cdataCtor.SetPrototypeOf(textCtor);
+        cdataCtor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(cdataProto), writable: false, enumerable: false, configurable: false));
+        cdataProto.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(cdataCtor), writable: true, enumerable: false, configurable: true));
+        CDataSectionPrototypes.AddOrUpdate(realm, cdataProto);
+        realm.GlobalObject.DefineOwnProperty("CDATASection",
+            PropertyDescriptor.Data(JsValue.Object(cdataCtor), writable: true, enumerable: false, configurable: true));
 
         // Comment prototype inherits from CharacterData.prototype.
         var commentProto = new JsObject(cdProto);
@@ -1230,95 +1206,8 @@ public static class NodeBindings
             PropertyDescriptor.Data(JsValue.Object(attrCtor), writable: true, enumerable: false, configurable: true));
     }
 
-    // =====================================================================
-    //  CharacterData / Text / Comment / DocumentFragment interfaces
-    //  DOM §4.10–4.11: expose constructors so `instanceof Text`,
-    //  `instanceof Comment`, `instanceof DocumentFragment` work in JS.
-    // =====================================================================
-    private static void InstallCharacterDataInterfaces(JsRealm realm)
-    {
-        var nodeProto = realm.NodePrototype!;
-
-        // CharacterData.prototype (§4.10) — inherits from Node.
-        var cdProto = new JsObject(nodeProto);
-        var cdCtor = MakeIllegalCtor(realm, "CharacterData");
-        cdCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(cdProto), writable: false, enumerable: false, configurable: false));
-        cdProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(cdCtor), writable: true, enumerable: false, configurable: true));
-        realm.GlobalObject.DefineOwnProperty("CharacterData",
-            PropertyDescriptor.Data(JsValue.Object(cdCtor), writable: true, enumerable: false, configurable: true));
-
-        // Text.prototype — inherits from CharacterData.
-        var textProto = new JsObject(cdProto);
-        var textCtor = MakeIllegalCtor(realm, "Text");
-        textCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(textProto), writable: false, enumerable: false, configurable: false));
-        textProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(textCtor), writable: true, enumerable: false, configurable: true));
-        realm.GlobalObject.DefineOwnProperty("Text",
-            PropertyDescriptor.Data(JsValue.Object(textCtor), writable: true, enumerable: false, configurable: true));
-
-        // Comment.prototype — inherits from CharacterData.
-        var commentProto = new JsObject(cdProto);
-        var commentCtor = MakeIllegalCtor(realm, "Comment");
-        commentCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(commentProto), writable: false, enumerable: false, configurable: false));
-        commentProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(commentCtor), writable: true, enumerable: false, configurable: true));
-        realm.GlobalObject.DefineOwnProperty("Comment",
-            PropertyDescriptor.Data(JsValue.Object(commentCtor), writable: true, enumerable: false, configurable: true));
-
-        // DocumentFragment.prototype — inherits from Node.
-        var dfProto = new JsObject(nodeProto);
-        var dfCtor = MakeIllegalCtor(realm, "DocumentFragment");
-        dfCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(dfProto), writable: false, enumerable: false, configurable: false));
-        dfProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(dfCtor), writable: true, enumerable: false, configurable: true));
-        realm.GlobalObject.DefineOwnProperty("DocumentFragment",
-            PropertyDescriptor.Data(JsValue.Object(dfCtor), writable: true, enumerable: false, configurable: true));
-
-        // ProcessingInstruction.prototype — inherits from CharacterData.
-        var piProto = new JsObject(cdProto);
-        var piCtor = MakeIllegalCtor(realm, "ProcessingInstruction");
-        piCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(piProto), writable: false, enumerable: false, configurable: false));
-        piProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(piCtor), writable: true, enumerable: false, configurable: true));
-        realm.GlobalObject.DefineOwnProperty("ProcessingInstruction",
-            PropertyDescriptor.Data(JsValue.Object(piCtor), writable: true, enumerable: false, configurable: true));
-
-        // CDATASection.prototype — inherits from Text.
-        var cdataProto = new JsObject(textProto);
-        var cdataCtor = MakeIllegalCtor(realm, "CDATASection");
-        cdataCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(cdataProto), writable: false, enumerable: false, configurable: false));
-        cdataProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(cdataCtor), writable: true, enumerable: false, configurable: true));
-        realm.GlobalObject.DefineOwnProperty("CDATASection",
-            PropertyDescriptor.Data(JsValue.Object(cdataCtor), writable: true, enumerable: false, configurable: true));
-
-        // Register the prototypes so DomWrappers.WrapNode can use them.
-        CharDataProtosPerRealm.Add(realm, new CharDataProtos(
-            CharDataProto: cdProto,
-            TextProto: textProto,
-            CommentProto: commentProto,
-            CDataProto: cdataProto,
-            DocFragProto: dfProto,
-            PIProto: piProto));
-    }
-
     private static JsNativeFunction MakeIllegalCtor(JsRealm realm, string name) =>
         new JsNativeFunction(realm, name, 0,
             (_, _) => throw new JsThrow(realm.NewTypeError("Illegal constructor")),
             isConstructor: false);
 }
-
-internal sealed record CharDataProtos(
-    JsObject CharDataProto,
-    JsObject TextProto,
-    JsObject CommentProto,
-    JsObject CDataProto,
-    JsObject DocFragProto,
-    JsObject PIProto);

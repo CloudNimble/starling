@@ -82,7 +82,7 @@ internal static class TokenizingHtmlParser
 
         if (stack.Peek().LastChild is Text existing)
         {
-            existing.Data += text;
+            existing.AppendData(text);
             return;
         }
 

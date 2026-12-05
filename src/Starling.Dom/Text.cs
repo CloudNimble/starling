@@ -9,24 +9,13 @@ public abstract class CharacterData : Node
         _data = data;
     }
 
+    /// <summary>Setting replaces all of the data, so live range boundaries in
+    /// this node move to offset 0 even when the value is unchanged.
+    /// <a href="https://dom.spec.whatwg.org/#dom-characterdata-data">DOM §4.10</a></summary>
     public string Data
     {
         get => _data;
-        set
-        {
-            var normalized = value ?? string.Empty;
-            if (_data == normalized)
-            {
-                return;
-            }
-
-            var oldData = _data;
-            _data = normalized;
-            OwnerDocument?.NoteCharacterDataChange(this, oldData);
-            OnTreeMutated(affectsLayout: ParentNode is null || !NeverRenders(ParentNode));
-            OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.TextChanged);
-            OwnerDocument?.CharacterDataMutated?.Invoke(this, oldData);
-        }
+        set => ReplaceDataCore(0, _data.Length, value ?? string.Empty);
     }
 
     public override string? NodeValue
@@ -77,7 +66,8 @@ public abstract class CharacterData : Node
     /// <a href="https://dom.spec.whatwg.org/#concept-cd-replace">Replace data</a>:
     /// the primitive the other mutators defer to. Removes count code units at
     /// offset (clamped to the end) and inserts data there. Throws IndexSizeError
-    /// when offset is past the end. Writing through Data fires the mutation hooks.
+    /// when offset is past the end. Live range boundaries in this node follow
+    /// the edit.
     /// </summary>
     public void ReplaceData(uint offset, uint count, string data)
     {
@@ -89,14 +79,28 @@ public abstract class CharacterData : Node
 
         uint available = (uint)_data.Length - offset;
         uint remove = count > available ? available : count;
-        Data = string.Concat(
-            _data.AsSpan(0, (int)offset),
-            data ?? string.Empty,
-            _data.AsSpan((int)(offset + remove)));
+        ReplaceDataCore((int)offset, (int)remove, data ?? string.Empty);
+    }
+
+    private void ReplaceDataCore(int offset, int count, string data)
+    {
+        var oldData = _data;
+        _data = string.Concat(oldData.AsSpan(0, offset), data, oldData.AsSpan(offset + count));
+        DomRange.OnReplaceData(this, offset, count, data.Length);
+
+        // The mutation record is due even when the data is unchanged; layout is not.
+        if (!string.Equals(oldData, _data, StringComparison.Ordinal))
+        {
+            OwnerDocument?.NoteCharacterDataChange(this, oldData);
+            OnTreeMutated(affectsLayout: ParentNode is null || !NeverRenders(ParentNode));
+            OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.TextChanged);
+        }
+
+        OwnerDocument?.CharacterDataMutated?.Invoke(this, oldData);
     }
 }
 
-public sealed class Text : CharacterData
+public class Text : CharacterData
 {
     public Text(string data) : base(data)
     {
@@ -149,7 +153,12 @@ public sealed class Text : CharacterData
         uint count = (uint)Length - offset;
         var newNode = new Text(SubstringData(offset, count)) { OwnerDocument = OwnerDocument };
 
-        ParentNode?.InsertBefore(newNode, NextSibling);
+        if (ParentNode is { } parent)
+        {
+            parent.InsertBefore(newNode, NextSibling);
+            DomRange.OnSplitText(this, newNode, (int)offset);
+        }
+
         DeleteData(offset, count);
         return newNode;
     }
@@ -166,7 +175,9 @@ public sealed class Comment : CharacterData
     public override string NodeName => "#comment";
 }
 
-public sealed class CData : CharacterData
+/// <summary>A CDATASection, which is a Text node.
+/// <a href="https://dom.spec.whatwg.org/#interface-cdatasection">DOM §4.12</a></summary>
+public sealed class CData : Text
 {
     public CData(string data) : base(data)
     {

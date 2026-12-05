@@ -384,7 +384,6 @@ internal sealed class SelectorDependencies
             {
                 Element => true,
                 Text text => text.Data.Length != 0,
-                CData data => data.Data.Length != 0,
                 _ => false,
             };
             if (content)

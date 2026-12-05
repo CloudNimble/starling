@@ -80,12 +80,59 @@ public sealed class DomRange : IAbstractRange
 
     private static readonly ConditionalWeakTable<Document, List<WeakReference<DomRange>>> LiveRanges = new();
 
+    // The document this range last registered with, so boundary moves within
+    // one document skip the registry.
+    private Document? _registeredDocument;
+
     private void Register(Document doc)
     {
+        _registeredDocument = doc;
         var list = LiveRanges.GetValue(doc, _ => new List<WeakReference<DomRange>>());
         lock (list)
         {
-            list.Add(new WeakReference<DomRange>(this));
+            if (!list.Exists(w => w.TryGetTarget(out var r) && ReferenceEquals(r, this)))
+            {
+                list.Add(new WeakReference<DomRange>(this));
+            }
+        }
+    }
+
+    private void TrackDocumentOf(Node node)
+    {
+        if ((node.OwnerDocument ?? node as Document) is { } doc && !ReferenceEquals(doc, _registeredDocument))
+        {
+            Register(doc);
+        }
+    }
+
+    /// <summary>Ranges are found through their nodes' document, so a range
+    /// with a boundary in <paramref name="root"/>'s subtree must follow the
+    /// subtree into <paramref name="newDocument"/>.</summary>
+    internal static void OnAdopting(Node root, Document oldDocument, Document newDocument)
+    {
+        if (!LiveRanges.TryGetValue(oldDocument, out var list))
+        {
+            return;
+        }
+
+        List<WeakReference<DomRange>> snapshot;
+        lock (list)
+        {
+            if (list.Count == 0)
+            {
+                return;
+            }
+
+            snapshot = new List<WeakReference<DomRange>>(list);
+        }
+
+        foreach (var wr in snapshot)
+        {
+            if (wr.TryGetTarget(out var range)
+                && (IsInclusiveAncestor(root, range.StartContainer) || IsInclusiveAncestor(root, range.EndContainer)))
+            {
+                range.Register(newDocument);
+            }
         }
     }
 
@@ -105,6 +152,11 @@ public sealed class DomRange : IAbstractRange
         List<WeakReference<DomRange>>? snapshot;
         lock (list)
         {
+            if (list.Count == 0)
+            {
+                return;
+            }
+
             snapshot = new List<WeakReference<DomRange>>(list);
         }
 
@@ -143,8 +195,8 @@ public sealed class DomRange : IAbstractRange
         {
             snapshot = new List<WeakReference<DomRange>>(list);
         }
-        // newText is already linked into the tree (the binding inserts it
-        // before calling here), so its index is original's index + 1.
+        // Text.SplitText links newText into the tree before calling here, so
+        // its index is original's index + 1.
         var parent = original.ParentNode;
         var newTextIndex = parent is null ? -1 : IndexOf(newText);
         foreach (var wr in snapshot)
@@ -166,8 +218,8 @@ public sealed class DomRange : IAbstractRange
             }
             // §5.3.4 splitText special substep — a boundary on the parent whose
             // offset equals newText's index gains 1. (Boundaries strictly past
-            // newText's index were already shifted by OnNodeInserted when the
-            // binding linked newText into the tree.)
+            // newText's index were already shifted by OnNodeInserted when
+            // newText was linked into the tree.)
             if (parent is not null)
             {
                 if (ReferenceEquals(range.StartContainer, parent) && range.StartOffset == newTextIndex)
@@ -179,6 +231,57 @@ public sealed class DomRange : IAbstractRange
                 {
                     range.EndOffset++;
                 }
+            }
+        }
+    }
+
+    /// <summary>DOM §4.4 normalize step 6: <paramref name="merged"/> is about
+    /// to be removed after its data was appended to <paramref name="target"/>
+    /// at <paramref name="offset"/>. Boundaries in or just before it move into
+    /// the target.</summary>
+    internal static void OnTextMerged(Text merged, Text target, int offset)
+    {
+        var doc = merged.OwnerDocument;
+        if (doc is null || !LiveRanges.TryGetValue(doc, out var list))
+        {
+            return;
+        }
+
+        List<WeakReference<DomRange>> snapshot;
+        lock (list)
+        {
+            snapshot = new List<WeakReference<DomRange>>(list);
+        }
+
+        var parent = merged.ParentNode;
+        var index = IndexOf(merged);
+        foreach (var wr in snapshot)
+        {
+            if (!wr.TryGetTarget(out var range))
+            {
+                continue;
+            }
+
+            if (ReferenceEquals(range.StartContainer, merged))
+            {
+                range.StartContainer = target;
+                range.StartOffset += offset;
+            }
+            else if (ReferenceEquals(range.StartContainer, parent) && range.StartOffset == index)
+            {
+                range.StartContainer = target;
+                range.StartOffset = offset;
+            }
+
+            if (ReferenceEquals(range.EndContainer, merged))
+            {
+                range.EndContainer = target;
+                range.EndOffset += offset;
+            }
+            else if (ReferenceEquals(range.EndContainer, parent) && range.EndOffset == index)
+            {
+                range.EndContainer = target;
+                range.EndOffset = offset;
             }
         }
     }
@@ -365,6 +468,7 @@ public sealed class DomRange : IAbstractRange
         ArgumentNullException.ThrowIfNull(node);
         ValidateNotDocumentType(node, "setStart");
         ValidateOffset(node, offset, "setStart");
+        TrackDocumentOf(node);
 
         // If the new start is after the old end (or in a different tree),
         // collapse to the new start.
@@ -388,6 +492,7 @@ public sealed class DomRange : IAbstractRange
         ArgumentNullException.ThrowIfNull(node);
         ValidateNotDocumentType(node, "setEnd");
         ValidateOffset(node, offset, "setEnd");
+        TrackDocumentOf(node);
 
         // If the new end is before the old start (or in a different tree),
         // collapse to the new end.
@@ -463,6 +568,7 @@ public sealed class DomRange : IAbstractRange
         var parent = node.ParentNode ?? throw DomRangeException.Create("InvalidNodeTypeError",
             "selectNode: node has no parent");
         var index = IndexOf(node);
+        TrackDocumentOf(parent);
         StartContainer = parent;
         StartOffset = index;
         EndContainer = parent;
@@ -478,6 +584,7 @@ public sealed class DomRange : IAbstractRange
             throw DomRangeException.Create("InvalidNodeTypeError", "selectNodeContents: cannot select a doctype node");
         }
 
+        TrackDocumentOf(node);
         StartContainer = node;
         StartOffset = 0;
         EndContainer = node;
@@ -730,11 +837,11 @@ public sealed class DomRange : IAbstractRange
     }
 
     // -----------------------------------------------------------------------
-    // Extraction / manipulation (§4.6.7) — minimal stubs for WPT coverage
+    // Extraction / manipulation
 
-    /// <summary>§4.6.7 deleteContents — remove all nodes/text covered by range;
-    /// collapse to start. This is a structural operation; simplified implementation
-    /// handles the most common cases (single-node and same-parent).</summary>
+    /// <summary>DOM §5.5 deleteContents — remove the contained nodes, trim
+    /// the partially selected character data, and collapse the range.
+    /// <a href="https://dom.spec.whatwg.org/#dom-range-deletecontents">DOM §5.5</a></summary>
     public void DeleteContents()
     {
         if (Collapsed)
@@ -742,44 +849,57 @@ public sealed class DomRange : IAbstractRange
             return;
         }
 
-        // Clone boundary points to be stable during mutation.
-        var sc = StartContainer; var so = StartOffset;
-        var ec = EndContainer; var eo = EndOffset;
+        var sn = StartContainer;
+        var so = StartOffset;
+        var en = EndContainer;
+        var eo = EndOffset;
 
-        if (ReferenceEquals(sc, ec))
+        if (ReferenceEquals(sn, en) && sn is CharacterData same)
         {
-            // Same node — trim the character data or remove child range.
-            if (sc is CharacterData cd)
-            {
-                cd.Data = cd.Data[..so] + cd.Data[eo..];
-                Collapse(true);
-                return;
-            }
-            // Element/Document — remove children [so, eo).
-            RemoveChildrenInRange(sc, so, eo);
-            Collapse(true);
+            same.ReplaceData((uint)so, (uint)(eo - so), string.Empty);
             return;
         }
 
-        // Collect fully-contained nodes and remove them.
-        foreach (var node in NodesInRange().ToList())
+        var nodesToRemove = NodesInRange().ToList();
+
+        Node newNode;
+        int newOffset;
+        if (IsInclusiveAncestor(sn, en))
+        {
+            newNode = sn;
+            newOffset = so;
+        }
+        else
+        {
+            var reference = sn;
+            while (reference.ParentNode is { } p && !IsInclusiveAncestor(p, en))
+            {
+                reference = p;
+            }
+
+            newNode = reference.ParentNode!;
+            newOffset = IndexOf(reference) + 1;
+        }
+
+        if (sn is CharacterData startData)
+        {
+            startData.ReplaceData((uint)so, (uint)(startData.Length - so), string.Empty);
+        }
+
+        foreach (var node in nodesToRemove)
         {
             node.RemoveFromParent();
         }
 
-        // Trim the end container character data.
-        if (ec is CharacterData ecd)
+        if (en is CharacterData endData)
         {
-            ecd.Data = ecd.Data[eo..];
+            endData.ReplaceData(0, (uint)eo, string.Empty);
         }
 
-        // Trim the start container character data.
-        if (sc is CharacterData scd)
-        {
-            scd.Data = scd.Data[..so];
-        }
-
-        Collapse(true);
+        StartContainer = newNode;
+        StartOffset = newOffset;
+        EndContainer = newNode;
+        EndOffset = newOffset;
     }
 
     // -----------------------------------------------------------------------
@@ -915,7 +1035,7 @@ public sealed class DomRange : IAbstractRange
             var clone = (CharacterData)NodeClone.Shallow(cd0);
             clone.Data = SafeSubstring(cd0.Data, so, eo - so);
             fragment.AppendChild(clone);
-            cd0.Data = SafeSubstring(cd0.Data, 0, so) + SafeSubstring(cd0.Data, eo, cd0.Data.Length - eo);
+            cd0.ReplaceData((uint)so, (uint)(eo - so), string.Empty);
             Collapse(true);
             return fragment;
         }
@@ -985,7 +1105,7 @@ public sealed class DomRange : IAbstractRange
             var clone = (CharacterData)NodeClone.Shallow(fcd);
             clone.Data = SafeSubstring(fcd.Data, so, fcd.Data.Length - so);
             fragment.AppendChild(clone);
-            fcd.Data = SafeSubstring(fcd.Data, 0, so);
+            fcd.ReplaceData((uint)so, (uint)(fcd.Length - so), string.Empty);
         }
         else if (firstPartial is not null)
         {
@@ -1009,7 +1129,7 @@ public sealed class DomRange : IAbstractRange
             var clone = (CharacterData)NodeClone.Shallow(lcd);
             clone.Data = SafeSubstring(lcd.Data, 0, eo);
             fragment.AppendChild(clone);
-            lcd.Data = SafeSubstring(lcd.Data, eo, lcd.Data.Length - eo);
+            lcd.ReplaceData(0, (uint)eo, string.Empty);
         }
         else if (lastPartial is not null)
         {
@@ -1026,178 +1146,78 @@ public sealed class DomRange : IAbstractRange
         return fragment;
     }
 
-    /// <summary>DOM §4.6.16 insertNode — insert <paramref name="node"/> at
-    /// the range's start point. The range adjusts so it spans the inserted
-    /// content's leading edge to its original end.</summary>
+    /// <summary>DOM §5.5 insertNode — insert <paramref name="node"/> at
+    /// the range's start point, splitting a Text start node. A collapsed range
+    /// grows to span the inserted content.
+    /// <a href="https://dom.spec.whatwg.org/#concept-range-insert">DOM §5.5 insert</a></summary>
     public void InsertNode(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
 
-        // §4.6.16 step 1 — invalid insertion target.
-        var reference = StartContainer;
-        if (reference is ProcessingInstruction or Comment
-            || (reference is Text t && t.ParentNode is null)
-            || ReferenceEquals(node, reference))
+        var start = StartContainer;
+        if (start is ProcessingInstruction or Comment
+            || (start is Text && start.ParentNode is null)
+            || ReferenceEquals(node, start))
         {
             throw DomRangeException.Create("HierarchyRequestError",
                 "insertNode: invalid insertion point");
         }
 
-        // Determine the eventual parent (Text container's parent, or the
-        // start container itself).
-        var prospectiveParent = reference is Text txt0 ? txt0.ParentNode! : reference;
+        var referenceNode = start is Text ? start : ChildAt(start, StartOffset);
+        var parent = referenceNode is null ? start : referenceNode.ParentNode!;
+        parent.EnsurePreInsertValidity(node, referenceNode);
 
-        // §4.2.3 pre-insertion validity: inserting a Document or DocumentType
-        // into a non-Document parent is forbidden; ditto inserting a
-        // bare-Document anywhere.
-        if (node is Document)
+        if (start is Text text)
         {
-            throw DomRangeException.Create("HierarchyRequestError",
-                "insertNode: Document cannot be inserted as a child");
+            referenceNode = text.SplitText((uint)StartOffset);
         }
 
-        if (node is DocumentType && prospectiveParent is not Document)
+        if (ReferenceEquals(node, referenceNode))
         {
-            throw DomRangeException.Create("HierarchyRequestError",
-                "insertNode: DocumentType cannot be inserted outside a Document");
+            referenceNode = node.NextSibling;
         }
 
-        // Descendant guard: inserting an inclusive-ancestor would create a
-        // cycle. (Spec defers this to the pre-insertion validity check; we
-        // surface it as the spec-named throw so the runtime catch picks it
-        // up as a DOMException rather than a host InvalidOperationException.)
-        if (IsInclusiveAncestor(node, prospectiveParent))
-        {
-            throw DomRangeException.Create("HierarchyRequestError",
-                "insertNode: node is an ancestor of the insertion point");
-        }
+        node.RemoveFromParent();
 
-        // §4.6.16 step 3 — figure out the parent we'll insert into.
-        Node parent;
-        Node? insertBefore;
-        if (reference is Text txt)
-        {
-            parent = txt.ParentNode!;
-            // Split the text node at the start offset so the original Text's
-            // characters survive past the insertion (spec step 4).
-            var doc = txt.OwnerDocument ?? (parent.OwnerDocument ?? (parent as Document))
-                ?? throw new InvalidOperationException("text insertion without owner document");
-            var tail = doc.CreateTextNode(SafeSubstring(txt.Data, StartOffset, txt.Data.Length - StartOffset));
-            txt.Data = SafeSubstring(txt.Data, 0, StartOffset);
-            if (txt.NextSibling is { } ns)
-            {
-                parent.InsertBefore(tail, ns);
-            }
-            else
-            {
-                parent.AppendChild(tail);
-            }
+        var newOffset = referenceNode is null ? NodeLength(parent) : IndexOf(referenceNode);
+        newOffset += node is DocumentFragment ? NodeLength(node) : 1;
 
-            insertBefore = tail;
-        }
-        else
-        {
-            parent = reference;
-            insertBefore = ChildAt(reference, StartOffset);
-        }
+        parent.PreInsert(node, referenceNode);
 
-        // §4.6.16 step 8 — ensure the reference sibling isn't node itself.
-        if (ReferenceEquals(node, insertBefore))
-        {
-            insertBefore = node.NextSibling;
-        }
-
-        // Spec step 8.4 — detach if already in tree.
-        if (node.ParentNode is not null)
-        {
-            node.RemoveFromParent();
-        }
-
-        // §4.6.16 step 9–10 — insert + adjust the range end if it was collapsed.
-        // The collapsed flag must be read BEFORE the InsertBefore below, since
-        // that mutation now fires the live-range "insert" hook which can move
-        // the (still-collapsed) end off the start.
-        var wasCollapsed = Collapsed;
-        var newOffsetBase = insertBefore is not null
-            ? IndexOf(insertBefore)
-            : ChildCount(parent);
-
-        int inserted = node is DocumentFragment df ? ChildCount(df) : 1;
-        try
-        {
-            if (insertBefore is not null)
-            {
-                parent.InsertBefore(node, insertBefore);
-            }
-            else
-            {
-                parent.AppendChild(node);
-            }
-        }
-        catch (InvalidOperationException ex)
-        {
-            // Re-route Node's host-level guards to a spec-named DOM error so
-            // the binding catches it as a DOMException.
-            throw DomRangeException.Create("HierarchyRequestError", ex.Message);
-        }
-
-        if (wasCollapsed)
+        if (Collapsed)
         {
             EndContainer = parent;
-            EndOffset = newOffsetBase + inserted;
+            EndOffset = newOffset;
         }
     }
 
-    /// <summary>DOM §4.6.17 surroundContents — wrap the range's contents in
-    /// <paramref name="newParent"/>. Equivalent to <c>extract → set children
-    /// of newParent → insertNode(newParent) → selectNode(newParent)</c>.</summary>
+    /// <summary>DOM §5.5 surroundContents — extract the range's contents,
+    /// insert <paramref name="newParent"/> in their place, append the contents
+    /// to it, and select it.
+    /// <a href="https://dom.spec.whatwg.org/#dom-range-surroundcontents">DOM §5.5</a></summary>
     public void SurroundContents(Node newParent)
     {
         ArgumentNullException.ThrowIfNull(newParent);
 
-        // §4.6.17 step 1 — partial CharacterData isn't surroundable; reject.
         foreach (var n in PartiallyContainedNodes())
         {
-            if (n is not CharacterData)
+            if (n is not Text)
             {
                 throw DomRangeException.Create("InvalidStateError",
                     "surroundContents: range partially contains non-text nodes");
             }
         }
 
-        // §4.6.17 step 2 — newParent must not be Document/DocumentType/DocumentFragment.
         if (newParent is Document or DocumentType or DocumentFragment)
         {
             throw DomRangeException.Create("InvalidNodeTypeError",
                 "surroundContents: newParent is not a valid wrapper");
         }
 
-        // §4.6.17 step 5 implicitly relies on pre-insertion validity, which
-        // rejects parents that aren't {Document, DocumentFragment, Element}.
-        // Document/DF were filtered above, so what's left is: must be Element.
-        if (newParent is not Element)
-        {
-            throw DomRangeException.Create("HierarchyRequestError",
-                "surroundContents: newParent cannot have children");
-        }
-
-        // §4.6.17 step 3 — extract contents.
         var fragment = ExtractContents();
-
-        // §4.6.17 step 4 — clear newParent.
-        while (newParent.FirstChild is { } c)
-        {
-            c.RemoveFromParent();
-        }
-
-        // §4.6.17 step 5 — insert newParent at the range start (which now
-        // equals the range end since extract collapses).
+        newParent.ReplaceChildren([]);
         InsertNode(newParent);
-
-        // §4.6.17 step 6 — move extracted contents into newParent.
-        MoveAllChildren(fragment, newParent);
-
-        // §4.6.17 step 7 — select newParent.
+        newParent.PreInsert(fragment, null);
         SelectNode(newParent);
     }
 
@@ -1236,14 +1256,8 @@ public sealed class DomRange : IAbstractRange
         return null;
     }
 
-    private static void MoveAllChildren(Node source, Node target)
-    {
-        while (source.FirstChild is { } c)
-        {
-            c.RemoveFromParent();
-            target.AppendChild(c);
-        }
-    }
+    private static void MoveAllChildren(DocumentFragment source, Node target)
+        => target.PreInsert(source, null);
 
     /// <summary>The first child of <paramref name="ancestor"/> whose subtree
     /// contains <paramref name="boundary"/> (used for "first partially
@@ -1523,25 +1537,6 @@ public sealed class DomRange : IAbstractRange
             {
                 stack.Push(c);
             }
-        }
-    }
-
-    private static void RemoveChildrenInRange(Node parent, int fromIndex, int toIndex)
-    {
-        var toRemove = new List<Node>();
-        var i = 0;
-        for (var c = parent.FirstChild; c is not null; c = c.NextSibling)
-        {
-            if (i >= fromIndex && i < toIndex)
-            {
-                toRemove.Add(c);
-            }
-
-            i++;
-        }
-        foreach (var c in toRemove)
-        {
-            c.RemoveFromParent();
         }
     }
 }

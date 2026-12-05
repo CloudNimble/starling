@@ -77,7 +77,7 @@ public static class DocumentFactories
             }
 
             // Other node kinds retain their identity in this API.
-            if (node is not (Element or Text or Comment or DocumentFragment))
+            if (node is not (Element or CharacterData or DocumentFragment or DocumentType))
             {
                 return node;
             }

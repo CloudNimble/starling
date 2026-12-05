@@ -2,7 +2,7 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 157 of 492
+# objects: 158 of 492
 # members: 1734 of 4214
 AbortController
 AbortController.prototype.abort
@@ -40,6 +40,7 @@ Blob.prototype.size
 Blob.prototype.slice
 Blob.prototype.text
 Blob.prototype.type
+CDATASection
 CSS
 CSS.deg
 CSS.em

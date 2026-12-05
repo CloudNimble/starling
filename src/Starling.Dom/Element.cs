@@ -19,7 +19,7 @@ public class Element : Node
         CustomElementState = InitialCustomElementState(Namespace, LocalName);
         Attributes = new NamedNodeMap(this);
         ClassList = new DomTokenList(
-            () => GetAttribute("class") ?? string.Empty,
+            () => GetAttribute("class"),
             value => SetAttribute("class", value));
     }
 
@@ -36,7 +36,7 @@ public class Element : Node
         CustomElementState = InitialCustomElementState(Namespace, LocalName);
         Attributes = new NamedNodeMap(this);
         ClassList = new DomTokenList(
-            () => GetAttribute("class") ?? string.Empty,
+            () => GetAttribute("class"),
             value => SetAttribute("class", value));
     }
 
@@ -176,7 +176,7 @@ public class Element : Node
     {
         ArgumentException.ThrowIfNullOrEmpty(attributeName);
         return new DomTokenList(
-            () => GetAttribute(attributeName) ?? string.Empty,
+            () => GetAttribute(attributeName),
             value => SetAttribute(attributeName, value));
     }
 

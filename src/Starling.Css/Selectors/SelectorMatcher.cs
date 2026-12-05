@@ -677,7 +677,6 @@ public static class SelectorMatcher
             {
                 Element => true,
                 Text text => text.Data.Length != 0,
-                CData cdata => cdata.Data.Length != 0,
                 _ => false,
             };
             if (nonEmpty)

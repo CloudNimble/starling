@@ -352,6 +352,157 @@ public class DomTreeTests
         el.ClassList.Contains("c").Should().BeTrue();
     }
 
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-dtl-update", "update steps")]
+    public void ClassList_add_of_a_present_token_reserializes_the_attribute()
+    {
+        var el = new Document().CreateElement("div");
+        el.SetAttribute("class", "  a  a b ");
+
+        el.ClassList.AddTokens(["a"]);
+
+        el.GetAttribute("class").Should().Be("a b");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-dtl-update", "update steps")]
+    public void ClassList_remove_of_an_absent_token_reserializes_the_attribute()
+    {
+        var el = new Document().CreateElement("div");
+        el.SetAttribute("class", " b\tb ");
+
+        el.ClassList.RemoveTokens(["z"]);
+
+        el.GetAttribute("class").Should().Be("b");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-domtokenlist-replace", "replace")]
+    public void ClassList_replace_reports_an_empty_token_before_whitespace()
+    {
+        var el = new Document().CreateElement("div");
+
+        var act = () => el.ClassList.ReplaceTokens(" ", "");
+
+        act.Should().Throw<DomException>().Which.Name.Should().Be("SyntaxError");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-ordered-set-parser", "ordered set parser")]
+    public void ClassList_splits_on_ascii_whitespace_only()
+    {
+        var el = new Document().CreateElement("div");
+        el.SetAttribute("class", "a b c");
+
+        el.ClassList.Count.Should().Be(2);
+        el.ClassList[0].Should().Be("a b");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-ensure-pre-insertion-validity", "ensure pre-insert validity")]
+    public void PreInsert_rejects_text_and_a_second_element_in_a_document()
+    {
+        var doc = new Document();
+        doc.AppendChild(doc.CreateElement("html"));
+
+        var actText = () => doc.PreInsert(doc.CreateTextNode("x"), null);
+        var actElement = () => doc.PreInsert(doc.CreateElement("body"), null);
+
+        actText.Should().Throw<DomException>().Which.Name.Should().Be("HierarchyRequestError");
+        actElement.Should().Throw<DomException>().Which.Name.Should().Be("HierarchyRequestError");
+        doc.ChildNodes.Should().ContainSingle();
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-ensure-pre-insertion-validity", "ensure pre-insert validity")]
+    public void PreInsert_rejects_a_doctype_after_the_document_element()
+    {
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        doc.AppendChild(html);
+
+        var actAppend = () => doc.PreInsert(doc.CreateDocumentType("html"), null);
+
+        actAppend.Should().Throw<DomException>().Which.Name.Should().Be("HierarchyRequestError");
+        doc.PreInsert(doc.CreateDocumentType("html"), html);
+        doc.FirstChild.Should().BeOfType<DocumentType>();
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-ensure-pre-insertion-validity", "ensure pre-insert validity")]
+    public void PreInsert_checks_the_reference_child_before_the_node_type()
+    {
+        var doc = new Document();
+        doc.AppendChild(doc.CreateElement("html"));
+        var outsider = doc.CreateElement("p");
+
+        var act = () => doc.PreInsert(new AttrNode("a"), outsider);
+
+        act.Should().Throw<DomException>().Which.Name.Should().Be("NotFoundError");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-replace", "replace")]
+    public void PreReplace_allows_swapping_the_document_element()
+    {
+        var doc = new Document();
+        var html = doc.CreateElement("html");
+        doc.AppendChild(html);
+        var other = doc.CreateElement("other");
+
+        doc.PreReplace(other, html);
+
+        doc.ChildNodes.Should().ContainSingle().Which.Should().BeSameAs(other);
+        var actText = () => doc.PreReplace(doc.CreateTextNode("x"), other);
+        actText.Should().Throw<DomException>().Which.Name.Should().Be("HierarchyRequestError");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-replace", "replace")]
+    public void PreReplace_of_a_node_with_itself_keeps_it_in_place()
+    {
+        var doc = new Document();
+        var root = doc.CreateElement("div");
+        var a = doc.CreateElement("a");
+        var b = doc.CreateElement("b");
+        root.AppendChild(a);
+        root.AppendChild(b);
+
+        root.PreReplace(a, a);
+
+        root.ChildNodes.Should().Equal(a, b);
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-clone", "clone a node")]
+    public void CloneNode_copies_processing_instructions_and_doctypes()
+    {
+        var doc = new Document();
+        var pi = doc.CreateProcessingInstruction("target", "data");
+        var doctype = doc.CreateDocumentType("html", "pub", "sys");
+
+        var piClone = pi.CloneNode(false);
+        var doctypeClone = doctype.CloneNode(false);
+
+        piClone.Should().NotBeSameAs(pi);
+        piClone.Should().BeOfType<ProcessingInstruction>().Which.Data.Should().Be("data");
+        doctypeClone.Should().NotBeSameAs(doctype);
+        doctypeClone.Should().BeOfType<DocumentType>().Which.PublicId.Should().Be("pub");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#interface-cdatasection", "CDATASection")]
+    public void CData_section_counts_as_a_text_node_for_whole_text()
+    {
+        var doc = new Document();
+        var root = doc.CreateElement("div");
+        var text = doc.CreateTextNode("ab");
+        root.AppendChild(text);
+        root.AppendChild(doc.CreateCDataSection("cd"));
+
+        text.WholeText.Should().Be("abcd");
+    }
+
     [TestMethod]
     public void ClassList_tracks_direct_class_attribute_writes()
     {

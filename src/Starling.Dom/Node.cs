@@ -79,43 +79,147 @@ public abstract class Node : EventTarget
     public Node PreInsert(Node child, Node? referenceChild)
     {
         ArgumentNullException.ThrowIfNull(child);
+        EnsurePreInsertValidity(child, referenceChild);
 
-        // The parent must be a node that can contain children.
-        if (this is not (Document or Element or DocumentFragment))
+        // Inserting a node before itself still removes and reinserts it, so
+        // live ranges and mutation observers see the move.
+        if (ReferenceEquals(referenceChild, child))
+        {
+            referenceChild = child.NextSibling;
+        }
+
+        return InsertBefore(child, referenceChild);
+    }
+
+    /// <summary>WHATWG DOM §4.2.3 "ensure pre-insert validity" of
+    /// <paramref name="node"/> into this node before <paramref name="child"/>
+    /// (null appends). Throws HierarchyRequestError or NotFoundError.</summary>
+    internal void EnsurePreInsertValidity(Node node, Node? child)
+        => EnsureValidHierarchy(node, child, replaced: null);
+
+    // The replace variant differs only in that the replaced child does not
+    // count as an existing element or doctype, and a doctype being replaced
+    // may be replaced by an element.
+    private void EnsureValidHierarchy(Node node, Node? child, Node? replaced)
+    {
+        if (this is not (Document or DocumentFragment or Element))
         {
             throw DomException.Create("HierarchyRequestError",
                 $"Node of type '{GetType().Name}' cannot have children");
         }
 
-        // The child must not be a host-including inclusive ancestor of the
-        // parent (cycle check).
         for (var p = (Node?)this; p is not null; p = p.ParentNode ?? (p as ShadowRoot)?.Host)
         {
-            if (ReferenceEquals(p, child))
+            if (ReferenceEquals(p, node))
             {
                 throw DomException.Create("HierarchyRequestError", "The new child element contains the parent");
             }
         }
 
-        // A document cannot be inserted as a child of a non-document.
-        if (child is Document && this is not Document)
-        {
-            throw DomException.Create("HierarchyRequestError", "Documents cannot be inserted as a child node");
-        }
-
-        // An Attr is not part of the normal node tree.
-        if (child is AttrNode)
-        {
-            throw DomException.Create("HierarchyRequestError", "Cannot insert an Attr into a node tree.");
-        }
-
-        // The reference child, when given, must be a child of this node.
-        if (referenceChild is not null && referenceChild.ParentNode != this)
+        if (child is not null && !ReferenceEquals(child.ParentNode, this))
         {
             throw DomException.Create("NotFoundError", "The reference child is not a child of this node.");
         }
 
-        return InsertBefore(child, referenceChild);
+        if (node is not (DocumentFragment or DocumentType or Element or CharacterData))
+        {
+            throw DomException.Create("HierarchyRequestError",
+                $"A node of type '{node.GetType().Name}' cannot be inserted into a tree.");
+        }
+
+        if (node is Text && this is Document)
+        {
+            throw DomException.Create("HierarchyRequestError", "A document cannot have a Text child.");
+        }
+
+        if (node is DocumentType && this is not Document)
+        {
+            throw DomException.Create("HierarchyRequestError", "A doctype can only be a child of a document.");
+        }
+
+        if (this is not Document)
+        {
+            return;
+        }
+
+        switch (node)
+        {
+            case DocumentFragment fragment:
+            {
+                var elements = 0;
+                for (var c = fragment.FirstChild; c is not null; c = c.NextSibling)
+                {
+                    if (c is Text)
+                    {
+                        throw DomException.Create("HierarchyRequestError", "A document cannot have a Text child.");
+                    }
+
+                    if (c is Element)
+                    {
+                        elements++;
+                    }
+                }
+
+                if (elements > 1 || (elements == 1 && ElementPlacementInvalid(child, replaced)))
+                {
+                    throw DomException.Create("HierarchyRequestError", "A document can have only one element child.");
+                }
+
+                break;
+            }
+
+            case Element when ElementPlacementInvalid(child, replaced):
+                throw DomException.Create("HierarchyRequestError", "A document can have only one element child.");
+
+            case DocumentType when HasChildOtherThan<DocumentType>(replaced)
+                || (child is null ? HasChildOtherThan<Element>(null) : HasPrecedingSibling<Element>(child)):
+                throw DomException.Create("HierarchyRequestError",
+                    "A document can have only one doctype, and it must precede the element.");
+        }
+    }
+
+    private bool ElementPlacementInvalid(Node? child, Node? replaced)
+        => HasChildOtherThan<Element>(replaced)
+            || (replaced is null && child is DocumentType)
+            || (child is not null && HasFollowingSibling<DocumentType>(child));
+
+    private bool HasChildOtherThan<T>(Node? excluded) where T : Node
+    {
+        for (var c = FirstChild; c is not null; c = c.NextSibling)
+        {
+            if (c is T && !ReferenceEquals(c, excluded))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasPrecedingSibling<T>(Node node) where T : Node
+    {
+        for (var s = node.PreviousSibling; s is not null; s = s.PreviousSibling)
+        {
+            if (s is T)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasFollowingSibling<T>(Node node) where T : Node
+    {
+        for (var s = node.NextSibling; s is not null; s = s.NextSibling)
+        {
+            if (s is T)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>WHATWG DOM §4.2.3 "pre-remove(child)": throws NotFoundError when
@@ -133,37 +237,25 @@ public abstract class Node : EventTarget
     }
 
     /// <summary>WHATWG DOM §4.2.3 "replace(child, node)": validates the hierarchy
-    /// and that the old child belongs to this node, then replaces it. The
-    /// generated <c>replaceChild</c> binding dispatches here.</summary>
+    /// and that the old child belongs to this node, then removes the old child and
+    /// inserts the new one in its place. The generated <c>replaceChild</c> binding
+    /// dispatches here.</summary>
     public Node PreReplace(Node newChild, Node oldChild)
     {
         ArgumentNullException.ThrowIfNull(newChild);
         ArgumentNullException.ThrowIfNull(oldChild);
+        EnsureValidHierarchy(newChild, oldChild, replaced: oldChild);
 
-        if (this is not (Document or Element or DocumentFragment))
+        using var reactions = new CustomElementReactionScope(this);
+        var referenceChild = oldChild.NextSibling;
+        if (ReferenceEquals(referenceChild, newChild))
         {
-            throw DomException.Create("HierarchyRequestError", $"Node of type '{GetType().Name}' cannot have children");
+            referenceChild = newChild.NextSibling;
         }
 
-        for (var p = (Node?)this; p is not null; p = p.ParentNode ?? (p as ShadowRoot)?.Host)
-        {
-            if (ReferenceEquals(p, newChild))
-            {
-                throw DomException.Create("HierarchyRequestError", "The new child element contains the parent");
-            }
-        }
-
-        if (newChild is AttrNode)
-        {
-            throw DomException.Create("HierarchyRequestError", "Cannot insert an Attr into a node tree.");
-        }
-
-        if (!ReferenceEquals(oldChild.ParentNode, this))
-        {
-            throw DomException.Create("NotFoundError", "The child to be replaced is not a child of this node");
-        }
-
-        return ReplaceChild(newChild, oldChild);
+        oldChild.RemoveFromParent();
+        InsertBefore(newChild, referenceChild);
+        return oldChild;
     }
 
     /// <summary>WHATWG DOM §4.4 "contains": true when <paramref name="other"/> is
@@ -209,36 +301,55 @@ public abstract class Node : EventTarget
     /// <summary>WHATWG DOM §4.4 "isEqualNode": structural equality.</summary>
     public bool IsEqualNode(Node? other) => NodesEqual(this, other);
 
-    /// <summary>WHATWG DOM §4.4 "normalize": merge adjacent Text nodes and drop
-    /// empty ones, recursively.</summary>
+    /// <summary>WHATWG DOM §4.4 "normalize": merge adjacent exclusive Text nodes
+    /// (CDATA sections stay separate) and drop empty ones, recursively. Live
+    /// range boundaries in a merged node move into the node that absorbs it.</summary>
     public void Normalize()
     {
         var child = FirstChild;
         while (child is not null)
         {
             var next = child.NextSibling;
-            if (child is Text t)
+            if (child is Text t and not CData)
             {
-                if (string.IsNullOrEmpty(t.Data))
+                if (t.Length == 0)
                 {
                     RemoveChild(child);
                 }
-                else
+                else if (next is Text and not CData)
                 {
-                    while (next is Text t2)
-                    {
-                        var following = t2.NextSibling;
-                        t.Data += t2.Data;
-                        RemoveChild(t2);
-                        next = following;
-                    }
+                    MergeFollowingText(t);
+                    next = t.NextSibling;
                 }
             }
             else
             {
                 child.Normalize();
             }
+
             child = next;
+        }
+    }
+
+    private void MergeFollowingText(Text node)
+    {
+        var data = new System.Text.StringBuilder();
+        for (var n = node.NextSibling; n is Text sibling and not CData; n = n.NextSibling)
+        {
+            data.Append(sibling.Data);
+        }
+
+        var length = node.Length;
+        node.AppendData(data.ToString());
+        for (var n = node.NextSibling; n is Text sibling and not CData; n = n.NextSibling)
+        {
+            DomRange.OnTextMerged(sibling, node, length);
+            length += sibling.Length;
+        }
+
+        while (node.NextSibling is Text sibling and not CData)
+        {
+            RemoveChild(sibling);
         }
     }
 
@@ -1115,10 +1226,6 @@ public abstract class Node : EventTarget
                 {
                     sb.Append(text.Data);
                 }
-                else if (node is CData cdata)
-                {
-                    sb.Append(cdata.Data);
-                }
             }
             return sb.ToString();
         }
@@ -1205,6 +1312,11 @@ public abstract class Node : EventTarget
 
     internal void SetOwnerDocumentRecursive(Document? document)
     {
+        if (OwnerDocument is { } oldDocument && document is not null && !ReferenceEquals(oldDocument, document))
+        {
+            DomRange.OnAdopting(this, oldDocument, document);
+        }
+
         var stack = new Stack<Node>();
         stack.Push(this);
         while (stack.Count > 0)

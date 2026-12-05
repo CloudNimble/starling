@@ -138,6 +138,38 @@ public sealed class DomApiGapTests
         """).AsBool.Should().BeTrue();
     }
 
+    // ---- CharacterData and live ranges --------------------------------------
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-cd-replace", "replace data")]
+    public void CharacterData_methods_update_live_ranges()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var t = document.createTextNode('abcdef');
+            document.body.appendChild(t);
+            var r = document.createRange();
+            r.setStart(t, 4);
+            r.setEnd(t, 5);
+            t.insertData(1, 'XY');
+            var afterInsert = r.startOffset + ':' + r.endOffset;
+            t.data = t.data;
+            result = afterInsert + ',' + r.startOffset + ':' + r.endOffset;
+        """).AsString.Should().Be("6:7,0:0");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#interface-cdatasection", "CDATASection")]
+    public void CData_section_is_a_text_node()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var xml = document.implementation.createDocument(null, 'root', null);
+            var c = xml.createCDATASection('abc');
+            result = (c instanceof CDATASection) + ',' + (c instanceof Text);
+        """).AsString.Should().Be("true,true");
+    }
+
     // ---- element.cloneNode --------------------------------------------------
 
     [SpecFact]
