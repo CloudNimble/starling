@@ -134,3 +134,11 @@ public sealed class NetworkResponse : IAsyncDisposable
 /// <param name="Body">The body bytes.</param>
 /// <param name="Url">The last URL after redirects, also for an opaque response.</param>
 public sealed record SubresourceResponse(ResponseType Type, int Status, string? ContentType, byte[] Body, StarlingUrl Url);
+
+/// <summary>A buffered document response from
+/// <see cref="StarlingHttpClient.FetchDocumentAsync"/>.</summary>
+/// <param name="Status">The HTTP status. A document displays whatever its status.</param>
+/// <param name="Headers">The response headers, without <c>Set-Cookie</c>.</param>
+/// <param name="Body">The body bytes.</param>
+/// <param name="Url">The last URL after redirects. The document takes its origin from it.</param>
+public sealed record DocumentResponse(int Status, HttpHeaders Headers, byte[] Body, StarlingUrl Url);

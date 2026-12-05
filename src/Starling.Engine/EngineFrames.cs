@@ -26,7 +26,11 @@ public sealed partial class StarlingEngine
     private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth)
         => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth);
 
-    private static bool IsFile(string url) => UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.IsFile;
+    private static StarlingUrl? OwnerUrl(Element frame) =>
+        frame.OwnerDocument is { } owner && Js.Hosting.DocumentAddress.For(owner) is { } address
+            && UrlParser.Parse(address.CurrentUrl) is { IsOk: true } parsed
+            ? parsed.Value
+            : null;
 
     private static bool HasFrames(Document document) => document.GetElementsByTagName("iframe").Count > 0;
 
@@ -177,13 +181,13 @@ public sealed partial class StarlingEngine
                 return null;
             }
 
+            var url = UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : null;
+
             // Painting only, never script access: a file: frame paints inside a file: page.
-            if (IsFile(context.DocumentUrl) && !(element.OwnerDocument is { } owner && Js.Hosting.DocumentAddress.For(owner) is { } address && IsFile(address.CurrentUrl)))
+            if (url is { IsFile: true } && !(OwnerUrl(element) is { } ownerUrl && GuardedFetch.MayRead(ownerUrl, url)))
             {
                 return null;
             }
-
-            var url = UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : null;
             lock (_lock)
             {
                 if (_disposed)

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Layout.Text;
+using Starling.Net;
 using Starling.Paint;
 using Starling.Spec;
 using Starling.Url;

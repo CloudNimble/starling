@@ -42,7 +42,7 @@ public sealed class ScriptErrorEventTests
         server.Raw("/throws.js", () => ImageRouteServer.Response(200, "text/javascript", "ev('threw'); throw new Error('x');"u8.ToArray()));
         server.Raw("/big.js", () =>
         {
-            var body = new byte[SubresourceFetch.MaxResponseBytes + 1];
+            var body = new byte[Starling.Net.GuardedFetch.MaxResponseBytes + 1];
             Array.Fill(body, (byte)' ');
             return ImageRouteServer.Response(200, "text/javascript", body);
         });

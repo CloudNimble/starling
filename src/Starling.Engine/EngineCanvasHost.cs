@@ -2,6 +2,7 @@
 using Starling.Codecs;
 using Starling.Common.Image;
 using Starling.Dom;
+using Starling.Net;
 using Starling.Paint.Svg;
 using Starling.Paint;
 using Starling.Paint.Canvas;

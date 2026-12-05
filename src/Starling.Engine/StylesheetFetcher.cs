@@ -268,7 +268,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         using var _ = StarlingTelemetry.Span("engine", "fetch_stylesheet");
         Activity.Current?.SetTag("url", key);
 
-        var fetched = await SubresourceFetch.FetchAsync(
+        var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => _sharedHttp ??= _httpFactory(), url, client, mode, "text/css,*/*;q=0.1", ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {

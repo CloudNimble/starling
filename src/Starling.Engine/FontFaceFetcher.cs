@@ -307,7 +307,7 @@ internal sealed class FontFaceFetcher : IDisposable
         Activity.Current?.SetTag("url", key);
 
         // CSS Fonts 4 §4.8.2: font requests are CORS requests with same-origin credentials.
-        var fetched = await SubresourceFetch.FetchAsync(
+        var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => _sharedHttp ??= _httpFactory(), absolute, _client, CorsSettings.Anonymous, "*/*", ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {

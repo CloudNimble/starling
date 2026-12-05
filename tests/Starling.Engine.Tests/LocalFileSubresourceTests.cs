@@ -304,12 +304,42 @@ public sealed class LocalFileSubresourceTests
     }
 
     [SpecFact]
+    [Spec("fetch", SchemeFetch, "4.3")]
+    [DataRow("file:///dev/zero")]
+    [DataRow("pipe")]
+    public async Task A_file_page_stylesheet_from_a_device_or_a_pipe_fails_without_waiting(string target)
+    {
+        var href = target == "pipe" ? LocalFiles.Pipe(Path.Combine(_directory, "pipe.css")) : target;
+        var page = Path.Combine(_directory, "page.html");
+        File.WriteAllText(page, $$"""
+            <p id=out>waiting</p>
+            <script>
+              var l = document.createElement('link');
+              l.rel = 'stylesheet';
+              l.href = '{{href}}';
+              l.onload = function () { document.getElementById('out').textContent = 'load'; };
+              l.onerror = function () { document.getElementById('out').textContent = 'error'; };
+              document.head.appendChild(l);
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+
+        var outcome = await Task.Run(async () =>
+        {
+            (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+            return await SettleAsync(session);
+        }).WaitAsync(TimeSpan.FromSeconds(10));
+
+        outcome.Should().Be("error");
+    }
+
+    [SpecFact]
     [Spec("fetch", "https://fetch.spec.whatwg.org/#concept-fetch", "4.1")]
     public async Task A_stylesheet_over_the_response_size_cap_is_refused()
     {
         using var server = await ImageRouteServer.StartAsync();
         var rule = "#box { background: rgb(255, 0, 0) }"u8.ToArray();
-        var padding = new byte[SubresourceFetch.MaxResponseBytes + 1 - rule.Length];
+        var padding = new byte[Starling.Net.GuardedFetch.MaxResponseBytes + 1 - rule.Length];
         Array.Fill(padding, (byte)' ');
         server.Raw("/big.css", () => ImageRouteServer.Response(200, "text/css", [.. rule, .. padding]));
         server.Raw("/fits.css", () => ImageRouteServer.Response(200, "text/css", "#fits { color: rgb(0, 0, 255) }"u8.ToArray()));
