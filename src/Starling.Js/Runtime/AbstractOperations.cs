@@ -817,19 +817,9 @@ public static class AbstractOperations
         {
             return nat.Body(thisValue, args);
         }
-        catch (JsThrow)
-        {
-            throw;
-        }
-        catch (JsReturnSentinel)
-        {
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (vm is not null)
+        // A filter, not rethrowing catch blocks: a JS error or a cancellation
+        // passes through without a second .NET throw.
+        catch (Exception ex) when (vm is not null && ex is not (JsThrow or JsReturnSentinel or OperationCanceledException))
         {
             if (vm.Realm.NativeExceptionTranslator?.Invoke(vm.Realm, ex) is { } translated)
             {
