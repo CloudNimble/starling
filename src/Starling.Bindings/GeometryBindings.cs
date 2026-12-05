@@ -15,6 +15,12 @@ internal static partial class GeometryBindings
     internal static void InstallWindow(JsRealm realm)
     {
         Install(realm);
+        // Rect results install on demand; a page may since have replaced or deleted an alias.
+        if (!IdlInterfaces.TryBeginGroup(realm, "GeometryLegacyWindowAliases"))
+        {
+            return;
+        }
+
         Alias(realm, "DOMPoint", "SVGPoint");
         Alias(realm, "DOMRect", "SVGRect");
         Alias(realm, "DOMMatrix", "SVGMatrix");

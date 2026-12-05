@@ -107,14 +107,17 @@ public sealed class GeometryBindingTests
             ro.width = 100;
             var nan = new DOMRect(NaN, 0, 1, 1);
             var from = DOMRect.fromRect({ width: 7 });
+            var bare = new DOMRect(), bareRo = new DOMRectReadOnly(5);
             result = [
+                [bare.x, bare.y, bare.width, bare.height, bare.top, bare.right, bare.bottom, bare.left].join(','),
+                [bareRo.x, bareRo.y, bareRo.width, bareRo.height].join(','),
                 [r.top, r.right, r.bottom, r.left].join(','), ro.width,
                 [nan.left, nan.right, nan.top].join(','),
                 [from.x, from.y, from.width, from.height].join(','), from instanceof DOMRect,
                 DOMRectReadOnly.fromRect() instanceof DOMRect,
                 JSON.stringify(new DOMRect(1, 2, 3, 4)),
             ].join('|');
-            """).Should().Be("10,10,20,5|3|NaN,NaN,0|0,0,7,0|true|false|{\"x\":1,\"y\":2,\"width\":3,\"height\":4,\"top\":2,\"right\":4,\"bottom\":6,\"left\":1}");
+            """).Should().Be("0,0,0,0,0,0,0,0|5,0,0,0|10,10,20,5|3|NaN,NaN,0|0,0,7,0|true|false|{\"x\":1,\"y\":2,\"width\":3,\"height\":4,\"top\":2,\"right\":4,\"bottom\":6,\"left\":1}");
     }
 
     [Spec("geometry", "https://drafts.csswg.org/geometry/#DOMQuad", "5")]
@@ -315,10 +318,42 @@ public sealed class GeometryBindingTests
             """).Should().Be("a,b,c,d,e,f,m11,m12,m13,m14,m21,m22,m23,m24,m31,m32,m33,m34,m41,m42,m43,m44,is2D,isIdentity|3|true|false");
     }
 
-    [Spec("html", "https://html.spec.whatwg.org/multipage/structured-data.html#structuredclone")]
+    [Spec("geometry", "https://drafts.csswg.org/geometry/#structured-serialization", "7")]
     [SpecFact]
-    public void StructuredClone_does_not_copy_geometry_objects_as_plain_objects()
+    public void StructuredClone_copies_geometry_objects_with_their_interface()
     {
-        Run(Throws + "result = throws(function () { structuredClone(new DOMPoint(1, 2)); });").Should().Be("DataCloneError");
+        Run(Throws + """
+            var p = structuredClone(new DOMPoint(1, 2, 3, 4));
+            var pro = structuredClone(new DOMPointReadOnly(5));
+            var r = structuredClone(new DOMRect(1, 2, 3, 4));
+            var rro = structuredClone(new DOMRectReadOnly(1, 2, 3, 4));
+            var q = new DOMQuad({ x: 1 }, { x: 2 }, { x: 3 }, { x: 4 });
+            var pair = structuredClone([q, q.p1]);
+            var flat = new DOMMatrix();
+            flat.m13 = -0;
+            var flatCopy = structuredClone(flat);
+            var deep = structuredClone(new DOMMatrix([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]));
+            var ro = structuredClone(new DOMMatrixReadOnly([1, 2, 3, 4, 5, 6]));
+            result = [
+                p instanceof DOMPoint, point(p), pro instanceof DOMPoint, pro instanceof DOMPointReadOnly, point(pro),
+                r instanceof DOMRect, r.width, rro instanceof DOMRect, rro.height,
+                pair[0] instanceof DOMQuad, pair[0].p1 === pair[1], pair[0] !== q, point(pair[0].p4),
+                flatCopy.is2D, Object.is(flatCopy.m13, 0), deep.is2D, deep.m43,
+                ro instanceof DOMMatrix, ro instanceof DOMMatrixReadOnly, m2d(ro),
+                throws(function () { structuredClone(document.documentElement.getClientRects()); }),
+            ].join('|');
+            """).Should().Be("true|1,2,3,4|false|true|5,0,0,1|true|3|false|4|true|true|true|4,0,0,1|true|true|false|15|false|true|1,2,3,4,5,6|DataCloneError");
+    }
+
+    [Spec("geometry", "https://drafts.csswg.org/geometry/#dom-dommatrix", "6")]
+    [SpecFact]
+    public void Legacy_aliases_keep_page_changes_after_rect_results()
+    {
+        Run("""
+            window.SVGPoint = 1;
+            delete window.SVGRect;
+            document.documentElement.getBoundingClientRect();
+            result = [window.SVGPoint, 'SVGRect' in window, SVGMatrix === DOMMatrix].join('|');
+            """).Should().Be("1|false|true");
     }
 }

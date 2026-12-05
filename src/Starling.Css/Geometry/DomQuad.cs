@@ -13,12 +13,20 @@ public sealed record DomQuadInit(DomPointInit P1, DomPointInit P2, DomPointInit 
 public sealed class DomQuad
 {
     public DomQuad(DomPointInit p1, DomPointInit p2, DomPointInit p3, DomPointInit p4)
+        : this(DomPoint.FromPoint(p1), DomPoint.FromPoint(p2), DomPoint.FromPoint(p3), DomPoint.FromPoint(p4))
     {
-        P1 = DomPoint.FromPoint(p1);
-        P2 = DomPoint.FromPoint(p2);
-        P3 = DomPoint.FromPoint(p3);
-        P4 = DomPoint.FromPoint(p4);
     }
+
+    private DomQuad(DomPoint p1, DomPoint p2, DomPoint p3, DomPoint p4)
+    {
+        P1 = p1;
+        P2 = p2;
+        P3 = p3;
+        P4 = p4;
+    }
+
+    /// <summary>A quad that holds these point objects, as structured deserialization requires.</summary>
+    public static DomQuad FromPoints(DomPoint p1, DomPoint p2, DomPoint p3, DomPoint p4) => new(p1, p2, p3, p4);
 
     public DomPoint P1 { get; }
 
