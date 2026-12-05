@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Spec;
 namespace Starling.Loop.Tests;
 
 [TestClass]
@@ -33,5 +34,88 @@ public sealed class WebEventLoopTests
 
         loop.AdvanceBy(5);
         log.Should().Equal("late");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public void A_timer_runs_with_the_clock_at_its_due_time_when_the_host_advances_past_it()
+    {
+        var loop = new WebEventLoop();
+        var seen = new List<long>();
+
+        loop.SetTimeout(() => seen.Add(loop.NowMilliseconds), 30);
+        loop.SetTimeout(() => seen.Add(loop.NowMilliseconds), 70);
+        loop.AdvanceBy(100);
+
+        seen.Should().Equal(30, 70);
+        loop.NowMilliseconds.Should().Be(100);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public void A_timer_that_rearms_itself_fires_once_per_period_within_one_advance()
+    {
+        var loop = new WebEventLoop();
+        var seen = new List<long>();
+
+        void Tick()
+        {
+            seen.Add(loop.NowMilliseconds);
+            loop.SetTimeout(Tick, 10);
+        }
+
+        loop.SetTimeout(Tick, 10);
+        loop.AdvanceBy(30);
+
+        seen.Should().Equal(10, 20, 30);
+    }
+
+    [TestMethod]
+    public void One_pass_runs_a_bounded_number_of_zero_delay_tasks()
+    {
+        var loop = new WebEventLoop();
+        var runs = 0;
+
+        void Again()
+        {
+            runs++;
+            if (runs < 50_000)
+            {
+                loop.SetTimeout(Again, 0);
+            }
+        }
+
+        loop.SetTimeout(Again, 0);
+        loop.RunUntilIdle();
+
+        runs.Should().BeLessThanOrEqualTo(10_000);
+        loop.PendingTimerCount.Should().Be(1);
+    }
+
+    [TestMethod]
+    public void Clearing_a_timer_that_already_ran_reports_false()
+    {
+        var loop = new WebEventLoop();
+        var id = loop.SetTimeout(() => { }, 0);
+        loop.RunUntilIdle();
+
+        loop.ClearTimeout(id).Should().BeFalse();
+        loop.PendingTimerCount.Should().Be(0);
+    }
+
+    [TestMethod]
+    public void Set_then_clear_loops_keep_the_pending_count_at_the_live_timers()
+    {
+        var loop = new WebEventLoop();
+        var fired = 0;
+        loop.SetTimeout(() => fired++, 5);
+        for (var i = 0; i < 5_000; i++)
+        {
+            loop.ClearTimeout(loop.SetTimeout(() => fired += 100, 1_000_000));
+        }
+
+        loop.PendingTimerCount.Should().Be(1);
+        loop.AdvanceBy(2_000_000);
+        fired.Should().Be(1);
     }
 }
