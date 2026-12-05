@@ -2,6 +2,7 @@ using System.Diagnostics;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common.Diagnostics;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -82,7 +83,8 @@ public sealed class EnginePrelayoutLazinessTests
         outcome.DisplayText.Should().Contain($"w={60 - expected},{expected}");
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-custom", "4.16.3")]
     [DataRow("x-s:state(on) + .k { width: 50px; }", "<x-s id=s></x-s><div id=k class=k></div>", DisplayName = "sibling of the element")]
     [DataRow(".p:has(x-s:state(on)) .k { width: 50px; }", "<div class=p><div><x-s id=s></x-s></div><div id=k class=k></div></div>", DisplayName = "descendant of a :has() anchor")]
     [DataRow("x-s:state(on) .k { width: 50px; }", "<x-s id=s><div id=k class=k></div></x-s>", DisplayName = "descendant of the element")]
@@ -111,7 +113,8 @@ public sealed class EnginePrelayoutLazinessTests
         outcome.DisplayText.Should().Contain("w=10,50,10");
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-popover-open", "4.16.3")]
     public async Task Geometry_read_after_showing_a_popover_matches_popover_open_rules()
     {
         var html = """
@@ -136,7 +139,8 @@ public sealed class EnginePrelayoutLazinessTests
         outcome.DisplayText.Should().Contain("w=10,false,50,true,10");
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-modal", "4.16.3")]
     public async Task Geometry_read_after_showModal_matches_modal_rules()
     {
         var html = """

@@ -97,9 +97,11 @@ public sealed class CustomizedBuiltInTests
             const ns = document.createElementNS('http://www.w3.org/1999/xhtml', 'button', { is: 'x-b' });
             const legacy = document.createElement('button', 'x-b');
             const other = document.createElement('div', { is: 'x-b' });
-            out.push(now instanceof B, ns instanceof B, legacy instanceof B, other instanceof B, other.matches(':defined'));
+            const unknown = document.createElement('foo', { is: 'x-b' });
+            out.push(now instanceof B, ns instanceof B, legacy instanceof B, other instanceof B, other.matches(':defined'),
+              unknown instanceof HTMLUnknownElement, other instanceof HTMLDivElement);
             result = out.join();
-        """).AsString.Should().Be("false,<button is=\"x-b\"></button>,false,connected,true,true,false,false,false");
+        """).AsString.Should().Be("false,<button is=\"x-b\"></button>,false,connected,true,true,false,false,false,true,true");
     }
 
     [SpecFact]

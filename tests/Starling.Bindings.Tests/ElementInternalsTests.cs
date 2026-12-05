@@ -336,7 +336,7 @@ public sealed class ElementInternalsTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/custom-elements.html#custom-element-reactions", "4.13.6")]
-    public void Recursive_form_callbacks_end_with_a_reported_RangeError()
+    public void Recursive_form_callbacks_are_bounded()
     {
         var runtime = BuildEnv("<form id=f></form>");
         Eval(runtime, """

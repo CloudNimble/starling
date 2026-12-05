@@ -119,7 +119,7 @@ public sealed class ModernPseudoClassTests
         SelectorMatcher.Matches(SelectorParser.ParseSelectorList(":defined"), div).Should().BeTrue();
     }
 
-    [TestMethod]
+    [SpecFact]
     public void Popover_open_parses_strictly_and_skips_a_closed_popover()
     {
         var doc = new Document();

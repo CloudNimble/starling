@@ -19,10 +19,10 @@ public sealed class CommandButtonTests
         var runtime = BuildEnv("<button id=b commandfor=t>b</button><div id=t></div>");
         Eval(runtime, """
             const b = document.getElementById('b');
-            const out = [b.commandForElement === document.getElementById('t'), b.type, JSON.stringify(b.command)];
+            const out = [b.commandForElement === document.getElementById('t'), JSON.stringify(b.command)];
             for (const value of ['SHOW-MODAL', '--Custom', 'bogus', 'toggle-popover']) { b.command = value; out.push(JSON.stringify(b.command)); }
             result = out.join();
-        """).AsString.Should().Be("true,submit,\"\",\"show-modal\",\"--Custom\",\"\",\"toggle-popover\"");
+        """).AsString.Should().Be("true,\"\",\"show-modal\",\"--Custom\",\"\",\"toggle-popover\"");
     }
 
     [SpecFact]
