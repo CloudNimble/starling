@@ -5,7 +5,7 @@ using Starling.Spec;
 namespace Starling.Engine.Tests.Csp;
 
 /// <summary>Each frame document has its own policy container: its response's
-/// policies, or a copy of its container's for an about:srcdoc document.</summary>
+/// policies, or a copy of its container's for an about:blank document.</summary>
 [TestClass]
 public sealed class CspFrameTests
 {
@@ -51,18 +51,24 @@ public sealed class CspFrameTests
 
     [SpecFact]
     [Spec("html", InheritUrl, InheritSection)]
-    public async Task A_srcdoc_frame_inherits_its_container_policy()
+    public async Task An_about_blank_frame_inherits_its_container_policy()
     {
         await using var page = CspTestServer.Start();
         await using var other = CspTestServer.Start();
-        other.Serve("/x.png", new CspTestServer.Route("image/png", "x"));
-        other.Serve("/evil.js", new CspTestServer.Route("text/javascript", "1"));
-        page.Page("/", $"""<!doctype html><body><iframe srcdoc="<img src='{other.Origin}/x.png'><script src='{other.Origin}/evil.js'></script>"></iframe><script>1</script>""",
-            ("Content-Security-Policy", "img-src 'self'; script-src 'self' 'unsafe-inline'"));
+        var html = $"""
+            <!doctype html><body><iframe></iframe><script>
+            document.querySelector('iframe').contentWindow.fetch('{other.Origin}/data').catch(() => 0);
+            </script>
+            """;
+        page.Page("/", html, ("Content-Security-Policy", "connect-src 'self'"));
+        page.Page("/open", html);
 
+        using var control = await LoadAsync(page.Origin + "/open");
+        var controlHits = other.TotalHits;
         using var laidOut = await LoadAsync(page.Origin + "/");
 
-        other.TotalHits.Should().Be(0);
+        controlHits.Should().Be(1);
+        other.TotalHits.Should().Be(controlHits);
     }
 
     private static async Task<LaidOutPage> LoadAsync(string url)
