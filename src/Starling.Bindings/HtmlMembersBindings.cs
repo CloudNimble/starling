@@ -6,6 +6,10 @@ namespace Starling.Bindings;
 
 internal static partial class HtmlMembersBindings
 {
+    // The generator calls static operations only through escape hatches.
+    private static partial JsValue HTMLScriptElementStaticSupports(JsRealm realm, string type) =>
+        JsValue.Boolean(HtmlTextMembers.SupportsScriptType(type));
+
     // The variadic (Element or Text) argument has no generator conversion.
     private static partial JsValue HTMLSlotElementAssign(JsRealm realm, Element self, JsValue[] args)
     {

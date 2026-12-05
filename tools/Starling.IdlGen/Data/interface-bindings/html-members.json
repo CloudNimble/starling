@@ -8,7 +8,11 @@
     { "interface": "HTMLTableCellElement", "members": ["cellIndex"] },
     { "interface": "Element", "members": ["slot", "part", "assignedSlot"] },
     { "interface": "Text", "members": ["assignedSlot"] },
-    { "interface": "HTMLSlotElement", "members": ["assignedNodes", "assignedElements", "assign"] }
+    { "interface": "HTMLSlotElement", "members": ["assignedNodes", "assignedElements", "assign"] },
+    { "interface": "HTMLScriptElement", "members": ["text", "static.supports"] },
+    { "interface": "HTMLTitleElement", "members": ["text"] },
+    { "interface": "HTMLAnchorElement", "members": ["text"] },
+    { "interface": "HTMLMapElement", "members": ["areas"] }
   ],
   "implementedAs": {
     "HTMLTableElement.caption": "TableCaption", "HTMLTableElement.createCaption": "CreateTableCaption", "HTMLTableElement.deleteCaption": "DeleteTableCaption",
@@ -17,9 +21,10 @@
     "HTMLTableElement.tBodies": "TableBodies", "HTMLTableElement.createTBody": "CreateTableBody",
     "HTMLTableElement.rows": "TableRows", "HTMLTableElement.insertRow": "InsertTableRow", "HTMLTableElement.deleteRow": "DeleteTableRow",
     "HTMLTableSectionElement.rows": "SectionRows", "HTMLTableSectionElement.insertRow": "InsertSectionRow", "HTMLTableSectionElement.deleteRow": "DeleteSectionRow",
+    "HTMLScriptElement.text": "ChildText", "HTMLTitleElement.text": "ChildText", "HTMLAnchorElement.text": "DescendantText", "HTMLMapElement.areas": "MapAreas",
     "HTMLTableRowElement.cells": "RowCells", "HTMLTableRowElement.insertCell": "InsertRowCell", "HTMLTableRowElement.deleteCell": "DeleteRowCell"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["HTMLSlotElement.assign"],
+  "escapeHatches": ["HTMLSlotElement.assign", "HTMLScriptElement.static.supports"],
   "notImplemented": []
 }

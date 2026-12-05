@@ -454,5 +454,69 @@
     ],
     "missing": "",
     "invalid": ""
+  },
+  {
+    "interface": "HTMLScriptElement",
+    "attribute": "referrerPolicy",
+    "contentAttribute": "referrerpolicy",
+    "keywords": [
+      "",
+      "no-referrer",
+      "no-referrer-when-downgrade",
+      "same-origin",
+      "origin",
+      "strict-origin",
+      "origin-when-cross-origin",
+      "strict-origin-when-cross-origin",
+      "unsafe-url"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLScriptElement",
+    "attribute": "fetchPriority",
+    "contentAttribute": "fetchpriority",
+    "keywords": [
+      "high",
+      "low",
+      "auto"
+    ],
+    "missing": "auto",
+    "invalid": "auto"
+  },
+  {
+    "interface": "HTMLLinkElement",
+    "attribute": "fetchPriority",
+    "contentAttribute": "fetchpriority",
+    "keywords": [
+      "high",
+      "low",
+      "auto"
+    ],
+    "missing": "auto",
+    "invalid": "auto"
+  },
+  {
+    "interface": "HTMLTemplateElement",
+    "attribute": "shadowRootMode",
+    "contentAttribute": "shadowrootmode",
+    "keywords": [
+      "open",
+      "closed"
+    ],
+    "missing": "",
+    "invalid": ""
+  },
+  {
+    "interface": "HTMLTemplateElement",
+    "attribute": "shadowRootSlotAssignment",
+    "contentAttribute": "shadowrootslotassignment",
+    "keywords": [
+      "named",
+      "manual"
+    ],
+    "missing": "named",
+    "invalid": "named"
   }
 ]

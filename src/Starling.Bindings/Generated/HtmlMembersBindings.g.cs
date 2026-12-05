@@ -26,6 +26,10 @@ internal static partial class HtmlMembersBindings
         InstallElement(realm);
         InstallText(realm);
         InstallHTMLSlotElement(realm);
+        InstallHTMLScriptElement(realm);
+        InstallHTMLTitleElement(realm);
+        InstallHTMLAnchorElement(realm);
+        InstallHTMLMapElement(realm);
     }
 
     private static void InstallHTMLTableElement(JsRealm realm)
@@ -203,6 +207,43 @@ internal static partial class HtmlMembersBindings
         });
     }
 
+    private static void InstallHTMLScriptElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLScriptElement");
+        IdlInterfaces.Accessor(realm, prototype, "text", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "text").ChildText), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "text").ChildText = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "HTMLScriptElement"), "supports", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "HTMLScriptElement", "supports");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return HTMLScriptElementStaticSupports(realm, arg0);
+        });
+    }
+
+    private static void InstallHTMLTitleElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLTitleElement");
+        IdlInterfaces.Accessor(realm, prototype, "text", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTitleElement", "text").ChildText), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTitleElement", "text").ChildText = IdlMarshal.ToDomString(realm, value));
+    }
+
+    private static void InstallHTMLAnchorElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLAnchorElement");
+        IdlInterfaces.Accessor(realm, prototype, "text", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLAnchorElement", "text").DescendantText), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLAnchorElement", "text").DescendantText = IdlMarshal.ToDomString(realm, value));
+    }
+
+    private static void InstallHTMLMapElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLMapElement");
+        IdlInterfaces.Getter(realm, prototype, "areas", thisValue =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMapElement", "areas");
+            return IdlMarshal.WrapHtmlCollection(realm, () => self.MapAreas);
+        });
+    }
+
     private static AssignedNodesOptions ToAssignedNodesOptions(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "AssignedNodesOptions");
@@ -211,4 +252,6 @@ internal static partial class HtmlMembersBindings
     }
 
     private static partial JsValue HTMLSlotElementAssign(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue HTMLScriptElementStaticSupports(JsRealm realm, string @type);
 }

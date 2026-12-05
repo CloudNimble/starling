@@ -3,7 +3,8 @@
   "namespaces": ["Starling.Css.Cssom"],
   "interfaces": [
     { "name": "ValidityState", "implementation": "ValidityState" },
-    { "name": "SubmitEvent", "implementation": "SubmitEvent" }
+    { "name": "SubmitEvent", "implementation": "SubmitEvent" },
+    { "name": "DOMImplementation", "implementation": "DomImplementation" }
   ],
   "extensions": [
     { "interface": "Node", "members": ["baseURI", "cloneNode"] },
@@ -28,17 +29,15 @@
     { "interface": "HTMLMeterElement", "members": ["labels"] },
     { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity"] },
     { "interface": "HTMLIFrameElement", "target": "Element", "members": ["contentDocument", "contentWindow"] },
-    { "interface": "HTMLTemplateElement", "target": "Element", "members": ["content"] },
+    { "interface": "HTMLTemplateElement", "members": ["content"] },
     { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
     { "interface": "HTMLLinkElement", "target": "Element", "members": ["sheet"] },
-    { "interface": "HTMLScriptElement", "target": "Element", "members": ["async"] }
+    { "interface": "HTMLScriptElement", "members": ["async"] }
   ],
-  "instanceMembers": [
-    { "interface": "DOMImplementation", "implementation": "DomImplementation", "members": ["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"] }
-  ],
+  "instanceMembers": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "Document.implementation", "Document.body",
+    "Document.body",
     "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.domain", "Document.referrer", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName", "Document.scrollingElement", "Document.elementFromPoint", "Element.checkVisibility",
     "Element.getBoundingClientRect", "Element.getClientRects", "Element.clientHeight", "Element.clientWidth", "Element.scrollWidth", "Element.scrollHeight", "Element.scrollTop", "Element.scrollLeft", "Element.scroll", "Element.scrollBy", "Element.scrollTo", "Element.scrollIntoView", "Element.computedStyleMap", "Element.animate", "Element.getAnimations",
     "HTMLElement.focus", "HTMLElement.innerText", "HTMLElement.outerText", "HTMLElement.style", "HTMLElement.dataset", "HTMLElement.attributeStyleMap", "HTMLElement.offsetParent", "HTMLElement.offsetLeft", "HTMLElement.offsetTop", "HTMLElement.offsetWidth", "HTMLElement.offsetHeight",

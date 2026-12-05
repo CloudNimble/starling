@@ -348,9 +348,12 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                 continue;
             }
 
-            var operation = iface.Members.OfType<IdlOperation>().FirstOrDefault(o => o.Name == member && !o.Static)
+            // "static.name" selects a static operation, which goes on the interface object.
+            bool isStatic = member.StartsWith("static.", StringComparison.Ordinal);
+            string operationName = isStatic ? member["static.".Length..] : member;
+            var operation = iface.Members.OfType<IdlOperation>().FirstOrDefault(o => o.Name == operationName && o.Static == isStatic)
                 ?? throw new InvalidOperationException($"{name}.{member}: the interface has no member of this name.");
-            EmitOperation(body, name, implementation, iface, member, operation);
+            EmitOperation(body, name, implementation, iface, operationName, operation);
         }
     }
 
