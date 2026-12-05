@@ -86,6 +86,10 @@ internal sealed partial class LoopCompiler
     private LocalBuilder? _lastGlobalLoad;
     private Label _return;
 
+    /// <summary>Where every exit goes after writing the operand stack: it
+    /// writes back the values the loop holds in locals, then returns.</summary>
+    private Label _exitTail;
+
     private CompiledLoopBody Emit()
     {
         var method = new DynamicMethod(
@@ -103,6 +107,7 @@ internal sealed partial class LoopCompiler
         _arrayTemp = _il.DeclareLocal(typeof(JsValue[]));
         _cellTemp = _il.DeclareLocal(typeof(Cell));
         _return = _il.DefineLabel();
+        _exitTail = _il.DefineLabel();
 
         var ordered = new List<Insn>(_insns.Values);
         ordered.Sort((x, y) => x.Ip.CompareTo(y.Ip));
@@ -191,6 +196,9 @@ internal sealed partial class LoopCompiler
             _cold[i]();
         }
 
+        _il.MarkLabel(_exitTail);
+        EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
         _il.MarkLabel(_return);
         _il.Emit(OpCodes.Ldloc, _backEdgeCount);
         _il.Emit(OpCodes.Conv_I8);
@@ -911,8 +919,6 @@ internal sealed partial class LoopCompiler
     /// interpreter.</summary>
     private void EmitExit(IReadOnlyList<Entry> entries, int resumeIp)
     {
-        EmitWriteBackPromotedLocals();
-        EmitSyncGlobals();
         if (entries.Count > 0)
         {
             _il.Emit(OpCodes.Ldarg, ArgFrame);
@@ -930,7 +936,7 @@ internal sealed partial class LoopCompiler
 
         _il.Emit(OpCodes.Ldc_I4, resumeIp);
         _il.Emit(OpCodes.Stloc, _resume);
-        _il.Emit(OpCodes.Br, _return);
+        _il.Emit(OpCodes.Br, _exitTail);
     }
 
     /// <summary>Loads the promoted locals and the cached globals. Returns the
