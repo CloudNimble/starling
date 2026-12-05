@@ -12,12 +12,11 @@ public static class InputFileSelection
 {
     private static readonly ConditionalWeakTable<Element, WebFileList> Selected = [];
 
-    /// <summary>True for an HTML <c>input</c> element in the File Upload state.</summary>
-    public static bool IsFileUpload(Element element)
+    /// <summary>True when the <c>input</c> element is in the File Upload state.</summary>
+    public static bool IsFileUpload(Element input)
     {
-        ArgumentNullException.ThrowIfNull(element);
-        return element.Namespace == Element.HtmlNamespace && element.LocalName == "input"
-            && element.GetAttribute("type")?.AsciiLowercase() == "file";
+        ArgumentNullException.ThrowIfNull(input);
+        return HtmlInputTypes.TypeOf(input) == "file";
     }
 
     /// <summary>The element's selected files: the same list until script assigns another.</summary>

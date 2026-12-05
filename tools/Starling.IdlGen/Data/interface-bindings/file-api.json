@@ -17,7 +17,7 @@
     { "name": "Clipboard", "implementation": "WindowClipboard", "parent": "EventTarget", "allowMissingParent": true }
   ],
   "extensions": [
-    { "interface": "HTMLInputElement", "target": "Element", "members": ["files"] }
+    { "interface": "HTMLInputElement", "members": ["files"] }
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [

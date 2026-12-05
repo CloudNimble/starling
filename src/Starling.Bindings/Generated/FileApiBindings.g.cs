@@ -261,10 +261,10 @@ internal static partial class FileApiBindings
 
     private static void InstallHTMLInputElement(JsRealm realm)
     {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLInputElement");
         IdlInterfaces.Accessor(realm, prototype, "files", thisValue =>
-            GetHTMLInputElementFiles(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLInputElement", "files"), thisValue.AsObject), (thisValue, value) =>
-            SetHTMLInputElementFiles(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLInputElement", "files"), thisValue.AsObject, value));
+            GetHTMLInputElementFiles(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLInputElement", "files"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLInputElementFiles(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLInputElement", "files"), thisValue.AsObject, value));
     }
 
     internal static readonly IdlLegacyObject<WebFileList>.Indexed FileListProperties = new(

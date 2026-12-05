@@ -240,17 +240,8 @@ internal static partial class FileApiBindings
         return JsValue.Undefined;
     }
 
-    // The members of every HTML element share one prototype, so only an input
-    // element answers; other elements read as if the member were absent.
-    private static partial JsValue GetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper)
-    {
-        if (self.Namespace != Element.HtmlNamespace || self.LocalName != "input")
-        {
-            return JsValue.Undefined;
-        }
-
-        return InputFileSelection.IsFileUpload(self) ? IdlInterfaces.Wrap(realm, InputFileSelection.Files(self)) : JsValue.Null;
-    }
+    private static partial JsValue GetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper) =>
+        InputFileSelection.IsFileUpload(self) ? IdlInterfaces.Wrap(realm, InputFileSelection.Files(self)) : JsValue.Null;
 
     // HTML: on setting, a FileList replaces the selection of a file input,
     // and null changes nothing.

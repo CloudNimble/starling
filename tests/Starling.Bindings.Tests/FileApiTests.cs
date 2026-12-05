@@ -156,10 +156,10 @@ public sealed class FileApiTests
             input.files = null;
             log([empty instanceof FileList, empty.length, input.files === empty].join('|'));
             input.files = dt.files;
-            log([input.files === dt.files, input.files[0].name, document.createElement('div').files].join('|'));
+            log([input.files === dt.files, input.files[0].name, 'files' in document.createElement('div')].join('|'));
             try { input.files = {}; } catch (e) { log(e.name); }
             """);
 
-        page.Log.Should().Equal("text null", "true|0|true", "true|x.txt|", "TypeError");
+        page.Log.Should().Equal("text null", "true|0|true", "true|x.txt|false", "TypeError");
     }
 }
