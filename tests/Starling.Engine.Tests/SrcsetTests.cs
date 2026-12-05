@@ -1,4 +1,9 @@
 using AwesomeAssertions;
+using AwesomeAssertions.Execution;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using Starling.Layout.Box;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -14,12 +19,11 @@ namespace Starling.Engine.Tests;
 public class SrcsetTests
 {
     [TestMethod]
-    public void Empty_srcset_returns_fallback_src_and_no_correction()
+    public void Empty_srcset_returns_fallback_src_at_density_1()
     {
-        var (url, cw, ch) = Srcset.Select(null, null, "image.png", viewportWidthCssPx: 1280, fontSizeCssPx: 16);
+        var (url, density) = Srcset.Select(null, null, "image.png", viewportWidthCssPx: 1280, fontSizeCssPx: 16, deviceScale: 1);
         url.Should().Be("image.png");
-        cw.Should().Be(0);
-        ch.Should().Be(0);
+        density.Should().Be(1);
     }
 
     [TestMethod]
@@ -67,16 +71,15 @@ public class SrcsetTests
     }
 
     [TestMethod]
-    public void Density_corrected_width_matches_sizes_when_w_candidate_selected()
+    public void W_candidate_density_is_its_width_over_the_source_size()
     {
         // The exact case from docs.htmlcsstoimage.com: sizes="400px" with
-        // multiple w-described candidates. The engine must report a 400-px
-        // intrinsic width, regardless of which candidate URL it fetches.
+        // multiple w-described candidates. A 400-px bitmap at density 1 lays out 400 CSS px wide.
         var srcset = "u/400 400w, u/666 666w, u/932 932w, u/1198 1198w";
-        var (url, cw, _) = Srcset.Select(srcset, "400px", "fallback.png",
-            viewportWidthCssPx: 1280, fontSizeCssPx: 16);
+        var (url, density) = Srcset.Select(srcset, "400px", "fallback.png",
+            viewportWidthCssPx: 1280, fontSizeCssPx: 16, deviceScale: 1);
         url.Should().Be("u/400");
-        cw.Should().Be(400);
+        density.Should().Be(1);
     }
 
     [TestMethod]
@@ -84,31 +87,36 @@ public class SrcsetTests
     {
         // With sourceSize=500, candidates 400/666/932/1198, the smallest >=500
         // is 666; that's the URL we pick (fewest pixels at acceptable density).
-        var (url, cw, _) = Srcset.Select(
+        var (url, density) = Srcset.Select(
             "u/400 400w, u/666 666w, u/932 932w",
             "500px", "fallback.png",
-            viewportWidthCssPx: 1280, fontSizeCssPx: 16);
+            viewportWidthCssPx: 1280, fontSizeCssPx: 16, deviceScale: 1);
         url.Should().Be("u/666");
-        cw.Should().Be(500);
+        density.Should().Be(666.0 / 500);
     }
 
     [TestMethod]
     public void No_sizes_picks_largest_w_candidate()
     {
-        var (url, cw, _) = Srcset.Select("u/400 400w, u/800 800w", sizes: null,
-            fallbackSrc: "fb", viewportWidthCssPx: 1280, fontSizeCssPx: 16);
+        var (url, density) = Srcset.Select("u/400 400w, u/800 800w", sizes: null,
+            fallbackSrc: "fb", viewportWidthCssPx: 1280, fontSizeCssPx: 16, deviceScale: 1);
         url.Should().Be("u/800");
-        // No sizes → no density correction (use source pixel dims at layout time).
-        cw.Should().Be(0);
+        density.Should().Be(1);
     }
 
-    [TestMethod]
-    public void No_sizes_with_x_descriptors_picks_highest_density()
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/images.html#select-an-image-source", "4.8.4.3")]
+    [DataRow(1.0, "a.png", 1.0)]
+    [DataRow(1.5, "b.png", 2.0)]
+    [DataRow(2.0, "b.png", 2.0)]
+    [DataRow(4.0, "c.png", 3.0)]
+    public void X_descriptors_pick_the_lowest_density_covering_the_device_scale(
+        double deviceScale, string expectedUrl, double expectedDensity)
     {
-        var (url, cw, _) = Srcset.Select("a.png, b.png 2x, c.png 3x", sizes: null,
-            fallbackSrc: "fb", viewportWidthCssPx: 1280, fontSizeCssPx: 16);
-        url.Should().Be("c.png");
-        cw.Should().Be(0);
+        var (url, density) = Srcset.Select("a.png, b.png 2x, c.png 3x", sizes: null,
+            fallbackSrc: "fb", viewportWidthCssPx: 1280, fontSizeCssPx: 16, deviceScale);
+        url.Should().Be(expectedUrl);
+        density.Should().Be(expectedDensity);
     }
 
     [TestMethod]
@@ -138,5 +146,74 @@ public class SrcsetTests
     {
         Srcset.ParseSourceSize("25vw", viewportWidthCssPx: 1200, fontSizeCssPx: 16)
             .Should().Be(300);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/images.html#select-an-image-source", "4.8.4.3")]
+    [DataRow(1.0, 100.0, 100.0, 50.0, 100.0)]
+    [DataRow(2.0, 120.0, 100.0, 100.0, 120.0)]
+    public async Task Device_scale_selects_the_candidate_and_sets_its_density_corrected_size(
+        double scale, double densityWidth, double widthDescriptorWidth, double widthDescriptorHeight, double srcFallbackWidth)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"starling-srcset-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // Distinct bitmap sizes make the laid-out box reveal which candidate was fetched.
+            WritePng(Path.Combine(dir, "one.png"), 100, 100);
+            WritePng(Path.Combine(dir, "two.png"), 240, 240);
+            WritePng(Path.Combine(dir, "small.png"), 100, 50);
+            WritePng(Path.Combine(dir, "large.png"), 200, 200);
+            var fixture = Path.Combine(dir, "page.html");
+            File.WriteAllText(fixture,
+                "<!doctype html><body style=\"margin:0\">" +
+                "<img id=x srcset=\"one.png 1x, two.png 2x\">" +
+                "<img id=w sizes=\"100px\" srcset=\"small.png 100w, large.png 200w\">" +
+                "<img id=s src=\"one.png\" srcset=\"two.png 2x\">" +
+                "</body>");
+
+            var result = await new StarlingEngine().LayoutPageAsync(
+                new Uri(fixture).AbsoluteUri,
+                new RenderOptions(new ViewportSize(800, 600), 16f) { DeviceScaleFactor = scale },
+                CancellationToken.None);
+
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            using var page = result.Value;
+            using var scope = new AssertionScope();
+            SizeOf(page.Root, "x").Should().Be((densityWidth, densityWidth));
+            SizeOf(page.Root, "w").Should().Be((widthDescriptorWidth, widthDescriptorHeight));
+            SizeOf(page.Root, "s").Should().Be((srcFallbackWidth, srcFallbackWidth));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static void WritePng(string path, int width, int height)
+    {
+        using var image = new Image<Rgba32>(width, height, new Rgba32(0, 128, 0));
+        image.SaveAsPng(path);
+    }
+
+    private static (double Width, double Height) SizeOf(Box root, string id)
+    {
+        var stack = new Stack<Box>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var box = stack.Pop();
+            if (box.Element?.Id == id)
+            {
+                return (box.Frame.Width, box.Frame.Height);
+            }
+
+            foreach (var child in box.Children)
+            {
+                stack.Push(child);
+            }
+        }
+
+        throw new InvalidOperationException($"No box for #{id}.");
     }
 }

@@ -252,7 +252,7 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_resources"))
         {
             await Task.WhenAll(
-                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                 FetchSheetsThenFontsAsync()
             ).ConfigureAwait(false);
         }
@@ -386,7 +386,7 @@ public sealed partial class StarlingEngine
                 using (StarlingTelemetry.Span("engine", "fetch_resources_post_js"))
                 {
                     await Task.WhenAll(
-                        images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                        images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                         stylesheets.FetchAllAsync(doc, baseUrl: u, ct)
                     ).ConfigureAwait(false);
                 }
@@ -759,7 +759,7 @@ public sealed partial class StarlingEngine
                     {
                         await Task.WhenAll(
                             scriptsFetch,
-                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                             FetchSheetsThenFontsAsync()
                         ).ConfigureAwait(false);
                         StarlingEngineLog.PhaseDone(_log, "subresources", pageSw.ElapsedMilliseconds);
@@ -814,7 +814,7 @@ public sealed partial class StarlingEngine
                     async Task FetchInjectedAndBackgroundsAsync()
                     {
                         await Task.WhenAll(
-                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                             stylesheets.FetchAllAsync(doc, baseUrl: u, ct)
                         ).ConfigureAwait(false);
                         await images
@@ -909,7 +909,7 @@ public sealed partial class StarlingEngine
                             var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
                             await Task.WhenAll(
                                 scripts.FetchDeferredAsync(doc, baseUrl: u, ct),
-                                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct)
+                                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
                             ).ConfigureAwait(false);
                             await images
                                 .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)

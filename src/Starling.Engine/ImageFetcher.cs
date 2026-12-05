@@ -146,20 +146,19 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     }
 
     public async Task FetchAllAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
-        => await FetchAllAsync(document, baseUrl, viewportWidthCssPx: 0, fontSizeCssPx: 16, ct).ConfigureAwait(false);
+        => await FetchAllAsync(document, baseUrl, viewportWidthCssPx: 0, fontSizeCssPx: 16, deviceScale: 1, ct).ConfigureAwait(false);
 
     /// <summary>
     /// Fetch every <c>&lt;img&gt;</c> and <c>&lt;video poster&gt;</c> in the document. When an element has
     /// <c>srcset</c> (and optionally <c>sizes</c>), pick the best candidate
-    /// for the supplied viewport and record the
+    /// for the supplied viewport and device scale (device pixels per CSS pixel) and record the
     /// <see href="https://html.spec.whatwg.org/multipage/images.html#density-corrected-intrinsic-width-and-height">
-    /// density-corrected intrinsic dimensions</see> so layout sizes the image
-    /// against the sizes-derived CSS width instead of the source bitmap's
-    /// pixel dimensions.
+    /// density-corrected intrinsic dimensions</see>: the bitmap's size divided by the
+    /// candidate's pixel density.
     /// </summary>
     public async Task FetchAllAsync(
         Document document, StarlingUrl? baseUrl,
-        double viewportWidthCssPx, double fontSizeCssPx,
+        double viewportWidthCssPx, double fontSizeCssPx, double deviceScale,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -170,7 +169,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         // selection, URL resolve, cache probe — still runs sequentially here;
         // only the network I/O + decode overlap). Pass 2 awaits them all, then
         // records the resolved intrinsic sizes against each element.
-        var pending = new List<(Element Img, double CorrectedW, double CorrectedH, Task<DecodedImage?> Task)>();
+        var pending = new List<(Element Img, double Density, Task<DecodedImage?> Task)>();
         foreach (var img in document.GetElementsByTagName("img"))
         {
             ct.ThrowIfCancellationRequested();
@@ -179,8 +178,8 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             var srcset = img.GetAttribute("srcset");
             var sizes = img.GetAttribute("sizes");
 
-            var (selectedUrl, correctedW, correctedH) = Srcset.Select(
-                srcset, sizes, src, viewportWidthCssPx, fontSizeCssPx);
+            var (selectedUrl, density) = Srcset.Select(
+                srcset, sizes, src, viewportWidthCssPx, fontSizeCssPx, deviceScale);
 
             if (string.IsNullOrWhiteSpace(selectedUrl))
             {
@@ -194,7 +193,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, correctedW, correctedH, FetchAndDecodeAsync(absolute, ct)));
+            pending.Add((img, density, FetchAndDecodeAsync(absolute, ct)));
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
@@ -215,7 +214,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((video, 0, 0, FetchAndDecodeAsync(absolute, ct)));
+            pending.Add((video, 1, FetchAndDecodeAsync(absolute, ct)));
         }
 
         var frames = FetchFramesAsync(document, baseUrl, ct);
@@ -224,7 +223,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         // unobserved faulted task behind, matching the old sequential loop.
         await Task.WhenAll(pending.Select(static p => (Task)p.Task).Append(frames)).ConfigureAwait(false);
 
-        foreach (var (img, correctedW, correctedH, task) in pending)
+        foreach (var (img, density, task) in pending)
         {
             var decoded = task.Result; // completed; null = fetch/decode failed
             if (decoded is null)
@@ -232,25 +231,9 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            // density-corrected intrinsic: if sizes gave us a CSS-px width,
-            // scale height proportionally to preserve the source aspect
-            // ratio. Otherwise fall back to source intrinsic dims — the true
-            // image dimensions, even when the decode was resolution-clamped
-            // and the pixel buffer is smaller.
-            double intrinsicW, intrinsicH;
-            if (correctedW > 0 && decoded.IntrinsicWidth > 0 && decoded.IntrinsicHeight > 0)
-            {
-                intrinsicW = correctedW;
-                intrinsicH = correctedH > 0
-                    ? correctedH
-                    : correctedW * decoded.IntrinsicHeight / decoded.IntrinsicWidth;
-            }
-            else
-            {
-                intrinsicW = decoded.IntrinsicWidth;
-                intrinsicH = decoded.IntrinsicHeight;
-            }
-            _byElement[img] = new ResolvedImage(intrinsicW, intrinsicH, decoded);
+            // Intrinsic dims are the true image size even when the decode was
+            // resolution-clamped and the pixel buffer is smaller.
+            _byElement[img] = new ResolvedImage(decoded.IntrinsicWidth / density, decoded.IntrinsicHeight / density, decoded);
             Interlocked.Increment(ref _version);
         }
     }
