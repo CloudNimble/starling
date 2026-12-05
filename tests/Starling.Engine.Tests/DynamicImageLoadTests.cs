@@ -500,4 +500,43 @@ public sealed class DynamicImageLoadTests
         server.MaxConcurrency.Should().BeLessThanOrEqualTo(ImageLoadLimits.Default.MaxConcurrentFetches + 1,
             "the page request may overlap the first image fetches");
     }
+
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#concept-response-tainted", "4.4")]
+    public async Task A_same_origin_url_that_redirects_cross_origin_taints_a_canvas()
+    {
+        using var other = await ImageRouteServer.StartAsync();
+        other.Svg("/far.svg", 4, 4, "red");
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/near.svg", 4, 4, "red");
+        server.Raw("/bounce.svg", () => ImageRouteServer.Response(302, "text/plain", [], $"Location: {other.Origin}/far.svg\r\n"));
+        server.Raw("/stay.svg", () => ImageRouteServer.Response(302, "text/plain", [], "Location: /near.svg\r\n"));
+        server.Page("/page", """
+            <p id=out>pending</p>
+            <script>
+              var results = {};
+              function load(id, url) {
+                var img = new Image();
+                img.id = id;
+                img.onload = function () {
+                  var ctx = document.createElement('canvas').getContext('2d');
+                  ctx.drawImage(img, 0, 0);
+                  try { ctx.getImageData(0, 0, 1, 1); results[id] = 'clean'; } catch (e) { results[id] = e.name; }
+                  if (results.bounce && results.stay) {
+                    document.getElementById('out').textContent = 'bounce=' + results.bounce + ' stay=' + results.stay;
+                  }
+                };
+                img.onerror = function () { results[id] = 'error'; };
+                img.src = url;
+              }
+              load('bounce', '/bounce.svg');
+              load('stay', '/stay.svg');
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("bounce=SecurityError stay=clean");
+    }
 }

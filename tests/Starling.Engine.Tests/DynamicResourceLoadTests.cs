@@ -215,4 +215,125 @@ public sealed class DynamicResourceLoadTests
 
         (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("error:/missing.js load:/ok.js:1");
     }
+
+    [SpecFact]
+    [Spec("html", LinkType, "4.6.7.18")]
+    public async Task Link_media_disabled_and_rel_changes_after_load_restyle()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        Css(server, "/blue.css", "#box { background: rgb(0, 0, 255) }");
+        server.Page("/page", Base + """
+            <link id=l rel=stylesheet href="/blue.css">
+            <script>
+              var link = document.getElementById('l');
+              var steps = [
+                function () { link.media = '(max-width: 10px)'; },
+                function () { link.media = 'all'; },
+                function () { link.disabled = true; },
+                function () { link.disabled = false; },
+                function () { link.rel = 'alternate'; },
+                function () { link.rel = 'stylesheet'; },
+              ];
+              var step = 0;
+              document.addEventListener('click', function () { steps[step++](); });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        var seen = new List<string>();
+        using (var first = await session.RenderAsync())
+        {
+            seen.Add(Pixel(first, 20, 20));
+        }
+
+        for (var i = 0; i < 6; i++)
+        {
+            await session.ClickAsync("#out");
+            await AdvanceUntilAsync(session, "#out", static _ => true);
+            await session.WaitForResourceFetchesAsync();
+            await session.AdvanceAsync();
+            using var frame = await session.RenderAsync();
+            seen.Add(Pixel(frame, 20, 20));
+        }
+
+        const string Blue = "0,0,255";
+        const string White = "255,255,255";
+        seen.Should().Equal(Blue, White, Blue, White, Blue, White, Blue);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-preload", "4.6.7.15")]
+    public async Task Preload_and_modulepreload_links_added_after_load_fire_their_events()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        Css(server, "/pre.css", "#box { color: red }");
+        server.Svg("/pic.svg", 2, 2, "red");
+        server.Raw("/mod.js", () => ImageRouteServer.Response(200, "text/javascript", "export const x = 1;"u8.ToArray()));
+        server.Page("/page", Base + """
+            <script>
+              var events = [];
+              function add(rel, as, href) {
+                var l = document.createElement('link');
+                l.rel = rel;
+                if (as) { l.as = as; }
+                l.href = href;
+                l.onload = function () { events.push(rel + ':' + href + ':load'); report(); };
+                l.onerror = function () { events.push(rel + ':' + href + ':error'); report(); };
+                document.head.appendChild(l);
+              }
+              function report() {
+                if (events.length === 6) { document.getElementById('out').textContent = events.sort().join(' '); }
+              }
+              document.addEventListener('click', function () {
+                add('preload', 'style', '/pre.css');
+                add('preload', 'style', '/gone.css');
+                add('modulepreload', null, '/mod.js');
+                add('modulepreload', null, '/gone.js');
+                add('preload', 'image', '/pic.svg');
+                add('preload', 'font', '/f.woff2');
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be(
+            "modulepreload:/gone.js:error modulepreload:/mod.js:load preload:/f.woff2:error preload:/gone.css:error "
+            + "preload:/pic.svg:load preload:/pre.css:load");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#list-of-scripts-that-will-execute-in-order-as-soon-as-possible", "4.12.1.1")]
+    public async Task Inserted_scripts_with_async_false_run_in_insertion_order()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/first.js", () => ImageRouteServer.Response(200, "text/javascript", "window.order.push('first');"u8.ToArray()));
+        server.Raw("/second.js", () => ImageRouteServer.Response(200, "text/javascript", "window.order.push('second');"u8.ToArray()));
+        server.Raw("/third.js", () => ImageRouteServer.Response(200, "text/javascript", "window.order.push('third'); document.getElementById('out').textContent = window.order.join(',');"u8.ToArray()));
+        server.Hold("/first.js");
+        server.Page("/page", Base + """
+            <script>
+              window.order = [];
+              document.addEventListener('click', function () {
+                ['/first.js', '/second.js', '/third.js'].forEach(function (src) {
+                  var s = document.createElement('script');
+                  s.async = false;
+                  s.src = src;
+                  document.head.appendChild(s);
+                });
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        await server.Requested("/first.js").WaitAsync(TimeSpan.FromSeconds(10));
+        server.Release("/first.js");
+
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("first,second,third");
+    }
 }
