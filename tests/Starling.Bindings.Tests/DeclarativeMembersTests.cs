@@ -256,6 +256,29 @@ public sealed class DeclarativeMembersTests
     }
 
     [TestMethod]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-sequence", "3.2.26 Sequences")]
+    public void Element_array_attributes_take_any_iterable_and_reject_other_values()
+    {
+        Eval("""
+            var owner = document.createElement('div');
+            var a = document.createElement('span');
+            var b = document.createElement('p');
+            document.body.append(owner, a, b);
+            function rejects(target, name, value) {
+              try { target[name] = value; return 'set'; } catch (e) { return e instanceof TypeError ? 'TypeError' : e.name; }
+            }
+            customElements.define('x-element-array', class extends HTMLElement {});
+            var internals = document.createElement('x-element-array').attachInternals();
+            var rejected = [a, 'ab', 1, { length: 1, 0: a }, [1]].map(function (v) {
+              return rejects(owner, 'ariaControlsElements', v) + '/' + rejects(internals, 'ariaOwnsElements', v);
+            });
+            owner.ariaControlsElements = new Set([a, b]);
+            owner.ariaDescribedByElements = (function* () { yield b; })();
+            result = rejected.join() + ';' + owner.ariaControlsElements.length + ',' + (owner.ariaDescribedByElements[0] === b);
+        """).AsString.Should().Be("TypeError/TypeError,TypeError/TypeError,TypeError/TypeError,TypeError/TypeError,TypeError/TypeError;2,true");
+    }
+
+    [TestMethod]
     [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#event-handler-idl-attributes", "8.1.8.2")]
     public void Event_handler_attributes_are_on_the_objects_that_include_the_mixins()
     {

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Dom;
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using UrlComponents = Starling.Url.UrlComponents;
 using UrlRecord = Starling.Url.Url;
@@ -544,12 +545,25 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
             throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': the value is not iterable."));
         }
 
-        var source = v.AsObject;
-        double length = JsValue.ToNumber(source.Get("length"));
-        var elements = new List<Element>();
-        for (int i = 0; i < length; i++)
+        // Web IDL "create a sequence from an iterable".
+        var vm = realm.ActiveVm;
+        var method = AbstractOperations.GetMethod(vm, v, SymbolCtor.Iterator);
+        if (method.IsUndefined)
         {
-            elements.Add(DomWrappers.UnwrapElement(source.Get(i.ToString(CultureInfo.InvariantCulture)))
+            throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': the value is not iterable."));
+        }
+
+        var iterator = AbstractOperations.Call(vm, method, v, []);
+        if (!iterator.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': the iterator is not an object."));
+        }
+
+        var record = new IteratorRecord(iterator, AbstractOperations.Get(vm, iterator.AsObject, "next"), Done: false);
+        var elements = new List<Element>();
+        while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
+        {
+            elements.Add(DomWrappers.UnwrapElement(AbstractOperations.IteratorValue(vm, step))
                 ?? throw new JsThrow(realm.NewTypeError($"Failed to set '{name}': an item is not an Element.")));
         }
 
