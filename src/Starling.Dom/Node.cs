@@ -964,6 +964,7 @@ public abstract class Node : EventTarget
         var wasConnected = customElementHost is { HasDefinitions: true } && IsConnectedToDocument;
         // HTML §4.2.4: a link's sheet leaves the cascade with the link.
         var removesLinkSheet = IsConnectedToDocument && HoldsLinkElement(this);
+        var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemoved : null;
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
         if ((OwnerDocument ?? this as Document) is { } doc)
@@ -1023,6 +1024,11 @@ public abstract class Node : EventTarget
                 parent, null, new[] { this }, oldPrev, oldNext);
         }
 
+        if (frameRemoved is not null)
+        {
+            NotifyFramesRemoved(frameRemoved);
+        }
+
         if (wasConnected)
         {
             if (this is Element { CustomElementState: CustomElementState.Custom } root)
@@ -1038,6 +1044,25 @@ public abstract class Node : EventTarget
                 }
             }
         }
+    }
+
+    private void NotifyFramesRemoved(Action<Element> frameRemoved)
+    {
+        if (IsFrame(this))
+        {
+            frameRemoved((Element)this);
+        }
+
+        foreach (var descendant in ShadowIncludingDescendants())
+        {
+            if (IsFrame(descendant))
+            {
+                frameRemoved((Element)descendant);
+            }
+        }
+
+        static bool IsFrame(Node node) =>
+            node is Element { Namespace: Element.HtmlNamespace, LocalName: "iframe" or "frame" };
     }
 
     public IEnumerable<Node> ChildNodes

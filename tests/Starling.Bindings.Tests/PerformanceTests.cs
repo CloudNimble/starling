@@ -72,10 +72,10 @@ public sealed class PerformanceTests
             var m = performance.mark('a', { detail: d });
             result = [m instanceof PerformanceMark, m instanceof PerformanceEntry, m.name, m.entryType,
                       m.startTime, m.duration, m.detail.n, m.detail !== d, m.detail === m.detail,
-                      JSON.stringify(m.toJSON()), performance.getEntriesByType('mark')[0] === m,
+                      JSON.stringify(m.toJSON()).replace(/"navigationId":(\d+)/, (_, id) => '"navigationId":' + (id == m.navigationId)), performance.getEntriesByType('mark')[0] === m,
                       performance.mark('b').detail, performance.mark('c', { startTime: 5 }).startTime].join('|');
         """).AsString.Should().Be(
-            "true|true|a|mark|25|0|1|true|true|{\"name\":\"a\",\"entryType\":\"mark\",\"startTime\":25,\"duration\":0}|true||5");
+            "true|true|a|mark|25|0|1|true|true|{\"name\":\"a\",\"entryType\":\"mark\",\"startTime\":25,\"duration\":0,\"navigationId\":true}|true||5");
     }
 
     [SpecFact]
@@ -243,7 +243,7 @@ public sealed class PerformanceTests
         Eval(runtime, """
             var types = PerformanceObserver.supportedEntryTypes;
             result = types.join(',') + '|' + Object.isFrozen(types) + '|' + (types === PerformanceObserver.supportedEntryTypes);
-        """).AsString.Should().Be("mark,measure|true|true");
+        """).AsString.Should().Be("mark,measure,navigation|true|true");
     }
 
     // A window whose performance.now() reads the event-loop clock, with timers
@@ -254,8 +254,9 @@ public sealed class PerformanceTests
         doc.AppendChild(doc.CreateElement("html"));
         var runtime = new JsRuntime();
         var loop = new WebEventLoop();
-        PerformanceBinding.Install(runtime, () => 1_700_000_000_000d, () => loop.NowMilliseconds);
-        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://example.com/"));
+        var state = Js.Hosting.WindowState.Create("https://example.com/");
+        PerformanceBinding.Install(runtime, () => 1_700_000_000_000d, () => loop.NowMilliseconds, state.Navigation, "https://example.com/");
+        WindowBinding.Install(runtime, doc, state);
         TimersBinding.Install(runtime, loop);
         return (runtime, loop);
     }
@@ -278,8 +279,9 @@ public sealed class PerformanceTests
         // default wall clock); then re-install with the test seam. Re-install
         // is no-op when 'performance' already exists, so we install Performance
         // before Window to win the race for the property.
-        PerformanceBinding.Install(runtime, wallClock);
-        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://example.com/"));
+        var state = Js.Hosting.WindowState.Create("https://example.com/");
+        PerformanceBinding.Install(runtime, wallClock, null, state.Navigation, "https://example.com/");
+        WindowBinding.Install(runtime, doc, state);
         return runtime;
     }
 

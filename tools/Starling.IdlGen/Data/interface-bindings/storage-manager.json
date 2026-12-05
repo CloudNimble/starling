@@ -1,0 +1,10 @@
+{
+  "name": "StorageManager",
+  "interfaces": [
+    { "name": "StorageManager", "implementation": "StorageManager" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["StorageManager.persisted", "StorageManager.persist"],
+  "notImplemented": ["StorageManager.estimate"]
+}

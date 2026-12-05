@@ -274,15 +274,15 @@ internal static partial class HtmlDomBindings
             return IdlMarshal.Wrap<Node>(realm, self.CloneNode(arg0));
         });
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
         IdlInterfaces.Accessor(realm, prototype, "outerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
         IdlInterfaces.Operation(realm, prototype, "insertAdjacentHTML", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "insertAdjacentHTML");
             IdlMarshal.RequireArguments(realm, args, 2, null, "insertAdjacentHTML");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "insertAdjacentHTML", 2);
-            var arg1 = IdlMarshal.RequireString(realm, args, 1, "insertAdjacentHTML", 2);
+            var arg1 = (IdlInterfaces.Unwrap<TrustedHtml>(IdlMarshal.Argument(args, 1))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
             self.InsertAdjacentHTML(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -369,22 +369,22 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Accessor(realm, prototype, "scrollLeft", thisValue =>
             GetElementScrollLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollLeft"), thisValue.AsObject), (thisValue, value) =>
             SetElementScrollLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollLeft"), thisValue.AsObject, value));
-        IdlInterfaces.Operation(realm, prototype, "scroll", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scroll", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scroll");
             return ElementScroll(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollTo", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollTo", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollTo");
             return ElementScrollTo(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollBy", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollBy", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollBy");
             return ElementScrollBy(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollIntoView", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollIntoView", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollIntoView");
             return ElementScrollIntoView(realm, self, args);
@@ -423,7 +423,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Getter(realm, prototype, "host", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "host").Host));
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
     }
 
     private static void InstallHTMLElement(JsRealm realm)

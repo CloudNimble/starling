@@ -86,6 +86,10 @@ internal static partial class WindowServicesBindings
             JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "pdfViewerEnabled").PdfViewerEnabled));
         IdlInterfaces.Getter(realm, prototype, "hardwareConcurrency", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "hardwareConcurrency").HardwareConcurrency));
+        IdlInterfaces.Getter(realm, prototype, "storage", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "storage").Storage));
+        IdlInterfaces.Getter(realm, prototype, "locks", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "locks").Locks));
     }
 
     private static void InstallPluginArray(JsRealm realm)
@@ -497,17 +501,8 @@ internal static partial class WindowServicesBindings
             self.Print();
             return JsValue.Undefined;
         });
-    }
-
-    internal static void InstallPerformance(JsRealm realm, JsObject prototype, WindowPerformance implementation)
-    {
-        IdlInterfaces.Getter(realm, prototype, "timeOrigin", thisValue =>
-            JsValue.Number(implementation.TimeOrigin));
-        IdlInterfaces.Operation(realm, prototype, "now", 0, (thisValue, args) =>
-        {
-            var self = implementation;
-            return JsValue.Number(self.Now());
-        });
+        IdlInterfaces.Getter(realm, prototype, "trustedTypes", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.TrustedTypes));
     }
 
     internal static readonly IdlLegacyObject<PluginArray>.Indexed PluginArrayProperties = new(
