@@ -343,6 +343,107 @@ public sealed class PageSessionScriptNavigationTests
     }
 
     [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#navigate", "7.4.2.2")]
+    public async Task A_page_cannot_put_a_data_url_in_the_top_level_document()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <title></title>
+            <button id=go onclick="navigation.navigate('data:text/html,<title>data</title>').finished.catch(e => document.title = e.name)">Go</button>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#go")).Value;
+
+        state.Url.Should().Be(page);
+        state.Title.Should().Be("AbortError");
+        (await session.GetConsoleAsync()).Should().Contain(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("data:"));
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#navigate", "7.4.2.2")]
+    public async Task A_host_that_refuses_page_navigations_keeps_the_page_and_still_navigates_itself()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <title></title>
+            <a id=link href="/next">Next</a>
+            <button id=go onclick="navigation.navigate('/next').finished.catch(e => document.title = e.name)">Go</button>
+            """);
+        var next = server.Page("/next", "<title>next</title>");
+        await using var session = new PageSession { RefusePageNavigations = true };
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var clicked = (await session.ClickAsync("#link")).Value;
+        var refused = (await session.ClickAsync("#go")).Value;
+        var hosted = (await session.NavigateAsync(next)).Value;
+
+        clicked.Url.Should().Be(page);
+        refused.Url.Should().Be(page);
+        refused.Title.Should().Be("AbortError");
+        server.Hits("/next").Should().Be(1);
+        hosted.Title.Should().Be("next");
+        (await session.GetConsoleAsync()).Should().Contain(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("refuses"));
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "document-lifecycle.html#unload-a-document", "7.5")]
+    public async Task A_page_that_navigates_itself_releases_its_locks_and_channels()
+    {
+        using var server = RoutedHttpServer.Start();
+        var old = server.Page("/old", """
+            <button id=go onclick="location.href = '/new'">Go</button>
+            <script>
+            navigator.locks.request('held', () => new Promise(() => { }));
+            new BroadcastChannel('c').onmessage = () => sessionStorage.channel = 'old';
+            </script>
+            """);
+        server.Page("/new", """
+            <title></title>
+            <script>
+            new BroadcastChannel('c').postMessage('hello');
+            navigator.locks.request('held', { ifAvailable: true }, lock => { document.title = lock ? 'free' : 'held'; });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(old)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#go")).Value;
+        await StepClockAsync(session, 1000, 3000);
+        server.Page("/report", "<title></title><script>document.title = String(sessionStorage.channel)</script>");
+        var report = (await session.NavigateAsync(server.Url("/report"))).Value;
+
+        state.Title.Should().Be("free");
+        report.Title.Should().Be("undefined");
+    }
+
+    [SpecFact]
+    [Spec("navigation-timing", "https://w3c.github.io/navigation-timing/#dom-performancenavigationtiming-type", "5")]
+    public async Task Navigation_timing_reports_the_type_of_each_page_navigation()
+    {
+        using var server = RoutedHttpServer.Start();
+        var controls = Log + """
+            <button id=reload onclick="location.reload()">R</button>
+            <button id=next onclick="location.href = '/two'">N</button>
+            <button id=back onclick="history.back()">B</button>
+            <button id=replace onclick="location.replace('/two')">P</button>
+            <script>addEventListener('load', () => setTimeout(() => rec(performance.getEntriesByType('navigation')[0].type)));</script>
+            """;
+        var one = server.Page("/one", controls);
+        server.Page("/two", controls);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync("#reload")).IsOk.Should().BeTrue();
+        (await session.ClickAsync("#next")).IsOk.Should().BeTrue();
+        (await session.ClickAsync("#back")).IsOk.Should().BeTrue();
+        var state = (await session.ClickAsync("#replace")).Value;
+
+        state.Title.Should().Be("navigate,reload,navigate,back_forward,navigate");
+    }
+
+    [SpecFact]
     [Spec("html", Html + "nav-history-apis.html#dom-location-reload", "7.2.4")]
     public async Task A_page_that_reloads_itself_while_loading_stops_at_the_navigation_budget()
     {
