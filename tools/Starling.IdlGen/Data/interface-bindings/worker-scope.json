@@ -1,0 +1,13 @@
+{
+  "name": "WorkerScope",
+  "namespaces": ["Starling.Js.Hosting.Workers"],
+  "interfaces": [
+    { "name": "WorkerLocation", "implementation": "Starling.Js.Hosting.Workers.WorkerLocation" },
+    { "name": "WorkerNavigator", "implementation": "WindowNavigator" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["WorkerNavigator.languages"],
+  "notImplemented": ["WorkerNavigator.storage", "WorkerNavigator.locks",
+    "WorkerNavigator.productSub", "WorkerNavigator.vendor", "WorkerNavigator.vendorSub", "WorkerNavigator.taintEnabled", "WorkerNavigator.oscpu"]
+}

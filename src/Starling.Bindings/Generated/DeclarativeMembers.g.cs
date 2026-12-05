@@ -1976,4 +1976,547 @@ internal static class DeclarativeMembersGenerated
             m.Constant("FIRST_ORDERED_NODE_TYPE", 9);
         }
     }
+
+    // The interfaces and namespaces that Web IDL exposes on Window but not in a dedicated worker.
+    internal static readonly string[] WindowOnlyNames =
+    [
+        "AbstractRange",
+        "Animation",
+        "AnimationEffect",
+        "AnimationEvent",
+        "AnimationNodeList",
+        "AnimationPlaybackEvent",
+        "AnimationTimeline",
+        "AnimationTrigger",
+        "Attr",
+        "AudioTrack",
+        "AudioTrackList",
+        "BarProp",
+        "Baseline",
+        "BeforeUnloadEvent",
+        "CDATASection",
+        "CSS",
+        "CSSAnimation",
+        "CSSApplyBlockRule",
+        "CSSApplyStatementRule",
+        "CSSColorProfileRule",
+        "CSSConditionRule",
+        "CSSContainerRule",
+        "CSSContentsBlockRule",
+        "CSSContentsStatementRule",
+        "CSSCounterStyleRule",
+        "CSSCustomMediaRule",
+        "CSSFontFaceDescriptors",
+        "CSSFontFaceRule",
+        "CSSFontFeatureValuesMap",
+        "CSSFontFeatureValuesRule",
+        "CSSFontPaletteValuesRule",
+        "CSSFunctionDeclarations",
+        "CSSFunctionDescriptors",
+        "CSSFunctionRule",
+        "CSSGroupingRule",
+        "CSSImportRule",
+        "CSSKeyframeRule",
+        "CSSKeyframesRule",
+        "CSSLayerBlockRule",
+        "CSSLayerStatementRule",
+        "CSSMarginRule",
+        "CSSMediaRule",
+        "CSSMixinRule",
+        "CSSNamespaceRule",
+        "CSSNestedDeclarations",
+        "CSSPageDescriptors",
+        "CSSPageRule",
+        "CSSParserAtRule",
+        "CSSParserBlock",
+        "CSSParserDeclaration",
+        "CSSParserFunction",
+        "CSSParserQualifiedRule",
+        "CSSParserRule",
+        "CSSParserValue",
+        "CSSPositionTryDescriptors",
+        "CSSPositionTryRule",
+        "CSSPropertyRule",
+        "CSSPseudoElement",
+        "CSSRule",
+        "CSSRuleList",
+        "CSSScopeRule",
+        "CSSStartingStyleRule",
+        "CSSStyleDeclaration",
+        "CSSStyleProperties",
+        "CSSStyleRule",
+        "CSSStyleSheet",
+        "CSSSupportsConditionRule",
+        "CSSSupportsRule",
+        "CSSTransition",
+        "CSSViewTransitionRule",
+        "CanvasRenderingContext2D",
+        "CaretPosition",
+        "CharacterData",
+        "Clipboard",
+        "ClipboardChangeEvent",
+        "ClipboardEvent",
+        "ClipboardItem",
+        "CloseWatcher",
+        "CommandEvent",
+        "Comment",
+        "CompositionEvent",
+        "ContentVisibilityAutoStateChangeEvent",
+        "CustomElementRegistry",
+        "CustomStateSet",
+        "DOMImplementation",
+        "DOMParser",
+        "DOMRectList",
+        "DOMStringMap",
+        "DOMTokenList",
+        "DataTransfer",
+        "DataTransferItem",
+        "DataTransferItemList",
+        "Document",
+        "DocumentFragment",
+        "DocumentTimeline",
+        "DocumentType",
+        "DragEvent",
+        "Element",
+        "ElementInternals",
+        "External",
+        "FetchLaterResult",
+        "FocusEvent",
+        "Font",
+        "FontMetrics",
+        "FormDataEvent",
+        "GroupEffect",
+        "HTMLAllCollection",
+        "HTMLAnchorElement",
+        "HTMLAreaElement",
+        "HTMLAudioElement",
+        "HTMLBRElement",
+        "HTMLBaseElement",
+        "HTMLBodyElement",
+        "HTMLButtonElement",
+        "HTMLCanvasElement",
+        "HTMLCollection",
+        "HTMLDListElement",
+        "HTMLDataElement",
+        "HTMLDataListElement",
+        "HTMLDetailsElement",
+        "HTMLDialogElement",
+        "HTMLDirectoryElement",
+        "HTMLDivElement",
+        "HTMLElement",
+        "HTMLEmbedElement",
+        "HTMLFieldSetElement",
+        "HTMLFontElement",
+        "HTMLFormControlsCollection",
+        "HTMLFormElement",
+        "HTMLFrameElement",
+        "HTMLFrameSetElement",
+        "HTMLHRElement",
+        "HTMLHeadElement",
+        "HTMLHeadingElement",
+        "HTMLHtmlElement",
+        "HTMLIFrameElement",
+        "HTMLImageElement",
+        "HTMLInputElement",
+        "HTMLLIElement",
+        "HTMLLabelElement",
+        "HTMLLegendElement",
+        "HTMLLinkElement",
+        "HTMLMapElement",
+        "HTMLMarqueeElement",
+        "HTMLMediaElement",
+        "HTMLMenuElement",
+        "HTMLMetaElement",
+        "HTMLMeterElement",
+        "HTMLModElement",
+        "HTMLOListElement",
+        "HTMLObjectElement",
+        "HTMLOptGroupElement",
+        "HTMLOptionElement",
+        "HTMLOptionsCollection",
+        "HTMLOutputElement",
+        "HTMLParagraphElement",
+        "HTMLParamElement",
+        "HTMLPictureElement",
+        "HTMLPreElement",
+        "HTMLProgressElement",
+        "HTMLQuoteElement",
+        "HTMLScriptElement",
+        "HTMLSelectElement",
+        "HTMLSelectedContentElement",
+        "HTMLSlotElement",
+        "HTMLSourceElement",
+        "HTMLSpanElement",
+        "HTMLStyleElement",
+        "HTMLTableCaptionElement",
+        "HTMLTableCellElement",
+        "HTMLTableColElement",
+        "HTMLTableElement",
+        "HTMLTableRowElement",
+        "HTMLTableSectionElement",
+        "HTMLTemplateElement",
+        "HTMLTextAreaElement",
+        "HTMLTimeElement",
+        "HTMLTitleElement",
+        "HTMLTrackElement",
+        "HTMLUListElement",
+        "HTMLUnknownElement",
+        "HTMLVideoElement",
+        "HashChangeEvent",
+        "Highlight",
+        "HighlightRegistry",
+        "History",
+        "IdleDeadline",
+        "InputEvent",
+        "IntersectionObserver",
+        "IntersectionObserverEntry",
+        "KeyboardEvent",
+        "KeyframeEffect",
+        "Location",
+        "MathMLAnchorElement",
+        "MathMLElement",
+        "MediaError",
+        "MediaList",
+        "MediaQueryList",
+        "MediaQueryListEvent",
+        "MimeType",
+        "MimeTypeArray",
+        "MouseEvent",
+        "MutationObserver",
+        "MutationRecord",
+        "NamedFlow",
+        "NamedFlowMap",
+        "NamedNodeMap",
+        "NavigateEvent",
+        "Navigation",
+        "NavigationActivation",
+        "NavigationCurrentEntryChangeEvent",
+        "NavigationDestination",
+        "NavigationEvent",
+        "NavigationHistoryEntry",
+        "NavigationPrecommitController",
+        "NavigationTransition",
+        "Navigator",
+        "Node",
+        "NodeIterator",
+        "NodeList",
+        "NotRestoredReasonDetails",
+        "NotRestoredReasons",
+        "PageRevealEvent",
+        "PageSwapEvent",
+        "PageTransitionEvent",
+        "PerformanceNavigation",
+        "PerformanceNavigationTiming",
+        "PerformanceTiming",
+        "PerformanceTimingConfidence",
+        "Plugin",
+        "PluginArray",
+        "PointerEvent",
+        "PopStateEvent",
+        "PreferenceManager",
+        "PreferenceObject",
+        "ProcessingInstruction",
+        "RadioNodeList",
+        "Range",
+        "ResizeObserver",
+        "ResizeObserverEntry",
+        "ResizeObserverSize",
+        "SVGAElement",
+        "SVGAngle",
+        "SVGAnimatedAngle",
+        "SVGAnimatedBoolean",
+        "SVGAnimatedEnumeration",
+        "SVGAnimatedInteger",
+        "SVGAnimatedLength",
+        "SVGAnimatedLengthList",
+        "SVGAnimatedNumber",
+        "SVGAnimatedNumberList",
+        "SVGAnimatedPreserveAspectRatio",
+        "SVGAnimatedRect",
+        "SVGAnimatedString",
+        "SVGAnimatedTransformList",
+        "SVGCircleElement",
+        "SVGClipPathElement",
+        "SVGDefsElement",
+        "SVGDescElement",
+        "SVGElement",
+        "SVGEllipseElement",
+        "SVGForeignObjectElement",
+        "SVGGElement",
+        "SVGGeometryElement",
+        "SVGGradientElement",
+        "SVGGraphicsElement",
+        "SVGImageElement",
+        "SVGLength",
+        "SVGLengthList",
+        "SVGLineElement",
+        "SVGLinearGradientElement",
+        "SVGMarkerElement",
+        "SVGMaskElement",
+        "SVGMetadataElement",
+        "SVGNumber",
+        "SVGNumberList",
+        "SVGPathElement",
+        "SVGPatternElement",
+        "SVGPointList",
+        "SVGPolygonElement",
+        "SVGPolylineElement",
+        "SVGPreserveAspectRatio",
+        "SVGRadialGradientElement",
+        "SVGRectElement",
+        "SVGSVGElement",
+        "SVGScriptElement",
+        "SVGStopElement",
+        "SVGStringList",
+        "SVGStyleElement",
+        "SVGSwitchElement",
+        "SVGSymbolElement",
+        "SVGTSpanElement",
+        "SVGTextContentElement",
+        "SVGTextElement",
+        "SVGTextPathElement",
+        "SVGTextPositioningElement",
+        "SVGTitleElement",
+        "SVGTransform",
+        "SVGTransformList",
+        "SVGUnitTypes",
+        "SVGUseElement",
+        "SVGUseElementShadowRoot",
+        "SVGViewElement",
+        "Screen",
+        "Selection",
+        "SequenceEffect",
+        "ShadowAnimation",
+        "ShadowRoot",
+        "SharedWorker",
+        "SnapEvent",
+        "StaticRange",
+        "Storage",
+        "StorageEvent",
+        "StylePropertyMap",
+        "StyleSheet",
+        "StyleSheetList",
+        "SubmitEvent",
+        "Text",
+        "TextEvent",
+        "TextTrack",
+        "TextTrackCue",
+        "TextTrackCueList",
+        "TextTrackList",
+        "TimeRanges",
+        "ToggleEvent",
+        "Touch",
+        "TouchEvent",
+        "TouchList",
+        "TrackEvent",
+        "TransitionEvent",
+        "TreeWalker",
+        "UIEvent",
+        "UserActivation",
+        "ValidityState",
+        "VideoTrack",
+        "VideoTrackList",
+        "ViewTransition",
+        "ViewTransitionTypeSet",
+        "Viewport",
+        "VisibilityStateEntry",
+        "VisualViewport",
+        "WheelEvent",
+        "Window",
+        "Worklet",
+        "WorkletAnimation",
+        "XMLDocument",
+        "XMLSerializer",
+        "XPathEvaluator",
+        "XPathExpression",
+        "XPathResult",
+        "XSLTProcessor",
+    ];
+
+    internal static void InstallDedicatedWorker(JsRealm realm)
+    {
+        var m = new DeclarativeMembers(realm, null);
+
+        if (m.Interface("AbortSignal"))
+        {
+            m.Handler("abort", reflectWindow: false);
+        }
+
+        if (m.Interface("BroadcastChannel"))
+        {
+            m.Handler("message", reflectWindow: false);
+            m.Handler("messageerror", reflectWindow: false);
+        }
+
+        if (m.Interface("DOMException"))
+        {
+            m.Constant("INDEX_SIZE_ERR", 1);
+            m.Constant("DOMSTRING_SIZE_ERR", 2);
+            m.Constant("HIERARCHY_REQUEST_ERR", 3);
+            m.Constant("WRONG_DOCUMENT_ERR", 4);
+            m.Constant("INVALID_CHARACTER_ERR", 5);
+            m.Constant("NO_DATA_ALLOWED_ERR", 6);
+            m.Constant("NO_MODIFICATION_ALLOWED_ERR", 7);
+            m.Constant("NOT_FOUND_ERR", 8);
+            m.Constant("NOT_SUPPORTED_ERR", 9);
+            m.Constant("INUSE_ATTRIBUTE_ERR", 10);
+            m.Constant("INVALID_STATE_ERR", 11);
+            m.Constant("SYNTAX_ERR", 12);
+            m.Constant("INVALID_MODIFICATION_ERR", 13);
+            m.Constant("NAMESPACE_ERR", 14);
+            m.Constant("INVALID_ACCESS_ERR", 15);
+            m.Constant("VALIDATION_ERR", 16);
+            m.Constant("TYPE_MISMATCH_ERR", 17);
+            m.Constant("SECURITY_ERR", 18);
+            m.Constant("NETWORK_ERR", 19);
+            m.Constant("ABORT_ERR", 20);
+            m.Constant("URL_MISMATCH_ERR", 21);
+            m.Constant("QUOTA_EXCEEDED_ERR", 22);
+            m.Constant("TIMEOUT_ERR", 23);
+            m.Constant("INVALID_NODE_TYPE_ERR", 24);
+            m.Constant("DATA_CLONE_ERR", 25);
+        }
+
+        if (m.Global("DedicatedWorkerGlobalScope"))
+        {
+            m.Handler("message", reflectWindow: false);
+            m.Handler("messageerror", reflectWindow: false);
+        }
+
+        if (m.Interface("Event"))
+        {
+            m.Constant("NONE", 0);
+            m.Constant("CAPTURING_PHASE", 1);
+            m.Constant("AT_TARGET", 2);
+            m.Constant("BUBBLING_PHASE", 3);
+        }
+
+        if (m.Interface("EventSource"))
+        {
+            m.Constant("CONNECTING", 0);
+            m.Constant("OPEN", 1);
+            m.Constant("CLOSED", 2);
+            m.Handler("open", reflectWindow: false);
+            m.Handler("message", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("FileReader"))
+        {
+            m.Constant("EMPTY", 0);
+            m.Constant("LOADING", 1);
+            m.Constant("DONE", 2);
+            m.Handler("loadstart", reflectWindow: false);
+            m.Handler("progress", reflectWindow: false);
+            m.Handler("load", reflectWindow: false);
+            m.Handler("abort", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("loadend", reflectWindow: false);
+        }
+
+        if (m.Interface("FontFaceSet"))
+        {
+            m.Handler("loading", reflectWindow: false);
+            m.Handler("loadingdone", reflectWindow: false);
+            m.Handler("loadingerror", reflectWindow: false);
+        }
+
+        if (m.Interface("IDBDatabase"))
+        {
+            m.Handler("abort", reflectWindow: false);
+            m.Handler("close", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("versionchange", reflectWindow: false);
+        }
+
+        if (m.Interface("IDBOpenDBRequest"))
+        {
+            m.Handler("blocked", reflectWindow: false);
+            m.Handler("upgradeneeded", reflectWindow: false);
+        }
+
+        if (m.Interface("IDBRequest"))
+        {
+            m.Handler("success", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("IDBTransaction"))
+        {
+            m.Handler("abort", reflectWindow: false);
+            m.Handler("complete", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+        }
+
+        if (m.Interface("MessagePort"))
+        {
+            m.Handler("close", reflectWindow: false);
+            m.Handler("message", reflectWindow: false);
+            m.Handler("messageerror", reflectWindow: false);
+        }
+
+        if (m.Interface("Notification"))
+        {
+            m.Handler("click", reflectWindow: false);
+            m.Handler("show", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("close", reflectWindow: false);
+        }
+
+        if (m.Interface("OffscreenCanvas"))
+        {
+            m.Handler("contextlost", reflectWindow: false);
+            m.Handler("contextrestored", reflectWindow: false);
+        }
+
+        if (m.Interface("WebSocket"))
+        {
+            m.Constant("CONNECTING", 0);
+            m.Constant("OPEN", 1);
+            m.Constant("CLOSING", 2);
+            m.Constant("CLOSED", 3);
+            m.Handler("open", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("close", reflectWindow: false);
+            m.Handler("message", reflectWindow: false);
+        }
+
+        if (m.Interface("Worker"))
+        {
+            m.Handler("error", reflectWindow: false);
+            m.Handler("message", reflectWindow: false);
+            m.Handler("messageerror", reflectWindow: false);
+        }
+
+        if (m.Interface("WorkerGlobalScope"))
+        {
+            m.Handler("error", reflectWindow: false);
+            m.Handler("languagechange", reflectWindow: false);
+            m.Handler("offline", reflectWindow: false);
+            m.Handler("online", reflectWindow: false);
+            m.Handler("rejectionhandled", reflectWindow: false);
+            m.Handler("unhandledrejection", reflectWindow: false);
+        }
+
+        if (m.Interface("XMLHttpRequest"))
+        {
+            m.Handler("readystatechange", reflectWindow: false);
+            m.Constant("UNSENT", 0);
+            m.Constant("OPENED", 1);
+            m.Constant("HEADERS_RECEIVED", 2);
+            m.Constant("LOADING", 3);
+            m.Constant("DONE", 4);
+        }
+
+        if (m.Interface("XMLHttpRequestEventTarget"))
+        {
+            m.Handler("loadstart", reflectWindow: false);
+            m.Handler("progress", reflectWindow: false);
+            m.Handler("abort", reflectWindow: false);
+            m.Handler("error", reflectWindow: false);
+            m.Handler("load", reflectWindow: false);
+            m.Handler("timeout", reflectWindow: false);
+            m.Handler("loadend", reflectWindow: false);
+        }
+    }
 }
