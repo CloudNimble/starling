@@ -312,7 +312,7 @@ public sealed class CssomStyleRule
     {
         ArgumentNullException.ThrowIfNull(style);
         var prelude = CssParser.ParseStyleSheet($"{selectorText} {{ }}").Rules.OfType<StyleRule>().FirstOrDefault()?.Prelude ?? [];
-        _source = new StyleRule(prelude, style.Declarations);
+        _source = new StyleRule(prelude, style.Declarations) { IsNestedDeclarations = false };
         Style = style;
         Style.Changed = OnStyleChanged;
         Style.Owner = this;
