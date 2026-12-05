@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
@@ -34,6 +35,11 @@ public sealed class StyleEngine
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private MediaContext _mediaContext = MediaContext.Default;
+
+    // @media results under _mediaContext. A result depends on the context
+    // alone, so one evaluation serves every element. The MediaContext setter
+    // replaces this cache whenever it replaces the context.
+    private ConcurrentDictionary<MediaQueryList, bool> _mediaMatches = new(ReferenceEqualityComparer.Instance);
     private static readonly IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> s_emptyCustomProperties
         = new Dictionary<string, IReadOnlyList<CssComponentValue>>(StringComparer.Ordinal);
 
@@ -460,7 +466,17 @@ public sealed class StyleEngine
     public MediaContext MediaContext
     {
         get => _mediaContext;
-        set => _mediaContext = value ?? MediaContext.Default;
+        set
+        {
+            value ??= MediaContext.Default;
+            // Hosts set the context before every layout. An equal context
+            // keeps the cached @media results.
+            if (value != _mediaContext)
+            {
+                _mediaContext = value;
+                _mediaMatches = new(ReferenceEqualityComparer.Instance);
+            }
+        }
     }
 
     /// <summary>Provider that resolves real font glyph metrics (x-height, cap-height,
@@ -2225,7 +2241,10 @@ public sealed class StyleEngine
             {
                 case RuleConditionKind.Media:
                     if (condition.QueryList is null ||
-                        !MediaQueryEvaluator.Evaluate(condition.QueryList, _mediaContext))
+                        !_mediaMatches.GetOrAdd(
+                            condition.QueryList,
+                            static (list, media) => MediaQueryEvaluator.Evaluate(list, media),
+                            _mediaContext))
                     {
                         return false;
                     }
