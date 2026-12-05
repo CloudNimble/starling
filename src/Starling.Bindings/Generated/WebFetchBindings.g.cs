@@ -31,8 +31,8 @@ internal static partial class WebFetchBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "method").Method));
         IdlInterfaces.Getter(realm, prototype, "url", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "url").Url));
-        IdlInterfaces.Getter(realm, prototype, "headers", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "headers").Headers));
+        IdlInterfaces.Getter(realm, prototype, "headers", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "headers").Headers)));
         IdlInterfaces.Getter(realm, prototype, "destination", thisValue =>
             RequestDestination(realm, IdlMarshal.Receiver<Starling.Net.Http.FetchRequest>(realm, thisValue, "Request", "destination"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "referrer", thisValue =>
@@ -132,8 +132,8 @@ internal static partial class WebFetchBindings
             JsValue.Boolean(IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "ok").Ok));
         IdlInterfaces.Getter(realm, prototype, "statusText", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "statusText").StatusText));
-        IdlInterfaces.Getter(realm, prototype, "headers", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "headers").Headers));
+        IdlInterfaces.Getter(realm, prototype, "headers", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "headers").Headers)));
         IdlInterfaces.Operation(realm, prototype, "clone", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.FetchResponse>(realm, thisValue, "Response", "clone");

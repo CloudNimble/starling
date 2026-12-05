@@ -193,6 +193,7 @@
   "notImplemented": [],
   "implementedAs": {
     "Node.nodeName": "QualifiedNodeName",
+    "Node.childNodes": "ChildNodeList",
     "Node.appendChild": "PreAppend",
     "Node.replaceChild": "PreReplace",
     "Node.removeChild": "PreRemove",

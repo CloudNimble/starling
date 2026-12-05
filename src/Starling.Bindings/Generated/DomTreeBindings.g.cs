@@ -45,8 +45,8 @@ internal static partial class DomTreeBindings
             IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "parentNode").ParentNode));
         IdlInterfaces.Getter(realm, prototype, "parentElement", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "parentElement").ParentElement));
-        IdlInterfaces.Getter(realm, prototype, "childNodes", thisValue =>
-            IdlMarshal.WrapNodeArray(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "childNodes").ChildNodes));
+        IdlInterfaces.Getter(realm, prototype, "childNodes", IdlInterfaces.SameObject(thisValue =>
+            IdlMarshal.WrapNodeList(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "childNodes").ChildNodeList)));
         IdlInterfaces.Getter(realm, prototype, "firstChild", thisValue =>
             IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "firstChild").FirstChild));
         IdlInterfaces.Getter(realm, prototype, "lastChild", thisValue =>
@@ -172,19 +172,19 @@ internal static partial class DomTreeBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "id").Id), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "id").Id = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "className", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "className").ClassName), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "className").ClassName = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Accessor(realm, prototype, "classList", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList), "value", value));
+        IdlInterfaces.Accessor(realm, prototype, "classList", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList), "value", value));
         IdlInterfaces.Accessor(realm, prototype, "slot", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>
             ElementAssignedSlot(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "assignedSlot"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "attributes", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "attributes").Attributes));
-        IdlInterfaces.Getter(realm, prototype, "children", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "attributes", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "attributes").Attributes)));
+        IdlInterfaces.Getter(realm, prototype, "children", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "children");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Children);
-        });
+        }));
         IdlInterfaces.Getter(realm, prototype, "firstElementChild", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "firstElementChild").FirstElementChild));
         IdlInterfaces.Getter(realm, prototype, "lastElementChild", thisValue =>
@@ -414,11 +414,11 @@ internal static partial class DomTreeBindings
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "documentElement").DocumentElement));
         IdlInterfaces.Getter(realm, prototype, "currentScript", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "currentScript").CurrentScript));
-        IdlInterfaces.Getter(realm, prototype, "children", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "children", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "children");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Children);
-        });
+        }));
         IdlInterfaces.Getter(realm, prototype, "firstElementChild", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "firstElementChild").FirstElementChild));
         IdlInterfaces.Getter(realm, prototype, "lastElementChild", thisValue =>
@@ -630,11 +630,11 @@ internal static partial class DomTreeBindings
     private static void InstallDocumentFragment(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "DocumentFragment");
-        IdlInterfaces.Getter(realm, prototype, "children", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "children", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "children");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Children);
-        });
+        }));
         IdlInterfaces.Getter(realm, prototype, "firstElementChild", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "firstElementChild").FirstElementChild));
         IdlInterfaces.Getter(realm, prototype, "lastElementChild", thisValue =>

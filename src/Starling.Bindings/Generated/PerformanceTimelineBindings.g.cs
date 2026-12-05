@@ -45,10 +45,10 @@ internal static partial class PerformanceTimelineBindings
             var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "toJSON");
             return PerformanceToJSON(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Getter(realm, prototype, "timing", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "timing").Timing));
-        IdlInterfaces.Getter(realm, prototype, "navigation", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "navigation").Navigation));
+        IdlInterfaces.Getter(realm, prototype, "timing", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "timing").Timing)));
+        IdlInterfaces.Getter(realm, prototype, "navigation", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "navigation").Navigation)));
         IdlInterfaces.Operation(realm, prototype, "getEntries", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "getEntries");

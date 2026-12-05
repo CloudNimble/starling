@@ -17,29 +17,37 @@ public static class ConsoleObj
 
         // WHATWG Console Standard: log/info/warn/error/debug all take rest args
         // only, so spec length === 0.
-        IntrinsicHelpers.DefineMethod(realm, console, "log", 0, (thisV, args) => { Write(realm, ConsoleLevel.Log, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "info", 0, (thisV, args) => { Write(realm, ConsoleLevel.Info, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "warn", 0, (thisV, args) => { Write(realm, ConsoleLevel.Warn, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "error", 0, (thisV, args) => { Write(realm, ConsoleLevel.Error, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "debug", 0, (thisV, args) => { Write(realm, ConsoleLevel.Debug, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "dir", 1, (thisV, args) => { Dir(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "table", 1, (thisV, args) => { Table(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "time", 0, (thisV, args) => { Time(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "timeLog", 0, (thisV, args) => { TimeLog(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "timeEnd", 0, (thisV, args) => { TimeEnd(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "log", 0, (thisV, args) => { Write(realm, ConsoleLevel.Log, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "info", 0, (thisV, args) => { Write(realm, ConsoleLevel.Info, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "warn", 0, (thisV, args) => { Write(realm, ConsoleLevel.Warn, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "error", 0, (thisV, args) => { Write(realm, ConsoleLevel.Error, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "debug", 0, (thisV, args) => { Write(realm, ConsoleLevel.Debug, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "dir", 1, (thisV, args) => { Dir(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "table", 1, (thisV, args) => { Table(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "time", 0, (thisV, args) => { Time(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "timeLog", 0, (thisV, args) => { TimeLog(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "timeEnd", 0, (thisV, args) => { TimeEnd(realm, args); return JsValue.Undefined; });
         // Console Standard dirxml(): a host without a DOM tree view logs the values.
-        IntrinsicHelpers.DefineMethod(realm, console, "dirxml", 0, (thisV, args) => { Write(realm, ConsoleLevel.Log, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "count", 0, (thisV, args) => { Count(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "countReset", 0, (thisV, args) => { CountReset(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "group", 0, (thisV, args) => { Group(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "groupCollapsed", 0, (thisV, args) => { Group(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "groupEnd", 0, (thisV, args) => { GroupEnd(realm); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "trace", 0, (thisV, args) => { Trace(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "assert", 1, (thisV, args) => { Assert(realm, args); return JsValue.Undefined; });
-        IntrinsicHelpers.DefineMethod(realm, console, "clear", 0, (thisV, args) => { realm.ConsoleClear?.Invoke(); return JsValue.Undefined; });
+        DefineOperation(realm, console, "dirxml", 0, (thisV, args) => { Write(realm, ConsoleLevel.Log, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "count", 0, (thisV, args) => { Count(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "countReset", 0, (thisV, args) => { CountReset(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "group", 0, (thisV, args) => { Group(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "groupCollapsed", 0, (thisV, args) => { Group(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "groupEnd", 0, (thisV, args) => { GroupEnd(realm); return JsValue.Undefined; });
+        DefineOperation(realm, console, "trace", 0, (thisV, args) => { Trace(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "assert", 1, (thisV, args) => { Assert(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "clear", 0, (thisV, args) => { realm.ConsoleClear?.Invoke(); return JsValue.Undefined; });
 
         realm.GlobalObject.DefineOwnProperty("console",
             PropertyDescriptor.Data(JsValue.Object(console), writable: true, enumerable: false, configurable: true));
+    }
+
+    // console is a Web IDL namespace, so unlike ECMAScript built-ins its
+    // operations are enumerable (Web IDL §3.13.1).
+    private static void DefineOperation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body)
+    {
+        var fn = new JsNativeFunction(realm, name, length, body, isConstructor: false);
+        target.DefineOwnProperty(name, PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: true, configurable: true));
     }
 
     // Console Standard §2.1 logging: shared formatting + host sink dispatch.

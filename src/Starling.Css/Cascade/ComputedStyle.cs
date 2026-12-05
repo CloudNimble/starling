@@ -24,8 +24,34 @@ public sealed class ComputedStyle
         CssValue[] values,
         IReadOnlyDictionary<string, IReadOnlyList<CssComponentValue>> customProperties)
     {
+        ZeroAbsentLineWidths(values);
         _values = values;
         CustomProperties = customProperties;
+    }
+
+    private static readonly (PropertyId Width, PropertyId Style)[] LineWidths =
+    [
+        (PropertyId.BorderTopWidth, PropertyId.BorderTopStyle),
+        (PropertyId.BorderRightWidth, PropertyId.BorderRightStyle),
+        (PropertyId.BorderBottomWidth, PropertyId.BorderBottomStyle),
+        (PropertyId.BorderLeftWidth, PropertyId.BorderLeftStyle),
+        (PropertyId.OutlineWidth, PropertyId.OutlineStyle),
+        (PropertyId.ColumnRuleWidth, PropertyId.ColumnRuleStyle),
+    ];
+
+    private static readonly CssLength ZeroWidth = new(0, CssLengthUnit.Px);
+
+    // CSS Backgrounds 3 §3.3, CSS UI 4 §3.2, CSS Multicol 1 §4.2: a line
+    // width computes to 0 when its style is none or hidden.
+    private static void ZeroAbsentLineWidths(CssValue[] values)
+    {
+        foreach (var (width, style) in LineWidths)
+        {
+            if (values[(int)style] is CssKeyword { Name: "none" or "hidden" } && values[(int)width] is not null)
+            {
+                values[(int)width] = ZeroWidth;
+            }
+        }
     }
 
     private static CssValue[] ToArray(IReadOnlyDictionary<PropertyId, CssValue> values)

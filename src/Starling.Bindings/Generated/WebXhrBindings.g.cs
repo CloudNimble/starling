@@ -62,8 +62,8 @@ internal static partial class WebXhrBindings
         IdlInterfaces.Accessor(realm, prototype, "withCredentials", thisValue =>
             GetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject), (thisValue, value) =>
             SetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject, value));
-        IdlInterfaces.Getter(realm, prototype, "upload", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "upload").Upload));
+        IdlInterfaces.Getter(realm, prototype, "upload", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "upload").Upload)));
         IdlInterfaces.Operation(realm, prototype, "send", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "send");

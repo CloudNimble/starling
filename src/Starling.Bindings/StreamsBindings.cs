@@ -89,7 +89,7 @@ internal static partial class StreamsBindings
             var view = ByteStreamSupport.ToArrayBufferView(realm, args[0]);
             var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "ReadableStreamBYOBReaderReadOptions");
             var min = IdlMarshal.DictionaryMember(realm, options, "min");
-            return self.Read(view, min.IsUndefined ? 1 : ByteStreamSupport.EnforceRangeUnsignedLongLong(realm, min));
+            return self.Read(view, min.IsUndefined ? 1 : IdlMarshal.ToUnsignedLongLongEnforceRange(realm, min));
         });
     }
 
@@ -276,7 +276,7 @@ internal static partial class StreamsBindings
 
     private static partial JsValue ReadableStreamBYOBRequestRespond(JsRealm realm, ReadableStreamBYOBRequest self, JsValue[] args)
     {
-        self.Respond(ByteStreamSupport.EnforceRangeUnsignedLongLong(realm, args[0]));
+        self.Respond(IdlMarshal.ToUnsignedLongLongEnforceRange(realm, args[0]));
         return JsValue.Undefined;
     }
 
@@ -425,7 +425,7 @@ internal static partial class StreamsBindings
             var reader = ReadableStreamOps.AcquireReadableStreamDefaultReader(self);
             return JsValue.Object(new ReadableStreamAsyncIterator(iteratorPrototype, reader, preventCancel));
         });
-        prototype.DefineOwnProperty("values", PropertyDescriptor.BuiltinMethod(JsValue.Object(values)));
+        prototype.DefineOwnProperty("values", EventTargetBinding.IdlOperationProperty(JsValue.Object(values)));
         prototype.DefineOwnProperty(SymbolCtor.AsyncIterator, PropertyDescriptor.BuiltinMethod(JsValue.Object(values)));
     }
 

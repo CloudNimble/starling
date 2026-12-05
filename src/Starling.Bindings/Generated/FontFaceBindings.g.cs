@@ -65,8 +65,8 @@ internal static partial class FontFaceBindings
     private static void InstallFontFaceSetLoadEvent(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<FontFaceSetLoadEvent>(realm, "FontFaceSetLoadEvent", "Event", 1, args => ConstructFontFaceSetLoadEvent(realm, args));
-        IdlInterfaces.Getter(realm, prototype, "fontfaces", thisValue =>
-            FontFaceSetLoadEventFontfaces(realm, IdlMarshal.Receiver<FontFaceSetLoadEvent>(realm, thisValue, "FontFaceSetLoadEvent", "fontfaces"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "fontfaces", IdlInterfaces.SameObject(thisValue =>
+            FontFaceSetLoadEventFontfaces(realm, IdlMarshal.Receiver<FontFaceSetLoadEvent>(realm, thisValue, "FontFaceSetLoadEvent", "fontfaces"), thisValue.AsObject)));
     }
 
     private static void InstallFontFaceSet(JsRealm realm)

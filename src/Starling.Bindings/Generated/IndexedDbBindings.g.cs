@@ -204,8 +204,8 @@ internal static partial class IndexedDbBindings
             JsValue.String(IdlMarshal.Receiver<IdbTransaction>(realm, thisValue, "IDBTransaction", "mode").Mode switch { IDBTransactionMode.Readonly => "readonly", IDBTransactionMode.Readwrite => "readwrite", IDBTransactionMode.Versionchange => "versionchange", _ => throw new InvalidOperationException("Invalid IDBTransactionMode.") }));
         IdlInterfaces.Getter(realm, prototype, "durability", thisValue =>
             JsValue.String(IdlMarshal.Receiver<IdbTransaction>(realm, thisValue, "IDBTransaction", "durability").Durability switch { IDBTransactionDurability.Default => "default", IDBTransactionDurability.Strict => "strict", IDBTransactionDurability.Relaxed => "relaxed", _ => throw new InvalidOperationException("Invalid IDBTransactionDurability.") }));
-        IdlInterfaces.Getter(realm, prototype, "db", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbTransaction>(realm, thisValue, "IDBTransaction", "db").Db));
+        IdlInterfaces.Getter(realm, prototype, "db", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbTransaction>(realm, thisValue, "IDBTransaction", "db").Db)));
         IdlInterfaces.Getter(realm, prototype, "error", thisValue =>
             IDBTransactionError(realm, IdlMarshal.Receiver<IdbTransaction>(realm, thisValue, "IDBTransaction", "error"), thisValue.AsObject));
         IdlInterfaces.Operation(realm, prototype, "objectStore", 1, (thisValue, args) =>
@@ -238,8 +238,8 @@ internal static partial class IndexedDbBindings
             IDBObjectStoreKeyPath(realm, IdlMarshal.Receiver<IdbObjectStoreHandle>(realm, thisValue, "IDBObjectStore", "keyPath"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "indexNames", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbObjectStoreHandle>(realm, thisValue, "IDBObjectStore", "indexNames").IndexNames));
-        IdlInterfaces.Getter(realm, prototype, "transaction", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbObjectStoreHandle>(realm, thisValue, "IDBObjectStore", "transaction").Transaction));
+        IdlInterfaces.Getter(realm, prototype, "transaction", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbObjectStoreHandle>(realm, thisValue, "IDBObjectStore", "transaction").Transaction)));
         IdlInterfaces.Getter(realm, prototype, "autoIncrement", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<IdbObjectStoreHandle>(realm, thisValue, "IDBObjectStore", "autoIncrement").AutoIncrement));
         IdlInterfaces.Operation(realm, prototype, "put", 1, (thisValue, args) =>
@@ -354,8 +354,8 @@ internal static partial class IndexedDbBindings
         var prototype = IdlInterfaces.Define<IdbIndexHandle>(realm, "IDBIndex", null);
         IdlInterfaces.Accessor(realm, prototype, "name", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<IdbIndexHandle>(realm, thisValue, "IDBIndex", "name").Name), (thisValue, value) => IdlMarshal.Receiver<IdbIndexHandle>(realm, thisValue, "IDBIndex", "name").Name = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Getter(realm, prototype, "objectStore", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbIndexHandle>(realm, thisValue, "IDBIndex", "objectStore").ObjectStore));
+        IdlInterfaces.Getter(realm, prototype, "objectStore", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbIndexHandle>(realm, thisValue, "IDBIndex", "objectStore").ObjectStore)));
         IdlInterfaces.Getter(realm, prototype, "keyPath", thisValue =>
             IDBIndexKeyPath(realm, IdlMarshal.Receiver<IdbIndexHandle>(realm, thisValue, "IDBIndex", "keyPath"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "multiEntry", thisValue =>
@@ -429,8 +429,8 @@ internal static partial class IndexedDbBindings
             IDBCursorKey(realm, IdlMarshal.Receiver<IdbCursor>(realm, thisValue, "IDBCursor", "key"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "primaryKey", thisValue =>
             IDBCursorPrimaryKey(realm, IdlMarshal.Receiver<IdbCursor>(realm, thisValue, "IDBCursor", "primaryKey"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "request", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbCursor>(realm, thisValue, "IDBCursor", "request").Request));
+        IdlInterfaces.Getter(realm, prototype, "request", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IdbCursor>(realm, thisValue, "IDBCursor", "request").Request)));
         IdlInterfaces.Operation(realm, prototype, "advance", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<IdbCursor>(realm, thisValue, "IDBCursor", "advance");
@@ -476,8 +476,8 @@ internal static partial class IndexedDbBindings
 
     internal static void InstallWindow(JsRealm realm, JsObject prototype, IndexedDbWindow implementation)
     {
-        IdlInterfaces.Getter(realm, prototype, "indexedDB", thisValue =>
-            IdlInterfaces.Wrap(realm, implementation.IndexedDB));
+        IdlInterfaces.Getter(realm, prototype, "indexedDB", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.IndexedDB)));
     }
 
     private static partial JsValue IDBKeyRangeLower(JsRealm realm, IdbKeyRange self, JsObject wrapper);

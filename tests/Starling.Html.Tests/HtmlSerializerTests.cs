@@ -96,11 +96,11 @@ public sealed class HtmlSerializerTests
     [TestMethod]
     public void Serializing_a_very_deep_tree_does_not_recurse_per_level()
     {
-        const int depth = 20_000;
+        const int depth = 200_000;
         var doc = new Document();
 
-        // Built from the innermost element out, so each append goes to a
-        // detached root and stays cheap.
+        // Built from the innermost element out. A serializer that recurses
+        // once per level overflows the stack well before this depth.
         var subtree = doc.CreateElement("b");
         for (var i = 1; i < depth; i++)
         {

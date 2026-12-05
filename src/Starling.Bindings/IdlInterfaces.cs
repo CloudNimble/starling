@@ -161,6 +161,29 @@ internal static class IdlInterfaces
             : null;
     }
 
+    /// <summary>Web IDL <c>[SameObject]</c>: the returned getter gives each object
+    /// receiver the value <paramref name="getter"/> first returned for it.</summary>
+    public static Func<JsValue, JsValue> SameObject(Func<JsValue, JsValue> getter)
+    {
+        var values = new ConditionalWeakTable<JsObject, StrongBox<JsValue>>();
+        return thisValue =>
+        {
+            if (!thisValue.IsObject)
+            {
+                return getter(thisValue);
+            }
+
+            if (values.TryGetValue(thisValue.AsObject, out var cached))
+            {
+                return cached.Value;
+            }
+
+            var value = getter(thisValue);
+            values.AddOrUpdate(thisValue.AsObject, new StrongBox<JsValue>(value));
+            return value;
+        };
+    }
+
     public static void Getter(JsRealm realm, JsObject target, string name, Func<JsValue, JsValue> getter) =>
         EventTargetBinding.DefineAccessor(realm, target, name, Translating(realm, (thisValue, _) => getter(thisValue)));
 

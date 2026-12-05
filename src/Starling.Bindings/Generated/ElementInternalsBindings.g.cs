@@ -66,8 +66,8 @@ internal static partial class ElementInternalsBindings
         });
         IdlInterfaces.Getter(realm, prototype, "labels", thisValue =>
             ElementInternalsLabels(realm, IdlMarshal.Receiver<ElementInternals>(realm, thisValue, "ElementInternals", "labels"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "states", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<ElementInternals>(realm, thisValue, "ElementInternals", "states").States));
+        IdlInterfaces.Getter(realm, prototype, "states", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<ElementInternals>(realm, thisValue, "ElementInternals", "states").States)));
     }
 
     private static void InstallCustomStateSet(JsRealm realm)
