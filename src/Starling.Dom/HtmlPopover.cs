@@ -132,6 +132,24 @@ public static class HtmlPopover
         }
     }
 
+    /// <summary>Hides the auto popovers that are not ancestors of
+    /// <paramref name="element"/>, as showing a dialog does.</summary>
+    internal static void HidePopoversOutside(Element element)
+    {
+        var document = element.OwnerDocument!;
+        var stack = Documents.GetOrCreateValue(document).AutoStack;
+        HideAllUntil(TopmostPopoverAncestor(element, stack, invoker: null) is { } ancestor ? ancestor : document, fireEvents: true);
+    }
+
+    /// <summary>Queues an element task on the document's task queue.</summary>
+    internal static void QueueTask(Document document, Action task)
+    {
+        if (Documents.TryGetValue(document, out var popovers))
+        {
+            popovers.QueueTask?.Invoke(task);
+        }
+    }
+
     /// <summary>The popover attribute changed: a showing popover whose state
     /// changes is hidden without events.</summary>
     internal static void AttributeChanged(Element element, string? oldValue, string? newValue)
@@ -221,10 +239,12 @@ public static class HtmlPopover
         }
 
         if (!ignoreDomState
-            && (!element.IsConnectedToDocument || (expectedDocument is not null && !ReferenceEquals(element.OwnerDocument, expectedDocument))))
+            && (!element.IsConnectedToDocument || HtmlDialog.IsModal(element)
+                || (expectedDocument is not null && !ReferenceEquals(element.OwnerDocument, expectedDocument))))
         {
             return throwExceptions
-                ? throw DomException.Create("InvalidStateError", "The popover is not connected to its document.")
+                ? throw DomException.Create("InvalidStateError", "The popover is not connected to its document, or is a modal dialog.")
+
                 : false;
         }
 

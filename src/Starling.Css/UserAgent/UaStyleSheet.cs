@@ -81,6 +81,13 @@ public static class UaStyleSheet
         }
         [popover]:not(:popover-open):not(dialog[open]) { display: none; }
         dialog:popover-open { display: block; }
+        dialog:modal {
+          overflow: auto;
+          position: fixed;
+          inset-block: 0;
+          max-width: calc(100% - 6px - 2em);
+          max-height: calc(100% - 6px - 2em);
+        }
         [popover] {
           position: fixed;
           inset: 0;

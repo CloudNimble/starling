@@ -30,6 +30,7 @@ internal static class CustomElementsBinding
         Registries.Add(realm, registry);
         ElementInternalsBindings.Install(realm);
         PopoverBindings.Install(realm);
+        DialogBindings.Install(realm);
 
         var proto = new JsObject(realm.ObjectPrototype);
         var ctor = new JsNativeFunction(realm, "CustomElementRegistry", 0, (_, _) =>

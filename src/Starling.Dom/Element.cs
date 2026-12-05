@@ -503,6 +503,10 @@ public class Element : Node
             {
                 HtmlPopover.AttributeChanged(this, oldValue, ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
             }
+            else if (LocalName == "dialog")
+            {
+                HtmlDialog.AttributeChanged(this, attribute.LocalName, ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+            }
         }
 
         AttributeChangedSteps(attribute);

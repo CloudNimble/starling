@@ -137,6 +137,34 @@ public sealed class EnginePrelayoutLazinessTests
     }
 
     [TestMethod]
+    public async Task Geometry_read_after_showModal_matches_modal_rules()
+    {
+        var html = """
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } #d:modal ~ .k { width: 50px; }</style></head>
+            <body><dialog id=d>d</dialog><div id=k class=k></div><p id='out'>?</p>
+            <script>
+                var d = document.getElementById('d');
+                var k = document.getElementById('k');
+                var widths = [k.getBoundingClientRect().width];
+                d.show();
+                widths.push(k.getBoundingClientRect().width);
+                d.close();
+                d.showModal();
+                widths.push(k.getBoundingClientRect().width);
+                d.close();
+                widths.push(k.getBoundingClientRect().width);
+                document.getElementById('out').textContent = 'w=' + widths.join(',');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain("w=10,10,50,10");
+    }
+
+    [TestMethod]
     [DataRow("", "var s = document.createElement('style'); s.textContent = '.k { width: 50px; }'; document.head.appendChild(s);", 50, DisplayName = "style element inserted")]
     [DataRow("", "document.styleSheets[0].insertRule('.k { width: 50px; }', 1);", 50, DisplayName = "rule inserted")]
     [DataRow("<style id=extra>.k { width: 50px; }</style>", "document.getElementById('extra').remove();", 10, DisplayName = "style element removed")]

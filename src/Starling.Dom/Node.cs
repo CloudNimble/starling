@@ -1067,6 +1067,7 @@ public abstract class Node : EventTarget
         if (OwnerDocument is { IsMovingNodes: false } popoverDocument)
         {
             HtmlPopover.Removed(this, popoverDocument);
+            HtmlDialog.Removed(this, popoverDocument);
         }
 
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);

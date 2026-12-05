@@ -277,6 +277,11 @@ public static class HtmlActivation
             }
         }
 
+        if (HtmlDialog.SubmitToDialog(form, submitter))
+        {
+            return;
+        }
+
         HtmlFormControls.RecordAutocompleteSubmission(form);
         if (form.OwnerDocument is { } document && FormSubmissionHandlers.TryGetValue(document, out var handler))
         {

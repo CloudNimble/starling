@@ -466,9 +466,10 @@ public static class SelectorMatcher
             "visited" => false, // privacy default: never match
             "local-link" => IsLocalLink(element, context),
             "popover-open" => HtmlPopover.IsOpen(element),
+            "modal" => HtmlDialog.IsModal(element),
             // Stubs that parse but never match until state model lands:
             "valid" or "invalid" or "user-valid" or "user-invalid" or "in-range" or "out-of-range" or
-            "blank" or "autofill" or "fullscreen" or "modal" or "picture-in-picture" or
+            "blank" or "autofill" or "fullscreen" or "picture-in-picture" or
             "playing" or "paused" or "muted" or "volume-locked" or "current" or "past" or "future" => false,
             _ => false,
         };

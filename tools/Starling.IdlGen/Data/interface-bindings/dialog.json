@@ -1,0 +1,13 @@
+{
+  "name": "Dialog",
+  "interfaces": [],
+  "extensions": [
+    { "interface": "HTMLDialogElement", "members": ["returnValue", "closedBy", "show", "showModal", "close", "requestClose"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "HTMLDialogElement.returnValue", "HTMLDialogElement.closedBy", "HTMLDialogElement.show",
+    "HTMLDialogElement.showModal", "HTMLDialogElement.close", "HTMLDialogElement.requestClose"
+  ],
+  "notImplemented": []
+}
