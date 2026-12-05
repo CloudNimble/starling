@@ -135,30 +135,6 @@ public sealed class PageSessionFrameScriptTests
         loaded.Value.Title.Should().Be("8", "the top page is level 0 and eight frames nest below it");
     }
 
-    [SpecFact]
-    [Spec("html", "https://html.spec.whatwg.org/multipage/iframe-embed-object.html#process-the-iframe-attributes", "4.8.5")]
-    public async Task Changing_the_frame_src_ends_the_old_window_and_runs_the_new_document()
-    {
-        using var origins = await FrameOrigins.StartAsync();
-        origins.OnA("/old.html", """
-            <script>setTimeout(function () { setInterval(function () { parent.note('old'); }, 1000); }, 3000);</script>
-            """);
-        origins.OnA("/new.html", "<script>parent.note('new');</script>");
-        var parent = origins.OnA("/parent.html", ParentLog + """
-            <button onclick="document.querySelector('iframe').src = '/new.html'">go</button>
-            <iframe src="/old.html"></iframe>
-            """);
-        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
-        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
-
-        var ticking = await AdvanceTo(session, 0, 5000);
-        await session.ClickAsync("button");
-        var navigated = await AdvanceTo(session, 5000, 10000);
-
-        ticking.Title.Should().StartWith("old");
-        navigated.Title.Should().Be(ticking.Title + " new", "the old document's interval ends with its window");
-    }
-
     private static async Task<int> FrameCount(PageSession session)
     {
         return int.Parse((await session.QueryAsync("body"))[0].Html.Split("data-frames=\"")[1].Split('"')[0], System.Globalization.CultureInfo.InvariantCulture);

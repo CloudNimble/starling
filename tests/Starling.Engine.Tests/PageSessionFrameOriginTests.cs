@@ -182,4 +182,33 @@ public sealed class PageSessionFrameOriginTests
 
         loaded.Value.Title.Should().Be("SecurityError");
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#the-x-frame-options-header", "7.1.7")]
+    public async Task X_frame_options_keeps_a_document_out_of_frames_it_forbids()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        const string Child = "<script>parent.postMessage(location.pathname, '*');</script>";
+        origins.OnB("/deny.html", Child, "X-Frame-Options: DENY\r\n");
+        origins.OnB("/same-b.html", Child, "X-Frame-Options: sameorigin\r\n");
+        origins.OnA("/same-a.html", Child, "X-Frame-Options: SAMEORIGIN\r\n");
+        origins.OnB("/conflict.html", Child, "X-Frame-Options: deny, allowall\r\n");
+        origins.OnB("/unknown.html", Child, "X-Frame-Options: allow-from https://example.com\r\n");
+        var parent = origins.OnA("/parent.html", $$"""
+            <script>
+            var seen = [];
+            addEventListener('message', function (e) { seen.push(e.data); seen.sort(); document.title = seen.join(' '); });
+            </script>
+            <iframe src="{{origins.B}}/deny.html"></iframe>
+            <iframe src="{{origins.B}}/same-b.html"></iframe>
+            <iframe src="/same-a.html"></iframe>
+            <iframe src="{{origins.B}}/conflict.html"></iframe>
+            <iframe src="{{origins.B}}/unknown.html"></iframe>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateAsync(parent);
+
+        loaded.Value.Title.Should().Be("/same-a.html /unknown.html");
+    }
 }

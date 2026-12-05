@@ -395,7 +395,12 @@ public static partial class IFrameBinding
             string contentType = "text/html";
             try
             {
-                (body, contentType) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
+                (body, contentType, var xFrameOptions) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
+                if (!AllowsEmbedding(frame, resolved, xFrameOptions))
+                {
+                    IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+                    body = null;
+                }
             }
             catch (Exception ex)
             {
@@ -556,8 +561,15 @@ public static partial class IFrameBinding
         var ctx = EnsureContext(frame);
         try
         {
-            var (body, contentType) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
-            LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
+            var (body, contentType, xFrameOptions) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
+            if (AllowsEmbedding(frame, resolved, xFrameOptions))
+            {
+                LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
+            }
+            else
+            {
+                IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+            }
         }
         catch (Exception ex)
         {
@@ -619,6 +631,9 @@ internal static partial class IFrameBindingLog
 
     [LoggerMessage(Level = LogLevel.Error, Message = "subframe sync load failed: {Url}")]
     public static partial void SubframeSyncLoadFailed(ILogger logger, Exception ex, string url);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "X-Frame-Options refused framing {Url}")]
+    public static partial void SubframeRefused(ILogger logger, string url);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "load event dispatch failed on iframe element (fail-soft)")]
     public static partial void LoadEventDispatchFailed(ILogger logger, Exception ex);

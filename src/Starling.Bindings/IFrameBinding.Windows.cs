@@ -236,4 +236,62 @@ public static partial class IFrameBinding
 
     private static Url.Url? WithoutFragment(string url) =>
         Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value with { Fragment = null } : null;
+
+    /// <summary>HTML "check a navigation response's adherence to <c>X-Frame-Options</c>"
+    /// for a document at <paramref name="url"/> loading into <paramref name="frame"/>.
+    /// CSP <c>frame-ancestors</c> is not enforced, so it does not override the header.</summary>
+    private static bool AllowsEmbedding(Element frame, string url, IReadOnlyList<string> headerValues)
+    {
+        var options = new List<string>();
+        foreach (var value in headerValues)
+        {
+            foreach (var part in value.Split(','))
+            {
+                var option = part.Trim(' ', '\t').ToLowerInvariant();
+                if (option.Length > 0 && !options.Contains(option))
+                {
+                    options.Add(option);
+                }
+            }
+        }
+
+        if (options.Count == 0)
+        {
+            return true;
+        }
+
+        if (options.Count > 1)
+        {
+            return !options.Exists(static option => option is "deny" or "allowall" or "sameorigin");
+        }
+
+        if (options[0] == "deny")
+        {
+            return false;
+        }
+
+        if (options[0] != "sameorigin")
+        {
+            return true;
+        }
+
+        if (Url.UrlParser.Parse(url) is not { IsOk: true } parsed)
+        {
+            return false;
+        }
+
+        var destination = Js.Hosting.SecurityOrigin.ForUrl(parsed.Value);
+        var document = frame.OwnerDocument;
+        for (var steps = 0; document is not null && steps <= MaxFrameDepth; steps++)
+        {
+            if (!Js.Hosting.SecurityOrigin.Of(document).IsSameOrigin(destination))
+            {
+                return false;
+            }
+
+            document = ContainerOf(document)?.OwnerDocument;
+        }
+
+        return true;
+    }
 }
