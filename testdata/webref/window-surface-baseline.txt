@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 155 of 492
-# members: 1732 of 4214
+# objects: 157 of 492
+# members: 1734 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -130,6 +130,8 @@ DOMException.VALIDATION_ERR
 DOMException.WRONG_DOCUMENT_ERR
 DOMException.prototype.code
 DOMImplementation
+DOMParser
+DOMParser.prototype.parseFromString
 DOMTokenList
 DOMTokenList.prototype.add
 DOMTokenList.prototype.contains
@@ -1873,6 +1875,8 @@ XMLHttpRequest.prototype.send
 XMLHttpRequest.prototype.setRequestHeader
 XMLHttpRequest.prototype.status
 XMLHttpRequest.prototype.statusText
+XMLSerializer
+XMLSerializer.prototype.serializeToString
 console
 console.assert
 console.clear

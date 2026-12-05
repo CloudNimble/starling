@@ -3,15 +3,6 @@ using Starling.Dom;
 
 namespace Starling.Html;
 
-public sealed class HtmlMarkupException : Exception
-{
-    public HtmlMarkupException()
-    {
-    }
-    public HtmlMarkupException(string message) : base(message) { }
-    public HtmlMarkupException(string message, Exception innerException) : base(message, innerException) { }
-}
-
 public static class ElementMarkup
 {
     extension(Element element)
@@ -40,22 +31,55 @@ public static class ElementMarkup
             get => HtmlSerializer.SerializeNode(element);
             set
             {
-                var parent = element.ParentNode ?? throw new HtmlMarkupException("Cannot set outerHTML on an element with no parent");
+                // HTML §8.5.2 outerHTML setter.
+                var parent = element.ParentNode;
+                if (parent is null)
+                {
+                    return;
+                }
+
+                if (parent is Document)
+                {
+                    throw DomException.Create("NoModificationAllowedError", "Cannot set outerHTML on a child of a document.");
+                }
+
                 using var reactions = new CustomElementReactionScope(parent);
-                parent.InsertBefore(ParseFragment(parent as Element ?? element, value), element);
+                var context = parent as Element ?? BodyContext(element);
+                parent.InsertBefore(ParseFragment(context, value), element);
                 parent.RemoveChild(element);
             }
         }
 
+        /// <summary>HTML §8.5.3 insertAdjacentHTML.</summary>
         public void InsertAdjacentHTML(string position, string markup)
         {
-            if (!element.TryAdjacentInsertionPoint(position, out var parent, out var before))
+            Node? context;
+            if (position.Equals("beforebegin", StringComparison.OrdinalIgnoreCase)
+                || position.Equals("afterend", StringComparison.OrdinalIgnoreCase))
             {
-                throw new HtmlMarkupException($"insertAdjacentHTML: '{position}' is not a valid position");
+                context = element.ParentNode;
+                if (context is null or Document)
+                {
+                    throw DomException.Create("NoModificationAllowedError", $"insertAdjacentHTML: '{position}' needs a parent element.");
+                }
+            }
+            else if (position.Equals("afterbegin", StringComparison.OrdinalIgnoreCase)
+                || position.Equals("beforeend", StringComparison.OrdinalIgnoreCase))
+            {
+                context = element;
+            }
+            else
+            {
+                throw DomException.Create("SyntaxError", $"insertAdjacentHTML: '{position}' is not a valid position.");
             }
 
+            var contextElement = context is Element e
+                && !(e.OwnerDocument is { IsHtml: true } && e.LocalName == "html" && e.Namespace == Element.HtmlNamespace)
+                ? e
+                : BodyContext(element);
+            element.TryAdjacentInsertionPoint(position, out var parent, out var before);
             using var reactions = new CustomElementReactionScope(element);
-            parent?.InsertBefore(ParseFragment(parent as Element ?? element, markup), before);
+            parent?.InsertBefore(ParseFragment(contextElement, markup), before);
         }
     }
 
@@ -79,6 +103,9 @@ public static class ElementMarkup
             }
         }
     }
+
+    private static Element BodyContext(Element element) =>
+        (element.OwnerDocument ?? new Document()).CreateElement("body", Element.HtmlNamespace);
 
     private static DocumentFragment ParseFragment(Element context, string markup)
     {

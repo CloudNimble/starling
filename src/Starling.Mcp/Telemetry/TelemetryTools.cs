@@ -89,7 +89,7 @@ public sealed class TelemetryTools : IMcpToolGroup
             count++;
         }
         picked.Reverse();
-        foreach (var entry in picked)
+        foreach (JsonNode entry in picked)
         {
             traces.Add(entry);
         }
@@ -137,7 +137,7 @@ public sealed class TelemetryTools : IMcpToolGroup
         picked.Reverse();
 
         var logs = new JsonArray();
-        foreach (var entry in picked)
+        foreach (JsonNode entry in picked)
         {
             logs.Add(entry);
         }
@@ -178,7 +178,7 @@ public sealed class TelemetryTools : IMcpToolGroup
         picked.Reverse();
 
         var measurements = new JsonArray();
-        foreach (var entry in picked)
+        foreach (JsonNode entry in picked)
         {
             measurements.Add(entry);
         }

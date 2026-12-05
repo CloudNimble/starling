@@ -193,7 +193,7 @@ public sealed class InnerHtmlTests
                 name = e.name;
             }
             result = name;
-        """).AsString.Should().Be("TypeError");
+        """).AsString.Should().Be("SyntaxError");
     }
 
     // -- helpers ---------------------------------------------------------

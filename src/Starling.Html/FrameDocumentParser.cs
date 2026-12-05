@@ -9,7 +9,7 @@ public static class FrameDocumentParser
     public static Document Parse(DecodedHtml body, string contentType)
     {
         var document = contentType.Contains("xml", StringComparison.OrdinalIgnoreCase) || contentType.Contains("xhtml", StringComparison.OrdinalIgnoreCase)
-            ? ParseXmlIntoDocument(body.Text)
+            ? ParseXml(body.Text)
             : HtmlParser.Parse(body.Text, scriptingEnabled: true);
         document.CharacterSet = body.EncodingName;
         return document;
@@ -30,7 +30,10 @@ public static class FrameDocumentParser
         }
     }
 
-    private static Document ParseXmlIntoDocument(string body)
+    /// <summary>Parses <paramref name="body"/> as a namespace-aware XML
+    /// document. A well-formedness error gives a document whose only child is a
+    /// <c>parsererror</c> element.</summary>
+    internal static Document ParseXml(string body)
     {
         var doc = new Document { IsHtml = false };
         try
@@ -65,7 +68,7 @@ public static class FrameDocumentParser
                                 {
                                     reader.MoveToAttribute(i);
                                     var aname = string.IsNullOrEmpty(reader.Prefix) ? reader.LocalName : reader.Prefix + ":" + reader.LocalName;
-                                    el.SetAttribute(aname, reader.Value);
+                                    el.SetAttributeNS(reader.NamespaceURI, aname, reader.Value);
                                 }
                                 reader.MoveToElement();
                             }
@@ -87,7 +90,12 @@ public static class FrameDocumentParser
                     case System.Xml.XmlNodeType.Text:
                     case System.Xml.XmlNodeType.Whitespace:
                     case System.Xml.XmlNodeType.SignificantWhitespace:
-                        current.AppendChild(doc.CreateTextNode(reader.Value));
+                        // Whitespace around the document element is not part of the tree.
+                        if (current is not Document)
+                        {
+                            current.AppendChild(doc.CreateTextNode(reader.Value));
+                        }
+
                         break;
                     case System.Xml.XmlNodeType.CDATA:
                         current.AppendChild(doc.CreateCDataSection(reader.Value));

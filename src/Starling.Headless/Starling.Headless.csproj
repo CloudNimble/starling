@@ -16,6 +16,12 @@
          Keep IL and JIT fallback; portable tool packages remain unchanged. -->
     <PublishReadyToRun Condition="'$(PublishReadyToRun)' == ''">true</PublishReadyToRun>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <!-- Silk.NET.Core's default native-library resolver reads assembly file
+         paths, which the native compiler reports as single-file hazards. The
+         code is in the package, so it can only be reported, not fixed here. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL3000;IL3002</WarningsNotAsErrors>
+  </PropertyGroup>
   <ItemGroup>
     <None Include="..\..\docs\packages\Starling.md" Pack="true" PackagePath="README.md" Visible="false" />
   </ItemGroup>

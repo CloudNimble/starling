@@ -43,6 +43,7 @@ public static class WindowBinding
     // Track the Window so we can fire load events on it later.
     private static readonly ConditionalWeakTable<JsRealm, Document> RealmToDocument = new();
     private static readonly ConditionalWeakTable<Document, JsRealm> ActiveRealms = new();
+    private static readonly ConditionalWeakTable<Document, string> ParsedDocumentUrls = new();
     // realm → layout host (optional): supplied by the engine when a
     // pre-script layout snapshot is available. Bindings consult it for
     // getBoundingClientRect / offsetWidth / getComputedStyle.
@@ -248,6 +249,7 @@ public static class WindowBinding
         //     takes and returns Range objects, so the Range group comes first.
         RangeBindings.Install(realm);
         SelectionBindings.Install(realm);
+        DomParsingBindings.Install(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
@@ -448,10 +450,19 @@ public static class WindowBinding
         {
             return RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc) ? address.CurrentUrl : address.InitialUrl;
         }
+        if (ParsedDocumentUrls.TryGetValue(doc, out var parsedUrl))
+        {
+            return parsedUrl;
+        }
+
         // createDocument / createHTMLDocument produce documents with no browsing
         // context — their URL is "about:blank".
         return "about:blank";
     }
+
+    /// <summary>Gives a document made by DOMParser its URL. The document stays
+    /// without a browsing context.</summary>
+    internal static void SetParsedDocumentUrl(Document doc, string url) => ParsedDocumentUrls.AddOrUpdate(doc, url);
 
     /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
     internal static Document AssociatedDocument(JsRealm realm) =>

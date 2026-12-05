@@ -1,0 +1,11 @@
+{
+  "name": "DomParsing",
+  "interfaces": [
+    { "name": "DOMParser", "implementation": "DomParser" },
+    { "name": "XMLSerializer", "implementation": "DomXmlSerializer" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": ["DOMParser"],
+  "escapeHatches": ["DOMParser.parseFromString"],
+  "notImplemented": []
+}
