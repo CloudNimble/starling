@@ -21,6 +21,12 @@ internal sealed class SessionPage : IDisposable
     private readonly Element _html;
 
     public SessionPage()
+        : this(WindowState.Create(Url))
+    {
+    }
+
+    /// <summary>A page whose window shares <paramref name="windowState"/>, and so its storage, with other pages.</summary>
+    public SessionPage(WindowState windowState)
     {
         var document = new Document();
         _html = document.CreateElement("html");
@@ -36,7 +42,7 @@ internal sealed class SessionPage : IDisposable
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
-            WindowState = WindowState.Create(Url),
+            WindowState = windowState,
             DevicePixelRatio = 1,
         });
         Session.ConsoleSink = (level, message) =>

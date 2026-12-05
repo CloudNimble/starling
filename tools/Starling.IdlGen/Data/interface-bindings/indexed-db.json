@@ -1,0 +1,137 @@
+{
+  "name": "IndexedDb",
+  "namespaces": [
+    "Starling.Js.Hosting.IndexedDb"
+  ],
+  "exotics": [],
+  "interfaces": [
+    {
+      "name": "IDBKeyRange",
+      "implementation": "IdbKeyRange"
+    },
+    {
+      "name": "IDBRecord",
+      "implementation": "IdbRecord"
+    },
+    {
+      "name": "IDBRequest",
+      "implementation": "IdbRequest"
+    },
+    {
+      "name": "IDBOpenDBRequest",
+      "implementation": "IdbOpenRequest"
+    },
+    {
+      "name": "IDBVersionChangeEvent",
+      "implementation": "IdbVersionChangeEvent"
+    },
+    {
+      "name": "IDBFactory",
+      "implementation": "IdbFactory"
+    },
+    {
+      "name": "IDBDatabase",
+      "implementation": "IdbConnection"
+    },
+    {
+      "name": "IDBTransaction",
+      "implementation": "IdbTransaction"
+    },
+    {
+      "name": "IDBObjectStore",
+      "implementation": "IdbObjectStoreHandle"
+    },
+    {
+      "name": "IDBIndex",
+      "implementation": "IdbIndexHandle"
+    },
+    {
+      "name": "IDBCursor",
+      "implementation": "IdbCursor"
+    },
+    {
+      "name": "IDBCursorWithValue",
+      "implementation": "IdbCursorWithValue"
+    }
+  ],
+  "extensions": [],
+  "instanceMembers": [
+    {
+      "interface": "Window",
+      "implementation": "IndexedDbWindow",
+      "members": [
+        "indexedDB"
+      ]
+    }
+  ],
+  "implementedAs": {},
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "IDBVersionChangeEvent.constructor",
+    "IDBVersionChangeEvent.oldVersion",
+    "IDBVersionChangeEvent.newVersion",
+    "IDBKeyRange.lower",
+    "IDBKeyRange.upper",
+    "IDBKeyRange.static.only",
+    "IDBKeyRange.static.lowerBound",
+    "IDBKeyRange.static.upperBound",
+    "IDBKeyRange.static.bound",
+    "IDBKeyRange.includes",
+    "IDBRecord.key",
+    "IDBRecord.primaryKey",
+    "IDBRecord.value",
+    "IDBRequest.result",
+    "IDBRequest.error",
+    "IDBRequest.source",
+    "IDBFactory.open",
+    "IDBFactory.databases",
+    "IDBFactory.cmp",
+    "IDBDatabase.version",
+    "IDBDatabase.transaction",
+    "IDBDatabase.createObjectStore",
+    "IDBTransaction.error",
+    "IDBObjectStore.keyPath",
+    "IDBObjectStore.put",
+    "IDBObjectStore.add",
+    "IDBObjectStore.delete",
+    "IDBObjectStore.get",
+    "IDBObjectStore.getKey",
+    "IDBObjectStore.getAll",
+    "IDBObjectStore.getAllKeys",
+    "IDBObjectStore.getAllRecords",
+    "IDBObjectStore.count",
+    "IDBObjectStore.openCursor",
+    "IDBObjectStore.openKeyCursor",
+    "IDBObjectStore.createIndex",
+    "IDBIndex.keyPath",
+    "IDBIndex.get",
+    "IDBIndex.getKey",
+    "IDBIndex.getAll",
+    "IDBIndex.getAllKeys",
+    "IDBIndex.getAllRecords",
+    "IDBIndex.count",
+    "IDBIndex.openCursor",
+    "IDBIndex.openKeyCursor",
+    "IDBCursor.source",
+    "IDBCursor.key",
+    "IDBCursor.primaryKey",
+    "IDBCursor.advance",
+    "IDBCursor.continue",
+    "IDBCursor.continuePrimaryKey",
+    "IDBCursor.update",
+    "IDBCursorWithValue.value"
+  ],
+  "notImplemented": [
+    "IDBRequest.onsuccess",
+    "IDBRequest.onerror",
+    "IDBOpenDBRequest.onblocked",
+    "IDBOpenDBRequest.onupgradeneeded",
+    "IDBDatabase.onabort",
+    "IDBDatabase.onclose",
+    "IDBDatabase.onerror",
+    "IDBDatabase.onversionchange",
+    "IDBTransaction.onabort",
+    "IDBTransaction.oncomplete",
+    "IDBTransaction.onerror"
+  ]
+}

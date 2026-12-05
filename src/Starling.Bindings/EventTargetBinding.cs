@@ -749,10 +749,12 @@ public static class EventTargetBinding
         }
         catch (JsThrow jt)
         {
+            ev.ListenerThrew = true;
             ErrorReporting.Report(realm, jt.Value, jt, "Uncaught (in event listener)");
         }
         catch (Exception ex)
         {
+            ev.ListenerThrew = true;
             realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in event listener) {ex.Message}");
         }
         finally
