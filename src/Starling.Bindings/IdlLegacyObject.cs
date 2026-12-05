@@ -15,9 +15,10 @@ internal sealed class IdlLegacyObject<T> : IdlInterfaces.PlatformObject where T 
         _model = model;
         _properties = properties;
 
-        // An index hides a prototype property of the same name. A supported
-        // name is exposed only when nothing shadows it.
-        if (_properties is Indexed)
+        // An index hides a prototype property of the same name, and so does a
+        // supported name of a [LegacyOverrideBuiltIns] interface. Any other
+        // supported name is exposed only when nothing shadows it.
+        if (_properties is Indexed || _properties.OverrideBuiltIns)
         {
             DisableInlineCache();
         }

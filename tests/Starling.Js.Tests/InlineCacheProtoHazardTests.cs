@@ -1394,4 +1394,115 @@ public class InlineCacheProtoHazardTests
             Object.freeze(c.top);
             show(c.o);").Should().Be("1|m1");
     }
+
+    // =========================================================================
+    // Reads and writes inside one loop that runs long enough to be compiled
+    // =========================================================================
+
+    // receiver -> mid -> top. The loop reads through `o` 6000 times and runs
+    // the change once, at iteration 3000. The change is an assignment, a
+    // delete or a native call on values built before the loop, so the loop
+    // body holds nothing that sends that iteration back to the interpreter.
+    private static JsValue EvalHotLoop(string setup, string read, string change)
+        => Eval($@"(function () {{
+            var top = {{}}, mid = Object.create(top), o = Object.create(mid);
+            o.own = 0;
+            {setup}
+            var seen = [], last;
+            for (var i = 0; i < 6000; i++) {{
+                if (i === 3000) {{ {change} }}
+                var v = {read};
+                if (v !== last) {{ seen.push(i + ':' + v); last = v; }}
+            }}
+            return seen.join(',');
+        }})();");
+
+    [TestMethod]
+    [DataRow("", "o.x = 'own';", "0:top,3000:own")]
+    [DataRow("", "mid.x = 'mid';", "0:top,3000:mid")]
+    [DataRow("", "top.x = 'written';", "0:top,3000:written")]
+    [DataRow("", "delete top.x;", "0:top,3000:undefined")]
+    [DataRow("var d = { configurable: true, get: function () { return 'getter'; } };", "Object.defineProperty(top, 'x', d);", "0:top,3000:getter")]
+    [DataRow("var d = { configurable: true, get: function () { return 'getter'; } };", "Object.defineProperty(mid, 'x', d);", "0:top,3000:getter")]
+    [DataRow("var p = { x: 'relinked' };", "Object.setPrototypeOf(o, p);", "0:top,3000:relinked")]
+    [DataRow("var p = { x: 'relinked' };", "Object.setPrototypeOf(mid, p);", "0:top,3000:relinked")]
+    public void Hot_loop_inherited_data_read_sees_a_change_made_mid_loop(string prepare, string change, string expected)
+    {
+        EvalHotLoop("top.x = 'top';" + prepare, "o.x", change).AsString.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [DataRow("var d = { configurable: true, value: 'own' };", "Object.defineProperty(o, 'x', d);", "0:first,3000:own")]
+    [DataRow("var d = { configurable: true, value: 'mid' };", "Object.defineProperty(mid, 'x', d);", "0:first,3000:mid")]
+    [DataRow("var d = { configurable: true, get: function () { return 'second'; } };", "Object.defineProperty(top, 'x', d);", "0:first,3000:second")]
+    [DataRow("var d = { configurable: true, value: 'data' };", "Object.defineProperty(top, 'x', d);", "0:first,3000:data")]
+    [DataRow("var d = { configurable: true, get: function () { return 'mid getter'; } };", "Object.defineProperty(mid, 'x', d);", "0:first,3000:mid getter")]
+    [DataRow("", "delete top.x;", "0:first,3000:undefined")]
+    [DataRow("var p = { x: 'relinked' };", "Object.setPrototypeOf(o, p);", "0:first,3000:relinked")]
+    [DataRow("var p = { get x() { return 'relinked'; } };", "Object.setPrototypeOf(mid, p);", "0:first,3000:relinked")]
+    public void Hot_loop_inherited_getter_read_sees_a_change_made_mid_loop(string prepare, string change, string expected)
+    {
+        EvalHotLoop("Object.defineProperty(top, 'x', { configurable: true, get: function () { return 'first'; } });" + prepare, "o.x", change)
+            .AsString.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [DataRow("", "o.m = Math.floor;", "0:2.5,3000:-3")]
+    [DataRow("", "mid.m = Math.floor;", "0:2.5,3000:-3")]
+    [DataRow("", "top.m = Math.ceil;", "0:2.5,3000:-2")]
+    [DataRow("var d = { configurable: true, get: function () { return Math.floor; } };", "Object.defineProperty(top, 'm', d);", "0:2.5,3000:-3")]
+    [DataRow("var p = { m: Math.floor };", "Object.setPrototypeOf(o, p);", "0:2.5,3000:-3")]
+    [DataRow("var p = { m: Math.ceil };", "Object.setPrototypeOf(mid, p);", "0:2.5,3000:-2")]
+    public void Hot_loop_inherited_method_call_sees_a_change_made_mid_loop(string prepare, string change, string expected)
+    {
+        EvalHotLoop("top.m = Math.abs;" + prepare, "o.m(-2.5)", change).AsString.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [DataRow("mid.x = 'mid';", "0:top,3000:mid")]
+    [DataRow("top.x = 'written';", "0:top,3000:written")]
+    [DataRow("delete top.x;", "0:top,3000:undefined")]
+    public void Hot_loop_dictionary_mode_holder_read_sees_a_change_made_mid_loop(string change, string expected)
+    {
+        EvalHotLoop("top.x = 'top'; top.gone = 1; delete top.gone;", "o.x", change).AsString.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [DataRow("var d = { configurable: true, set: function (x) { sets++; } };", "Object.defineProperty(proto, 'v', d);", "3000|3000|false")]
+    [DataRow("var d = { configurable: true, writable: false, value: 'fixed' };", "Object.defineProperty(proto, 'v', d);", "3000|0|false")]
+    [DataRow("var p = { set v(x) { sets++; } };", "Object.setPrototypeOf(proto, p);", "3000|3000|false")]
+    public void Hot_loop_property_add_stops_when_the_chain_gains_a_setter_or_read_only_property(string prepare, string change, string expected)
+    {
+        Eval($@"(function () {{
+            var proto = {{}}, sets = 0, added = 0, t, hasOwn = Object.prototype.hasOwnProperty;
+            {prepare}
+            for (var i = 0; i < 6000; i++) {{
+                if (i === 3000) {{ {change} }}
+                t = Object.create(proto);
+                t.v = i;
+                if (hasOwn.call(t, 'v')) {{ added++; }}
+            }}
+            return added + '|' + sets + '|' + hasOwn.call(t, 'v');
+        }})();").AsString.Should().Be(expected);
+    }
+
+    [TestMethod]
+    public void Hot_loop_makes_the_first_call_of_functions_that_have_not_run()
+    {
+        Eval(@"(function () {
+            function direct(n) { return n * 2 + 1; }
+            function target(n) { return this.base + n; }
+            var bound = target.bind({ base: 100 });
+            var holder = Object.create({ get late() { return inner(); } });
+            function inner() { return 'got'; }
+            var sum = 0, seen = [];
+            for (var i = 0; i < 6000; i++) {
+                sum += i & 1;
+                if (i === 4000) { seen.push(direct(i)); }
+                if (i === 4500) { seen.push(bound(i)); }
+                if (i === 5000) { seen.push(holder.late); }
+            }
+            return seen.join(',') + '|' + sum;
+        })();").AsString.Should().Be("8001,4600,got|3000");
+    }
 }

@@ -202,6 +202,78 @@ public sealed class DomPropertyReadHazardTests
         """).Should().Be("inherited|span");
     }
 
+    [TestMethod]
+    public void Form_control_appears_at_a_site_that_read_undefined()
+    {
+        Eval("""
+            function readQ(f) { return f.q; }
+            var form = document.createElement('form'), seen = '';
+            document.body.appendChild(form);
+            for (var i = 0; i < 100; i++) { seen = String(readQ(form)); }
+            var input = document.createElement('input');
+            input.name = 'q';
+            form.appendChild(input);
+            seen += '|' + (readQ(form) === input);
+            form.removeChild(input);
+            result = seen + '|' + readQ(form);
+        """).Should().Be("undefined|true|undefined");
+    }
+
+    [TestMethod]
+    public void Form_control_shadows_an_inherited_attribute_and_method_read_at_a_warm_site()
+    {
+        Eval("""
+            function readTitle(f) { return f.title; }
+            function readSubmit(f) { return f.submit; }
+            var form = document.createElement('form'), other = document.createElement('form');
+            document.body.appendChild(form);
+            form.title = 't'; other.title = 'o';
+            var submit = HTMLFormElement.prototype.submit, seen = '';
+            for (var i = 0; i < 100; i++) { seen = readTitle(form) + '|' + (readSubmit(form) === submit); }
+            var a = document.createElement('input'), b = document.createElement('input');
+            a.name = 'title'; b.name = 'submit';
+            form.appendChild(a); form.appendChild(b);
+            seen += '|' + (readTitle(form) === a) + '|' + (readSubmit(form) === b);
+            seen += '|' + readTitle(other) + '|' + (readSubmit(other) === submit);
+            form.removeChild(a); form.removeChild(b);
+            result = seen + '|' + readTitle(form) + '|' + (readSubmit(form) === submit);
+        """).Should().Be("t|true|true|true|o|true|t|true");
+    }
+
+    [TestMethod]
+    public void Form_control_added_inside_a_hot_loop_shadows_an_inherited_attribute()
+    {
+        Eval("""
+            var form = document.createElement('form'), input = document.createElement('input');
+            document.body.appendChild(form);
+            form.title = 't';
+            input.name = 'title';
+            var strings = 0, controls = 0;
+            for (var i = 0; i < 6000; i++) {
+                if (i === 3000) { form.appendChild(input); }
+                var v = form.title;
+                if (v === 't') { strings++; } else if (v === input) { controls++; }
+            }
+            result = strings + '|' + controls;
+        """).Should().Be("3000|3000");
+    }
+
+    [TestMethod]
+    public void Dataset_attribute_added_inside_a_hot_loop_shadows_an_inherited_property()
+    {
+        Eval("""
+            var el = document.createElement('div'), d = el.dataset;
+            var ctor = Object.getPrototypeOf(d).constructor;
+            var inherited = 0, attrs = 0;
+            for (var i = 0; i < 6000; i++) {
+                if (i === 3000) { el.setAttribute('data-constructor', 'attr'); }
+                var v = d.constructor;
+                if (v === ctor) { inherited++; } else if (v === 'attr') { attrs++; }
+            }
+            result = inherited + '|' + attrs;
+        """).Should().Be("3000|3000");
+    }
+
     private static string Eval(string source)
     {
         var doc = new Document();
