@@ -42,7 +42,7 @@ internal sealed class StylesheetFetcher : IDisposable
 {
     // Concurrent because FetchAllAsync starts multiple external fetches in
     // parallel; their cache writes (on the network continuation) can race.
-    private readonly ConcurrentDictionary<string, (StyleSheet Sheet, StarlingUrl Url)> _byUrl = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (FetchedSheet Fetched, StarlingUrl Url)> _byUrl = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _failed = new(StringComparer.Ordinal);
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
@@ -97,7 +97,7 @@ internal sealed class StylesheetFetcher : IDisposable
     {
         foreach (var entry in _byUrl.Values)
         {
-            yield return (entry.Sheet, entry.Url);
+            yield return (entry.Fetched.Sheet, entry.Url);
         }
     }
 
@@ -114,7 +114,7 @@ internal sealed class StylesheetFetcher : IDisposable
         // resolve, cache probe — still runs sequentially here; only the network
         // I/O overlaps). Pass 2 awaits them all, then records each sheet against
         // its element in document order.
-        var pending = new List<(Element Link, StarlingUrl Url, Task<StyleSheet?> Task)>();
+        var pending = new List<(Element Link, StarlingUrl Url, Task<FetchedSheet?> Task)>();
         foreach (var link in document.GetElementsByTagName("link"))
         {
             ct.ThrowIfCancellationRequested();
@@ -145,7 +145,7 @@ internal sealed class StylesheetFetcher : IDisposable
                 continue;
             }
 
-            DocumentStyleSheets.SetLinkSheet(link, sheet, url.ToString());
+            DocumentStyleSheets.SetLinkSheet(link, sheet.Sheet, url.ToString(), sheet.CorsSameOrigin);
         }
     }
 
@@ -200,12 +200,12 @@ internal sealed class StylesheetFetcher : IDisposable
     /// scheme.</summary>
     /// <summary>Fetches and parses the sheet at <paramref name="url"/> with the
     /// CORS settings <paramref name="mode"/>. Null when it cannot be fetched.</summary>
-    internal async Task<StyleSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, CancellationToken ct)
+    internal async Task<FetchedSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, CancellationToken ct)
     {
         var key = mode == CorsSettings.NoCors ? url.ToString() : $"{mode}|{url}";
         if (_byUrl.TryGetValue(key, out var cached))
         {
-            return cached.Sheet;
+            return cached.Fetched;
         }
 
         if (_failed.ContainsKey(key))
@@ -222,7 +222,7 @@ internal sealed class StylesheetFetcher : IDisposable
         return sheet;
     }
 
-    private async Task<StyleSheet?> FetchAndParseAsync(StarlingUrl url, string key, CorsSettings mode, CancellationToken ct)
+    private async Task<FetchedSheet?> FetchAndParseAsync(StarlingUrl url, string key, CorsSettings mode, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "fetch_stylesheet");
         Activity.Current?.SetTag("url", key);
@@ -238,7 +238,7 @@ internal sealed class StylesheetFetcher : IDisposable
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
         var text = DecodeCss(fetched.Value.ContentType, fetched.Value.Bytes);
-        var sheet = CssParser.ParseStyleSheet(text, StyleOrigin.Author);
+        var sheet = new FetchedSheet(CssParser.ParseStyleSheet(text, StyleOrigin.Author), fetched.Value.CorsSameOrigin);
         _byUrl[key] = (sheet, url);
         StarlingTelemetry.Counter("engine.fetch.stylesheet", 1);
         return sheet;
@@ -340,3 +340,7 @@ internal static partial class StylesheetFetcherLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stylesheet fetch failed {Url}: {Error}")]
     public static partial void StylesheetFetchFailed(ILogger logger, string url, string error);
 }
+
+/// <summary>A parsed sheet and whether its response was CORS-same-origin,
+/// which sets the CSSOM origin-clean flag.</summary>
+internal sealed record FetchedSheet(StyleSheet Sheet, bool CorsSameOrigin);

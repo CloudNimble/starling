@@ -386,7 +386,7 @@ public sealed class FontFaceSet
         var stack = new Stack<IEnumerator<CssomRule>>();
         foreach (var sheet in sheets)
         {
-            stack.Push(sheet.CssRules.Rules.GetEnumerator());
+            stack.Push(sheet.Rules.Rules.GetEnumerator());
             while (stack.Count > 0)
             {
                 var rules = stack.Peek();

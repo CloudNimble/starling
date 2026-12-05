@@ -210,12 +210,12 @@ internal sealed class LinkResourceLoader
             return new Request(link, sheetFetch, () =>
             {
                 var sheet = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
-                DocumentStyleSheets.SetLinkSheet(link, sheet, sheetUrl.ToString());
+                DocumentStyleSheets.SetLinkSheet(link, sheet?.Sheet, sheetUrl.ToString(), sheet?.CorsSameOrigin ?? true);
                 return sheet is not null;
             });
         }
 
-        DocumentStyleSheets.SetLinkSheet(link, null, null);
+        DocumentStyleSheets.SetLinkSheet(link, null, null, originClean: true);
         if (link.IsConnected && HasRelToken(link, "preload"))
         {
             return CreatePreload(link);
