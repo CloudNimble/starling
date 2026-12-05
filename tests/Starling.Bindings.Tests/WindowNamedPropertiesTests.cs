@@ -346,6 +346,114 @@ public sealed class WindowNamedPropertiesTests
 
     [SpecFact]
     [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Event_handler_attributes_and_javascript_urls_resolve_named_properties()
+    {
+        using var page = PageWith("<div id=target></div><button onclick=\"log('handler:' + target.localName)\"></button>");
+
+        page.Run("""
+            document.querySelector('button').click();
+            location.href = 'javascript:log("url:" + typeof target)';
+            """);
+        page.PumpUntilIdle();
+
+        page.Log.Should().Equal("handler:div", "url:object");
+    }
+
+    [SpecFact]
+    [Spec("webidl", NamedPropertiesObject, NamedPropertiesObjectSection)]
+    public void A_warm_inherited_read_keeps_the_prototype_member_when_an_element_takes_its_name()
+    {
+        using var page = PageWith("<div id=host></div>");
+
+        page.Run("""
+            function read() { return typeof addEventListener + ':' + typeof toString; }
+            var seen = [];
+            for (var i = 0; i < 5; i++) { seen.push(read()); }
+            var a = document.createElement('div');
+            a.id = 'addEventListener';
+            document.body.appendChild(a);
+            var t = document.createElement('img');
+            t.name = 'toString';
+            document.body.appendChild(t);
+            seen.push(read(), window.addEventListener === EventTarget.prototype.addEventListener);
+            log(seen.slice(4).join());
+            """);
+
+        page.Log.Should().Equal("function:function,function:function,true");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void A_warm_unmatched_read_resolves_once_an_element_takes_the_name()
+    {
+        using var page = PageWith("<div id=host></div>");
+
+        page.Run("""
+            function read() { return typeof later + ':' + typeof viaAttribute; }
+            var seen = [];
+            for (var i = 0; i < 5; i++) { seen.push(read()); }
+            var el = document.createElement('div');
+            el.id = 'later';
+            document.body.appendChild(el);
+            seen.push(read());
+            var renamed = document.getElementById('host');
+            renamed.id = 'viaAttribute';
+            seen.push(read(), later === el, viaAttribute === renamed);
+            log(seen.slice(4).join());
+            """);
+
+        page.Log.Should().Equal("undefined:undefined,object:undefined,object:object,true,true");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void A_warm_matched_read_stops_resolving_when_the_element_leaves()
+    {
+        using var page = PageWith("<div id=gone></div><form name=renamed></form>");
+
+        page.Run("""
+            function read() { return typeof gone + ':' + typeof renamed; }
+            var seen = [];
+            for (var i = 0; i < 5; i++) { seen.push(read()); }
+            var el = gone;
+            el.remove();
+            seen.push(read());
+            document.forms[0].name = 'other';
+            seen.push(read());
+            for (var j = 0; j < 5; j++) { read(); }
+            document.body.appendChild(el);
+            seen.push(read());
+            log(seen.slice(4).join());
+            """);
+
+        page.Log.Should().Equal("object:object,undefined:object,undefined:undefined,object:undefined");
+    }
+
+    [SpecFact]
+    [Spec("webidl", NamedPropertiesObject, NamedPropertiesObjectSection)]
+    public void A_warm_unmatched_read_sees_later_globals_and_prototype_members()
+    {
+        using var page = PageWith("<div id=host></div>");
+
+        page.Run("""
+            function read() { return [typeof onProto, typeof onWindowProto, typeof ownLater].join('/'); }
+            var seen = [];
+            for (var i = 0; i < 5; i++) { seen.push(read()); }
+            Object.prototype.onProto = 1;
+            seen.push(read());
+            Window.prototype.onWindowProto = 2;
+            seen.push(read());
+            globalThis.ownLater = 'x';
+            seen.push(read());
+            log(seen.slice(4).join());
+            """);
+
+        page.Log.Should().Equal(
+            "undefined/undefined/undefined,number/undefined/undefined,number/number/undefined,number/number/string");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
     public void Deep_trees_and_many_names_are_handled_without_recursion()
     {
         using var page = PageWith("<div id=root></div>");

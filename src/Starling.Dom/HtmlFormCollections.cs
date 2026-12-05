@@ -8,7 +8,7 @@ namespace Starling.Dom;
 public sealed class HtmlOptionsCollection : HtmlCollection
 {
     private HtmlOptionsCollection(Element select)
-        : base(() => HtmlFormControls.Options(select)) => Select = select;
+        : base(select, () => HtmlFormControls.Options(select)) => Select = select;
 
     public Element Select { get; }
 

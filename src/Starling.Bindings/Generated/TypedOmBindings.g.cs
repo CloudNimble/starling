@@ -138,7 +138,7 @@ internal static partial class TypedOmBindings
     private static void InstallCSSUnparsedValue(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<CssUnparsedValue>(realm, "CSSUnparsedValue", "CSSStyleValue", 1, args => ConstructCSSUnparsedValue(realm, args));
-        InstallCSSUnparsedValueIterable(realm, prototype);
+        IdlInterfaces.ArrayValueIterable(realm, prototype);
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssUnparsedValue>(realm, thisValue, "CSSUnparsedValue", "length").Length)));
     }
@@ -312,7 +312,7 @@ internal static partial class TypedOmBindings
     private static void InstallCSSNumericArray(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssNumericArray>(realm, "CSSNumericArray", null);
-        InstallCSSNumericArrayIterable(realm, prototype);
+        IdlInterfaces.ArrayValueIterable(realm, prototype);
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssNumericArray>(realm, thisValue, "CSSNumericArray", "length").Length)));
     }
@@ -320,7 +320,7 @@ internal static partial class TypedOmBindings
     private static void InstallCSSTransformValue(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<CssTransformValue>(realm, "CSSTransformValue", "CSSStyleValue", 1, args => ConstructCSSTransformValue(realm, args));
-        InstallCSSTransformValueIterable(realm, prototype);
+        IdlInterfaces.ArrayValueIterable(realm, prototype);
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssTransformValue>(realm, thisValue, "CSSTransformValue", "length").Length)));
         IdlInterfaces.Getter(realm, prototype, "is2D", thisValue =>
@@ -483,8 +483,6 @@ internal static partial class TypedOmBindings
 
     private static partial JsValue StylePropertyMapAppend(JsRealm realm, StylePropertyMap self, JsValue[] args);
 
-    private static partial void InstallCSSUnparsedValueIterable(JsRealm realm, JsObject prototype);
-
     private static partial Func<CssUnparsedValue> ConstructCSSUnparsedValue(JsRealm realm, JsValue[] args);
 
     private static partial JsValue CSSNumericValueAdd(JsRealm realm, CssNumericValue self, JsValue[] args);
@@ -520,10 +518,6 @@ internal static partial class TypedOmBindings
     private static partial Func<CssMathMax> ConstructCSSMathMax(JsRealm realm, JsValue[] args);
 
     private static partial Func<CssMathClamp> ConstructCSSMathClamp(JsRealm realm, JsValue[] args);
-
-    private static partial void InstallCSSNumericArrayIterable(JsRealm realm, JsObject prototype);
-
-    private static partial void InstallCSSTransformValueIterable(JsRealm realm, JsObject prototype);
 
     private static partial Func<CssTransformValue> ConstructCSSTransformValue(JsRealm realm, JsValue[] args);
 

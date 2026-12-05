@@ -270,13 +270,11 @@ public sealed class Document : Node
 
     // A slot entering or leaving a shadow tree can reassign the host's
     // children to a slot outside the parent's subtree.
-    private static bool MovesSlot(Node parent, Node child)
-    {
-        if (child is not Element element || parent.GetRootNode(default) is not ShadowRoot)
-        {
-            return false;
-        }
+    private static bool MovesSlot(Node parent, Node child) =>
+        child is Element element && parent.IsInShadowTree && HoldsSlot(element);
 
+    private static bool HoldsSlot(Element element)
+    {
         if (FlatTree.IsSlotElement(element))
         {
             return true;

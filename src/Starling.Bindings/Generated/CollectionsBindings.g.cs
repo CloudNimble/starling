@@ -145,7 +145,7 @@ internal static partial class CollectionsBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<DomTokenList>(realm, thisValue, "DOMTokenList", "value").Value), (thisValue, value) => IdlMarshal.Receiver<DomTokenList>(realm, thisValue, "DOMTokenList", "value").Value = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<DomTokenList>(realm, thisValue, "DOMTokenList", "toString").Value));
-        InstallDOMTokenListIterable(realm, prototype);
+        IdlInterfaces.ArrayValueIterable(realm, prototype);
     }
 
     internal static readonly IdlLegacyObject<DomNodeList>.Indexed NodeListProperties = new(
@@ -161,6 +161,4 @@ internal static partial class CollectionsBindings
         self => self.Count, (realm, self, index) => IdlMarshal.Wrap<AttrNode>(realm, self.ItemAt(index)), new(self => self.SupportedNames, (realm, self, key) => IdlMarshal.Wrap<AttrNode>(realm, self.NamedProperty(key)), Enumerable: false));
 
     private static partial JsValue DOMTokenListSupports(JsRealm realm, DomTokenList self, JsObject wrapper, string @token);
-
-    private static partial void InstallDOMTokenListIterable(JsRealm realm, JsObject prototype);
 }
