@@ -235,7 +235,7 @@ public sealed class StyleEngine
 
     /// <summary>The animation engine fed by <c>@keyframes</c> rules in every
     /// stylesheet attached via <see cref="AddStyleSheet(StyleSheet)"/>. Sample with
-    /// <see cref="AnimationEngine.GetEffective(Element, PropertyId)"/> after
+    /// <see cref="AnimationEngine.GetEffective(Element, PropertyId, Func{CssValue, CssValue})"/> after
     /// cascaded declarations have been fed to it. Lives on the
     /// <see cref="AnimationTimeline"/> so it outlives this engine.</summary>
     public AnimationEngine AnimationEngine => _timeline.Animations;

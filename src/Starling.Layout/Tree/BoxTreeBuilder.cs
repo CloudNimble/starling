@@ -44,9 +44,10 @@ internal sealed class BoxTreeBuilder
             : _style.Compute(el, context: null, cache);
 
     // cache holds styles to reuse, such as those a query container pass kept.
-    public BlockBox Build(Document document, CascadeCache? cache = null)
+    public BlockBox Build(Document document, CascadeCache cache)
     {
         ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(cache);
 
         // The document decides from this set whether an attribute write invalidates this layout.
         document.StyleReferencedAttributes = _style.ReferencedAttributeNames;
@@ -57,10 +58,9 @@ internal sealed class BoxTreeBuilder
             return new BlockBox(style: null, element: null);
         }
 
-        // One cache per box-tree-build pass unless the caller passes one: the cascade for a given element
-        // is identical across every visit during this traversal, so we can
-        // memoize and skip the ancestor recursion on the hot path.
-        cache ??= new CascadeCache();
+        // The cascade for a given element is identical across every visit
+        // during this traversal, so we can memoize and skip the ancestor
+        // recursion on the hot path.
         // Pre-cascade the whole DOM in parallel by depth. After this, every
         // _style.Compute(element, ..., cache) call below is a cache hit and
         // the box-tree walk is pure CPU-bound traversal. Falls through to

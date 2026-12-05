@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -222,25 +223,31 @@ static void expect_session_error(const char *step, int32_t status, int32_t code,
     free(text);
 }
 
-static struct {
+/* A navigation on a second thread and what it returned. */
+struct load {
+    starling_session *session;
     char url[64];
     int32_t status;
     char error[256];
-    atomic_int done;
-} hung;
+    pthread_t thread;
+};
 
-static void *navigate_hung(void *session) {
-    hung.status = api.navigate(session, hung.url);
-    if (hung.status != 0) {
-        snprintf(hung.error, sizeof hung.error, "%s", api.last_error());
+static int listener;
+static char local_url[64];
+
+static void *run_load(void *arg) {
+    struct load *load = arg;
+    load->status = api.navigate(load->session, load->url);
+    if (load->status != 0) {
+        /* starling_last_error stays valid only until this thread's next failure. */
+        snprintf(load->error, sizeof load->error, "%s", api.last_error());
     }
-    atomic_store(&hung.done, 1);
     return NULL;
 }
 
-/* Listens on a local socket that accepts connections but never answers, and points hung.url at it. */
-static int listen_hung(void) {
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
+/* Listens on a loopback socket that this thread answers by hand, and points local_url at it. */
+static void listen_local(void) {
+    listener = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
     socklen_t size = sizeof addr;
     if (listener < 0 || bind(listener, (struct sockaddr *)&addr, size) != 0 || listen(listener, 4) != 0
@@ -248,102 +255,170 @@ static int listen_hung(void) {
         perror("listen");
         exit(1);
     }
-    snprintf(hung.url, sizeof hung.url, "http://127.0.0.1:%d/", ntohs(addr.sin_port));
-    return listener;
+    snprintf(local_url, sizeof local_url, "http://127.0.0.1:%d/", ntohs(addr.sin_port));
+    signal(SIGPIPE, SIG_IGN);
 }
 
-/* Navigates to the hung socket on a second thread, then stops the load from this thread. */
+/*
+ * Starts a navigation of session to local_url on a second thread. Returns the connection once the whole request
+ * has arrived. The engine registers a load for cancellation before it sends the request, so the load is then in
+ * flight, and it stays in flight until the connection is answered or the load is cancelled.
+ */
+static int start_load(struct load *load, starling_session *session) {
+    load->session = session;
+    snprintf(load->url, sizeof load->url, "%s", local_url);
+    load->status = 1;
+    load->error[0] = 0;
+    pthread_create(&load->thread, NULL, run_load, load);
+    int conn = accept(listener, NULL, NULL);
+    if (conn < 0) { perror("accept"); exit(1); }
+    char request[8192];
+    size_t used = 0;
+    request[0] = 0;
+    while (!strstr(request, "\r\n\r\n")) {
+        ssize_t n = used + 1 < sizeof request ? read(conn, request + used, sizeof request - 1 - used) : -1;
+        if (n <= 0) { fprintf(stderr, "read request: connection ended before the headers\n"); exit(1); }
+        used += (size_t)n;
+        request[used] = 0;
+    }
+    return conn;
+}
+
+/* Answers a request from start_load with a page titled "Served". */
+static void respond(int conn) {
+    static const char body[] = "<!doctype html><title>Served</title>";
+    char response[256];
+    int n = snprintf(response, sizeof response,
+                     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                     sizeof body - 1, body);
+    for (int sent = 0; sent < n;) {
+        ssize_t m = write(conn, response + sent, (size_t)(n - sent));
+        if (m <= 0) { perror("write response"); exit(1); }
+        sent += (int)m;
+    }
+    close(conn);
+}
+
+static int title_is(starling_session *session, const char *expected) {
+    char text[64];
+    size_t length = 0;
+    return api.title(session, text, sizeof text, &length) == 0 && strcmp(text, expected) == 0;
+}
+
+/* Stop alone: a second thread blocks in a load of s that is never answered, and one stop from this thread ends it. */
 static void expect_stop(void) {
-    int listener = listen_hung();
-    atomic_store(&hung.done, 0);
-    pthread_t thread;
-    pthread_create(&thread, NULL, navigate_hung, s);
-    usleep(500 * 1000);
-    int blocked = !atomic_load(&hung.done);
-    double stopped = now_ms();
+    struct load load;
+    alarm(60);
+    int conn = start_load(&load, s);
     api.stop(s);
-    pthread_join(thread, NULL);
-    close(listener);
-    int ok = blocked && hung.status == -1;
-    printf("%-12s blocked %d, returned %d after %.0f ms (%s)%s\n", "stop", blocked, hung.status,
-           now_ms() - stopped, hung.error, ok ? "" : " WRONG");
-    failures += !ok;
-    expect_code("stop code", hung.status, STARLING_ERROR_STOPPED);
+    pthread_join(load.thread, NULL);
+    alarm(0);
+    close(conn);
+    printf("%-12s returned %d (%s)%s\n", "stop", load.status, load.error, load.status == -1 ? "" : " WRONG");
+    failures += load.status != -1;
+    expect_code("stop code", load.status, STARLING_ERROR_STOPPED);
 
     /* The worker thread read starling_last_error; this thread reads the session's copy of the same failure. */
     char *text = session_error_text();
-    int same = strcmp(text, hung.error) == 0;
+    int same = strcmp(text, load.error) == 0;
     printf("%-12s \"%s\" %s the worker's error\n", "stop text", text, same ? "matches" : "DIFFERS FROM");
     failures += !same;
     free(text);
 }
 
-static starling_session *_Atomic doomed;
+/*
+ * No stop caller can release this load. The per-request watchdog expires before the HTTP client's request timeout,
+ * so a timeout cannot pass as cancellation. Every other session has a committed page to free.
+ */
+static void expect_destroy_cancels(const char *url) {
+    enum { ITERATIONS = 10 };
+    int ended = 0, forgotten = 0;
+    alarm(60);
+    for (int i = 0; i < ITERATIONS; i++) {
+        starling_session *session = api.create(320, 240);
+        if (!session) { fprintf(stderr, "create: %s\n", api.last_error()); exit(1); }
+        if (i % 2 == 0) {
+            check(api.navigate(session, url), "navigate before destroy");
+        }
+        struct load load;
+        alarm(10);
+        int conn = start_load(&load, session);
+        api.destroy(session);
+        pthread_join(load.thread, NULL);
+        alarm(60);
+        close(conn);
+        ended += load.status == -1;
+        forgotten += api.session_error_code(session) == -1;
+    }
+    alarm(0);
+    int ok = ended == ITERATIONS && forgotten == ITERATIONS;
+    printf("%-12s %d of %d blocked loads ended, %d of %d handles report destroyed%s\n", "destroy", ended,
+           ITERATIONS, forgotten, ITERATIONS, ok ? "" : " WRONG");
+    failures += !ok;
+}
+
 static atomic_int stopping;
 static atomic_long stops;
 
-static void *stop_loop(void *unused) {
-    (void)unused;
+static void *stop_loop(void *session) {
     while (atomic_load(&stopping)) {
-        api.stop(atomic_load(&doomed));
+        api.stop(session);
         atomic_fetch_add(&stops, 1);
     }
     return NULL;
 }
 
+/* Waits until the stop loop has made `count` more calls. */
+static void await_stops(long count) {
+    long target = atomic_load(&stops) + count;
+    while (atomic_load(&stops) < target) {}
+}
+
 /*
- * Destroys sessions while a second thread calls starling_stop on them in a loop, during destroy and after it
- * returns. Every third session has a page loaded so destroy has a page to free, and every tenth is blocked
- * in a navigation to the hung socket on a third thread. A watchdog ends a hang.
+ * Late stop: stops that find no load of their session in flight must change nothing. A stop on an idle session must
+ * not cancel its next load. Stops before, during and after destroy must not reach the session created next, whose
+ * load is in flight while they run. Every load here is answered, so it returns 0 only if no stop cancelled it.
  */
-static void expect_stop_during_destroy(const char *url) {
-    enum { ITERATIONS = 300 };
+static void expect_late_stop(void) {
+    enum { ITERATIONS = 50 };
     alarm(120);
-    int listener = listen_hung();
-    int blocked = 0, unblocked = 0;
-    double started = now_ms();
-    starling_session *previous = NULL;
-    int reused = 0;
+    struct load load;
+    starling_session *old = api.create(320, 240);
+    if (!old) { fprintf(stderr, "create: %s\n", api.last_error()); exit(1); }
+    respond(start_load(&load, old));
+    pthread_join(load.thread, NULL);
+    check(load.status, "first served load");
+    api.stop(old);
+    respond(start_load(&load, old));
+    pthread_join(load.thread, NULL);
+    int ok = load.status == 0 && title_is(old, "Served");
+    printf("%-12s next load returned %d (%s)%s\n", "idle stop", load.status, load.error, ok ? "" : " WRONG");
+    failures += !ok;
+
+    int served = 0, reused = 0;
     for (int i = 0; i < ITERATIONS; i++) {
-        starling_session *session = api.create(320, 240);
-        if (!session) { fprintf(stderr, "create: %s\n", api.last_error()); exit(1); }
-        reused += session == previous;
-        if (i % 3 == 0 && api.navigate(session, url) != 0) {
-            fprintf(stderr, "navigate: %s\n", api.last_error());
-            exit(1);
-        }
-        pthread_t loader;
-        int loading = i % 10 == 5;
-        if (loading) {
-            atomic_store(&hung.done, 0);
-            pthread_create(&loader, NULL, navigate_hung, session);
-            usleep(50 * 1000);
-            blocked += !atomic_load(&hung.done);
-        }
-        atomic_store(&doomed, session);
         atomic_store(&stopping, 1);
-        long base = atomic_load(&stops);
         pthread_t thread;
-        pthread_create(&thread, NULL, stop_loop, NULL);
-        /* A blocked session is destroyed at once, so destroy itself must end its load. */
-        while (!loading && atomic_load(&stops) < base + 10) {}
-        api.destroy(session);
-        long after = atomic_load(&stops) + 10;
-        while (atomic_load(&stops) < after) {}
+        pthread_create(&thread, NULL, stop_loop, old);
+        await_stops(10);
+        api.destroy(old);
+        starling_session *fresh = api.create(320, 240);
+        if (!fresh) { fprintf(stderr, "create: %s\n", api.last_error()); exit(1); }
+        reused += fresh == old;
+        int conn = start_load(&load, fresh);
+        await_stops(10);
+        respond(conn);
+        pthread_join(load.thread, NULL);
         atomic_store(&stopping, 0);
         pthread_join(thread, NULL);
-        if (loading) {
-            pthread_join(loader, NULL);
-            unblocked += hung.status == -1;
-        }
-        previous = session;
+        served += load.status == 0 && title_is(fresh, "Served");
+        old = fresh;
     }
+    api.destroy(old);
     alarm(0);
-    close(listener);
-    int ok = !reused && blocked == ITERATIONS / 10 && unblocked == blocked;
-    printf("%-12s %d sessions, %ld stops in %.0f ms, %d reused handles, %d of %d blocked loads ended%s\n",
-           "stop/destroy", ITERATIONS, atomic_load(&stops), now_ms() - started, reused, unblocked, blocked,
-           ok ? "" : " WRONG");
+    ok = !reused && served == ITERATIONS;
+    printf("%-12s %d sessions, %ld stops, %d reused handles, %d of %d next loads served%s\n", "late stop",
+           ITERATIONS, atomic_load(&stops), reused, served, ITERATIONS, ok ? "" : " WRONG");
     failures += !ok;
 }
 
@@ -430,6 +505,7 @@ int main(int argc, char **argv) {
     expect_text("reload", api.url, "/page2.html");
     check(api.back(s), "back");
 
+    listen_local();
     expect_stop();
     expect_text("after stop", api.url, "/page.html");
     render_into(before);
@@ -481,7 +557,9 @@ int main(int argc, char **argv) {
 
     api.destroy(s);
     expect_resize_before_load(argv[2]);
-    expect_stop_during_destroy(argv[2]);
+    expect_destroy_cancels(argv[2]);
+    expect_late_stop();
+    close(listener);
     free(first);
     free(before);
     free(after);

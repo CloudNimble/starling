@@ -351,6 +351,7 @@ public sealed class ImportMapTests
                 LoggerFactory: NullLoggerFactory.Instance)
             {
                 WindowState = WindowState.Create(s_documentUrl.ToString()),
+                DevicePixelRatio = 1,
             });
             Session.RunClassicScript(
                 "globalThis.out = value => document.documentElement.setAttribute('data-out', value);", "<setup>");

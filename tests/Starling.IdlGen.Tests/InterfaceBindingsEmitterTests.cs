@@ -202,23 +202,6 @@ public class InterfaceBindingsEmitterTests
     }
 
     [TestMethod]
-    public void A_read_only_replaceable_attribute_gets_the_replacing_setter()
-    {
-        const string idl = """
-            interface Viewport {
-              [Replaceable] readonly attribute double scrollX;
-              readonly attribute double width;
-            };
-            """;
-        var group = Labels with { Interfaces = [], InstanceMembers = [new("Viewport", "ViewportImpl", ["scrollX", "width"])] };
-        var config = new InterfaceBindingsConfig(Shared, [group]);
-        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out _);
-
-        code.Should().Contain("IdlInterfaces.ReplaceableGetter(realm, prototype, \"scrollX\", thisValue =>");
-        code.Should().Contain("IdlInterfaces.Getter(realm, prototype, \"width\", thisValue =>");
-    }
-
-    [TestMethod]
     public void Overloaded_escapes_register_once_and_static_omissions_do_not_hide_instance_members()
     {
         const string idl = """

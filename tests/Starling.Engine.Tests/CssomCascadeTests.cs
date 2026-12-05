@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Css.Cssom;
+using Starling.Css.Properties;
 using Starling.Spec;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -87,6 +88,73 @@ public sealed class CssomCascadeTests
         {
             File.Delete(png);
         }
+    }
+
+    private const string SheetOwnersPage = """
+        <!doctype html><html><head><style>body { margin: 0 } #box { width: 100px; height: 100px; background: rgb(0, 0, 255) }</style></head>
+        <body><div id="box"></div>
+        <div id="wrapper"><link rel="stylesheet" href="{0}"></div>
+        <link id="direct" rel="stylesheet" href="{1}">
+        <style id="print" media="print">#box { background: rgb(255, 255, 0) }</style>
+        </body></html>
+        """;
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#the-link-element", section: "4.2.4")]
+    [SpecFact]
+    public async Task Removing_a_link_or_a_subtree_that_holds_a_link_removes_its_rules_from_computed_style()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutSheetOwnersAsync(engine);
+        var linked = BoxBackground(engine, page);
+
+        page.Document.Body!.RemoveChild(page.Document.GetElementById("direct")!);
+        var withoutLink = BoxBackground(engine, page);
+        page.Document.Body!.RemoveChild(page.Document.GetElementById("wrapper")!);
+        var withoutSubtree = BoxBackground(engine, page);
+
+        linked.Should().Be(Green, "the linked sheet comes last in tree order");
+        withoutLink.Should().Be(Red);
+        withoutSubtree.Should().Be(Blue, "the link inside the removed subtree leaves the document too");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#update-a-style-block", section: "4.2.6")]
+    [SpecFact]
+    public async Task Changing_the_media_attribute_of_a_style_or_link_element_changes_computed_style()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutSheetOwnersAsync(engine);
+        var print = page.Document.GetElementById("print")!;
+        var link = page.Document.GetElementById("direct")!;
+
+        print.SetAttribute("media", "all");
+        var styleShown = BoxBackground(engine, page);
+        print.SetAttribute("media", "print");
+        link.SetAttribute("media", "print");
+        var linkHidden = BoxBackground(engine, page);
+        link.SetAttribute("media", "screen");
+        var linkShown = BoxBackground(engine, page);
+
+        styleShown.Should().Be(Yellow);
+        linkHidden.Should().Be(Red, "neither the print style nor the print link applies on screen");
+        linkShown.Should().Be(Green);
+    }
+
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
+    [SpecFact]
+    public async Task Adopting_and_editing_a_sheet_after_layout_changes_computed_style()
+    {
+        var engine = new StarlingEngine();
+        using var page = await LayOutSheetOwnersAsync(engine);
+        var adopted = CssomStyleSheet.Construct(page.Document, disabled: false);
+        adopted.ReplaceSync("#box { background: rgb(0, 255, 255) }");
+
+        page.Document.AdoptedStyleSheets = [adopted];
+        var adoptedColor = BoxBackground(engine, page);
+        adopted.InsertRule("#box { background: rgb(255, 0, 255) }", 1);
+        var inserted = BoxBackground(engine, page);
+
+        adoptedColor.Should().Be(Cyan, "adopted sheets follow the document's other author sheets");
+        inserted.Should().Be(Magenta);
     }
 
     private const string GroupingRulePage = """
@@ -302,6 +370,40 @@ public sealed class CssomCascadeTests
 
         page.Document.GetElementById("out")!.TextContent.Should()
             .Be("set:20px markup:30px distinct:20px typed:40px 20px 5px 40px");
+    }
+
+    private static readonly (byte, byte, byte) Red = (255, 0, 0);
+    private static readonly (byte, byte, byte) Green = (0, 128, 0);
+    private static readonly (byte, byte, byte) Blue = (0, 0, 255);
+    private static readonly (byte, byte, byte) Yellow = (255, 255, 0);
+    private static readonly (byte, byte, byte) Cyan = (0, 255, 255);
+    private static readonly (byte, byte, byte) Magenta = (255, 0, 255);
+
+    // The style refresh that frames, captures and relayouts run before they read the page's cascade.
+    private static (byte Red, byte Green, byte Blue) BoxBackground(StarlingEngine engine, LaidOutPage page)
+    {
+        engine.RefreshStyleSheets(page);
+        var color = page.Style.Compute(page.Document.GetElementById("box")!).GetColor(PropertyId.BackgroundColor);
+        return (color.R, color.G, color.B);
+    }
+
+    private static async Task<LaidOutPage> LayOutSheetOwnersAsync(StarlingEngine engine)
+    {
+        var red = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.css");
+        var green = Path.Combine(Path.GetTempPath(), $"starling-cssom-{Guid.NewGuid():N}.css");
+        try
+        {
+            File.WriteAllText(red, "#box { background: rgb(255, 0, 0) }");
+            File.WriteAllText(green, "#box { background: rgb(0, 128, 0) }");
+            return await LayOutAsync(engine, SheetOwnersPage
+                .Replace("{0}", Path.GetFileName(red), StringComparison.Ordinal)
+                .Replace("{1}", Path.GetFileName(green), StringComparison.Ordinal));
+        }
+        finally
+        {
+            File.Delete(red);
+            File.Delete(green);
+        }
     }
 
     private static async Task<LaidOutPage> LayOutAsync(StarlingEngine engine, string html)

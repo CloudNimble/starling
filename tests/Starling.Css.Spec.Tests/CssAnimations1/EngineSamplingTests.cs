@@ -45,7 +45,7 @@ public sealed class EngineSamplingTests
                iterationCount, direction, fillMode, playState);
 
     private static double OpacityAt(AnimationEngine engine, Element el)
-        => ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value;
+        => ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value;
 
     // ── §4.1  basic linear interpolation ──────────────────────────────────
 
@@ -209,7 +209,7 @@ public sealed class EngineSamplingTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(name: "missing", durationMs: 500) });
         engine.Tick(250);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     // ── §4.3  fill-mode + delay interaction ───────────────────────────────
@@ -224,7 +224,7 @@ public sealed class EngineSamplingTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100, delayMs: 200) });
         engine.Tick(100); // still in delay
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     // §4.3 — no fill: after active period → null.
@@ -237,7 +237,7 @@ public sealed class EngineSamplingTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100) });
         engine.Tick(500); // well past end
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     // §4.3 — fill-mode forwards: holds final value after end.
@@ -407,10 +407,10 @@ public sealed class EngineSamplingTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 500) });
         engine.Tick(250);
-        engine.GetEffective(el, PropertyId.Opacity).Should().NotBeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().NotBeNull();
 
         engine.Forget(el);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
         engine.ActiveCount.Should().Be(0);
     }
 
@@ -527,7 +527,7 @@ public sealed class EngineSamplingTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(name: "none", durationMs: 500) });
         engine.Tick(250);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     // §4.8 — zero duration jumps to end state.

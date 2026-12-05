@@ -703,6 +703,23 @@ public sealed class WindowDocumentTests
     }
 
     [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#dfn-attribute-setter", "3.7.6")]
+    public void Assigning_to_read_only_window_isSecureContext_keeps_the_accessor()
+    {
+        var (runtime, _) = BuildEnv("https://www.example.com/");
+        Eval(runtime, """
+            var before = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+            window.isSecureContext = 'mine';
+            var after = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+            var strictError = (function () {
+                'use strict';
+                try { window.isSecureContext = 'mine'; return 'none'; } catch (e) { return e.name; }
+            })();
+            var result = [typeof before.get, typeof before.set, isSecureContext, after.get === before.get, 'value' in after, strictError].join('|');
+        """).AsString.Should().Be("function|undefined|true|true|false|TypeError");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#dom-document-contenttype", "4.5")]
     public void Document_contentType_is_text_html_for_an_html_document()
     {

@@ -72,6 +72,7 @@ public sealed class WindowSurfaceTests
             (_, _) => Task.FromResult<string?>(null), http, null, NullLoggerFactory.Instance)
         {
             WindowState = WindowState.Create("https://example.test/"),
+            DevicePixelRatio = 1,
             ViewportWidth = 1280,
             ViewportHeight = 720,
         };

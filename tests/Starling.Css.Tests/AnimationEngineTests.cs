@@ -39,19 +39,19 @@ public sealed class AnimationEngineTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000) });
 
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0, 1e-6);
 
         engine.Tick(250);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.25, 1e-6);
 
         engine.Tick(500);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
 
         engine.Tick(750);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.75, 1e-6);
     }
 
@@ -64,10 +64,10 @@ public sealed class AnimationEngineTests
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100) });
 
         engine.Tick(50);
-        engine.GetEffective(el, PropertyId.Opacity).Should().NotBeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().NotBeNull();
 
         engine.Tick(200);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     [TestMethod]
@@ -79,7 +79,7 @@ public sealed class AnimationEngineTests
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100, fillMode: AnimationFillMode.Forwards) });
 
         engine.Tick(200);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(1, 1e-6);
     }
 
@@ -92,7 +92,7 @@ public sealed class AnimationEngineTests
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100, delayMs: 50, fillMode: AnimationFillMode.Backwards) });
 
         engine.Tick(25); // still in delay window
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0, 1e-6);
     }
 
@@ -104,7 +104,7 @@ public sealed class AnimationEngineTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100, delayMs: 50) });
         engine.Tick(25);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     [TestMethod]
@@ -117,17 +117,17 @@ public sealed class AnimationEngineTests
 
         // Iteration 0 (normal): at t=50 (mid), opacity ~ 0.5
         engine.Tick(50);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
 
         // Just past start of iteration 1 (going from 1 toward 0): expect > 0.5
         engine.Tick(105);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeGreaterThan(0.5);
 
         // Mid iteration 1 (reverse): opacity ~ 0.5 (going 1→0)
         engine.Tick(150);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
     }
 
@@ -140,10 +140,10 @@ public sealed class AnimationEngineTests
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100, direction: AnimationDirection.Reverse) });
 
         engine.Tick(0);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(1, 1e-6);
         engine.Tick(50);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
     }
 
@@ -155,17 +155,17 @@ public sealed class AnimationEngineTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000) });
         engine.Tick(300);
-        var midSample = ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value;
+        var midSample = ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value;
         midSample.Should().BeApproximately(0.3, 1e-6);
 
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000, playState: AnimationPlayState.Paused) });
         engine.Tick(800);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(midSample, 1e-6);
 
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000, playState: AnimationPlayState.Running) });
         engine.Tick(900);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.4, 1e-6);
     }
 
@@ -177,7 +177,7 @@ public sealed class AnimationEngineTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100, iterationCount: 0) });
         engine.Tick(50);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     [TestMethod]
@@ -187,7 +187,7 @@ public sealed class AnimationEngineTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(name: "missing", durationMs: 100) });
         engine.Tick(50);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 
     [TestMethod]
@@ -207,7 +207,7 @@ public sealed class AnimationEngineTests
             Decl(name: "solid", durationMs: 1000),
         });
         engine.Tick(500);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.2, 1e-6); // solid wins as later layer
     }
 
@@ -219,11 +219,11 @@ public sealed class AnimationEngineTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000) });
         engine.Tick(500);
-        engine.GetEffective(el, PropertyId.Opacity).Should().NotBeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().NotBeNull();
 
         engine.OnAnimationsCascaded(el, Array.Empty<AnimationDeclaration>());
         engine.Tick(600);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
         engine.ActiveCount.Should().Be(0);
     }
 
@@ -238,7 +238,7 @@ public sealed class AnimationEngineTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000) });
         engine.Tick(500);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
     }
 }

@@ -328,7 +328,7 @@ public static class NodeBindings
         // interfaces of non-HTML elements. Frameworks test `el instanceof
         // SVGElement` (Vue picks its SVG renderer that way), so both must exist
         // even before their per-tag interfaces are modeled.
-        var svgProto = InstallElementInterface(realm, elProto, "SVGElement", elCtor);
+        var svgProto = InstallElementInterface(realm, elProto, "SVGElement", elCtor, htmlConstructor: false);
 
         // SVG 2 SVGAElement.relList. Starling has no SVGAElement interface yet, so
         // the member is on SVGElement.prototype and applies to the "a" element only.
@@ -354,7 +354,7 @@ public static class NodeBindings
         ElementPrototypesByNamespace.AddOrUpdate(realm, new Dictionary<string, JsObject>(StringComparer.Ordinal)
         {
             ["http://www.w3.org/2000/svg"] = svgProto,
-            ["http://www.w3.org/1998/Math/MathML"] = InstallElementInterface(realm, elProto, "MathMLElement", elCtor),
+            ["http://www.w3.org/1998/Math/MathML"] = InstallElementInterface(realm, elProto, "MathMLElement", elCtor, htmlConstructor: false),
         }.ToFrozenDictionary(StringComparer.Ordinal));
         realm.HtmlInterfacePrototypesByTag = tagMap.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
@@ -363,8 +363,8 @@ public static class NodeBindings
         JsRealm realm,
         JsObject parentPrototype,
         string interfaceName,
-        JsObject? parentConstructor = null,
-        bool htmlConstructor = false)
+        JsObject? parentConstructor,
+        bool htmlConstructor)
     {
         var proto = new JsObject(parentPrototype);
         var ctor = htmlConstructor

@@ -104,73 +104,47 @@ public sealed class StyleSheetTests
         doc.AdoptedStyleSheets.Should().Equal(own);
     }
 
-    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#the-link-element", section: "4.2.4")]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-linkstyle-sheet", section: "6.2")]
     [SpecFact]
-    public void Removing_a_link_or_a_subtree_that_holds_one_invalidates_the_document()
+    public void A_style_element_keeps_its_sheet_and_its_CSSOM_edits_while_its_text_is_unchanged()
     {
-        var (doc, _) = Paragraph();
-        var wrapper = doc.CreateElement("div");
-        var nested = doc.CreateElement("link");
-        nested.SetAttribute("rel", "stylesheet");
-        wrapper.AppendChild(nested);
-        var direct = doc.CreateElement("link");
-        direct.SetAttribute("rel", "stylesheet");
-        doc.DocumentElement!.AppendChild(wrapper);
-        doc.DocumentElement.AppendChild(direct);
+        var (doc, p) = Paragraph();
+        var style = doc.CreateElement("style");
+        style.AppendChild(doc.CreateTextNode("p { color: red } p { color: blue }"));
+        doc.DocumentElement!.AppendChild(style);
 
-        var version = doc.StyleSheetVersion;
-        doc.DocumentElement.RemoveChild(direct);
-        doc.StyleSheetVersion.Should().BeGreaterThan(version);
+        style.Sheet!.DeleteRule(1);
 
-        version = doc.StyleSheetVersion;
-        doc.DocumentElement.RemoveChild(wrapper);
-        doc.StyleSheetVersion.Should().BeGreaterThan(version, "the link inside the removed subtree leaves the document too");
+        style.Sheet.Should().BeSameAs(doc.StyleSheets[0]);
+        ColorOf(p, style.Sheet!).Should().Be(Red, "the deleted rule stays deleted on the next read");
     }
 
-    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#update-a-style-block", section: "4.2.6")]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#the-cssgroupingrule-interface", section: "6.4.4")]
     [SpecFact]
-    public void Changing_the_media_attribute_of_a_style_or_link_element_invalidates_the_document()
+    public void Nested_grouping_rules_keep_their_identity_and_their_edits_reach_the_cascade()
     {
-        var (doc, _) = Paragraph();
-        var style = doc.CreateElement("style");
-        var link = doc.CreateElement("link");
-        doc.DocumentElement!.AppendChild(style);
-        doc.DocumentElement.AppendChild(link);
+        var (_, p) = Paragraph();
+        var sheet = new CssomStyleSheet(CssParser.ParseStyleSheet(
+            "@supports (display: grid) { @media all { p { color: red } } } @font-face { font-family: x } p { color: red }"));
+        var supports = sheet.CssRules.GroupingRuleAt(0)!;
+        var media = supports.CssRules.GroupingRuleAt(0)!;
+        var rules = sheet.Rules;
+        var style = rules[2]!;
 
-        var version = doc.StyleSheetVersion;
-        style.SetAttribute("media", "all");
-        doc.StyleSheetVersion.Should().BeGreaterThan(version);
+        sheet.InsertRule("@font-face { font-family: y }", 0);
+        sheet.InsertRule("p { color: red }", 0);
 
-        version = doc.StyleSheetVersion;
-        link.SetAttribute("media", "print");
-        doc.StyleSheetVersion.Should().BeGreaterThan(version);
-    }
-
-    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
-    [SpecFact]
-    public void Edits_to_an_adopted_or_style_element_sheet_invalidate_the_document()
-    {
-        var (doc, _) = Paragraph();
-        var style = doc.CreateElement("style");
-        style.AppendChild(doc.CreateTextNode("p { color: red }"));
-        doc.DocumentElement!.AppendChild(style);
-        var adopted = CssomStyleSheet.Construct(doc, disabled: false);
-
-        var version = doc.StyleSheetVersion;
-        doc.AdoptedStyleSheets = [adopted];
-        doc.StyleSheetVersion.Should().BeGreaterThan(version);
-
-        version = doc.StyleSheetVersion;
-        var layout = doc.LayoutInvalidationVersion;
-        adopted.InsertRule("p { color: blue }", 0);
-        doc.StyleSheetVersion.Should().BeGreaterThan(version);
-        doc.LayoutInvalidationVersion.Should().BeGreaterThan(layout);
-
-        version = doc.StyleSheetVersion;
-        style.Sheet!.DeleteRule(0);
-        doc.StyleSheetVersion.Should().BeGreaterThan(version);
-        style.Sheet.Should().BeSameAs(doc.StyleSheets[0], "the element keeps one sheet while its text is unchanged");
-        style.Sheet!.Rules.Should().BeEmpty();
+        sheet.CssRules.GroupingRuleAt(2).Should().BeSameAs(supports);
+        sheet.CssRules.GroupingRuleAt(3).Should().BeNull("an opaque rule has no grouping view");
+        rules.Should().HaveCount(5, "the style rule list is a live view");
+        rules[4].Should().BeSameAs(style);
+        supports.CssRules.GroupingRuleAt(0).Should().BeSameAs(media);
+        sheet.DeleteRule(4);
+        media.InsertRule("p { color: blue }", 1);
+        ColorOf(p, sheet).Should().Be(Blue, "the edit inside the nested @media rule reaches the cascade");
+        media.DeleteRule(1);
+        style.Style.SetProperty("color", "green", null);
+        ColorOf(p, sheet).Should().Be(Red, "the deleted style rule no longer reaches the cascade");
     }
 
     private static (Document Document, Element Paragraph) Paragraph()

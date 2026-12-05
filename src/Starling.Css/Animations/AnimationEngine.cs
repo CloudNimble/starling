@@ -269,6 +269,8 @@ public sealed class AnimationEngine
 
     /// <summary>Returns the current sampled value for <paramref name="property"/>, or null if no animation affects it.
     /// Keyframe values are used as parsed.</summary>
+    // Shipped since v0.1.0 in the Starling.Engine package; kept so compiled hosts still bind.
+    [Obsolete("Pass the keyframe resolver explicitly, or null to use keyframe values as parsed.")]
     public CssValue? GetEffective(Element element, PropertyId property) => GetEffective(element, property, resolve: null);
 
     /// <summary>Returns the current sampled value for <paramref name="property"/>, or null if no animation affects it.
@@ -838,9 +840,10 @@ public sealed class AnimationInstance
     /// rule. Returns null if the property is not animated by any of the
     /// rule's keyframes, the animation is in its before-active window with
     /// fill-mode that doesn't backfill, or after-active without
-    /// forwards-fill.
+    /// forwards-fill. A null <paramref name="resolve"/> uses keyframe values
+    /// as parsed.
     /// </summary>
-    public CssValue? Sample(PropertyId property, KeyframesRule rule, double nowMs, Func<CssValue, CssValue?>? resolve = null)
+    public CssValue? Sample(PropertyId property, KeyframesRule rule, double nowMs, Func<CssValue, CssValue?>? resolve)
     {
         _nowSeenMs = nowMs;
         if (_canceled)

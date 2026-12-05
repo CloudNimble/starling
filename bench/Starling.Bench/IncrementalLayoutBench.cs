@@ -1,4 +1,5 @@
 using BenchmarkDotNet.Attributes;
+using Starling.Bench.Replay;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Dom;
@@ -222,6 +223,33 @@ public class IncrementalFlexRootBench
         _session.Layout(_doc, Viewport, _measurer, nowMs: null); // warm full build
 
         _status = (Text)_doc.GetElementById("status")!.FirstChild!;
+        RequireLocalRemeasure();
+    }
+
+    // Fails the run when a deep text change re-measures as much text as a full
+    // build, which is the regression this bench exists to expose. It uses its
+    // own document and session so the timed state stays untouched.
+    private void RequireLocalRemeasure()
+    {
+        var doc = HtmlParser.Parse(Fixtures.FlexRootedHtml(Rows));
+        doc.RecordLayoutMutations = true;
+        var session = new LayoutSession(_style);
+        var measurer = new CountingTextMeasurer(_measurer);
+
+        session.Layout(doc, Viewport, measurer, nowMs: null);
+        var full = measurer.TakeFrameSnapshot();
+        var fullCalls = full.MeasureWidthCalls + full.ShapeCalls;
+
+        ((Text)doc.GetElementById("status")!.FirstChild!).Data = "running 16 ms";
+        session.Layout(doc, Viewport, measurer, nowMs: null);
+        var change = measurer.TakeFrameSnapshot();
+        var changeCalls = change.MeasureWidthCalls + change.ShapeCalls;
+
+        if (changeCalls >= fullCalls / 2)
+        {
+            throw new InvalidOperationException(
+                $"A deep text change made {changeCalls} text measurements; the full build made {fullCalls}.");
+        }
     }
 
     [Benchmark(Baseline = true)]

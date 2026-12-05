@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Diagnostics;
 using System.Text;
 using Starling.Css.Parser;
 using Starling.Dom;
@@ -12,41 +13,37 @@ namespace Starling.Css.Cssom;
 /// </summary>
 public sealed class CssomRuleList
 {
-    // _styleRules[i] and _groupingRules[i] are the CSSOM views of _sources[i];
-    // at most one of them is set.
-    private readonly List<CssRule> _sources = [];
-    private readonly List<CssomStyleRule?> _styleRules = [];
-    private readonly List<CssomGroupingRule?> _groupingRules = [];
+    private readonly List<Entry> _entries = [];
     private readonly Action _changed;
 
     internal CssomRuleList(Action changed)
     {
         _changed = changed;
+        StyleRules = new StyleRuleView(_entries);
     }
 
-    public int Count => _sources.Count;
+    public int Count => _entries.Count;
 
-    /// <summary>The style rules, with null entries for every other rule.</summary>
-    public IReadOnlyList<CssomStyleRule?> StyleRules => _styleRules;
+    /// <summary>A live view of the style rules, with null entries for every other rule.</summary>
+    public IReadOnlyList<CssomStyleRule?> StyleRules { get; }
 
     /// <summary>The grouping rule at <paramref name="index"/>, or null when the
     /// rule there is not a grouping rule.</summary>
-    public CssomGroupingRule? GroupingRuleAt(int index) => _groupingRules[index];
+    public CssomGroupingRule? GroupingRuleAt(int index) => (_entries[index] as Entry.Grouping)?.Rule;
 
     /// <summary>The CSSRule <c>type</c> of the rule at <paramref name="index"/>.</summary>
-    public ushort TypeAt(int index) => _sources[index] switch
+    public ushort TypeAt(int index) => _entries[index] switch
     {
-        StyleRule => 1,
-        AtRule at => at.Name.ToLowerInvariant() switch
+        Entry.Style => 1,
+        Entry.Grouping grouping => grouping.Rule.Type,
+        Entry.Opaque { Source: AtRule at } => at.Name.ToLowerInvariant() switch
         {
             "charset" => 2,
             "import" => 3,
-            "media" => 4,
             "page" => 6,
             "keyframes" or "-webkit-keyframes" => 7,
             "namespace" => 10,
             "counter-style" => 11,
-            "supports" => 12,
             "font-feature-values" => 14,
             _ => 5, // Opaque unknown rules use the font-face placeholder.
         },
@@ -54,34 +51,35 @@ public sealed class CssomRuleList
     };
 
     /// <summary>The rules as the cascade reads them, with every CSSOM edit applied.</summary>
-    internal IEnumerable<CssRule> CascadeRules =>
-        _sources.Select((source, i) => _styleRules[i]?.CascadeRule ?? (CssRule?)_groupingRules[i]?.CascadeRule ?? source);
+    internal IEnumerable<CssRule> CascadeRules => _entries.Select(entry => entry switch
+    {
+        Entry.Style style => style.Rule.CascadeRule,
+        Entry.Grouping grouping => grouping.Rule.CascadeRule,
+        Entry.Opaque opaque => opaque.Source,
+        _ => throw new UnreachableException(),
+    });
 
     internal void Insert(int index, CssRule rule)
     {
-        _sources.Insert(index, rule);
-        _styleRules.Insert(index, rule is StyleRule style ? new CssomStyleRule(style) { Changed = _changed } : null);
-        _groupingRules.Insert(index, rule is AtRule at && CssomGroupingRule.IsGroupingRule(at)
-            ? new CssomGroupingRule(at) { Changed = _changed }
-            : null);
+        Entry entry = rule switch
+        {
+            StyleRule style => new Entry.Style(new CssomStyleRule(style) { Changed = _changed }),
+            AtRule at when CssomGroupingRule.IsGroupingRule(at) => new Entry.Grouping(new CssomGroupingRule(at) { Changed = _changed }),
+            _ => new Entry.Opaque(rule),
+        };
+        _entries.Insert(index, entry);
     }
 
-    internal void RemoveAt(int index)
+    internal void RemoveAt(int index) => _entries.RemoveAt(index);
+
+    internal void Clear() => _entries.Clear();
+
+    internal string CssTextAt(int index) => _entries[index] switch
     {
-        _sources.RemoveAt(index);
-        _styleRules.RemoveAt(index);
-        _groupingRules.RemoveAt(index);
-    }
-
-    internal void Clear()
-    {
-        _sources.Clear();
-        _styleRules.Clear();
-        _groupingRules.Clear();
-    }
-
-    internal string CssTextAt(int index) =>
-        _styleRules[index]?.CssText ?? _groupingRules[index]?.CssText ?? string.Empty;
+        Entry.Style style => style.Rule.CssText,
+        Entry.Grouping grouping => grouping.Rule.CssText,
+        _ => string.Empty,
+    };
 
     /// <summary>CSSOM §6.3 parse a CSS rule: exactly one rule, and a style
     /// rule needs a block and a valid selector list. Throws SyntaxError.</summary>
@@ -101,6 +99,37 @@ public sealed class CssomRuleList
     // error, but the parser keeps it.
     private static bool HasBlock(string rule) =>
         Tokenizer.CssTokenizer.Tokenize(rule).Any(t => t.Type == Tokenizer.CssTokenType.LeftBrace);
+
+    // The private constructor closes the set of entry cases.
+    private abstract record Entry
+    {
+        private Entry()
+        {
+        }
+
+        public sealed record Style(CssomStyleRule Rule) : Entry;
+
+        public sealed record Grouping(CssomGroupingRule Rule) : Entry;
+
+        public sealed record Opaque(CssRule Source) : Entry;
+    }
+
+    private sealed class StyleRuleView(List<Entry> entries) : IReadOnlyList<CssomStyleRule?>
+    {
+        public int Count => entries.Count;
+
+        public CssomStyleRule? this[int index] => (entries[index] as Entry.Style)?.Rule;
+
+        public IEnumerator<CssomStyleRule?> GetEnumerator()
+        {
+            foreach (var entry in entries)
+            {
+                yield return (entry as Entry.Style)?.Rule;
+            }
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 }
 
 /// <summary>

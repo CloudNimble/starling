@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Starling.Common.Image;
 using Starling.Css.Values;
+using Starling.Layout.Text;
 using Starling.Paint.Backend;
 using Starling.Paint.Compositor;
 using Starling.Paint.DisplayList;
@@ -235,16 +236,15 @@ public sealed class ImageSharpBackendTests
     public void Identity_transform_text_paints_visible_pixels()
     {
         var list = new PaintList();
-        list.Add(new DrawText(
-            Text: "hello",
-            X: 10,
-            BaselineY: 50,
-            FontSize: 24,
-            Color: new CssColor(0, 0, 0, 255),
-            FontFamilies: new[] { "sans-serif" },
-            Bold: false,
-            Italic: false,
-            Variations: []));
+        list.Add(new DrawText
+        {
+            Text = "hello",
+            X = 10,
+            BaselineY = 50,
+            FontSize = 24,
+            Color = new CssColor(0, 0, 0, 255),
+            Font = FontSpec.Default,
+        });
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 60));
@@ -265,16 +265,15 @@ public sealed class ImageSharpBackendTests
         int InkAtWeight(float weight)
         {
             var list = new PaintList();
-            list.Add(new DrawText(
-                Text: "lllll",
-                X: 10,
-                BaselineY: 60,
-                FontSize: 48,
-                Color: new CssColor(0, 0, 0, 255),
-                FontFamilies: new[] { "Geist" },
-                Bold: false,
-                Italic: false,
-                Variations: [new Starling.Layout.Text.FontVariation("wght", weight)]));
+            list.Add(new DrawText
+            {
+                Text = "lllll",
+                X = 10,
+                BaselineY = 60,
+                FontSize = 48,
+                Color = new CssColor(0, 0, 0, 255),
+                Font = new FontSpec(["Geist"], Bold: false, Italic: false, Variations: [new FontVariation("wght", weight)]),
+            });
             using var bmp = backend.Render(list, new LayoutSize(200, 80));
             return BitmapPixels.CountNonWhite(bmp);
         }
@@ -291,20 +290,19 @@ public sealed class ImageSharpBackendTests
     public void Underline_decoration_paints_colored_line()
     {
         var list = new PaintList();
-        list.Add(new DrawTextDecoration(
-            X: 10,
-            Width: 120,
-            BaselineY: 40,
-            FontSize: 24,
-            Color: new CssColor(255, 0, 0, 255),
-            Lines: TextDecorationLines.Underline,
-            Style: TextDecorationStyleKind.Solid,
-            Thickness: 3,
-            UnderlineOffset: 0,
-            FontFamilies: new[] { "sans-serif" },
-            Bold: false,
-            Italic: false,
-            Variations: []));
+        list.Add(new DrawTextDecoration
+        {
+            X = 10,
+            Width = 120,
+            BaselineY = 40,
+            FontSize = 24,
+            Color = new CssColor(255, 0, 0, 255),
+            Lines = TextDecorationLines.Underline,
+            Style = TextDecorationStyleKind.Solid,
+            Thickness = 3,
+            UnderlineOffset = 0,
+            Font = FontSpec.Default,
+        });
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 80));
@@ -326,20 +324,19 @@ public sealed class ImageSharpBackendTests
     public void Decoration_styles_paint_without_throwing(TextDecorationStyleKind style)
     {
         var list = new PaintList();
-        list.Add(new DrawTextDecoration(
-            X: 10,
-            Width: 120,
-            BaselineY: 40,
-            FontSize: 24,
-            Color: new CssColor(0, 0, 0, 255),
-            Lines: TextDecorationLines.Underline | TextDecorationLines.LineThrough | TextDecorationLines.Overline,
-            Style: style,
-            Thickness: 2,
-            UnderlineOffset: 0,
-            FontFamilies: new[] { "sans-serif" },
-            Bold: false,
-            Italic: false,
-            Variations: []));
+        list.Add(new DrawTextDecoration
+        {
+            X = 10,
+            Width = 120,
+            BaselineY = 40,
+            FontSize = 24,
+            Color = new CssColor(0, 0, 0, 255),
+            Lines = TextDecorationLines.Underline | TextDecorationLines.LineThrough | TextDecorationLines.Overline,
+            Style = style,
+            Thickness = 2,
+            UnderlineOffset = 0,
+            Font = FontSpec.Default,
+        });
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         RenderedBitmap? bmp = null;
@@ -359,19 +356,18 @@ public sealed class ImageSharpBackendTests
     public void Sharp_text_shadow_paints_offset_copy()
     {
         var list = new PaintList();
-        list.Add(new DrawTextShadow(
-            Text: "shadow",
-            X: 10,
-            BaselineY: 40,
-            FontSize: 24,
-            Color: new CssColor(255, 0, 0, 255),
-            OffsetX: 3,
-            OffsetY: 3,
-            Blur: 0,
-            FontFamilies: new[] { "sans-serif" },
-            Bold: false,
-            Italic: false,
-            Variations: []));
+        list.Add(new DrawTextShadow
+        {
+            Text = "shadow",
+            X = 10,
+            BaselineY = 40,
+            FontSize = 24,
+            Color = new CssColor(255, 0, 0, 255),
+            OffsetX = 3,
+            OffsetY = 3,
+            Blur = 0,
+            Font = FontSpec.Default,
+        });
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         using var bmp = backend.Render(list, new LayoutSize(200, 80));
@@ -388,19 +384,18 @@ public sealed class ImageSharpBackendTests
     public void Blurred_text_shadow_paints_softened_pixels()
     {
         var list = new PaintList();
-        list.Add(new DrawTextShadow(
-            Text: "blur",
-            X: 10,
-            BaselineY: 40,
-            FontSize: 24,
-            Color: new CssColor(0, 0, 0, 255),
-            OffsetX: 2,
-            OffsetY: 2,
-            Blur: 3,
-            FontFamilies: new[] { "sans-serif" },
-            Bold: false,
-            Italic: false,
-            Variations: []));
+        list.Add(new DrawTextShadow
+        {
+            Text = "blur",
+            X = 10,
+            BaselineY = 40,
+            FontSize = 24,
+            Color = new CssColor(0, 0, 0, 255),
+            OffsetX = 2,
+            OffsetY = 2,
+            Blur = 3,
+            Font = FontSpec.Default,
+        });
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         RenderedBitmap? bmp = null;
@@ -420,19 +415,18 @@ public sealed class ImageSharpBackendTests
     public void Text_shadow_with_huge_blur_does_not_throw()
     {
         var list = new PaintList();
-        list.Add(new DrawTextShadow(
-            Text: "blur",
-            X: 10,
-            BaselineY: 40,
-            FontSize: 24,
-            Color: new CssColor(0, 0, 0, 255),
-            OffsetX: 0,
-            OffsetY: 0,
-            Blur: 1_000_000,
-            FontFamilies: new[] { "sans-serif" },
-            Bold: false,
-            Italic: false,
-            Variations: []));
+        list.Add(new DrawTextShadow
+        {
+            Text = "blur",
+            X = 10,
+            BaselineY = 40,
+            FontSize = 24,
+            Color = new CssColor(0, 0, 0, 255),
+            OffsetX = 0,
+            OffsetY = 0,
+            Blur = 1_000_000,
+            Font = FontSpec.Default,
+        });
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
         var act = () =>

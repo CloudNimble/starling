@@ -238,10 +238,7 @@ internal static class DisplayListContentHash
                 HashDouble(ref h, t.BaselineY);
                 HashDouble(ref h, t.FontSize);
                 HashColor(ref h, t.Color);
-                HashFonts(ref h, t.FontFamilies);
-                HashBool(ref h, t.Bold);
-                HashBool(ref h, t.Italic);
-                HashVariations(ref h, t.Variations);
+                HashFont(ref h, t.Font);
                 HashDouble(ref h, t.Shaped?.Advance ?? 0d);
                 break;
             case DrawImage i:
@@ -310,10 +307,7 @@ internal static class DisplayListContentHash
                 HashInt(ref h, (int)d.Style);
                 HashDouble(ref h, d.Thickness);
                 HashDouble(ref h, d.UnderlineOffset);
-                HashFonts(ref h, d.FontFamilies);
-                HashBool(ref h, d.Bold);
-                HashBool(ref h, d.Italic);
-                HashVariations(ref h, d.Variations);
+                HashFont(ref h, d.Font);
                 break;
             case DrawBorderSides bs:
                 Tag(ref h, 15);
@@ -342,10 +336,7 @@ internal static class DisplayListContentHash
                 HashDouble(ref h, s.OffsetX);
                 HashDouble(ref h, s.OffsetY);
                 HashDouble(ref h, s.Blur);
-                HashFonts(ref h, s.FontFamilies);
-                HashBool(ref h, s.Bold);
-                HashBool(ref h, s.Italic);
-                HashVariations(ref h, s.Variations);
+                HashFont(ref h, s.Font);
                 break;
             case StrokeSegments seg:
                 Tag(ref h, 16);
@@ -420,22 +411,21 @@ internal static class DisplayListContentHash
         }
     }
 
-    private static void HashFonts(ref ulong h, IReadOnlyList<string> families)
+    private static void HashFont(ref ulong h, FontSpec font)
     {
-        HashInt(ref h, families.Count);
-        for (var i = 0; i < families.Count; i++)
+        HashInt(ref h, font.Families.Count);
+        for (var i = 0; i < font.Families.Count; i++)
         {
-            HashString(ref h, families[i]);
+            HashString(ref h, font.Families[i]);
         }
-    }
 
-    private static void HashVariations(ref ulong h, IReadOnlyList<FontVariation> variations)
-    {
-        HashInt(ref h, variations.Count);
-        for (var i = 0; i < variations.Count; i++)
+        HashBool(ref h, font.Bold);
+        HashBool(ref h, font.Italic);
+        HashInt(ref h, font.Variations.Count);
+        for (var i = 0; i < font.Variations.Count; i++)
         {
-            HashString(ref h, variations[i].Tag);
-            HashDouble(ref h, variations[i].Value);
+            HashString(ref h, font.Variations[i].Tag);
+            HashDouble(ref h, font.Variations[i].Value);
         }
     }
 

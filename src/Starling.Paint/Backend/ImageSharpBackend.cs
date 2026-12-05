@@ -2253,10 +2253,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
             return;
         }
 
-        var spec = FontSpecFromDrawText(text);
         var size = (float)text.FontSize;
         var probe = FirstCodepoint(text.Text);
-        var font = ResolveFont(spec, probe, size);
+        var font = ResolveFont(text.Font, probe, size);
         var color = ToColor(text.Color);
 
         var originX = (float)text.X;
@@ -2289,9 +2288,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
             return;
         }
 
-        var spec = new FontSpec(d.FontFamilies, d.Bold, d.Italic, d.Variations);
         var size = (float)d.FontSize;
-        var font = ResolveFont(spec, probeCodepoint: 'x', size);
+        var font = ResolveFont(d.Font, probeCodepoint: 'x', size);
         var fm = font.FontMetrics;
         var unitsScale = fm.UnitsPerEm > 0 ? size / (float)fm.UnitsPerEm : size / 1000f;
 
@@ -2408,10 +2406,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
             return;
         }
 
-        var spec = new FontSpec(s.FontFamilies, s.Bold, s.Italic, s.Variations);
         var size = (float)s.FontSize;
         var probe = FirstCodepoint(s.Text);
-        var font = ResolveFont(spec, probe, size);
+        var font = ResolveFont(s.Font, probe, size);
         var color = ToColor(s.Color);
         var brush = Brushes.Solid(color);
 
@@ -2678,9 +2675,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
     }
 
     private readonly record struct FontCacheKey(FontSpec Spec, float Size, int Probe);
-
-    private static FontSpec FontSpecFromDrawText(DrawText text)
-        => new(text.FontFamilies, text.Bold, text.Italic, text.Variations);
 
     private static int FirstCodepoint(string text)
     {

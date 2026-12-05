@@ -49,11 +49,11 @@ public sealed class AnimationEngineSpecTests
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000, delayMs: -500) });
 
         // With duration=1s and delay=-500ms, at t=0 we're already at 50%.
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
 
         engine.Tick(250);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.75, 1e-6);
     }
 
@@ -69,12 +69,12 @@ public sealed class AnimationEngineSpecTests
 
         // Pre-start: backwards behaviour → initial value.
         engine.Tick(10);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0, 1e-6);
 
         // Post-end: forwards behaviour → final value.
         engine.Tick(500);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(1, 1e-6);
     }
 
@@ -101,7 +101,7 @@ public sealed class AnimationEngineSpecTests
 
         // Just inside the last (partial) iteration: 240ms = 40% into it.
         engine.Tick(240);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.4, 1e-6);
     }
 
@@ -122,7 +122,7 @@ public sealed class AnimationEngineSpecTests
             fillMode: AnimationFillMode.Forwards) });
 
         engine.Tick(400);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
     }
 
@@ -140,8 +140,8 @@ public sealed class AnimationEngineSpecTests
 
         // After 9_999 iterations the engine must still be producing samples.
         engine.Tick(999_950);
-        engine.GetEffective(el, PropertyId.Opacity).Should().NotBeNull();
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().NotBeNull();
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
         engine.ActiveCount.Should().Be(1);
     }
@@ -160,27 +160,27 @@ public sealed class AnimationEngineSpecTests
             direction: AnimationDirection.AlternateReverse) });
 
         // Iteration 0 starts at the end value (1).
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(1, 1e-6);
 
         // Mid iteration 0 (reverse, 1→0): 0.5.
         engine.Tick(50);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
 
         // 20% into iteration 1 (normal, 0→1): 0.2.
         engine.Tick(120);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.2, 1e-6);
 
         // 80% into iteration 1 (normal, 0→1): 0.8.
         engine.Tick(180);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.8, 1e-6);
 
         // 30% into iteration 2 (reverse, 1→0): 0.7.
         engine.Tick(230);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.7, 1e-6);
     }
 
@@ -201,7 +201,7 @@ public sealed class AnimationEngineSpecTests
 
         engine.Tick(250);
         // If the second @keyframes rule won, value at 25% is 0.75 (1 → 0).
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.75, 1e-6);
     }
 
@@ -218,7 +218,7 @@ public sealed class AnimationEngineSpecTests
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000) });
 
         engine.Tick(600); // 500ms into the animation
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
 
         // Re-cascade the same name (e.g. attribute mutation that retriggers
@@ -226,11 +226,11 @@ public sealed class AnimationEngineSpecTests
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 1000) });
 
         // Playback head must still be at 500ms, not reset to 0.
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
 
         engine.Tick(900);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.8, 1e-6);
     }
 
@@ -245,7 +245,7 @@ public sealed class AnimationEngineSpecTests
         var el = new Element("div");
         engine.OnAnimationsCascaded(el, new[] { Decl(name: "none", durationMs: 1000) });
         engine.Tick(500);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
         engine.ActiveCount.Should().Be(0);
     }
 }

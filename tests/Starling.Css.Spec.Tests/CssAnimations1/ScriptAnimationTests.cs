@@ -30,7 +30,7 @@ public sealed class ScriptAnimationTests
                AnimationDirection.Normal, AnimationFillMode.Both, AnimationPlayState.Running);
 
     private static double Opacity(AnimationEngine e, Element el)
-        => ((CssNumber)e.GetEffective(el, PropertyId.Opacity)!).Value;
+        => ((CssNumber)e.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value;
 
     [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-animatable-animate", section: "4")]
     [SpecFact]
@@ -109,7 +109,7 @@ public sealed class ScriptAnimationTests
         Opacity(engine, el).Should().BeApproximately(0.5, 1e-6);
 
         inst.ScriptCancel();
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
 
         // play() reverses cancellation.
         inst.ScriptPlay();
@@ -130,6 +130,6 @@ public sealed class ScriptAnimationTests
         Opacity(engine, el).Should().BeApproximately(1, 1e-6);
 
         engine.RemoveScriptAnimation(inst);
-        engine.GetEffective(el, PropertyId.Opacity).Should().BeNull();
+        engine.GetEffective(el, PropertyId.Opacity, resolve: null).Should().BeNull();
     }
 }

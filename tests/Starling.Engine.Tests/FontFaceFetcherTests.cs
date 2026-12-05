@@ -140,7 +140,7 @@ public sealed class FontFaceFetcherTests
         using var registry = await FetchAsync(
             """@font-face { font-family: Face; src: local("Starling No Such Face 7f3a"), local("Starling No Such Face 7f3b"); }""");
 
-        registry.Version.Should().Be(0, "no local() name is an installed face and there is no url() source");
+        ShouldFallBack(registry);
     }
 
     [SpecFact]
@@ -179,10 +179,10 @@ public sealed class FontFaceFetcherTests
     {
         using var registry = await FetchAsync(
             """
-            @font-face { font-family: Face; src: url(open-sans.ttf) format("woff2 supports variations"), url(geist.ttf) format("embedded-opentype"); }
+            @font-face { font-family: Face; src: url(geist.ttf) format("woff2 supports variations"), url(geist.ttf) format("embedded-opentype"); }
             """);
 
-        registry.Version.Should().Be(0, "no source has a format this engine supports");
+        ShouldFallBack(registry);
     }
 
     [SpecFact]
@@ -211,13 +211,37 @@ public sealed class FontFaceFetcherTests
 
     private void ShouldResolveTo(FontFaceRegistry registry, string fontFile)
     {
-        registry.Version.Should().Be(1, "exactly one source registers");
+        var expected = MeasureFont(fontFile);
+        expected.Should().NotBe(FallbackWidth(), $"{fontFile} must measure apart from the fallback face");
 
-        using var expected = new FontFaceRegistry();
-        expected.TryAdd("Face", bold: false, italic: false, File.ReadAllBytes(Path.Combine(_directory, fontFile)))
+        MeasureFace(registry).Should().Be(expected, $"the face resolves to {fontFile}");
+    }
+
+    /// <summary>
+    /// Fallback tests name only Geist sources: the fallback face is bundled
+    /// Open Sans, so a wrongly selected Open Sans source would measure the same.
+    /// </summary>
+    private void ShouldFallBack(FontFaceRegistry registry)
+    {
+        var fallback = FallbackWidth();
+        fallback.Should().NotBe(MeasureFont(Geist), "a selected Geist source must measure apart from the fallback face");
+
+        MeasureFace(registry).Should().Be(fallback, "no source is selected, so the family falls back");
+    }
+
+    private double MeasureFont(string fontFile)
+    {
+        using var registry = new FontFaceRegistry();
+        registry.TryAdd("Face", bold: false, italic: false, File.ReadAllBytes(Path.Combine(_directory, fontFile)))
             .Should().BeTrue();
 
-        MeasureFace(registry).Should().Be(MeasureFace(expected), $"the face resolves to {fontFile}");
+        return MeasureFace(registry);
+    }
+
+    private static double FallbackWidth()
+    {
+        using var empty = new FontFaceRegistry();
+        return MeasureFace(empty);
     }
 
     private static double MeasureFace(FontFaceRegistry registry)

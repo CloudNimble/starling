@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.Values;
+using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
 using Rect = Starling.Layout.Rect;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -72,11 +73,10 @@ public sealed class DisplayListContentHashTests
     public void TextChange_IsDetectedInTheDescenderTile_BelowTheNominalBox()
     {
         var red = new CssColor(255, 0, 0, 255);
-        string[] family = ["sans-serif"];
         PaintList WithText(string text)
         {
             var l = new PaintList();
-            l.Add(new DrawText(text, 0, 100, 20, red, family, Bold: false, Italic: false, Variations: []));
+            l.Add(new DrawText { Text = text, X = 0, BaselineY = 100, FontSize = 20, Color = red, Font = FontSpec.Default });
             return l;
         }
 

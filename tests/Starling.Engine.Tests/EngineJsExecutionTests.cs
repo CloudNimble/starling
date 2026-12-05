@@ -1137,9 +1137,10 @@ public sealed class EngineJsExecutionTests
             ["/mod.js"] = "export const v = 'MOD';",
             ["/bad.js"] = "export const = ;",
             ["/early.js"] = "export const e = 'EARLY';",
+            ["/entry.js"] = "export { e } from './early.js';",
         });
-        // The preload of early.js is still in flight when the import starts.
-        server.Delay("/early.js", TimeSpan.FromMilliseconds(300));
+        // Neither preload can finish before the import starts fetching its graph.
+        server.Hold("/early.js", until: "/entry.js");
         var html = $@"<!doctype html><html><head>
 <script>
   function preload(href, as) {{
@@ -1155,8 +1156,7 @@ public sealed class EngineJsExecutionTests
     }});
   }}
   var base = '{server.BaseUrl}';
-  // An import that starts while the preload is in flight fetches once.
-  var early = Promise.all([preload(base + '/early.js'), import(base + '/early.js')]);
+  var early = Promise.all([preload(base + '/early.js'), preload(base + '/early.js'), import(base + '/entry.js')]);
   Promise.all([
     preload(base + '/mod.js'),
     preload(base + '/missing.js'),
@@ -1164,16 +1164,16 @@ public sealed class EngineJsExecutionTests
     preload(base + '/mod.js?as', 'font'),
   ]).then(function (r) {{
     return Promise.all([import(base + '/mod.js'), early]).then(function (m) {{
-      document.getElementById('out').textContent = 'R:' + r.join(',') + ':' + m[0].v + ':' + m[1][0] + ':' + m[1][1].e;
+      document.getElementById('out').textContent = 'R:' + r.join(',') + ':' + m[0].v + ':' + m[1][0] + ',' + m[1][1] + ':' + m[1][2].e;
     }});
   }});
 </script></head><body><p id=""out"">R:pending</p></body></html>";
 
         var outcome = await RenderHtmlAsync(html);
 
-        outcome.DisplayText.Should().Contain("R:load,error,error,error:MOD:load:EARLY");
+        outcome.DisplayText.Should().Contain("R:load,error,error,error:MOD:load,load:EARLY");
         server.Hits("/mod.js").Should().Be(1, "import() must reuse the preloaded module");
-        server.Hits("/early.js").Should().Be(1, "an import during the preload fetches once");
+        server.Hits("/early.js").Should().Be(1, "overlapping preloads share one fetch and import() reuses it");
     }
 
     [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#link-type-modulepreload", "4.6.8 link type modulepreload")]
@@ -1487,14 +1487,22 @@ public sealed class EngineJsExecutionTests
         private readonly Task _loop;
         private readonly IReadOnlyDictionary<string, string> _routes;
         private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, TimeSpan> _delays = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, TaskCompletionSource> _holds = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, TaskCompletionSource> _releases = new(StringComparer.Ordinal);
         public string BaseUrl { get; }
 
         /// <summary>Requests served for <paramref name="path"/>, including 404s.</summary>
         public int Hits(string path) => _hits.GetValueOrDefault(path);
 
-        /// <summary>Holds each response for <paramref name="path"/> for <paramref name="delay"/>.</summary>
-        public void Delay(string path, TimeSpan delay) => _delays[path] = delay;
+        /// <summary>Holds each response for <paramref name="path"/> until a request for
+        /// <paramref name="until"/> arrives. A hold that is not released within 10 s
+        /// answers 503, so the page sees a failed load instead of a hang.</summary>
+        public void Hold(string path, string until)
+        {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _holds[path] = release;
+            _releases[until] = release;
+        }
 
         private BundleServer(HttpListener listener, string baseUrl, IReadOnlyDictionary<string, string> routes)
         {
@@ -1526,12 +1534,16 @@ public sealed class EngineJsExecutionTests
                     {
                         var path = ctx.Request.Url?.AbsolutePath ?? "";
                         _hits.AddOrUpdate(path, 1, static (_, n) => n + 1);
-                        if (_delays.TryGetValue(path, out var delay))
+                        if (_releases.TryGetValue(path, out var release))
                         {
-                            Thread.Sleep(delay);
+                            release.TrySetResult();
                         }
 
-                        if (_routes.TryGetValue(path, out var js))
+                        if (_holds.TryGetValue(path, out var hold) && !hold.Task.Wait(TimeSpan.FromSeconds(10)))
+                        {
+                            ctx.Response.StatusCode = 503;
+                        }
+                        else if (_routes.TryGetValue(path, out var js))
                         {
                             ctx.Response.StatusCode = 200;
                             ctx.Response.ContentType = "text/javascript";

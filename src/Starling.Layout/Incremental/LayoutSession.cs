@@ -687,7 +687,7 @@ public sealed class LayoutSession
     private void Verify(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort)
     {
         using var _ = StarlingTelemetry.Span("layout", "incremental.verify");
-        var reference = new BoxTreeBuilder(_style, _images, nowMs).Build(document);
+        var reference = new BoxTreeBuilder(_style, _images, nowMs).Build(document, new CascadeCache());
         var block = new BlockLayout(measurer, viewport, abort, incremental: false);
         block.Layout(reference);
         // Same sticky mode as the produced tree: with a store attached, sticky

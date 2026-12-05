@@ -37,6 +37,7 @@ internal sealed class SessionPage : IDisposable
             LoggerFactory: NullLoggerFactory.Instance)
         {
             WindowState = WindowState.Create(Url),
+            DevicePixelRatio = 1,
         });
         Session.ConsoleSink = (level, message) =>
         {

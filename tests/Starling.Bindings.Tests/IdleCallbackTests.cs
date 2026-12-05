@@ -210,6 +210,7 @@ public sealed class IdleCallbackTests
             LoggerFactory: NullLoggerFactory.Instance)
         {
             WindowState = WindowState.Create(url.ToString()),
+            DevicePixelRatio = 1,
         };
 
         var session = new StarlingScriptEngineFactory().CreateSession(options);

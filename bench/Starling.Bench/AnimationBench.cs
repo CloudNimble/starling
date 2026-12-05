@@ -116,7 +116,7 @@ public class AnimationBench
         {
             foreach (var prop in engine.ActiveProperties(el))
             {
-                if (engine.GetEffective(el, prop) is not null)
+                if (engine.GetEffective(el, prop, resolve: null) is not null)
                 {
                     samples++;
                 }

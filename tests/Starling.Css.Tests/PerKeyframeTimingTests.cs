@@ -46,11 +46,11 @@ public sealed class PerKeyframeTimingTests
 
         // steps(2, jump-end): t∈[0, 0.5) → 0, t∈[0.5, 1) → 0.5.
         engine.Tick(400);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0, 1e-6);
 
         engine.Tick(600);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
     }
 
@@ -77,7 +77,7 @@ public sealed class PerKeyframeTimingTests
         });
 
         engine.Tick(500);
-        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity)!).Value
+        ((CssNumber)engine.GetEffective(el, PropertyId.Opacity, resolve: null)!).Value
             .Should().BeApproximately(0.5, 1e-6);
     }
 }

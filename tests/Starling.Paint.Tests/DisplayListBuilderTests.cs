@@ -87,7 +87,7 @@ public sealed class DisplayListBuilderTests
             new Size(400, 300));
 
         var text = dl.Items.OfType<DrawText>().First();
-        text.FontFamilies.Should().Equal("Helvetica Neue", "Helvetica", "sans-serif");
+        text.Font.Families.Should().Equal("Helvetica Neue", "Helvetica", "sans-serif");
     }
 
     [TestMethod]
@@ -98,7 +98,7 @@ public sealed class DisplayListBuilderTests
             new Size(400, 300));
 
         var text = dl.Items.OfType<DrawText>().First();
-        text.FontFamilies.Should().Equal("Open Sans");
+        text.Font.Families.Should().Equal("Open Sans");
     }
 
     [TestMethod]
@@ -108,7 +108,7 @@ public sealed class DisplayListBuilderTests
             "<body><p style=\"font-weight: 700\">heavy</p></body>",
             new Size(400, 300));
 
-        dl.Items.OfType<DrawText>().Should().OnlyContain(t => t.Bold);
+        dl.Items.OfType<DrawText>().Should().OnlyContain(t => t.Font.Bold);
     }
 
     [TestMethod]
@@ -118,7 +118,7 @@ public sealed class DisplayListBuilderTests
             "<body><em>slanted</em></body>",
             new Size(400, 300));
 
-        dl.Items.OfType<DrawText>().Should().Contain(t => t.Italic);
+        dl.Items.OfType<DrawText>().Should().Contain(t => t.Font.Italic);
     }
 
     [TestMethod]

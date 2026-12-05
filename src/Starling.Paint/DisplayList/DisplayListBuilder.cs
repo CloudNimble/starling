@@ -2821,33 +2821,31 @@ public sealed class DisplayListBuilder
                     glyphBounds.Y + layer.OffsetY - layer.Blur,
                     glyphBounds.Width + 2 * layer.Blur,
                     glyphBounds.Height + 2 * layer.Blur);
-                Emit(list, new DrawTextShadow(
-                    frag.Text,
-                    x + frag.X,
-                    baselineY,
-                    fontSize,
-                    layerColor,
-                    layer.OffsetX,
-                    layer.OffsetY,
-                    layer.Blur,
-                    spec.Families,
-                    spec.Bold,
-                    spec.Italic,
-                    spec.Variations,
-                    frag.Shaped), shadowBounds, current, cull);
+                Emit(list, new DrawTextShadow
+                {
+                    Text = frag.Text,
+                    X = x + frag.X,
+                    BaselineY = baselineY,
+                    FontSize = fontSize,
+                    Color = layerColor,
+                    OffsetX = layer.OffsetX,
+                    OffsetY = layer.OffsetY,
+                    Blur = layer.Blur,
+                    Font = spec,
+                    Shaped = frag.Shaped,
+                }, shadowBounds, current, cull);
             }
 
-            Emit(list, new DrawText(
-                frag.Text,
-                x + frag.X,
-                baselineY,
-                fontSize,
-                color,
-                spec.Families,
-                spec.Bold,
-                spec.Italic,
-                spec.Variations,
-                frag.Shaped), glyphBounds, current, cull);
+            Emit(list, new DrawText
+            {
+                Text = frag.Text,
+                X = x + frag.X,
+                BaselineY = baselineY,
+                FontSize = fontSize,
+                Color = color,
+                Font = spec,
+                Shaped = frag.Shaped,
+            }, glyphBounds, current, cull);
 
             if (frag.Width > 0)
             {
@@ -2866,20 +2864,19 @@ public sealed class DisplayListBuilder
                 // let the backend resolve exact y-offsets from the resolved
                 // face (CSS Text Decoration 3 §2). Cull bounds cover the full
                 // glyph box, which encloses all three line positions.
-                Emit(list, new DrawTextDecoration(
-                    x + frag.X,
-                    frag.Width,
-                    baselineY,
-                    fontSize,
-                    decoration.Color,
-                    decoration.Lines,
-                    decoration.Style,
-                    decoration.Thickness,
-                    decoration.UnderlineOffset,
-                    spec.Families,
-                    spec.Bold,
-                    spec.Italic,
-                    spec.Variations), glyphBounds, current, cull);
+                Emit(list, new DrawTextDecoration
+                {
+                    X = x + frag.X,
+                    Width = frag.Width,
+                    BaselineY = baselineY,
+                    FontSize = fontSize,
+                    Color = decoration.Color,
+                    Lines = decoration.Lines,
+                    Style = decoration.Style,
+                    Thickness = decoration.Thickness,
+                    UnderlineOffset = decoration.UnderlineOffset,
+                    Font = spec,
+                }, glyphBounds, current, cull);
             }
         }
     }

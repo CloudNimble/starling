@@ -63,7 +63,8 @@ public sealed record ScriptSessionOptions(
     public int ViewportHeight { get; init; }
 
     /// <summary>Device pixels per CSS pixel, exposed as <c>window.devicePixelRatio</c>.</summary>
-    public double DevicePixelRatio { get; init; } = 1;
+    // Already-compiled hosts can still omit the setter.
+    public required double DevicePixelRatio { get; init; } = 1;
 
     /// <summary>Cancellation observed by the backend's JS execution path so a
     /// user-visible Stop interrupts mid-script. Starling.Js checks it from the

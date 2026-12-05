@@ -24,19 +24,25 @@ public sealed record StrokeRect(Rect Bounds, CssColor Color, double Width) : Dis
 
 /// <summary>
 /// Draws a shaped text run with its alphabetic baseline at
-/// <paramref name="BaselineY"/> and its start at <paramref name="X"/>.
+/// <see cref="BaselineY"/> and its start at <see cref="X"/>.
 /// </summary>
-public sealed record DrawText(
-    string Text,
-    double X,
-    double BaselineY,
-    double FontSize,
-    CssColor Color,
-    IReadOnlyList<string> FontFamilies,
-    bool Bold,
-    bool Italic,
-    IReadOnlyList<FontVariation> Variations,
-    ShapedRun? Shaped = null) : DisplayItem;
+public sealed record DrawText : DisplayItem
+{
+    public required string Text { get; init; }
+
+    public required double X { get; init; }
+
+    public required double BaselineY { get; init; }
+
+    public required double FontSize { get; init; }
+
+    public required CssColor Color { get; init; }
+
+    public required FontSpec Font { get; init; }
+
+    /// <summary>The layout-time shaped run, or <see langword="null"/> when the backend must shape <see cref="Text"/> itself.</summary>
+    public ShapedRun? Shaped { get; init; }
+}
 
 /// <summary>
 /// Blit a decoded image into <paramref name="Bounds"/>. <paramref name="Source"/>
@@ -220,52 +226,70 @@ public enum TextDecorationStyleKind
 /// <summary>
 /// Paints one or more decoration lines (underline / overline / line-through)
 /// across a single text run (CSS Text Decoration 3 §2). The run is described by
-/// its left edge <paramref name="X"/>, <paramref name="Width"/>, the glyph
-/// baseline <paramref name="BaselineY"/>, and the <paramref name="FontSize"/> so
+/// its left edge <see cref="X"/>, <see cref="Width"/>, the glyph
+/// baseline <see cref="BaselineY"/>, and the <see cref="FontSize"/> so
 /// the backend can resolve exact vertical positions from real font metrics
-/// (ascender / x-height / underline position). <paramref name="Thickness"/> is
+/// (ascender / x-height / underline position). <see cref="Thickness"/> is
 /// the resolved line thickness in CSS px (<c>auto</c> already resolved by the
-/// builder), and <paramref name="UnderlineOffset"/> is the extra
+/// builder), and <see cref="UnderlineOffset"/> is the extra
 /// <c>text-underline-offset</c> in px (0 when <c>auto</c>). The font identity is
 /// carried so the backend resolves the same face the glyphs used.
 /// </summary>
-public sealed record DrawTextDecoration(
-    double X,
-    double Width,
-    double BaselineY,
-    double FontSize,
-    CssColor Color,
-    TextDecorationLines Lines,
-    TextDecorationStyleKind Style,
-    double Thickness,
-    double UnderlineOffset,
-    IReadOnlyList<string> FontFamilies,
-    bool Bold,
-    bool Italic,
-    IReadOnlyList<FontVariation> Variations) : DisplayItem;
+public sealed record DrawTextDecoration : DisplayItem
+{
+    public required double X { get; init; }
+
+    public required double Width { get; init; }
+
+    public required double BaselineY { get; init; }
+
+    public required double FontSize { get; init; }
+
+    public required CssColor Color { get; init; }
+
+    public required TextDecorationLines Lines { get; init; }
+
+    public required TextDecorationStyleKind Style { get; init; }
+
+    public required double Thickness { get; init; }
+
+    public required double UnderlineOffset { get; init; }
+
+    public required FontSpec Font { get; init; }
+}
 
 /// <summary>
 /// Paints a single <c>text-shadow</c> layer beneath a glyph run (CSS Text
-/// Decoration 3 §5): the same <paramref name="Text"/> drawn at
-/// (<paramref name="X"/>+OffsetX, <paramref name="BaselineY"/>+OffsetY) in
-/// <paramref name="Color"/>, blurred by <paramref name="Blur"/> px. The builder
+/// Decoration 3 §5): the same <see cref="Text"/> drawn at
+/// (<see cref="X"/>+OffsetX, <see cref="BaselineY"/>+OffsetY) in
+/// <see cref="Color"/>, blurred by <see cref="Blur"/> px. The builder
 /// emits one of these per layer, back-to-front, before the foreground
 /// <see cref="DrawText"/>.
 /// </summary>
-public sealed record DrawTextShadow(
-    string Text,
-    double X,
-    double BaselineY,
-    double FontSize,
-    CssColor Color,
-    double OffsetX,
-    double OffsetY,
-    double Blur,
-    IReadOnlyList<string> FontFamilies,
-    bool Bold,
-    bool Italic,
-    IReadOnlyList<FontVariation> Variations,
-    ShapedRun? Shaped = null) : DisplayItem;
+public sealed record DrawTextShadow : DisplayItem
+{
+    public required string Text { get; init; }
+
+    public required double X { get; init; }
+
+    public required double BaselineY { get; init; }
+
+    public required double FontSize { get; init; }
+
+    public required CssColor Color { get; init; }
+
+    public required double OffsetX { get; init; }
+
+    public required double OffsetY { get; init; }
+
+    public required double Blur { get; init; }
+
+    public required FontSpec Font { get; init; }
+
+    /// <summary>The layout-time shaped run, or <see langword="null"/> when the backend must shape <see cref="Text"/> itself.</summary>
+    public ShapedRun? Shaped { get; init; }
+}
+
 // ---------------------------------------------------------------------------
 // CSS Backgrounds 3 §3.8 — `background-clip: text`. Appended at the end per the
 // shared-paint-file etiquette.

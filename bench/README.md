@@ -12,7 +12,9 @@ dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*'
 dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 ```
 
-`PaintBench` measures display-list build, not raster. The JS suite compares
+`PaintBench` measures display-list build, not raster. `IncrementalFlexRootBench`
+fails in setup when a deep text change makes half or more of the full build's
+text measurements. The JS suite compares
 cold runs with prepared scripts, and times parse alone and parse plus compile. Its vendored workloads have
 [source notes](Starling.JsEngineBench/Scripts/README.md). `ModuleCompileBench`
 parses and compiles generated modules at two sizes. Linear front-end work takes
