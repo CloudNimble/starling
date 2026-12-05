@@ -432,6 +432,7 @@ public class Element : Node
         if (attribute.Namespace is null && Namespace == HtmlNamespace)
         {
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
+            HtmlImageElements.AttributeChanged(this, attribute.LocalName);
         }
 
         AttributeChangedSteps(attribute);

@@ -857,6 +857,7 @@ public abstract class Node : EventTarget
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
         HtmlFormControls.ChildrenChanged(this);
+        HtmlImageElements.ChildrenChanged(this, child);
         var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: childAffectsLayout);
         if (childAffectsLayout)
@@ -1004,6 +1005,7 @@ public abstract class Node : EventTarget
         NextSibling = null;
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
+        HtmlImageElements.ChildrenChanged(parent, this);
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
