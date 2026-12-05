@@ -3,36 +3,14 @@ using System.Runtime.CompilerServices;
 
 namespace Starling.Dom;
 
-/// <summary>The slot members of DOM §4.2.2 and HTML §4.12.4: <c>slot</c>,
-/// <c>assignedSlot</c> and the <c>HTMLSlotElement</c> operations.</summary>
+/// <summary>The <c>HTMLSlotElement</c> operations of HTML §4.12.4.</summary>
 public static class SlotMembers
 {
     private static readonly ConditionalWeakTable<Element, Node[]> ManuallyAssignedNodes = new();
     private static readonly ConditionalWeakTable<Node, Element> ManualSlotAssignments = new();
-    private static readonly ConditionalWeakTable<Element, DomTokenList> PartLists = new();
-
-    extension(Node node)
-    {
-        /// <summary>DOM §4.2.2.3 "find a slot" with the open flag set: the slot
-        /// the node is assigned to, or null when there is none or its shadow root is closed.</summary>
-        public Element? AssignedSlot =>
-            node is Element or Text && node.ParentNode is Element { ShadowRoot: { Mode: ShadowRootMode.Open } shadow }
-                ? shadow.AssignedSlot(node)
-                : null;
-    }
 
     extension(Element element)
     {
-        /// <summary>The <c>slot</c> content attribute, or the empty string.</summary>
-        public string Slot
-        {
-            get => element.GetAttribute("slot") ?? string.Empty;
-            set => element.SetAttribute("slot", value);
-        }
-
-        /// <summary>The live token list of the <c>part</c> attribute. Each element has one.</summary>
-        public DomTokenList Part => PartLists.GetValue(element, static e => e.TokenListFor("part"));
-
         /// <summary>HTML <c>assignedNodes()</c>. With <paramref name="options"/>
         /// flattening, nested slots are replaced by what they hold.</summary>
         public IReadOnlyList<Node> AssignedNodes(AssignedNodesOptions options) =>

@@ -6,8 +6,6 @@
     { "interface": "HTMLTableSectionElement", "members": ["rows", "insertRow", "deleteRow"] },
     { "interface": "HTMLTableRowElement", "members": ["rowIndex", "sectionRowIndex", "cells", "insertCell", "deleteCell"] },
     { "interface": "HTMLTableCellElement", "members": ["cellIndex"] },
-    { "interface": "Element", "members": ["slot", "part", "assignedSlot"] },
-    { "interface": "Text", "members": ["assignedSlot"] },
     { "interface": "HTMLSlotElement", "members": ["assignedNodes", "assignedElements", "assign"] },
     { "interface": "HTMLScriptElement", "members": ["text", "static.supports"] },
     { "interface": "HTMLTitleElement", "members": ["text"] },

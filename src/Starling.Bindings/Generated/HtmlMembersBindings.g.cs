@@ -23,8 +23,6 @@ internal static partial class HtmlMembersBindings
         InstallHTMLTableSectionElement(realm);
         InstallHTMLTableRowElement(realm);
         InstallHTMLTableCellElement(realm);
-        InstallElement(realm);
-        InstallText(realm);
         InstallHTMLSlotElement(realm);
         InstallHTMLScriptElement(realm);
         InstallHTMLTitleElement(realm);
@@ -166,24 +164,6 @@ internal static partial class HtmlMembersBindings
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLTableCellElement");
         IdlInterfaces.Getter(realm, prototype, "cellIndex", thisValue =>
             JsValue.Number(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableCellElement", "cellIndex").CellIndex));
-    }
-
-    private static void InstallElement(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
-        IdlInterfaces.Accessor(realm, prototype, "slot", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Accessor(realm, prototype, "part", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "part").Part), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "part").Part), "value", value));
-        IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>
-            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "assignedSlot").AssignedSlot));
-    }
-
-    private static void InstallText(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Text");
-        IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>
-            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "assignedSlot").AssignedSlot));
     }
 
     private static void InstallHTMLSlotElement(JsRealm realm)
