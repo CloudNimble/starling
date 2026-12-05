@@ -74,6 +74,32 @@ public sealed class EngineFontLoadingTests
         deleted.Should().Be(before);
     }
 
+    [SpecFact]
+    [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-css-connection", "2.3")]
+    public async Task Engine_loads_of_font_face_rules_settle_the_connected_faces()
+    {
+        var html = """
+            <!doctype html><html><head><style>
+            @font-face { font-family: Probe; src: url(mono.ttf); }
+            @font-face { font-family: Missing; src: url(missing.ttf); }
+            </style></head><body>
+            <p id='out'>?</p>
+            <span style='font-family: Probe'>probe</span><span style='font-family: Missing'>missing</span>
+            <script>
+                var [probe, missing] = [...document.fonts];
+                Promise.allSettled([probe.loaded, missing.loaded]).then(results => {
+                    document.getElementById('out').textContent = 'settled ' + probe.status + ' ' + missing.status + ' '
+                        + results.map(r => r.status + (r.reason ? ':' + r.reason.name : '')).join(' ');
+                });
+            </script>
+            </body></html>
+            """;
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("settled loaded error fulfilled rejected:NetworkError");
+    }
+
     private async Task<RenderOutcome> RenderHtmlAsync(string html)
     {
         var page = Path.Combine(_directory, "page.html");
