@@ -38,6 +38,11 @@ public sealed record AtRule(
     /// <summary>True when the rule ended with a <c>{}</c> block rather than a
     /// semicolon, so <c>@layer a {}</c> differs from <c>@layer a;</c>.</summary>
     public required bool HasBlock { get; init; }
+
+    /// <summary>True for a block that holds an imported sheet's rules under
+    /// the import's conditions, so name-defining rules inside it count as
+    /// top level.</summary>
+    internal bool FromImport { get; init; }
 }
 
 public sealed record CssDeclaration(

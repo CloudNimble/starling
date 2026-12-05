@@ -386,7 +386,7 @@ public sealed class FontFaceSet
         var stack = new Stack<IEnumerator<CssomRule>>();
         foreach (var sheet in sheets)
         {
-            stack.Push(sheet.CssRules.Rules.GetEnumerator());
+            stack.Push(sheet.Rules.Rules.GetEnumerator());
             while (stack.Count > 0)
             {
                 var rules = stack.Peek();
@@ -398,8 +398,11 @@ public sealed class FontFaceSet
 
                 switch (rules.Current)
                 {
-                    case CssomFontFaceRule fontFace when ConnectedFace(fontFace, sheet) is { } face:
+                    case CssomFontFaceRule fontFace when ConnectedFace(fontFace, fontFace.ParentStyleSheet ?? sheet) is { } face:
                         current.Add(face);
+                        break;
+                    case CssomImportRule { StyleSheet: { } imported } import when import.CascadeRule is AtRule wrap && FontFaceParser.AppliesFontFaces(wrap, Media):
+                        stack.Push(imported.Rules.Rules.GetEnumerator());
                         break;
                     case CssomGroupingRule group when group.CascadeRule is AtRule atRule && FontFaceParser.AppliesFontFaces(atRule, Media):
                         stack.Push(group.CssRules.Rules.GetEnumerator());

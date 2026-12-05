@@ -17,22 +17,23 @@ public sealed class CssomStyleSheet : IStyleSheet
     private string? _ownerMedia;
 
     public CssomStyleSheet(StyleSheet parsed)
-        : this(parsed, ownerNode: null)
+        : this(parsed, ownerNode: null, href: null, originClean: true)
     {
     }
 
-    internal CssomStyleSheet(StyleSheet parsed, Element? ownerNode, string? href = null)
+    internal CssomStyleSheet(StyleSheet parsed, Element? ownerNode, string? href, bool originClean)
     {
         ArgumentNullException.ThrowIfNull(parsed);
         _text = parsed.Source;
         OwnerNode = ownerNode;
         Href = href;
+        OriginClean = originClean;
         _ownerMedia = ownerNode?.GetAttribute("media");
         Media = new CssomMediaList(_ownerMedia ?? parsed.Media ?? string.Empty, MarkChanged);
-        CssRules = new CssomRuleList(this, MarkChanged);
+        Rules = new CssomRuleList(this, MarkChanged);
         foreach (var rule in parsed.Rules)
         {
-            CssRules.Add(rule, CssomRuleContext.StyleSheet);
+            Rules.Add(rule, CssomRuleContext.StyleSheet);
         }
 
         // The parsed sheet keeps its identity until the first edit, so the
@@ -44,13 +45,21 @@ public sealed class CssomStyleSheet : IStyleSheet
         }
     }
 
+    /// <summary>The sheet that <paramref name="ownerRule"/> imported from <paramref name="href"/>.</summary>
+    internal CssomStyleSheet(StyleSheet parsed, CssomImportRule ownerRule, string href, bool originClean)
+        : this(parsed with { Media = ownerRule.Media.Length == 0 ? null : ownerRule.Media.MediaText }, ownerNode: null, href, originClean)
+    {
+        OwnerRule = ownerRule;
+    }
+
     private CssomStyleSheet(Document constructorDocument, string media, bool disabled)
     {
         _text = string.Empty;
         ConstructorDocument = constructorDocument;
         _disabled = disabled;
+        OriginClean = true;
         Media = new CssomMediaList(media, MarkChanged);
-        CssRules = new CssomRuleList(this, MarkChanged);
+        Rules = new CssomRuleList(this, MarkChanged);
     }
 
     /// <summary>CSSOM §6.1.2 <c>new CSSStyleSheet()</c>: an empty constructed
@@ -86,11 +95,11 @@ public sealed class CssomStyleSheet : IStyleSheet
     /// element's <c>media</c> attribute or the constructor's media option.</summary>
     public CssomMediaList Media { get; }
 
-    /// <summary>Always null: Starling does not load <c>@import</c> sheets.</summary>
-    public CssomStyleSheet? ParentStyleSheet => null;
+    /// <summary>The sheet whose <c>@import</c> rule imported this one, or null.</summary>
+    public CssomStyleSheet? ParentStyleSheet => OwnerRule?.ParentStyleSheet;
 
-    /// <summary>Always null: Starling does not load <c>@import</c> sheets.</summary>
-    public CssomRule? OwnerRule => null;
+    /// <summary>The <c>@import</c> rule that imported this sheet, or null.</summary>
+    public CssomImportRule? OwnerRule { get; }
 
     /// <summary>A disabled sheet contributes no rules to the cascade.</summary>
     public bool Disabled
@@ -106,13 +115,37 @@ public sealed class CssomStyleSheet : IStyleSheet
         }
     }
 
-    public CssomRuleList CssRules { get; }
+    /// <summary>CSSOM §6.1.2 origin-clean flag: false for a sheet fetched from
+    /// another origin without CORS allowing it.</summary>
+    public bool OriginClean { get; }
+
+    /// <summary>CSSOM §6.1.2 <c>cssRules</c>. Throws SecurityError when the
+    /// sheet is not <see cref="OriginClean"/>.</summary>
+    public CssomRuleList CssRules
+    {
+        get
+        {
+            ThrowUnlessOriginClean();
+            return Rules;
+        }
+    }
+
+    /// <summary>The rules whatever the origin-clean flag, for the engine's own reads.</summary>
+    internal CssomRuleList Rules { get; }
+
+    private void ThrowUnlessOriginClean()
+    {
+        if (!OriginClean)
+        {
+            throw DomException.Create("SecurityError", "The rules of a cross-origin style sheet are not readable.");
+        }
+    }
 
     /// <summary>The rules as the cascade reads them. Each CSSOM edit replaces
     /// this object.</summary>
     public StyleSheet CascadeSheet => _cascade ??= new StyleSheet(
         _text,
-        _disabled ? [] : [.. CssRules.CascadeRules],
+        _disabled ? [] : [.. Rules.CascadeRules],
         StyleOrigin.Author)
     {
         Media = Media.Length == 0 ? null : Media.MediaText,
@@ -125,18 +158,23 @@ public sealed class CssomStyleSheet : IStyleSheet
     /// InvalidStateError when the rule cannot sit there. Returns the index.</summary>
     public int InsertRule(string rule, int index)
     {
+        ThrowUnlessOriginClean();
         var parsed = CssomRule.Parse(rule, CssomRuleContext.StyleSheet);
         if (parsed is CssomImportRule && ConstructorDocument is not null)
         {
             throw DomException.Create("SyntaxError", $"'{rule}' is not a valid rule for this sheet.");
         }
 
-        return CssRules.Insert(parsed, index, CssomRuleContext.StyleSheet);
+        return Rules.Insert(parsed, index, CssomRuleContext.StyleSheet);
     }
 
     /// <summary>CSSOM §6.1.2 <c>deleteRule</c>. Throws IndexSizeError when no
     /// rule has <paramref name="index"/>.</summary>
-    public void DeleteRule(int index) => CssRules.RemoveAt(index);
+    public void DeleteRule(int index)
+    {
+        ThrowUnlessOriginClean();
+        Rules.RemoveAt(index);
+    }
 
     /// <summary>The legacy <c>removeRule</c>: <see cref="DeleteRule"/>.</summary>
     public void RemoveRule(int index) => DeleteRule(index);
@@ -152,12 +190,12 @@ public sealed class CssomStyleSheet : IStyleSheet
         }
 
         var parsed = CssParser.ParseStyleSheet(text ?? string.Empty);
-        CssRules.Clear();
+        Rules.Clear();
         foreach (var rule in parsed.Rules)
         {
             if (rule is not AtRule at || !at.Name.Equals("import", StringComparison.OrdinalIgnoreCase))
             {
-                CssRules.Add(rule, CssomRuleContext.StyleSheet);
+                Rules.Add(rule, CssomRuleContext.StyleSheet);
             }
         }
 
@@ -186,6 +224,7 @@ public sealed class CssomStyleSheet : IStyleSheet
     private void MarkChanged()
     {
         _cascade = null;
+        OwnerRule?.NotifyImportChanged();
         OwnerNode?.OwnerDocument?.NotifyStyleSheetsChanged();
         foreach (var root in _adopters)
         {
