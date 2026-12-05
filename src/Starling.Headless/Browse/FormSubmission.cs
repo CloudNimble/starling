@@ -38,13 +38,8 @@ internal abstract record FormSubmission
             return new Refused($"cannot resolve the form action \"{actionText}\".");
         }
 
-        var method = (Attribute(submitter, form, "formmethod", "method") ?? "").ToLowerInvariant();
-        if (method == "dialog")
-        {
-            return new Refused("dialog forms are not supported.");
-        }
-
-        var post = method == "post";
+        // A dialog-method submission closes its dialog in Starling DOM and never reaches here.
+        var post = string.Equals(Attribute(submitter, form, "formmethod", "method"), "post", StringComparison.OrdinalIgnoreCase);
         var entries = HtmlFormControls.ConstructEntryList(form, submitter);
         return actionUri.Scheme switch
         {
