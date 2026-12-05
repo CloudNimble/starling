@@ -26,14 +26,17 @@ internal static class JitOps
         return d > -2147483649.0 && d < 2147483648.0 ? (int)d : int.MinValue;
     }
 
-    /// <summary>Whether <paramref name="d"/> is an int32 other than -0, which
-    /// an int local holds without loss.</summary>
+    /// <summary>Whether <paramref name="truncated"/>, the <see cref="Truncate"/>
+    /// of <paramref name="d"/>, equals <paramref name="d"/> and is not -0, so
+    /// an int local holds <paramref name="d"/> without loss. Compiled code
+    /// passes the truncation in rather than out, so the JIT can keep the int
+    /// local in a register.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool IsInt32(double d, out int value)
-    {
-        value = Truncate(d);
-        return value == d && (value != 0 || !double.IsNegative(d));
-    }
+    public static bool IsExactInt32(double d, int truncated)
+        => truncated == d && (truncated != 0 || !double.IsNegative(d));
+
+    /// <summary>Whether <paramref name="d"/> is an int32 other than -0.</summary>
+    public static bool IsInt32(double d) => IsExactInt32(d, Truncate(d));
 
     /// <summary>§7.1.6 ToInt32. A double in the int32 range truncates
     /// directly; NaN, infinities and the rest take the full modulo path.</summary>
@@ -72,6 +75,15 @@ internal static class JitOps
         }
 
         return a % divisor;
+    }
+
+    /// <summary>Does nothing. Compiled code passes its parameters here by
+    /// reference once, which makes the JIT keep them in the stack frame: only
+    /// helper calls off the hot path read them, and the callee-saved
+    /// registers they would hold are then free for loop values.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void KeepInFrame(ref JsValue[] closure, ref JsVm vm, ref CallFrame frame)
+    {
     }
 
     /// <summary>§7.1.2 ToBoolean of a Number.</summary>

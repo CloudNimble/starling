@@ -19,10 +19,19 @@ namespace Starling.Js.Jit;
 /// writes the live operand stack to the frame and returns the offset where the
 /// interpreter resumes.</para>
 /// <para>Operand-stack values live in IL locals, one set per stack depth.
-/// Within a basic block a value may stay an unboxed double, a bool, or a
-/// compile-time constant; at a block boundary every slot becomes a
+/// Within a basic block a value may stay an unboxed double, an int32, a bool,
+/// or a compile-time constant; at a block boundary every slot becomes a
 /// <see cref="Runtime.JsValue"/> in its depth's value local, so all branches
 /// into a block agree on where values are.</para>
+/// <para>Plain locals of the frame and global variables that are data
+/// properties of the global object live in IL locals of a representation
+/// chosen from their values at compilation: int32, double or JsValue. Int32
+/// arithmetic, a value that does not fit its local, and a global binding that
+/// changed kind leave to the interpreter with the complemented resume offset,
+/// and the region compiles again with a lower <see cref="LocalTyping"/>. A
+/// helper call makes the writable cached globals stale; the code reads a
+/// stale one again at its next access and every stale one before a label,
+/// so all are up to date wherever control merges.</para>
 /// <para>Number operands take inline paths. Anything else calls the
 /// interpreter's own implementation of the opcode through a
 /// <c>JsVm.Jit*</c> helper, after storing the instruction's resume offset in
@@ -55,20 +64,19 @@ internal sealed partial class LoopCompiler
         _allowInt32 = typing == LocalTyping.Int32;
     }
 
-    /// <summary>Compiles the loop whose header is <paramref name="header"/> and
-    /// whose furthest back-edge ends at <paramref name="end"/>, entered with the
-    /// operand stack at <paramref name="entrySp"/>. With
-    /// <paramref name="liveLocals"/>, the locals of the frame that reached the
-    /// back-edge, plain locals live in IL locals; the caller passes them only
-    /// where nothing else reads the frame's locals while the loop runs.
-    /// <paramref name="typing"/> bounds how narrowly values are represented.
-    /// Returns null, with the reason in <paramref name="failure"/>, when the
-    /// region cannot compile.</summary>
-    public static CompiledLoopBody? TryCompile(Chunk chunk, int header, int end, int entrySp, int maxStack,
-        JsValue[]? liveLocals, LocalTyping typing, out string? failure)
+    /// <summary>Compiles the loop of <paramref name="frame"/>'s chunk whose
+    /// header is <paramref name="header"/> and whose furthest back-edge ends at
+    /// <paramref name="end"/>, entered with the operand stack at
+    /// <paramref name="entrySp"/>. The frame's current locals and globals
+    /// choose the representation of the values the region keeps in IL locals,
+    /// no narrower than <paramref name="typing"/> allows. Returns null, with
+    /// the reason in <paramref name="failure"/>, when the region cannot compile.</summary>
+    public static CompiledLoopBody? TryCompile(JsVm vm, CallFrame frame, int header, int end, int entrySp, int maxStack,
+        LocalTyping typing, out string? failure)
     {
         try
         {
+            var chunk = frame.Chunk;
             var compiler = new LoopCompiler(chunk, header, end, entrySp, maxStack, typing);
             failure = compiler.Analyze();
             if (failure is not null)
@@ -76,10 +84,19 @@ internal sealed partial class LoopCompiler
                 return null;
             }
 
-            if (liveLocals is not null)
+            // Direct eval and a mapped arguments object read the frame's locals
+            // while the loop runs; the compiled code guards LocalsEscaped again.
+            if (!chunk.HasDirectEval && !frame.LocalsEscaped)
             {
-                compiler.ChoosePromotedLocals(liveLocals);
+                compiler.ChoosePromotedLocals(frame.Locals);
             }
+
+            if (typing != LocalTyping.Values)
+            {
+                compiler.ChooseCachedGlobals(vm, frame);
+            }
+
+            compiler.WidenKinds();
 
             return compiler.Emit();
         }
@@ -136,7 +153,7 @@ internal sealed partial class LoopCompiler
             return LocalKind.Value;
         }
 
-        return allowInt32 && JitOps.IsInt32(value.AsNumber, out _) ? LocalKind.Int32 : LocalKind.Number;
+        return allowInt32 && JitOps.IsInt32(value.AsNumber) ? LocalKind.Int32 : LocalKind.Number;
     }
 
     /// <summary>The narrowest representation that holds both kinds.</summary>
@@ -157,9 +174,8 @@ internal sealed partial class LoopCompiler
     /// interpreter's own code cannot see the slot while compiled code runs,
     /// because the frame has no direct eval and no mapped arguments. A slot
     /// starts with the representation of its value in
-    /// <paramref name="liveLocals"/> and widens until, assuming every slot
-    /// holds its representation, each store in the region stores one. The
-    /// entry guard checks the assumption on every entry.</summary>
+    /// <paramref name="liveLocals"/>, and <see cref="WidenKinds"/> widens it.
+    /// The entry guard checks the representation on every entry.</summary>
     private void ChoosePromotedLocals(JsValue[] liveLocals)
     {
         var excluded = new HashSet<int>();
@@ -197,12 +213,154 @@ internal sealed partial class LoopCompiler
         {
             _promoted.Remove(slot);
         }
+    }
+
+    /// <summary>Free identifiers, by name constant, that the region keeps in
+    /// IL locals (see <see cref="JsVm.JitReadGlobalBinding"/>), mapped to
+    /// their representation.</summary>
+    private readonly Dictionary<int, LocalKind> _cachedGlobals = [];
+
+    /// <summary>The binding kind each cached global had at compilation, which
+    /// the code checks again on entry.</summary>
+    private readonly Dictionary<int, CachedGlobalKind> _globalBindings = [];
+
+    /// <summary>Cached globals that the region assigns.</summary>
+    private readonly HashSet<int> _storedGlobals = [];
+
+    /// <summary>Chooses the global bindings to keep in IL locals: every free
+    /// identifier the region uses that is a writable data property of the
+    /// global object now, or an immutable one that the region only reads.
+    /// Each starts with the representation of its current value. A name held
+    /// by two constants would get two locals, so it is not cached.</summary>
+    private void ChooseCachedGlobals(JsVm vm, CallFrame frame)
+    {
+        var indexOfName = new Dictionary<string, int>(StringComparer.Ordinal);
+        var aliased = new HashSet<string>(StringComparer.Ordinal);
+        var stored = new HashSet<int>();
+        foreach (var insn in _insns.Values)
+        {
+            if (insn.IsExit || insn.Op is not (Opcode.LoadGlobal or Opcode.LoadGlobalChecked or Opcode.StoreGlobal))
+            {
+                continue;
+            }
+
+            if (insn.Op == Opcode.StoreGlobal)
+            {
+                stored.Add(insn.A);
+            }
+
+            var name = (string)_chunk.Constants[insn.A]!;
+            if (indexOfName.TryGetValue(name, out var seen))
+            {
+                if (seen != insn.A)
+                {
+                    aliased.Add(name);
+                }
+
+                continue;
+            }
+
+            indexOfName.Add(name, insn.A);
+        }
+
+        foreach (var (name, index) in indexOfName)
+        {
+            if (aliased.Contains(name))
+            {
+                continue;
+            }
+
+            var binding = vm.JitReadGlobalBinding(frame, index, out var value);
+            if (binding == CachedGlobalKind.Writable || (binding == CachedGlobalKind.Immutable && !stored.Contains(index)))
+            {
+                _cachedGlobals.Add(index, KindOf(value, _allowInt32));
+                _globalBindings.Add(index, binding);
+                if (stored.Contains(index))
+                {
+                    _storedGlobals.Add(index);
+                }
+            }
+        }
+
+        // After each helper call the code reads every writable cached global
+        // again before the next label. Keep them only while those reads are
+        // no more than the global accesses that caching replaces.
+        var writable = 0;
+        foreach (var binding in _globalBindings.Values)
+        {
+            writable += binding == CachedGlobalKind.Writable ? 1 : 0;
+        }
+
+        var helperCalls = 0;
+        var cachedAccesses = 0;
+        foreach (var insn in _insns.Values)
+        {
+            if (insn.IsExit)
+            {
+                continue;
+            }
+
+            if (insn.Op is Opcode.LoadGlobal or Opcode.LoadGlobalChecked or Opcode.StoreGlobal)
+            {
+                if (_cachedGlobals.ContainsKey(insn.A))
+                {
+                    cachedAccesses++;
+                }
+                else
+                {
+                    helperCalls++;
+                }
+            }
+            else if (insn.Op is Opcode.Add or Opcode.LoadProperty or Opcode.StoreProperty or Opcode.LoadComputed
+                or Opcode.StoreComputed or Opcode.Call or Opcode.CallMethod or Opcode.In or Opcode.Instanceof
+                or Opcode.DeclareGlobalVar or Opcode.ForInKeyExists or Opcode.DeleteProperty or Opcode.ToStringValue
+                or Opcode.Eq or Opcode.NEq)
+            {
+                helperCalls++;
+            }
+        }
+
+        if (helperCalls * writable <= cachedAccesses)
+        {
+            return;
+        }
+
+        foreach (var (index, binding) in _globalBindings)
+        {
+            if (binding == CachedGlobalKind.Writable)
+            {
+                _cachedGlobals.Remove(index);
+                _globalBindings.Remove(index);
+                _storedGlobals.Remove(index);
+            }
+        }
+    }
+
+    /// <summary>Widens promoted locals and cached globals until each store in
+    /// the region stores a value of the location's representation.</summary>
+    private void WidenKinds()
+    {
+        if (_promoted.Count == 0 && _cachedGlobals.Count == 0)
+        {
+            return;
+        }
 
         var ordered = new List<Insn>(_insns.Values);
         ordered.Sort((x, y) => x.Ip.CompareTo(y.Ip));
-        while (WidenPromotedLocals(ordered))
+        while (WidenOnce(ordered))
         {
         }
+    }
+
+    private static bool Widen(Dictionary<int, LocalKind> kinds, int key, LocalKind stored)
+    {
+        if (!kinds.TryGetValue(key, out var kind) || Join(kind, stored) == kind)
+        {
+            return false;
+        }
+
+        kinds[key] = Join(kind, stored);
+        return true;
     }
 
     /// <summary>The representation the emitter gives the result of a numeric
@@ -246,10 +404,11 @@ internal sealed partial class LoopCompiler
         }
     }
 
-    /// <summary>One pass of the local typing: tracks the representation of
-    /// each operand-stack slot, as the emitter will, and widens a promoted
-    /// local that receives a wider one. Returns true when it widened a local.</summary>
-    private bool WidenPromotedLocals(List<Insn> ordered)
+    /// <summary>One pass of <see cref="WidenKinds"/>: tracks the
+    /// representation of each operand-stack slot, as the emitter will, and
+    /// widens a location that receives a wider one. Returns true when it
+    /// widened one.</summary>
+    private bool WidenOnce(List<Insn> ordered)
     {
         var changed = false;
         var stack = new List<LocalKind>();
@@ -285,12 +444,15 @@ internal sealed partial class LoopCompiler
                     stack.Add(_promoted.GetValueOrDefault(insn.A, LocalKind.Value));
                     continue;
                 case Opcode.StoreLocal:
-                    if (_promoted.TryGetValue(insn.A, out var slotKind) && Join(slotKind, stack[top]) != slotKind)
-                    {
-                        _promoted[insn.A] = Join(slotKind, stack[top]);
-                        changed = true;
-                    }
-
+                    changed |= Widen(_promoted, insn.A, stack[top]);
+                    stack.RemoveAt(top);
+                    continue;
+                case Opcode.LoadGlobal:
+                case Opcode.LoadGlobalChecked:
+                    stack.Add(_cachedGlobals.GetValueOrDefault(insn.A, LocalKind.Value));
+                    continue;
+                case Opcode.StoreGlobal:
+                    changed |= Widen(_cachedGlobals, insn.A, stack[top]);
                     stack.RemoveAt(top);
                     continue;
                 case Opcode.Dup:

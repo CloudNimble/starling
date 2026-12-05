@@ -248,6 +248,35 @@ public class BaselineJitTests
     }
 
     [TestMethod]
+    public void Global_variables_stay_in_step_with_script_that_helpers_run()
+    {
+        var result = AssertSameUnderJit("""
+            var total = 0, seen = '';
+            var probe = { get v() { seen += i + ':' + total + ','; total += 1000; return 1; } };
+            for (var i = 0; i < 20; i++) { total += i; if (i % 5 === 0) { var got = probe.v; total = total + got; } }
+            var x = 0, y = 0, w = 1, obj = { valueOf: function () { y += 100; return 2; } };
+            for (var k = 0; k < 40; k++) { x = x + w; y = y + 1; if (k === 19) w = obj; }
+            globalThis.g2 = 1;
+            globalThis.h2 = 1;
+            var out = '';
+            for (var q = 0; q < 30; q++) {
+              if (q === 10) Reflect.deleteProperty(globalThis, 'g2');
+              if (q === 20) Object.defineProperty(globalThis, 'h2', { get: function () { return 'h' + q; }, configurable: true });
+              out += (typeof g2) + h2 + ',';
+            }
+            globalThis.fx = 0;
+            for (var r = 0; r < 30; r++) { if (r === 15) Object.defineProperty(globalThis, 'fx', { writable: false }); fx = fx + 1; }
+            var notFn = 5, hint = '';
+            try { for (var z = 0; z < 5; z++) { if (z === 3) notFn(); } } catch (e) { hint = e.message; }
+            var result = total + '|' + seen + '|' + x + ':' + y + '|' + out + '|' + fx + '|' + hint;
+            """);
+        result.Should().StartWith("4194|0:0,5:1016,10:2057,15:3123,|60:2040|number1,");
+        result.Should().Contain("undefinedh20,");
+        result.Should().Contain("|15|");
+        result.Should().Contain("(callee hint: 'notFn')");
+    }
+
+    [TestMethod]
     public void Property_inline_cache_paths_match()
     {
         var result = AssertSameUnderJit("""
@@ -452,7 +481,7 @@ public class BaselineJitTests
     [Timeout(30_000)]
     public void Abort_token_cancels_a_compiled_infinite_loop()
     {
-        foreach (var source in new[] { "while (true) {}", "(function () { var i = 0; while (true) { i++; } })();" })
+        foreach (var source in new[] { "while (true) {}", "(function () { var i = 0; while (true) { i++; } })();", "var n = 0; while (true) { n++; }" })
         {
             foreach (var mode in new[] { JitMode.Off, JitMode.Eager })
             {
@@ -467,6 +496,13 @@ public class BaselineJitTests
                 if (mode == JitMode.Eager)
                 {
                     CompiledEntries(chunk).Should().BePositive();
+                }
+
+                // The global holds the count the loop reached, not its value
+                // when compiled code was entered.
+                if (source.StartsWith("var n", StringComparison.Ordinal))
+                {
+                    vm.Realm.GlobalObject.Get("n").AsNumber.Should().BeGreaterThan(1000);
                 }
             }
         }

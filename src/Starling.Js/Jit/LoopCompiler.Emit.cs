@@ -13,7 +13,6 @@ internal sealed partial class LoopCompiler
     private const short ArgClosure = 0;
     private const short ArgVm = 1;
     private const short ArgFrame = 2;
-    private const short ArgBackEdges = 3;
 
     /// <summary>Where an operand-stack value lives within a block.</summary>
     private enum LocalKind
@@ -57,6 +56,19 @@ internal sealed partial class LoopCompiler
     private readonly HashSet<int> _rawLoadedSlots = [];
     private readonly Dictionary<int, LocalBuilder> _slotLocals = [];
     private readonly HashSet<int> _storedPromotedSlots = [];
+    private readonly Dictionary<int, LocalBuilder> _globalLocals = [];
+    private readonly Dictionary<int, LocalBuilder> _globalDirty = [];
+    private readonly List<int> _writableGlobals = [];
+
+    /// <summary>Writable cached globals whose locals may be out of date at the
+    /// current emission point, because a helper call ran since the code last
+    /// read them. Every cached global is up to date at a label.</summary>
+    private readonly HashSet<int> _stale = [];
+
+    /// <summary>While a cold slow path that rejoins the main code is emitted:
+    /// the writable cached globals the main code holds up to date where it
+    /// rejoins, which the slow path reads again after its helper call.</summary>
+    private List<int>? _rejoinFresh;
     private ILGenerator _il = null!;
     private LocalBuilder _locals = null!;
     private LocalBuilder _upvalues = null!;
@@ -66,14 +78,20 @@ internal sealed partial class LoopCompiler
     private LocalBuilder _arrayTemp = null!;
     private LocalBuilder _cellTemp = null!;
     private LocalBuilder? _wideTemp;
+    private LocalBuilder? _valueTemp;
+    private LocalBuilder? _doubleTemp;
+
+    /// <summary>The name index of the last cached global the code read and
+    /// has not yet reported to the VM, or -1.</summary>
+    private LocalBuilder? _lastGlobalLoad;
     private Label _return;
 
     private CompiledLoopBody Emit()
     {
         var method = new DynamicMethod(
             "js-loop@" + _header.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            typeof(int),
-            [typeof(JsValue[]), typeof(JsVm), typeof(CallFrame), typeof(int).MakeByRefType()],
+            typeof(long),
+            [typeof(JsValue[]), typeof(JsVm), typeof(CallFrame)],
             typeof(LoopCompiler).Module,
             skipVisibility: true);
         _il = method.GetILGenerator();
@@ -118,6 +136,10 @@ internal sealed partial class LoopCompiler
             }
         }
 
+        _il.Emit(OpCodes.Ldarga, ArgClosure);
+        _il.Emit(OpCodes.Ldarga, ArgVm);
+        _il.Emit(OpCodes.Ldarga, ArgFrame);
+        _il.Emit(OpCodes.Call, JitMembers.KeepInFrame);
         _il.Emit(OpCodes.Ldarg, ArgFrame);
         _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocals);
         _il.Emit(OpCodes.Stloc, _locals);
@@ -135,10 +157,7 @@ internal sealed partial class LoopCompiler
             _il.Emit(OpCodes.Stloc, _tdz);
         }
 
-        if (_promoted.Count > 0)
-        {
-            EmitLoadPromotedLocals();
-        }
+        EmitEntryGuards();
 
         var fallsThrough = true;
         foreach (var insn in ordered)
@@ -147,10 +166,12 @@ internal sealed partial class LoopCompiler
             {
                 if (fallsThrough)
                 {
+                    EmitRefreshStaleGlobals(_stack, insn.Ip);
                     Canonicalize();
                 }
 
                 ResetStack(insn.DepthIn);
+                _stale.Clear();
                 if (insn.IsLabel)
                 {
                     _il.MarkLabel(insn.Label);
@@ -171,10 +192,13 @@ internal sealed partial class LoopCompiler
         }
 
         _il.MarkLabel(_return);
-        _il.Emit(OpCodes.Ldarg, ArgBackEdges);
         _il.Emit(OpCodes.Ldloc, _backEdgeCount);
-        _il.Emit(OpCodes.Stind_I4);
+        _il.Emit(OpCodes.Conv_I8);
+        _il.Emit(OpCodes.Ldc_I4, 32);
+        _il.Emit(OpCodes.Shl);
         _il.Emit(OpCodes.Ldloc, _resume);
+        _il.Emit(OpCodes.Conv_U8);
+        _il.Emit(OpCodes.Or);
         _il.Emit(OpCodes.Ret);
 
         return (CompiledLoopBody)method.CreateDelegate(typeof(CompiledLoopBody), _closure.ToArray());
@@ -309,6 +333,7 @@ internal sealed partial class LoopCompiler
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Call, JitMembers.Compare);
                 ReplaceTop(2, LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
 
             case Opcode.LoadLocal:
@@ -335,40 +360,11 @@ internal sealed partial class LoopCompiler
 
                 break;
             case Opcode.StoreLocal when _promoted.TryGetValue(insn.A, out var storedKind):
-                if (storedKind == LocalKind.Value)
+                if (!EmitStoreTyped(_slotLocals[insn.A], storedKind, insn))
                 {
-                    EmitLoadValue(top);
-                    _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
-                    _stack.RemoveAt(top);
-                    break;
-                }
-
-                if (!CanBeNumber(_stack[top]))
-                {
-                    EmitExit(_stack, insn.Ip);
                     return false;
                 }
 
-                EmitNumberCheck(_stack[top], top, ColdExit([.. _stack], insn.Ip));
-                if (storedKind == LocalKind.Number)
-                {
-                    EmitLoadDouble(_stack[top], top);
-                }
-                else if (IsInt32(_stack[top]))
-                {
-                    EmitLoadInt32(_stack[top], top);
-                }
-                else
-                {
-                    EmitLoadDouble(_stack[top], top);
-                    _il.Emit(OpCodes.Ldloca, Local(LocalKind.Int32, top));
-                    _il.Emit(OpCodes.Call, JitMembers.IsInt32);
-                    _il.Emit(OpCodes.Brfalse, ColdExit([.. _stack], ~insn.Ip));
-                    _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, top));
-                }
-
-                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
-                _stack.RemoveAt(top);
                 break;
             case Opcode.StoreLocal:
                 EmitStoreTop(() =>
@@ -469,12 +465,33 @@ internal sealed partial class LoopCompiler
 
             case Opcode.LoadGlobal:
             case Opcode.LoadGlobalChecked:
+                if (_globalLocals.TryGetValue(insn.A, out var globalSource))
+                {
+                    EmitEnsureGlobalValid(insn, readValue: true);
+                    _il.Emit(OpCodes.Ldc_I4, insn.A);
+                    _il.Emit(OpCodes.Stloc, _lastGlobalLoad!);
+                    _il.Emit(OpCodes.Ldloc, globalSource);
+                    PushResult(_cachedGlobals[insn.A]);
+                    break;
+                }
+
                 StoreIp(insn.Next);
                 _il.Emit(OpCodes.Ldarg, ArgVm);
                 _il.Emit(OpCodes.Ldarg, ArgFrame);
                 _il.Emit(OpCodes.Ldc_I4, insn.A);
                 _il.Emit(OpCodes.Call, insn.Op == Opcode.LoadGlobal ? JitMembers.LoadGlobal : JitMembers.LoadGlobalChecked);
                 PushResult(LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+            case Opcode.StoreGlobal when _globalLocals.TryGetValue(insn.A, out var globalTarget):
+                EmitEnsureGlobalValid(insn, readValue: false);
+                if (!EmitStoreTyped(globalTarget, _cachedGlobals[insn.A], insn))
+                {
+                    return false;
+                }
+
+                _il.Emit(OpCodes.Ldc_I4_1);
+                _il.Emit(OpCodes.Stloc, _globalDirty[insn.A]);
                 break;
             case Opcode.StoreGlobal:
                 StoreIp(insn.Next);
@@ -484,6 +501,7 @@ internal sealed partial class LoopCompiler
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Call, JitMembers.StoreGlobal);
                 _stack.RemoveAt(top);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
 
             case Opcode.LoadProperty:
@@ -495,6 +513,7 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldc_I4, insn.B);
                 _il.Emit(OpCodes.Call, JitMembers.LoadProperty);
                 ReplaceTop(1, LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
             case Opcode.StoreProperty:
                 StoreIp(insn.Next);
@@ -506,6 +525,7 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldc_I4, insn.B);
                 _il.Emit(OpCodes.Call, JitMembers.StoreProperty);
                 MoveEntry(top, top - 1);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
             case Opcode.LoadComputed:
                 StoreIp(insn.Next);
@@ -514,6 +534,7 @@ internal sealed partial class LoopCompiler
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Call, JitMembers.LoadComputed);
                 ReplaceTop(2, LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
             case Opcode.StoreComputed:
                 StoreIp(insn.Next);
@@ -524,16 +545,19 @@ internal sealed partial class LoopCompiler
                 EmitLoadValue(top);
                 _il.Emit(OpCodes.Call, JitMembers.StoreComputed);
                 MoveEntry(top, top - 2);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
 
             case Opcode.DeclareGlobalVar:
                 EmitCold(insn, 0);
                 _il.Emit(OpCodes.Pop);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
             case Opcode.ForInKeyExists:
             case Opcode.DeleteProperty:
                 EmitCold(insn, 2);
                 PushResult(LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
                 break;
 
             case Opcode.Jump:
@@ -786,10 +810,21 @@ internal sealed partial class LoopCompiler
             return;
         }
 
+        var rejoinFresh = new List<int>();
+        foreach (var index in _writableGlobals)
+        {
+            if (!_stale.Contains(index))
+            {
+                rejoinFresh.Add(index);
+            }
+        }
+
         _cold.Add(() =>
         {
             _il.MarkLabel(slow);
+            _rejoinFresh = rejoinFresh;
             emitSlow();
+            _rejoinFresh = null;
             _il.Emit(OpCodes.Br, done);
         });
     }
@@ -868,6 +903,7 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldc_I4, ip);
         _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
         EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
     }
 
     /// <summary>Writes <paramref name="entries"/> above the entry depth of the
@@ -876,6 +912,7 @@ internal sealed partial class LoopCompiler
     private void EmitExit(IReadOnlyList<Entry> entries, int resumeIp)
     {
         EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
         if (entries.Count > 0)
         {
             _il.Emit(OpCodes.Ldarg, ArgFrame);
@@ -896,53 +933,62 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Br, _return);
     }
 
-    /// <summary>Loads the promoted locals from the frame. Returns the
+    /// <summary>Loads the promoted locals and the cached globals. Returns the
     /// complement of the header, before any work, when the frame's locals
-    /// have escaped or a slot holds a value its representation cannot hold.</summary>
-    private void EmitLoadPromotedLocals()
+    /// have escaped, a global binding changed kind, or a value does not fit
+    /// the representation it was compiled for.</summary>
+    private void EmitEntryGuards()
     {
+        if (_promoted.Count == 0 && _cachedGlobals.Count == 0)
+        {
+            return;
+        }
+
         var bail = _il.DefineLabel();
         var start = _il.DefineLabel();
-        _il.Emit(OpCodes.Ldarg, ArgFrame);
-        _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocalsEscaped);
-        _il.Emit(OpCodes.Brtrue, bail);
-        foreach (var (slot, kind) in _promoted)
+        if (_promoted.Count > 0)
         {
-            var local = _il.DeclareLocal(kind switch
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocalsEscaped);
+            _il.Emit(OpCodes.Brtrue, bail);
+            foreach (var (slot, kind) in _promoted)
             {
-                LocalKind.Number => typeof(double),
-                LocalKind.Int32 => typeof(int),
-                _ => typeof(JsValue),
-            });
-            _slotLocals.Add(slot, local);
-            _il.Emit(OpCodes.Ldloc, _locals);
-            _il.Emit(OpCodes.Ldc_I4, slot);
-            if (kind == LocalKind.Value)
-            {
+                var local = _il.DeclareLocal(ClrType(kind));
+                _slotLocals.Add(slot, local);
+                _il.Emit(OpCodes.Ldloc, _locals);
+                _il.Emit(OpCodes.Ldc_I4, slot);
                 _il.Emit(OpCodes.Ldelem, typeof(JsValue));
-                _il.Emit(OpCodes.Stloc, local);
-                continue;
+                _il.Emit(OpCodes.Stloc, ValueTemp());
+                EmitUnpack(kind, local, bail);
             }
+        }
 
-            _il.Emit(OpCodes.Ldelema, typeof(JsValue));
-            _il.Emit(OpCodes.Dup);
-            _il.Emit(OpCodes.Ldfld, JitMembers.ValueKind);
-            _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
-            var isNumberLabel = _il.DefineLabel();
-            _il.Emit(OpCodes.Beq, isNumberLabel);
-            _il.Emit(OpCodes.Pop);
-            _il.Emit(OpCodes.Br, bail);
-            _il.MarkLabel(isNumberLabel);
-            _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
-            if (kind == LocalKind.Number)
+        if (_cachedGlobals.Count > 0)
+        {
+            _lastGlobalLoad = _il.DeclareLocal(typeof(int));
+            _il.Emit(OpCodes.Ldc_I4_M1);
+            _il.Emit(OpCodes.Stloc, _lastGlobalLoad);
+            foreach (var (index, kind) in _cachedGlobals)
             {
-                _il.Emit(OpCodes.Stloc, local);
-                continue;
+                var local = _il.DeclareLocal(ClrType(kind));
+                _globalLocals.Add(index, local);
+                var binding = _globalBindings[index];
+                EmitReadGlobalBinding(index);
+                _il.Emit(OpCodes.Ldc_I4, (int)binding);
+                _il.Emit(OpCodes.Bne_Un, bail);
+                EmitUnpack(kind, local, bail);
+                if (binding == CachedGlobalKind.Writable)
+                {
+                    _writableGlobals.Add(index);
+                    if (_storedGlobals.Contains(index))
+                    {
+                        var dirty = _il.DeclareLocal(typeof(bool));
+                        _globalDirty.Add(index, dirty);
+                        _il.Emit(OpCodes.Ldc_I4_0);
+                        _il.Emit(OpCodes.Stloc, dirty);
+                    }
+                }
             }
-
-            _il.Emit(OpCodes.Ldloca, local);
-            _il.Emit(OpCodes.Call, JitMembers.IsInt32);
-            _il.Emit(OpCodes.Brfalse, bail);
         }
 
         _il.Emit(OpCodes.Br, start);
@@ -951,6 +997,74 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Stloc, _resume);
         _il.Emit(OpCodes.Br, _return);
         _il.MarkLabel(start);
+    }
+
+    private static Type ClrType(LocalKind kind) => kind switch
+    {
+        LocalKind.Number => typeof(double),
+        LocalKind.Int32 => typeof(int),
+        LocalKind.Bool => typeof(bool),
+        _ => typeof(JsValue),
+    };
+
+    private LocalBuilder ValueTemp() => _valueTemp ??= _il.DeclareLocal(typeof(JsValue));
+
+    /// <summary>Stores the value in <see cref="ValueTemp"/> into
+    /// <paramref name="target"/>, a local of <paramref name="kind"/>, or
+    /// branches to <paramref name="fail"/> when the kind cannot hold it.</summary>
+    private void EmitUnpack(LocalKind kind, LocalBuilder target, Label fail)
+    {
+        var value = ValueTemp();
+        if (kind == LocalKind.Value)
+        {
+            _il.Emit(OpCodes.Ldloc, value);
+            _il.Emit(OpCodes.Stloc, target);
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldloca, value);
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueKind);
+        _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+        _il.Emit(OpCodes.Bne_Un, fail);
+        _il.Emit(OpCodes.Ldloca, value);
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+        if (kind == LocalKind.Number)
+        {
+            _il.Emit(OpCodes.Stloc, target);
+            return;
+        }
+
+        EmitExactInt32(target, fail);
+    }
+
+    /// <summary>Pops a double into <paramref name="target"/>, an int local, or
+    /// branches to <paramref name="fail"/> when the double is not an int32 or is -0.</summary>
+    private void EmitExactInt32(LocalBuilder target, Label fail)
+    {
+        var d = _doubleTemp ??= _il.DeclareLocal(typeof(double));
+        _il.Emit(OpCodes.Stloc, d);
+        _il.Emit(OpCodes.Ldloc, d);
+        _il.Emit(OpCodes.Call, JitMembers.Truncate);
+        _il.Emit(OpCodes.Stloc, target);
+        _il.Emit(OpCodes.Ldloc, d);
+        _il.Emit(OpCodes.Ldloc, target);
+        _il.Emit(OpCodes.Call, JitMembers.IsExactInt32);
+        _il.Emit(OpCodes.Brfalse, fail);
+    }
+
+    /// <summary>Pushes the local, of <paramref name="kind"/>, as a <see cref="JsValue"/>.</summary>
+    private void EmitLoadAsValue(LocalBuilder local, LocalKind kind)
+    {
+        _il.Emit(OpCodes.Ldloc, local);
+        if (kind == LocalKind.Int32)
+        {
+            _il.Emit(OpCodes.Conv_R8);
+        }
+
+        if (kind is LocalKind.Int32 or LocalKind.Number)
+        {
+            _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+        }
     }
 
     /// <summary>Stores the promoted locals the region assigns back into the
@@ -966,19 +1080,177 @@ internal sealed partial class LoopCompiler
 
             _il.Emit(OpCodes.Ldloc, _locals);
             _il.Emit(OpCodes.Ldc_I4, slot);
-            _il.Emit(OpCodes.Ldloc, _slotLocals[slot]);
-            if (kind == LocalKind.Int32)
-            {
-                _il.Emit(OpCodes.Conv_R8);
-            }
-
-            if (kind != LocalKind.Value)
-            {
-                _il.Emit(OpCodes.Call, JitMembers.NumberValue);
-            }
-
+            EmitLoadAsValue(_slotLocals[slot], kind);
             _il.Emit(OpCodes.Stelem, typeof(JsValue));
         }
+    }
+
+    /// <summary>Pops the top slot into <paramref name="target"/>, a local of
+    /// <paramref name="kind"/>. A value the local cannot hold leaves to the
+    /// interpreter at the store. Returns false when the store always leaves.</summary>
+    private bool EmitStoreTyped(LocalBuilder target, LocalKind kind, Insn insn)
+    {
+        var top = _stack.Count - 1;
+        if (kind == LocalKind.Value)
+        {
+            EmitLoadValue(top);
+            _il.Emit(OpCodes.Stloc, target);
+            _stack.RemoveAt(top);
+            return true;
+        }
+
+        if (!CanBeNumber(_stack[top]))
+        {
+            EmitExit(_stack, insn.Ip);
+            return false;
+        }
+
+        EmitNumberCheck(_stack[top], top, ColdExit([.. _stack], insn.Ip));
+        if (kind == LocalKind.Number)
+        {
+            EmitLoadDouble(_stack[top], top);
+        }
+        else if (IsInt32(_stack[top]))
+        {
+            EmitLoadInt32(_stack[top], top);
+        }
+        else
+        {
+            EmitLoadDouble(_stack[top], top);
+            EmitExactInt32(Local(LocalKind.Int32, top), ColdExit([.. _stack], ~insn.Ip));
+            _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, top));
+        }
+
+        _il.Emit(OpCodes.Stloc, target);
+        _stack.RemoveAt(top);
+        return true;
+    }
+
+    // ----- Cached globals -----
+
+    /// <summary>Pushes what <see cref="JsVm.JitReadGlobalBinding"/> returns for
+    /// the name at <paramref name="index"/>, with the value in <see cref="ValueTemp"/>.</summary>
+    private void EmitReadGlobalBinding(int index)
+    {
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, index);
+        _il.Emit(OpCodes.Ldloca, ValueTemp());
+        _il.Emit(OpCodes.Call, JitMembers.ReadGlobalBinding);
+    }
+
+    /// <summary>Reads the writable cached global at <paramref name="index"/>
+    /// again, or with <paramref name="readValue"/> false only checks its
+    /// binding. A binding that is no longer a writable data property, or a
+    /// value its local cannot hold, branches to <paramref name="changed"/>.</summary>
+    private void EmitRefreshGlobal(int index, bool readValue, Label changed)
+    {
+        EmitReadGlobalBinding(index);
+        _il.Emit(OpCodes.Ldc_I4, (int)CachedGlobalKind.Writable);
+        _il.Emit(OpCodes.Bne_Un, changed);
+        if (readValue)
+        {
+            EmitUnpack(_cachedGlobals[index], _globalLocals[index], changed);
+        }
+    }
+
+    /// <summary>Before an access to the cached global named by
+    /// <paramref name="insn"/>, reads it again when it is stale. A change the
+    /// local cannot follow leaves to the interpreter, which runs the access
+    /// and recompiles the loop.</summary>
+    private void EmitEnsureGlobalValid(Insn insn, bool readValue)
+    {
+        if (_stale.Remove(insn.A))
+        {
+            EmitRefreshGlobal(insn.A, readValue, ColdExit([.. _stack], ~insn.Ip));
+        }
+    }
+
+    /// <summary>Reads every stale cached global again, so that they are all up
+    /// to date where control reaches a label. <paramref name="stack"/> and
+    /// <paramref name="resumeIp"/> describe the interpreter state there.</summary>
+    private void EmitRefreshStaleGlobals(IReadOnlyList<Entry> stack, int resumeIp)
+    {
+        if (_stale.Count == 0)
+        {
+            return;
+        }
+
+        var changed = ColdExit([.. stack], ~resumeIp);
+        foreach (var index in _writableGlobals)
+        {
+            if (_stale.Contains(index))
+            {
+                EmitRefreshGlobal(index, readValue: true, changed);
+            }
+        }
+
+        _stale.Clear();
+    }
+
+    /// <summary>Follows a helper call, which can run script that changes any
+    /// global. The writable cached globals become stale; in a cold slow path
+    /// they are read again at once, because the main code it rejoins holds
+    /// them up to date. <paramref name="stackAfter"/> and
+    /// <paramref name="resumeIp"/> describe the state after the instruction.</summary>
+    private void EmitInvalidateGlobals(IReadOnlyList<Entry> stackAfter, int resumeIp)
+    {
+        if (_rejoinFresh is null)
+        {
+            _stale.UnionWith(_writableGlobals);
+            return;
+        }
+
+        if (_rejoinFresh.Count == 0)
+        {
+            return;
+        }
+
+        var changed = ColdExit([.. stackAfter], ~resumeIp);
+        foreach (var index in _rejoinFresh)
+        {
+            EmitRefreshGlobal(index, readValue: true, changed);
+        }
+    }
+
+    /// <summary>Writes the cached globals assigned since the last sync back
+    /// to the global object and reports the last cached global read to the
+    /// VM, so code outside the compiled loop sees what the interpreter would
+    /// have left. An assigned global is a writable data property until the
+    /// next helper call, so the write cannot run script or throw.</summary>
+    private void EmitSyncGlobals()
+    {
+        if (_lastGlobalLoad is null)
+        {
+            return;
+        }
+
+        foreach (var (index, dirty) in _globalDirty)
+        {
+            var clean = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, dirty);
+            _il.Emit(OpCodes.Brfalse, clean);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldc_I4, index);
+            EmitLoadAsValue(_globalLocals[index], _cachedGlobals[index]);
+            _il.Emit(OpCodes.Call, JitMembers.StoreGlobal);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Stloc, dirty);
+            _il.MarkLabel(clean);
+        }
+
+        var noted = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloc, _lastGlobalLoad);
+        _il.Emit(OpCodes.Ldc_I4_0);
+        _il.Emit(OpCodes.Blt, noted);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldloc, _lastGlobalLoad);
+        _il.Emit(OpCodes.Call, JitMembers.NoteGlobalLoad);
+        _il.Emit(OpCodes.Ldc_I4_M1);
+        _il.Emit(OpCodes.Stloc, _lastGlobalLoad);
+        _il.MarkLabel(noted);
     }
 
     /// <summary>A label, placed after the main code, that exits with the given slots.</summary>
@@ -994,7 +1266,8 @@ internal sealed partial class LoopCompiler
     }
 
     /// <summary>Counts a back-edge and polls the abort token every
-    /// <c>AbortCheckMask + 1</c> of them.</summary>
+    /// <c>AbortCheckMask + 1</c> of them. Before it throws, the frame and the
+    /// global object receive the values the loop holds in locals.</summary>
     private void EmitBackEdge()
     {
         var skip = _il.DefineLabel();
@@ -1006,7 +1279,11 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldc_I4, AbortCheckMask);
         _il.Emit(OpCodes.And);
         _il.Emit(OpCodes.Brtrue, skip);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Call, JitMembers.AbortRequested);
+        _il.Emit(OpCodes.Brfalse, skip);
         EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
         _il.Emit(OpCodes.Ldarg, ArgVm);
         _il.Emit(OpCodes.Call, JitMembers.CheckAbort);
         _il.MarkLabel(skip);
@@ -1020,6 +1297,7 @@ internal sealed partial class LoopCompiler
             return;
         }
 
+        EmitRefreshStaleGlobals(_stack, target);
         Canonicalize();
         if (target <= insn.Ip)
         {
@@ -1056,6 +1334,9 @@ internal sealed partial class LoopCompiler
 
         if (_insns.TryGetValue(insn.Target, out var target))
         {
+            // Both successors may be labels; the condition is still on the
+            // interpreter's stack if a refresh leaves here.
+            EmitRefreshStaleGlobals([.. _stack, condition], insn.Ip);
             Canonicalize();
             EmitTruth(condition, depth, nullishTest);
             if (insn.Target <= insn.Ip)
@@ -1166,6 +1447,7 @@ internal sealed partial class LoopCompiler
         EmitLoadValue(entries[d + 1], d + 1);
         _il.Emit(OpCodes.Call, JitMembers.Add);
         _il.Emit(OpCodes.Stloc, ValueLocal(d));
+        EmitInvalidateGlobals([.. entries[..d], ValueEntry], insn.Next);
     }
 
     private void EmitNumericBinary(Insn insn)
@@ -1436,6 +1718,7 @@ internal sealed partial class LoopCompiler
         var exitEntries = new Entry[d + 1];
         Array.Copy(entries, exitEntries, d);
         exitEntries[d] = ValueEntry;
+        EmitInvalidateGlobals(exitEntries, insn.Next);
         EmitKind(d);
         _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
         _il.Emit(OpCodes.Bne_Un, ColdExit(exitEntries, insn.Next));
@@ -1471,8 +1754,9 @@ internal sealed partial class LoopCompiler
         EmitLoadValue(v, d);
         _il.Emit(OpCodes.Call, JitMembers.ToStringValue);
         _il.Emit(OpCodes.Stloc, ValueLocal(d));
-        _il.MarkLabel(done);
         _stack[d] = ValueEntry;
+        EmitInvalidateGlobals(_stack, insn.Next);
+        _il.MarkLabel(done);
     }
 
     private void EmitNot()
@@ -1579,6 +1863,7 @@ internal sealed partial class LoopCompiler
         EmitLoadValue(entries[d + 1], d + 1);
         _il.Emit(OpCodes.Call, JitMembers.CompareBool);
         _il.Emit(OpCodes.Stloc, Local(LocalKind.Bool, d));
+        EmitInvalidateGlobals([.. entries[..d], BoolEntry], insn.Next);
     }
 
     private void EmitStrictEquality(bool negate)
@@ -1871,6 +2156,7 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldloc, _arrayTemp);
         _il.Emit(OpCodes.Call, JitMembers.CallDirect);
         ReplaceTop(_stack.Count - first, LocalKind.Value);
+        EmitInvalidateGlobals(_stack, insn.Next);
         return FallThrough(insn);
     }
 }

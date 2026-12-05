@@ -54,12 +54,11 @@ public sealed partial class JsVm
         frame.Ip = ip;
         frame.Sp = sp;
         frame.MaxSp = maxSp;
-        var backEdges = 0;
         region.Entries++;
-        int resume;
+        long result;
         try
         {
-            resume = compiled.Body(this, frame, ref backEdges);
+            result = compiled.Body(this, frame);
         }
         catch (InvalidProgramException)
         {
@@ -80,6 +79,8 @@ public sealed partial class JsVm
             throw;
         }
 
+        var resume = (int)result;
+        var backEdges = (int)(result >> 32);
         if (resume < 0)
         {
             // Compile again for the values seen now, with wider representations.
@@ -106,13 +107,8 @@ public sealed partial class JsVm
         }
     }
 
-    private static CompiledLoop? CompileLoop(JitRegion region, CallFrame frame, int header, int backEdgeEnd, int entrySp, LoopTier previous)
+    private CompiledLoop? CompileLoop(JitRegion region, CallFrame frame, int header, int backEdgeEnd, int entrySp, LoopTier previous)
     {
-        var chunk = frame.Chunk;
-
-        // Direct eval and a mapped arguments object read the frame's locals
-        // while the loop runs; the compiled code guards LocalsEscaped again.
-        var liveLocals = chunk.HasDirectEval || frame.LocalsEscaped ? null : frame.Locals;
         var end = previous is CompiledLoop old ? Math.Max(old.End, backEdgeEnd) : backEdgeEnd;
         CompiledLoopBody? body = null;
         if (RuntimeFeature.IsDynamicCodeSupported)
@@ -120,7 +116,7 @@ public sealed partial class JsVm
             if (RuntimeFeature.IsDynamicCodeCompiled && region.Compilations < JitRegion.MaxCompilations)
             {
                 region.Compilations++;
-                body = LoopCompiler.TryCompile(chunk, header, end, entrySp, MaxStack, liveLocals, region.Typing, out _);
+                body = LoopCompiler.TryCompile(this, frame, header, end, entrySp, MaxStack, region.Typing, out _);
             }
         }
 
@@ -331,6 +327,9 @@ public sealed partial class JsVm
         return AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj));
     }
 
+    // Compiled code also calls this at every point where it writes cached
+    // globals back; inlining it there only grows the code.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal void JitStoreGlobal(CallFrame frame, int nameIdx, JsValue value)
     {
         var name = (string)frame.Constants[nameIdx]!;
@@ -342,6 +341,45 @@ public sealed partial class JsVm
 
         StoreGlobalEnvironment(frame, name, value);
     }
+
+    /// <summary>Reads the free identifier at <paramref name="nameIdx"/> when it
+    /// names an own data property of the global object that no eval var or
+    /// global lexical binding shadows, and says whether compiled code may keep
+    /// it in a local: until its next helper call for a writable property, and
+    /// for good for a non-writable, non-configurable one, which no script can
+    /// change or shadow (§9.1.1.4.14). Like the interpreter's first read, this
+    /// installs a deferred intrinsic.</summary>
+    internal CachedGlobalKind JitReadGlobalBinding(CallFrame frame, int nameIdx, out JsValue value)
+    {
+        var name = (string)frame.Constants[nameIdx]!;
+        var realm = _runtime.Realm;
+        if (frame.FrameVarStore is null
+            && (realm.GlobalLexicals.Count == 0 || !realm.GlobalLexicals.ContainsKey(name))
+            && realm.GlobalObject is JsGlobalObject global
+            && global.GetOwnPropertyDescriptor(name) is { IsData: true } descriptor)
+        {
+            value = descriptor.Value;
+            if (descriptor.Writable)
+            {
+                return CachedGlobalKind.Writable;
+            }
+
+            if (!descriptor.Configurable)
+            {
+                return CachedGlobalKind.Immutable;
+            }
+        }
+
+        value = default;
+        return CachedGlobalKind.Unavailable;
+    }
+
+    /// <summary>Records the global read that compiled code last made from a
+    /// local, for the interpreter's "not a function" hints.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void JitNoteGlobalLoad(CallFrame frame, int nameIdx) => _lastLoadName = (string)frame.Constants[nameIdx]!;
+
+    internal bool JitAbortRequested() => _runtime.AbortToken.IsCancellationRequested;
 
     // ----- Property access: the Dispatch arms' inline-cache paths -----
     // Keep these in step with the LoadProperty, StoreProperty, LoadComputed and

@@ -4,14 +4,16 @@ using Starling.Js.Runtime;
 
 namespace Starling.Js.Jit;
 
-/// <summary>Runs a compiled loop region from its header. Returns the bytecode
-/// offset where the interpreter resumes, after writing the live operand stack
-/// to <see cref="CallFrame.Stack"/> and <see cref="CallFrame.Sp"/>. The
-/// complement (<c>~offset</c>) of the offset means the code met a value its
-/// representations cannot hold, such as a local whose type changed since
-/// compilation or an int32 result out of range.
-/// <paramref name="backEdges"/> receives the number of loop back-edges taken.</summary>
-internal delegate int CompiledLoopBody(JsVm vm, CallFrame frame, ref int backEdges);
+/// <summary>Runs a compiled loop region from its header. The low 32 bits of
+/// the result are the bytecode offset where the interpreter resumes, after the
+/// code wrote the live operand stack to <see cref="CallFrame.Stack"/> and
+/// <see cref="CallFrame.Sp"/>; the high 32 bits count the loop back-edges
+/// taken. The complement (<c>~offset</c>) of the offset means the code met a
+/// value its representations cannot hold, such as a local whose type changed
+/// since compilation or an int32 result out of range.</summary>
+/// <remarks>Returning the count rather than writing it through a reference
+/// leaves the compiled method one more callee-saved register.</remarks>
+internal delegate long CompiledLoopBody(JsVm vm, CallFrame frame);
 
 /// <summary>How narrowly a region's compiled code represents values. A failed
 /// assumption recompiles the region one level lower.</summary>
@@ -26,6 +28,20 @@ internal enum LocalTyping
     /// <summary>A promoted local that held an int32 is an int, and arithmetic
     /// on int32 values stays int32 until it overflows or yields -0.</summary>
     Int32,
+}
+
+/// <summary>Whether compiled code may keep a global binding in a local.</summary>
+internal enum CachedGlobalKind
+{
+    /// <summary>Every access goes through the interpreter's global helpers.</summary>
+    Unavailable = 0,
+
+    /// <summary>A writable data property: valid until code that can run
+    /// script, after which compiled code reads it again.</summary>
+    Writable,
+
+    /// <summary>A non-writable, non-configurable data property, which never changes.</summary>
+    Immutable,
 }
 
 /// <summary>How a loop region runs.</summary>
