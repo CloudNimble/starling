@@ -192,7 +192,8 @@ internal static partial class HtmlMembersBindings
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLScriptElement");
         IdlInterfaces.Accessor(realm, prototype, "text", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "text").ChildText), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "text").ChildText = IdlMarshal.ToDomString(realm, value));
+            GetHTMLScriptElementText(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "text"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLScriptElementText(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "text"), thisValue.AsObject, value));
         IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "HTMLScriptElement"), "supports", 1, (thisValue, args) =>
         {
             IdlMarshal.RequireArguments(realm, args, 1, "HTMLScriptElement", "supports");
@@ -242,6 +243,10 @@ internal static partial class HtmlMembersBindings
     }
 
     private static partial JsValue HTMLSlotElementAssign(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue GetHTMLScriptElementText(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLScriptElementText(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 
     private static partial JsValue HTMLScriptElementStaticSupports(JsRealm realm, string @type);
 

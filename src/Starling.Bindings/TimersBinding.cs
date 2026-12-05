@@ -36,7 +36,13 @@ public static class TimersBinding
         return true;
     }
 
-    public static void Install(JsRuntime runtime, WebEventLoop loop)
+    /// <summary>Defines <c>setTimeout</c>, <c>setInterval</c>, their clear
+    /// functions and <c>queueMicrotask</c> on the global of <paramref name="runtime"/>.</summary>
+    /// <param name="runtime">The runtime whose global gets the timer functions.</param>
+    /// <param name="loop">The event loop that runs timer tasks.</param>
+    /// <param name="globalName">The global's interface name, such as <c>Window</c>,
+    /// which names the Trusted Types sinks of string handlers.</param>
+    public static void Install(JsRuntime runtime, WebEventLoop loop, string globalName)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(loop);
@@ -51,13 +57,13 @@ public static class TimersBinding
 
         var setTimeout = new JsNativeFunction(realm, "setTimeout", 1, (_, args) =>
         {
-            var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled);
+            var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled, globalName + " setTimeout");
             return JsValue.Number(timers.SetTimeout(task, timeout));
         }, isConstructor: false);
 
         var setInterval = new JsNativeFunction(realm, "setInterval", 1, (_, args) =>
         {
-            var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled);
+            var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled, globalName + " setInterval");
             return JsValue.Number(timers.SetInterval(task, timeout));
         }, isConstructor: false);
 
@@ -106,7 +112,7 @@ public static class TimersBinding
     }
 
     // Web IDL conversions for (TimerHandler handler, optional long timeout = 0, any... arguments).
-    private static (Action Task, int Timeout) ParseTimerArgs(JsRuntime runtime, JsValue[] args, bool scriptingDisabled)
+    private static (Action Task, int Timeout) ParseTimerArgs(JsRuntime runtime, JsValue[] args, bool scriptingDisabled, string sink)
     {
         var realm = runtime.Realm;
         var handler = args.Length > 0 ? args[0] : JsValue.Undefined;
@@ -119,7 +125,9 @@ public static class TimersBinding
         }
         else
         {
-            var source = IdlMarshal.ToDomString(realm, handler);
+            // HTML timer initialization steps: a string handler passes the
+            // TrustedScript check when the timer starts, not when it runs.
+            var source = TrustedTypeSinks.Script(realm, handler, sink);
             task = () => RunStringHandler(runtime, source);
         }
 
@@ -165,7 +173,7 @@ public static class TimersBinding
         {
             try
             {
-                realm.HostEnsureCanCompileStrings?.Invoke(source);
+                realm.HostEnsureCanCompileStrings?.Invoke(new StringCompilationRequest(StringCompilationType.Timer, source, Trusted: false));
                 var chunk = JsCompiler.Compile(new JsParser(source).ParseProgram(), "<timer>");
                 new JsVm(runtime).Run(chunk);
             }

@@ -612,7 +612,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                 return;
             }
 
-            var value = Convert(attribute.Type, "value") ?? throw new InvalidOperationException($"{key}: no setter conversion.");
+            var value = Convert(attribute.Type, "value", $"{bound.Name} {attribute.Name}") ?? throw new InvalidOperationException($"{key}: no setter conversion.");
             body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
             body.Add($"            {getter}, (thisValue, value) => {self}.{property} = {value});");
         }
@@ -720,7 +720,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                 }
                 if (required > 0)
                 {
-                    body.Add($"            IdlMarshal.RequireArguments(realm, args, {required}, \"{ifaceName}\", \"{name}\");");
+                    body.Add($"            IdlMarshal.RequireArguments(realm, args, {required}, {ArityErrorInterface(ifaceName)}, \"{name}\");");
                 }
                 body.Add($"            return {method}(realm{receiver}, args);");
                 body.Add("        });");
@@ -802,6 +802,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private sealed record ArgumentConversion(List<string> Statements, List<string> Names);
 
+    // The interface an arity TypeError names, as a C# expression: DOM event
+    // targets keep the shorter message that names only the member.
+    private string ArityErrorInterface(string ifaceName) =>
+        config.Shared.EventTargets.Any(t => t.Name == ifaceName) ? "null" : $"\"{ifaceName}\"";
+
     // Null when an argument has no conversion.
     private ArgumentConversion? ConvertArguments(string ifaceName, string member, IReadOnlyList<IdlArgument> arguments)
     {
@@ -809,10 +814,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         var names = new List<string>();
         int required = Required(arguments);
         bool dom = config.Shared.EventTargets.Any(t => t.Name == ifaceName);
+        string sink = $"{ifaceName} {member}";
         if (required > 0)
         {
-            string errorInterface = dom ? "null" : $"\"{ifaceName}\"";
-            statements.Add($"IdlMarshal.RequireArguments(realm, args, {required}, {errorInterface}, \"{member}\");");
+            statements.Add($"IdlMarshal.RequireArguments(realm, args, {required}, {ArityErrorInterface(ifaceName)}, \"{member}\");");
         }
 
         for (int i = 0; i < arguments.Count; i++)
@@ -839,8 +844,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             {
                 // ToDictionary already treats undefined as an empty dictionary.
                 var converted = dom && !argument.Optional
-                    ? DomArgument(argumentType, i, member, required) ?? Convert(argumentType, value)
-                    : Convert(argumentType, value);
+                    ? DomArgument(argumentType, i, member, required, sink) ?? Convert(argumentType, value, sink)
+                    : Convert(argumentType, value, sink);
                 if (converted is null)
                 {
                     return null;
@@ -867,7 +872,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     { Kind: IdlDefaultKind.NaN } => "double.NaN",
                     _ => null,
                 };
-                if (fallback is null || Convert(argumentType, $"value{i}") is not { } converted)
+                if (fallback is null || Convert(argumentType, $"value{i}", sink) is not { } converted)
                 {
                     return null;
                 }
@@ -921,17 +926,18 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         return type.Name != "any" && (type.Nullable || (argument.Optional && argument.Default is null)) ? name + "?" : name;
     }
 
-    private string? DomArgument(IdlType type, int index, string member, int required)
+    private string? DomArgument(IdlType type, int index, string member, int required, string sink)
     {
-        if (TrustedSinkConversion(model.ResolveTypedef(type), $"IdlMarshal.Argument(args, {index})") is { } trusted)
+        type = model.ResolveTypedef(type);
+        if (IsTrustedUnion(type))
         {
-            return trusted;
+            return TrustedSinkConversion(type, $"IdlMarshal.Argument(args, {index})", sink);
         }
 
-        type = Reduce(model.ResolveTypedef(type));
+        type = Reduce(type);
         if (type.ExtendedAttributes.Any(a => a.Name == "LegacyNullToEmptyString") || type.Nullable && type.Name == "unsigned long")
         {
-            return Convert(type, $"IdlMarshal.Argument(args, {index})");
+            return Convert(type, $"IdlMarshal.Argument(args, {index})", sink);
         }
         string args = $"realm, args, {index}, \"{member}\"";
         if (Implementation(type.Name) is { } implementation)
@@ -950,8 +956,9 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
     }
 
     // The C# expression that converts the script value to the IDL type, or null
-    // when the generator has no conversion for the type.
-    private string? Convert(IdlType type, string value)
+    // when the generator has no conversion for the type. sink names the member
+    // for Trusted Types checks, or is null where no sink can take the value.
+    private string? Convert(IdlType type, string value, string? sink)
     {
         if (type is { Name: "AllowSharedBufferSource", Nullable: false, ExtendedAttributes.Count: 0 })
         {
@@ -964,9 +971,9 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
 
         type = model.ResolveTypedef(type);
-        if (TrustedSinkConversion(type, value) is { } trusted)
+        if (IsTrustedUnion(type))
         {
-            return trusted;
+            return sink is null ? null : TrustedSinkConversion(type, value, sink);
         }
 
         type = Reduce(type);
@@ -1001,14 +1008,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     "float" or "unrestricted float" => "float",
                     _ => "int",
                 };
-                return $"({value}.IsNullish ? ({numeric}?)null : {Convert(type with { Nullable = false }, value)})";
+                return $"({value}.IsNullish ? ({numeric}?)null : {Convert(type with { Nullable = false }, value, null)})";
             }
             return null;
         }
 
         if (model.Dictionaries.TryGetValue(type.Name, out var dictionary))
         {
-            if (dictionary.Inherits is not null || dictionary.Members.Any(m => (!m.Required && m.Default is not { Kind: IdlDefaultKind.Boolean, Value: "false" }) || Convert(m.Type, "") is null))
+            if (dictionary.Inherits is not null || dictionary.Members.Any(m => (!m.Required && m.Default is not { Kind: IdlDefaultKind.Boolean, Value: "false" }) || Convert(m.Type, "", null) is null))
             {
                 return null;
             }
@@ -1132,27 +1139,37 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         };
     }
 
-    // Trusted Types "get trusted type compliant string" with no policy enforced:
-    // a value of an accepted trusted type gives its own data, never a
-    // script-visible toString; any other value is converted as the string member.
-    private string? TrustedSinkConversion(IdlType type, string value)
-    {
-        if (!type.IsUnion)
-        {
-            return null;
-        }
+    // A union with a Trusted Types member is an injection sink. It converts only
+    // through TrustedTypeSinks, never by dropping its trusted member, so a sink
+    // the generator cannot check fails emit unless an escape hatch takes it raw.
+    private bool IsTrustedUnion(IdlType type) =>
+        type.IsUnion && type.Union.Select(model.ResolveTypedef).SelectMany(m => m.IsUnion ? m.Union : [m]).Any(m => TrustedImplementations.ContainsKey(m.Name));
 
+    // Trusted Types "get Trusted Type compliant string" for a union of one
+    // trusted type and one string type. Null for other trusted unions, such as
+    // (TrustedType or DOMString), whose required type depends on the attribute.
+    private string? TrustedSinkConversion(IdlType type, string value, string sink)
+    {
         var members = type.Union.Select(model.ResolveTypedef).SelectMany(m => m.IsUnion ? m.Union : [m]).ToList();
         var trusted = members.Where(m => TrustedImplementations.ContainsKey(m.Name)).Select(m => m.Name).Distinct().ToList();
         var others = members.Where(m => !TrustedImplementations.ContainsKey(m.Name)).ToList();
-        if (trusted.Count == 0 || others is not [{ Name: "DOMString" or "USVString", IsUnion: false } text])
+        if (type.Nullable || trusted is not [var trustedName] || others is not [{ IsUnion: false, Nullable: false } text])
         {
             return null;
         }
 
-        string implementation = trusted.Count == 1 ? TrustedImplementations[trusted[0]] : "TrustedValue";
-        string? fallback = Convert(text with { Nullable = text.Nullable || type.Nullable }, value);
-        return fallback is null ? null : $"(IdlInterfaces.Unwrap<{implementation}>({value})?.Data ?? {fallback})";
+        bool nullAsEmpty = text.ExtendedAttributes.Any(a => a.Name == "LegacyNullToEmptyString")
+            || type.ExtendedAttributes.Any(a => a.Name == "LegacyNullToEmptyString");
+        string? method = (trustedName, text.Name, nullAsEmpty) switch
+        {
+            ("TrustedHTML", "DOMString", false) => "Html",
+            ("TrustedHTML", "DOMString", true) => "HtmlNullAsEmpty",
+            ("TrustedScript", "DOMString", false) => "Script",
+            ("TrustedScriptURL", "USVString", false) => "ScriptUrl",
+            _ => null,
+        };
+        string sinkLiteral = JsonSerializer.Serialize(sink, InterfaceBindingsConfigJson.Default.String);
+        return method is null ? null : $"TrustedTypeSinks.{method}(realm, {value}, {sinkLiteral})";
     }
 
     private static readonly Dictionary<string, string> TrustedImplementations = new()
@@ -1195,7 +1212,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         {
             string read = member.Required ? $"IdlMarshal.RequiredMember(realm, dictionary, \"{name}\", \"{member.Name}\")"
                 : $"IdlMarshal.DictionaryMember(realm, dictionary, \"{member.Name}\")";
-            Line($"        var {member.Name} = {Convert(member.Type, read)};");
+            Line($"        var {member.Name} = {Convert(member.Type, read, null)};");
         }
 
         Line($"        return new {name}({string.Join(", ", members.Select(m => $"{Pascal(m.Name)}: {m.Name}"))});");

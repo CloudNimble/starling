@@ -102,28 +102,15 @@ public static class FunctionCtor
     private static JsValue BuildDynamicFunction(JsRealm realm, JsValue[] args)
     {
         var vm = realm.ActiveVm;
-        var paramList = "";
-        var body = "";
-        if (args.Length == 1)
+        var parts = new string[args.Length];
+        for (var i = 0; i < args.Length; i++)
         {
-            body = AbstractOperations.ToStringJs(vm, args[0]);
+            parts[i] = AbstractOperations.ToStringJs(vm, args[i]);
         }
-        else if (args.Length > 1)
-        {
-            var sb = new StringBuilder();
-            for (var i = 0; i < args.Length - 1; i++)
-            {
-                if (i > 0)
-                {
-                    sb.Append(',');
-                }
 
-                sb.Append(AbstractOperations.ToStringJs(vm, args[i]));
-            }
-            paramList = sb.ToString();
-            body = AbstractOperations.ToStringJs(vm, args[^1]);
-        }
-        realm.EnsureCanCompileStrings("function anonymous(" + paramList + "\n) {\n" + body + "\n}");
+        var paramList = parts.Length > 1 ? string.Join(",", parts, 0, parts.Length - 1) : "";
+        var body = parts.Length > 0 ? parts[^1] : "";
+        realm.EnsureCanCompileFunction("function anonymous(" + paramList + "\n) {\n" + body + "\n}", args, parts);
         CheckDynamicFunctionParts(realm, "function", paramList, body);
         // The newline before ')' guards against a `//`-comment in the last
         // parameter chunk; the newline before '}' likewise guards the body.

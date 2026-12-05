@@ -302,6 +302,15 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             return (DeclarativeKind.Reflected, "attribute with its own runtime call", own);
         }
 
+        // A Trusted Types union reflects only through an own call that runs the
+        // sink check; otherwise it goes to the interface bindings, which refuse
+        // to convert it without one.
+        if (model.ResolveTypedef(attr.Type) is { IsUnion: true } union
+            && union.Union.Any(t => t.Name is "TrustedHTML" or "TrustedScript" or "TrustedScriptURL"))
+        {
+            return (Code, $"{TypeText(attr.Type)}: a Trusted Types sink needs its check", null);
+        }
+
         if (!ext.Keys.Any(k => k.StartsWith("Reflect", StringComparison.Ordinal)))
         {
             return (Code, "attribute", null);
@@ -410,7 +419,9 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             ("HTMLImageElement" or "HTMLInputElement", "width" or "height") => $"m.RenderedDimension(\"{name}\", \"{name}\");",
             // HTML §4.10.5.3.2: size is limited to only positive numbers with the default 20.
             ("HTMLInputElement", "size") => "m.PositiveUnsignedLong(\"size\", \"size\", 20, fallback: false);",
-            ("HTMLIFrameElement", "srcdoc") => "m.TrustedHtmlStr(\"srcdoc\", \"srcdoc\");",
+            // Trusted Types sinks: the value passes the sink check before the attribute changes.
+            ("HTMLIFrameElement", "srcdoc") => "m.TrustedSinkStr(\"srcdoc\", \"srcdoc\");",
+            ("HTMLScriptElement", "src") => "m.TrustedSinkUrl(\"src\", \"src\");",
             ("HTMLInputElement" or "HTMLSelectElement" or "HTMLTextAreaElement", "autocomplete") => "m.Autocomplete(\"autocomplete\", \"autocomplete\");",
             ("HTMLOptionElement", "label") => "m.OptionLabel(\"label\", \"label\");",
             ("HTMLOptionElement", "value") => "m.OptionValue(\"value\", \"value\");",

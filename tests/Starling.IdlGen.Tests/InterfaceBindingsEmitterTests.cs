@@ -429,6 +429,36 @@ public class InterfaceBindingsEmitterTests
     }
 
     [TestMethod]
+    public void Trusted_Types_unions_convert_only_through_the_sink_check()
+    {
+        const string idl = """
+            interface TrustedHTML {};
+            interface TrustedScript {};
+            interface TrustedScriptURL {};
+            typedef (TrustedHTML or TrustedScript or TrustedScriptURL) TrustedType;
+            interface Box {
+              attribute (TrustedHTML or [LegacyNullToEmptyString] DOMString) markup;
+              undefined load((TrustedScriptURL or USVString) url);
+              undefined put(DOMString name, (TrustedType or DOMString) value);
+            };
+            """;
+        var group = Labels with
+        {
+            Interfaces = [new("Box", "BoxImpl")],
+            EscapeHatches = ["Box.put"],
+        };
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), new(Shared, [group]), group).Emit(out _);
+
+        code.Should().Contain(".Markup = TrustedTypeSinks.HtmlNullAsEmpty(realm, value, \"Box markup\")");
+        code.Should().Contain("var arg0 = TrustedTypeSinks.ScriptUrl(realm, IdlMarshal.Argument(args, 0), \"Box load\");");
+        code.Should().Contain("private static partial JsValue BoxPut(JsRealm realm, BoxImpl self, JsValue[] args);");
+
+        var plain = group with { EscapeHatches = [] };
+        var unbound = () => new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), new(Shared, [plain]), plain).Emit(out _);
+        unbound.Should().Throw<InvalidOperationException>().WithMessage("Box.put:*");
+    }
+
+    [TestMethod]
     public void Overloaded_constructors_need_an_escape_hatch()
     {
         const string idl = "interface Turn { constructor(DOMString a); constructor(DOMString a, DOMString b, DOMString c); };";

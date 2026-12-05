@@ -131,12 +131,12 @@ An idle callback's `timeRemaining()` counts real time, because the page clock st
 - Storage belongs to the engine instance; sharing a `CookieJar` between `BrowserSession` instances does not share storage. Direct `StarlingEngine` renders share local storage but start a new session store and history per render.
 - Each `<iframe>` document runs as its own window on the page's event loop. It has its own realm, timers, animation frames and `DOMContentLoaded` and `load` events, and one microtask checkpoint serves every window. The iframe element's `load` fires after the frame's own `load`. Removing a frame ends its window, so its timers and callbacks stop, and releases its realm, layout and painted surface. A frame window's `innerWidth` and `innerHeight` are its content box when it loads. Frame windows have no `indexedDB`.
 - A frame paints its live document inside its content box, laid out at that size with its own style sheets, fonts, images and nested frames. Frames of any origin paint. A frame with `display: none` or an empty content box does not.
-- A frame does not load a URL that it or an ancestor already shows, and frames nest at most eight deep. A page holds at most 100 frame windows and frame loads in flight, at all depths. A frame past that cap waits on its initial `about:blank` and fires no `load` until another frame window ends. A response whose `X-Frame-Options` forbids the frame does not load. CSP `frame-ancestors` is not enforced.
+- A frame does not load a URL that it or an ancestor already shows, and frames nest at most eight deep. A page holds at most 100 frame windows and frame loads in flight, at all depths. A frame past that cap waits on its initial `about:blank` and fires no `load` until another frame window ends. A response whose `X-Frame-Options` or enforced CSP `frame-ancestors` forbids the frame does not load.
 - A frame's document fetch follows at most 20 redirects with the Fetch rules, and every hop must be `http:` or `https:`. The frame takes the URL and origin of the last response, and `X-Frame-Options` and the rule against framing an ancestor apply to that URL. Frame documents and the scripts they load refuse a body over 64 MiB, and their body must arrive within the HTTP client's request timeout.
 - A frame that showed a document and is then refused a load shows an empty error document with an opaque origin. Its `contentDocument` is null. A frame document fetch that fails shows the same document and fires `load`. `about:`, `data:` and `javascript:` frame URLs are not fetched, so the frame keeps its document and fires `load`.
 - Removing a frame, changing its `src`, navigating the page or disposing the session aborts the frame's document fetch, and the server sees the connection close. The page's event loop waits while a parser-inserted frame fetches its document, and while any frame fetches its document's external scripts. These waits end after 10 seconds per frame load.
 - A frame's document fetch runs off the script thread. Its completion runs as a task on the page's event loop. `WaitForResourceFetchesAsync` waits for frame document fetches and for the style sheets, fonts and images of frame documents. The next `AdvanceAsync` runs the frame's scripts and fires its `load`.
-- Input does not reach into frames: a click on a frame targets the iframe element. Frames ignore `srcdoc`, CSP and `loading="lazy"`. Images that frame script adds after the frame loads do not load or fire events.
+- Input does not reach into frames: a click on a frame targets the iframe element. Frames ignore `srcdoc` and `loading="lazy"`. A frame obeys CSP as the [Content Security Policy](#content-security-policy) section describes. Images that frame script adds after the frame loads do not load or fire events.
 - An iframe's `sandbox` attribute restricts the next document the frame loads. Changing it does not affect the document already shown. A nested frame keeps every restriction of the frames that contain it.
 - Without `allow-scripts`, no script runs in the frame and its scripts are not fetched. That covers inline, external and module scripts, event handler attributes, `javascript:` URLs, string timers and `document.write` scripts, including those the parent adds. `<noscript>` content is parsed as markup. The frame still renders.
 - Without `allow-same-origin`, the frame has a new opaque origin. It is cross-origin to its parent and to every other frame. `document.cookie` throws `SecurityError`, `document.domain` is empty, and requests send `Origin: null`. Its `localStorage` and `sessionStorage` are private areas that end with it.
@@ -144,7 +144,7 @@ An idle callback's `timeRemaining()` counts real time, because the page clock st
 - `iframe.sandbox.supports()` is true for `allow-scripts`, `allow-same-origin`, `allow-forms`, `allow-top-navigation` and `allow-top-navigation-by-user-activation`. Starling has no popups, downloads, shown dialogs, pointer lock, orientation lock or presentation, so the other keywords change nothing.
 - `BroadcastChannel` messages and `navigator.locks` queues also belong to the engine instance. Channels reach every live page and frame of the same origin in that engine. Locks are shared by every page and frame with the same storage key. Disposing a page, removing a frame, or replacing a frame's document closes its channels, releases its locks and drops its pending lock requests. Each page's pump thread, and any thread that disposes a page, reads and changes this shared state. A lock guards all of it. A message or lock grant runs script only as a task queued on the receiving window's own event loop. At most 1,024 messages wait for any one channel, and later ones are dropped, so one page cannot keep another page's pump busy.
 - `navigator.storage.persisted()` and `persist()` resolve false because no store persists. `estimate()` is absent because no store has a quota.
-- `window.trustedTypes` creates policies and trusted values. Starling parses no Content Security Policy, so no sink requires a trusted value. A sink that accepts a trusted value uses the value's own data, even when script replaces its `toString`.
+- `window.trustedTypes` and a worker's `self.trustedTypes` create policies and trusted values. A sink that accepts a trusted value uses the value's own data, even when script replaces its `toString`. [Content Security Policy](#content-security-policy) says when a sink requires one.
 - Navigation errors return `Result<PageState, RenderError>`. Cancellation throws `OperationCanceledException`. Bad arguments and missing targets throw exceptions. A call that requires a page before one is loaded throws `NoPageLoadedException`. `TypeTextAsync` throws `NoTextControlFocusedException` when no text control has focus, after it has sent the key events. Both derive from `InvalidOperationException`.
 - Cancellation stops waiting for a session and cancels network loading. Synchronous script, layout and paint work cannot be interrupted mid-call.
 - A navigation token no longer controls the live page once navigation returns.
@@ -170,13 +170,31 @@ A page obeys the `Content-Security-Policy` and `Content-Security-Policy-Report-O
 
 - Fetch directives and the `default-src` fallback apply to images, scripts, module imports, style sheets, fonts, preloads, frames, workers, `fetch`, XHR, `EventSource` and WebSockets. Each redirect is checked again. A host-source that names an IPv4 address, such as `http://127.0.0.1:8080`, matches that address only. A violation names the URL the page requested, not a redirect target.
 - Inline scripts, event handler attributes, `javascript:` URLs, `<style>` elements and `style` attributes obey `script-src` and `style-src`. Nonces, hashes, `'strict-dynamic'` and `'unsafe-hashes'` work. A header policy hides `nonce` attributes.
-- `eval`, `new Function`, string timers and WebAssembly compilation need `'unsafe-eval'`. WebAssembly also accepts `'wasm-unsafe-eval'`.
+- `eval`, `new Function`, string timers and WebAssembly compilation need `'unsafe-eval'`. WebAssembly also accepts `'wasm-unsafe-eval'`. While an enforced policy requires Trusted Types, `eval` and `new Function` also accept `'trusted-types-eval'`.
 - `base-uri`, `form-action` and `frame-ancestors` apply. An enforced `frame-ancestors` overrides `X-Frame-Options`.
 - A frame's `frame-ancestors` and `sandbox` come from its final response, after redirects. An enforced `sandbox` directive adds its sandboxing flags to the frame's. A frame that CSP blocks shows an error document and fires `load`.
-- Each violation fires `securitypolicyviolation` at the element when it is connected, else at the document. The sample is filled only with `'report-sample'`. A report-only policy reports and blocks nothing.
+- Each violation fires `securitypolicyviolation` at the element when it is connected, else at the document. The sample is filled only with `'report-sample'`, except that a Trusted Types violation always has one. A report-only policy reports and blocks nothing.
 - An about:blank frame and data: and blob: workers copy their creator's policies. Every other frame and worker uses the policies of its own response.
 
-Starling does not send reports to `report-uri` or `report-to`. It ignores `sandbox` on a top-level page, and it does not enforce Trusted Types directives.
+### Trusted Types
+
+`require-trusted-types-for 'script'` makes each injection sink refuse a plain string. A sink takes a value of its own trusted type, or a string that the `default` policy converts. Otherwise it throws `TypeError` and reports a violation. The sample is the sink name, `|` and the first 40 characters of the string.
+
+| Sink | Required type |
+|---|---|
+| `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `setHTMLUnsafe`, `document.write`, `writeln`, `DOMParser.parseFromString`, `Document.parseHTMLUnsafe`, `Range.createContextualFragment`, `iframe.srcdoc` | `TrustedHTML` |
+| `script` `text`, `textContent` and `innerText`, event handler attributes, `eval`, `new Function`, string timers, `javascript:` URLs | `TrustedScript` |
+| `script.src`, SVG `script` `href`, `new Worker()`, `importScripts()` | `TrustedScriptURL` |
+
+- A sink attribute is checked however script sets it: `setAttribute`, `setAttributeNS`, `setAttributeNode`, `attributes.setNamedItem`, or an `Attr`'s `value`, `nodeValue` or `textContent`. `trustedTypes.getAttributeType()` and `getPropertyType()` read the same table.
+- `eval` and `new Function` throw `EvalError` instead of `TypeError`. So does a `default` policy that changes their code. String timers are checked when they start.
+- The `default` policy may rewrite a `javascript:` URL. A refused one does not run.
+- An inline `script` runs the text that the parser or a checked setter gave it. Text that script changed some other way, such as by adding a text node, passes the check again before it runs.
+- While the `default` policy runs, a sink that its callback uses acts as if there were no `default` policy.
+- `trusted-types` limits the names that `createPolicy` accepts. `*` allows any name and `'none'` allows none. A name used twice needs `'allow-duplicates'`, and a second `default` policy always throws `TypeError`.
+- A dedicated worker enforces the Trusted Types directives of its own policies. It fires no violation events.
+
+Starling does not send reports to `report-uri` or `report-to`. It ignores `sandbox` on a top-level page.
 
 This is not a sandbox for hostile content. The embedding host must set its own content and network trust policy. An email client must not treat page rendering as HTML sanitization.
 

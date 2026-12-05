@@ -93,7 +93,7 @@ internal static partial class DomParsingBindings
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setHTMLUnsafe");
             IdlMarshal.RequireArguments(realm, args, 1, null, "setHTMLUnsafe");
-            var arg0 = (IdlInterfaces.Unwrap<TrustedHtml>(IdlMarshal.Argument(args, 0))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0)));
+            var arg0 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 0), "Element setHTMLUnsafe");
             self.SetHTMLUnsafe(arg0);
             return JsValue.Undefined;
         });
@@ -111,7 +111,7 @@ internal static partial class DomParsingBindings
         {
             var self = IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "setHTMLUnsafe");
             IdlMarshal.RequireArguments(realm, args, 1, null, "setHTMLUnsafe");
-            var arg0 = (IdlInterfaces.Unwrap<TrustedHtml>(IdlMarshal.Argument(args, 0))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0)));
+            var arg0 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 0), "ShadowRoot setHTMLUnsafe");
             self.SetHTMLUnsafe(arg0);
             return JsValue.Undefined;
         });

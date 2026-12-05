@@ -257,7 +257,7 @@ public sealed class PerformanceTests
         var state = Js.Hosting.WindowState.Create("https://example.com/");
         PerformanceBinding.Install(runtime, () => 1_700_000_000_000d, () => loop.NowMilliseconds, state.Navigation, "https://example.com/");
         WindowBinding.Install(runtime, doc, state);
-        TimersBinding.Install(runtime, loop);
+        TimersBinding.Install(runtime, loop, "Window");
         return (runtime, loop);
     }
 

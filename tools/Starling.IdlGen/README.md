@@ -104,7 +104,7 @@ Where the member lands:
 | Static operation of an `interfaces` entry | The interface object |
 | `extensions` entry | The existing `Interface.prototype` |
 | `extensions` entry with `"target": "Element"` | `Element.prototype`. The IDL of `interface` sets the conversions. |
-| `extensions` entry for a `[Global]` interface, such as `Window` | The global object |
+| `extensions` entry for a `[Global]` interface, such as `Window` | The global object. `[LegacyUnforgeable]` does not apply. |
 | `"static.name"` in an extension's `members` | The interface object |
 | `instanceMembers` entry | The object passed to the generated `Install{Interface}(realm, prototype, implementation)`, with a captured receiver |
 
@@ -118,6 +118,12 @@ A group binds for `Window` and for dedicated workers. When an interface is
 exposed in both, a member that `[Exposed]` limits to one of them is installed
 only there. `emit` fails for a member of an exposed interface that is exposed
 in neither.
+
+`[SecureContext]` works the same way. A group does not install an interface
+marked `[SecureContext]` in a non-secure realm. A member marked directly, or
+through its partial definition or an included mixin, is installed only when
+`IdlInterfaces.IsSecureContext(realm)` is true. The generated code checks both
+guards when the group installs, so one group serves every realm.
 
 Static operations must be escape hatches. Static attributes are not
 supported.
@@ -138,6 +144,9 @@ IDL exposes on `Window`. Do not bind them in a group file or in a bridge.
 - `ARIAMixin` attributes on `ElementInternals`,
 - the `@@unscopables` object of an interface with `[Unscopable]` members,
 - the HTML element interfaces, with their parents and their tag names.
+
+A declarative member is defined only in a secure context when its interface,
+the member, its partial definition or its mixin has `[SecureContext]`.
 
 `src/Starling.Bindings/DeclarativeMembers.cs` defines them at run time. It
 skips an interface that Starling does not expose. It does not replace a
@@ -167,8 +176,9 @@ Rules for each kind:
     document's URL,
   - the `meter` values, `option.label` and `option.value`, and `autocomplete`
     on input, select and textarea,
-  - `width` and `height` of `img`, `input` and `canvas`, `input.size` and
-    `iframe.srcdoc`,
+  - `width` and `height` of `img`, `input` and `canvas`, and `input.size`,
+  - `iframe.srcdoc` and `script.src`, which pass the Trusted Types sink check
+    before the attribute changes,
   - `popoverTargetElement` on button and input, which reflects
     `popovertarget`,
   - `commandForElement` on button, which reflects `commandfor`,
@@ -181,8 +191,9 @@ Rules for each kind:
 - An enumerated row can name a `[ReflectSetter]` attribute. The row then
   supplies the getter.
 - Not generated: other attributes with `[ReflectSetter]`, enumerated attributes
-  without a row, reflected types without a rule, and the four legacy touch
-  handlers. A user agent without touch input does not expose those handlers.
+  without a row, reflected types without a rule, reflected Trusted Types unions
+  without an own call, and the four legacy touch handlers. A user agent
+  without touch input does not expose those handlers.
 
 ### Add an enumerated attribute
 
@@ -218,6 +229,9 @@ The generator writes the property, the receiver check and the required
 argument count check. The escape hatch gets the converted arguments when the
 operation has one overload and every argument converts. Otherwise it gets the
 raw `JsValue[]` and converts the arguments itself.
+
+On an `eventTargets` interface, the argument count error names only the
+member. This holds for typed members and raw-argument escape hatches alike.
 
 | Key in `escapeHatches` | Partial method to write |
 | --- | --- |
@@ -416,7 +430,8 @@ Arguments and attribute setters:
 | `AllowSharedBufferSource`, `[AllowShared] Uint8Array` | `ReadOnlySpan<byte>`, `Span<byte>` |
 | Variadic `DOMString` | `string[]` |
 | Variadic `(Node or DOMString)` on an `eventTargets` interface | `List<Node>` |
-| A union of Trusted Types and one string type | The trusted value's own data, or the string conversion |
+| A non-nullable union: `TrustedHTML` with `DOMString` or `[LegacyNullToEmptyString] DOMString`, `TrustedScript` with `DOMString`, or `TrustedScriptURL` with `USVString` | `TrustedTypeSinks.Html`, `HtmlNullAsEmpty`, `Script` or `ScriptUrl`, with the sink name `"{Interface} {member}"`. The result is the trusted value's own data, or the string after the Trusted Types check. |
+| Any other union with a Trusted Type | No conversion. `emit` asks for an escape hatch. |
 
 Results and attribute getters:
 
@@ -441,10 +456,11 @@ enum with Pascal-case values. Its setter ignores unknown strings. Enumeration
 arguments have no conversion.
 
 Union types lose each member interface that has no implementation type. A
-union with one member left becomes that member. Trusted Types setters use this
-rule. A setter typed `(TrustedHTML or DOMString)` takes a C# `string`. The
-generated code passes a `TrustedHTML` value's own data, never its script
-`toString`.
+union with one member left becomes that member. Trusted Types unions do not
+use this rule. A setter typed `(TrustedHTML or DOMString)` takes a C# `string`
+that passed the sink check. That string is a `TrustedHTML` value's own data,
+never its script `toString`, or the string the check returned. When the check
+refuses a string, it throws `TypeError` before the setter runs.
 
 Overloads register one operation with the shortest required argument count.
 One overload shape is generated, as in `FormData.append`. A two-argument
@@ -463,7 +479,8 @@ becomes an array created in the callback's realm.
 | --- | --- |
 | `[Exposed]` | Selects the `Window` and dedicated worker surfaces. A group member exposed in only one of them is installed only there. |
 | `[Global]` | Extension members and declarative members go on the global object |
-| `[LegacyUnforgeable]` | Own property of each instance, except on a `[Global]` interface |
+| `[LegacyUnforgeable]` | Own property of each instance, except on a `[Global]` interface. `WindowBinding.cs` defines `window`, `document`, `location` and `top` as own non-configurable accessors of the global object. |
+| `[SecureContext]` | On an interface: not installed in a non-secure realm. On a member, its partial or an included mixin: installed only when `IdlInterfaces.IsSecureContext(realm)` is true. Declarative members follow the same rule. |
 | `[Replaceable]` | Assignment to the read-only attribute defines an own data property on the receiver. Applies to escape-hatch attributes too. |
 | `[PutForwards]` | Assignment sets the named attribute of the current value. Applies to escape-hatch attributes too. |
 | `[SameObject]` | The getter returns its first value for each receiver on every later read |
@@ -477,8 +494,8 @@ becomes an array created in the callback's realm.
 | `[LegacyNullToEmptyString]` | Null converts to the empty string |
 | `[Reflect…]`, `[ReflectSetter]` | Declarative reflection, as above |
 
-The generator ignores `[SecureContext]`, `[CEReactions]`,
-`[LegacyFactoryFunction]` and `[LegacyWindowAlias]`.
+The generator ignores `[CEReactions]`, `[LegacyFactoryFunction]` and
+`[LegacyWindowAlias]`.
 
 Every generated operation is writable, enumerable and configurable, as Web IDL
 §3.7.7 requires. When two IDL fragments define the same attribute, the first
@@ -501,7 +518,7 @@ Each file in `Data/interface-bindings/` is one group:
 | `dom-string-list.json` | `DomStringListBindings` | `DOMStringList` |
 | `dom-tree.json` | `DomTreeBindings` | Node, element, document and character data members |
 | `element-internals.json` | `ElementInternalsBindings` | `ElementInternals`, `CustomStateSet` and `attachInternals` |
-| `events.json` | `EventsBindings` | `Event` members and the UI, pointer, keyboard, touch, page and progress events |
+| `events.json` | `EventsBindings` | `Event` members, the UI, pointer, keyboard, touch, page and progress events, and `SecurityPolicyViolationEvent` |
 | `file-api.json` | `FileApiBindings` | `FileList`, `FileReader`, drag and drop, and the clipboard |
 | `fonts.json` | `FontFaceBindings` | `FontFace`, `FontFaceSet` and `document.fonts` |
 | `form-data-event.json` | `FormDataEventBindings` | `FormDataEvent` |
@@ -556,5 +573,10 @@ Notes on some groups:
 - `History` binds `length` and `scrollRestoration` to `SessionHistory`. Its
   six other members are escape hatches for structured cloning, state identity
   and `popstate` delivery.
+- `Element.setAttribute` and `setAttributeNS` are raw-argument escape hatches.
+  Their Trusted Types check depends on the attribute name.
+  `Node.nodeValue`, `Node.textContent`, `Attr.value`, `HTMLScriptElement.text`,
+  `setAttributeNode`, `setAttributeNodeNS`, `setNamedItem` and `setNamedItemNS`
+  are escape hatches for the same check.
 - `IdleDeadline` binds to `IdleDeadline` in `Starling.Common`. The two `Window`
   operations are escape hatches that reach the session's event loop.

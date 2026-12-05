@@ -16,9 +16,15 @@ internal static partial class TrustedTypesBindings
         AddCallback(realm, options, "createHTML", TrustedTypeKind.Html, callbacks);
         AddCallback(realm, options, "createScript", TrustedTypeKind.Script, callbacks);
         AddCallback(realm, options, "createScriptURL", TrustedTypeKind.ScriptUrl, callbacks);
-        var policy = self.CreatePolicy(name, callbacks)
-            ?? throw new JsThrow(realm.NewTypeError("A default policy already exists."));
-        return IdlInterfaces.Wrap(realm, policy);
+        return self.CreatePolicy(name, callbacks) switch
+        {
+            TrustedTypePolicyCreation.Created created => IdlInterfaces.Wrap(realm, created.Policy),
+            TrustedTypePolicyCreation.BlockedByCsp => throw new JsThrow(realm.NewTypeError(
+                $"Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy \"{name}\" disallowed.")),
+            TrustedTypePolicyCreation.DuplicateDefault => throw new JsThrow(realm.NewTypeError(
+                "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy \"default\" already exists.")),
+            _ => throw new System.Diagnostics.UnreachableException(),
+        };
     }
 
     private static void AddCallback(JsRealm realm, JsObject? options, string member, TrustedTypeKind kind,
@@ -41,7 +47,11 @@ internal static partial class TrustedTypesBindings
             callArgs[0] = JsValue.String(input);
             for (var i = 0; i < arguments.Count; i++)
             {
-                callArgs[i + 1] = (JsValue)arguments[i];
+                callArgs[i + 1] = arguments[i] switch
+                {
+                    string text => JsValue.String(text),
+                    var value => (JsValue)value,
+                };
             }
 
             var result = AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, callArgs);
@@ -89,18 +99,12 @@ internal static partial class TrustedTypesBindings
 
     private static partial JsValue TrustedTypePolicyFactoryGetAttributeType(JsRealm realm, TrustedTypePolicyFactory self, JsObject wrapper,
         string @tagName, string @attribute, string? @elementNs, string? @attrNs) =>
-        TypeName(TrustedTypePolicyFactory.AttributeType(@tagName, @attribute, @elementNs, @attrNs,
-            (ns, localName) => EventHandlers.IsContentAttribute(realm, ns, localName)));
+        TypeName(TrustedTypeSinkTable.AttributeType(@tagName, @attribute, @elementNs, @attrNs, TrustedTypeSinks.EventHandlerTest(realm)));
 
     private static partial JsValue TrustedTypePolicyFactoryGetPropertyType(JsRealm realm, TrustedTypePolicyFactory self, JsObject wrapper,
         string @tagName, string @property, string? @elementNs) =>
-        TypeName(TrustedTypePolicyFactory.PropertyType(@tagName, @property, @elementNs));
+        TypeName(TrustedTypeSinkTable.PropertyType(@tagName, @property, @elementNs));
 
-    private static JsValue TypeName(TrustedTypeKind? kind) => kind switch
-    {
-        TrustedTypeKind.Html => JsValue.String("TrustedHTML"),
-        TrustedTypeKind.Script => JsValue.String("TrustedScript"),
-        TrustedTypeKind.ScriptUrl => JsValue.String("TrustedScriptURL"),
-        _ => JsValue.Null,
-    };
+    private static JsValue TypeName(TrustedTypeKind? kind) =>
+        kind is { } known ? JsValue.String(TrustedTypeSinkTable.TypeName(known)) : JsValue.Null;
 }

@@ -57,14 +57,14 @@ internal static partial class CollectionsBindings
             var self = IdlMarshal.Receiver<NamedNodeMap>(realm, thisValue, "NamedNodeMap", "setNamedItem");
             IdlMarshal.RequireArguments(realm, args, 1, "NamedNodeMap", "setNamedItem");
             var arg0 = IdlMarshal.ToInterface<AttrNode>(realm, IdlMarshal.Argument(args, 0), "Attr");
-            return IdlMarshal.Wrap<AttrNode>(realm, self.SetNamedItem(arg0));
+            return NamedNodeMapSetNamedItem(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "setNamedItemNS", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<NamedNodeMap>(realm, thisValue, "NamedNodeMap", "setNamedItemNS");
             IdlMarshal.RequireArguments(realm, args, 1, "NamedNodeMap", "setNamedItemNS");
             var arg0 = IdlMarshal.ToInterface<AttrNode>(realm, IdlMarshal.Argument(args, 0), "Attr");
-            return IdlMarshal.Wrap<AttrNode>(realm, self.SetNamedItemNS(arg0));
+            return NamedNodeMapSetNamedItemNS(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "removeNamedItem", 1, (thisValue, args) =>
         {
@@ -159,6 +159,10 @@ internal static partial class CollectionsBindings
 
     internal static readonly IdlLegacyObject<NamedNodeMap>.Indexed NamedNodeMapProperties = new(
         self => self.Count, (realm, self, index) => IdlMarshal.Wrap<AttrNode>(realm, self.ItemAt(index)), new(self => self.SupportedNames, (realm, self, key) => IdlMarshal.Wrap<AttrNode>(realm, self.NamedProperty(key)), Enumerable: false));
+
+    private static partial JsValue NamedNodeMapSetNamedItem(JsRealm realm, NamedNodeMap self, JsObject wrapper, AttrNode @attr);
+
+    private static partial JsValue NamedNodeMapSetNamedItemNS(JsRealm realm, NamedNodeMap self, JsObject wrapper, AttrNode @attr);
 
     private static partial JsValue DOMTokenListSupports(JsRealm realm, DomTokenList self, JsObject wrapper, string @token);
 }

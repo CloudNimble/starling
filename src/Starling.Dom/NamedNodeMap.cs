@@ -16,6 +16,9 @@ namespace Starling.Dom;
 public sealed class NamedNodeMap : IReadOnlyList<AttrNode>
 {
     private readonly Element _owner;
+
+    /// <summary>The element whose attributes this map holds.</summary>
+    internal Element Owner => _owner;
     private readonly List<AttrNode> _attributes = [];
 
     internal NamedNodeMap(Element owner)

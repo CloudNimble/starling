@@ -20,10 +20,10 @@
     "HTMLTableElement.tBodies": "TableBodies", "HTMLTableElement.createTBody": "CreateTableBody",
     "HTMLTableElement.rows": "TableRows", "HTMLTableElement.insertRow": "InsertTableRow", "HTMLTableElement.deleteRow": "DeleteTableRow",
     "HTMLTableSectionElement.rows": "SectionRows", "HTMLTableSectionElement.insertRow": "InsertSectionRow", "HTMLTableSectionElement.deleteRow": "DeleteSectionRow",
-    "HTMLScriptElement.text": "ChildText", "HTMLTitleElement.text": "ChildText", "HTMLAnchorElement.text": "DescendantText", "HTMLMapElement.areas": "MapAreas",
+    "HTMLTitleElement.text": "ChildText", "HTMLAnchorElement.text": "DescendantText", "HTMLMapElement.areas": "MapAreas",
     "HTMLTableRowElement.cells": "RowCells", "HTMLTableRowElement.insertCell": "InsertRowCell", "HTMLTableRowElement.deleteCell": "DeleteRowCell"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["HTMLSlotElement.assign", "HTMLScriptElement.static.supports", "ShadowRoot.styleSheets"],
+  "escapeHatches": ["HTMLScriptElement.text", "HTMLSlotElement.assign", "HTMLScriptElement.static.supports", "ShadowRoot.styleSheets"],
   "notImplemented": []
 }

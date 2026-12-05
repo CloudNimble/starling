@@ -41,13 +41,14 @@ public static class Globals
     /// top-level direct eval and all indirect eval).</summary>
     internal static JsValue PerformEval(JsRealm realm, JsValue[] args)
     {
-        var x = realm.CodeForEval(args.Length > 0 ? args[0] : JsValue.Undefined);
+        var argument = args.Length > 0 ? args[0] : JsValue.Undefined;
+        var x = realm.CodeForEval(argument);
         if (!x.IsString)
         {
             return x;
         }
 
-        realm.EnsureCanCompileStrings(x.AsString);
+        realm.EnsureCanCompileEval(argument, x.AsString);
         return RunGlobalSource(realm, x.AsString, "<eval>");
     }
 

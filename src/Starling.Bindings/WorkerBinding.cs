@@ -206,7 +206,7 @@ public static class WorkerBinding
             ? installed
             : throw new InvalidOperationException("Worker is not installed in this realm.");
         IdlMarshal.RequireArguments(realm, args, 1, "Worker", "constructor");
-        var text = IdlInterfaces.Unwrap<Js.Hosting.TrustedScriptUrl>(args[0])?.Data ?? IdlMarshal.ToUsvString(realm, args[0]);
+        var text = TrustedTypeSinks.ScriptUrl(realm, args[0], "Worker constructor");
         var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "WorkerOptions");
         var isModule = Enum(realm, options, "type", "classic", "classic", "module") == "module";
         Enum(realm, options, "credentials", "same-origin", "omit", "same-origin", "include");

@@ -145,13 +145,13 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Operation(realm, prototype, "createElement", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createElement");
-            IdlMarshal.RequireArguments(realm, args, 1, "Document", "createElement");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "createElement");
             return DocumentCreateElement(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "createElementNS", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createElementNS");
-            IdlMarshal.RequireArguments(realm, args, 2, "Document", "createElementNS");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "createElementNS");
             return DocumentCreateElementNS(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "createAttribute", 1, (thisValue, args) =>
@@ -193,7 +193,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Operation(realm, prototype, "importNode", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "importNode");
-            IdlMarshal.RequireArguments(realm, args, 1, "Document", "importNode");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "importNode");
             return DocumentImportNode(realm, self, args);
         });
         IdlInterfaces.Getter(realm, prototype, "head", thisValue =>
@@ -387,15 +387,15 @@ internal static partial class HtmlDomBindings
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = TrustedTypeSinks.HtmlNullAsEmpty(realm, value, "Element innerHTML"));
         IdlInterfaces.Accessor(realm, prototype, "outerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML = TrustedTypeSinks.HtmlNullAsEmpty(realm, value, "Element outerHTML"));
         IdlInterfaces.Operation(realm, prototype, "insertAdjacentHTML", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "insertAdjacentHTML");
             IdlMarshal.RequireArguments(realm, args, 2, null, "insertAdjacentHTML");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "insertAdjacentHTML", 2);
-            var arg1 = (IdlInterfaces.Unwrap<TrustedHtml>(IdlMarshal.Argument(args, 1))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
+            var arg1 = TrustedTypeSinks.Html(realm, IdlMarshal.Argument(args, 1), "Element insertAdjacentHTML");
             self.InsertAdjacentHTML(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -436,14 +436,14 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttributeNode");
             IdlMarshal.RequireArguments(realm, args, 1, null, "setAttributeNode");
             var arg0 = IdlMarshal.RequireInterface<AttrNode>(realm, args, 0, "setAttributeNode", "Attr", 1);
-            return IdlMarshal.Wrap<AttrNode>(realm, self.SetAttributeNode(arg0));
+            return ElementSetAttributeNode(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "setAttributeNodeNS", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttributeNodeNS");
             IdlMarshal.RequireArguments(realm, args, 1, null, "setAttributeNodeNS");
             var arg0 = IdlMarshal.RequireInterface<AttrNode>(realm, args, 0, "setAttributeNodeNS", "Attr", 1);
-            return IdlMarshal.Wrap<AttrNode>(realm, self.SetAttributeNodeNS(arg0));
+            return ElementSetAttributeNodeNS(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "removeAttributeNode", 1, (thisValue, args) =>
         {
@@ -514,7 +514,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Operation(realm, prototype, "animate", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "animate");
-            IdlMarshal.RequireArguments(realm, args, 1, "Element", "animate");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "animate");
             return ElementAnimate(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "getAnimations", 0, (thisValue, args) =>
@@ -540,7 +540,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Getter(realm, prototype, "host", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "host").Host));
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = TrustedTypeSinks.HtmlNullAsEmpty(realm, value, "ShadowRoot innerHTML"));
     }
 
     private static void InstallHTMLElement(JsRealm realm)
@@ -1266,6 +1266,10 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string @commandId);
 
     private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue ElementSetAttributeNode(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr);
+
+    private static partial JsValue ElementSetAttributeNodeNS(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr);
 
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 

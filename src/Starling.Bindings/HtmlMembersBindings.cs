@@ -6,6 +6,12 @@ namespace Starling.Bindings;
 
 internal static partial class HtmlMembersBindings
 {
+    private static partial JsValue GetHTMLScriptElementText(JsRealm realm, Element self, JsObject wrapper) =>
+        IdlMarshal.WrapString(self.ChildText);
+
+    private static partial void SetHTMLScriptElementText(JsRealm realm, Element self, JsObject wrapper, JsValue value) =>
+        self.ChildText = TrustedTypeSinks.ScriptText(realm, self, "text", value, nullAsEmpty: false);
+
     // The CSSOM interfaces install on first use, as for document.styleSheets.
     private static partial JsValue ShadowRootStyleSheets(JsRealm realm, ShadowRoot self, JsObject wrapper)
     {
