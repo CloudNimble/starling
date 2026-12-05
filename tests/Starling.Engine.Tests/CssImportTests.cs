@@ -216,4 +216,51 @@ public sealed class CssImportTests
         var i = (5 * frame.Width + 5) * 4;
         $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}".Should().Be("0,0,255");
     }
+
+    [SpecFact]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#fetching-css-style-sheets", "6.3")]
+    public async Task A_redirected_sheet_resolves_relative_urls_against_its_final_url()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        var other = server.Origin.Replace("127.0.0.1", "localhost", StringComparison.Ordinal);
+        server.Raw("/moved.css", () => ImageRouteServer.Response(302, "text/plain", [], $"Location: {other}/dir/sheet.css\r\n"));
+        Sheet(server, "/dir/sheet.css", "@import 'inner.css'; #box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background-image: url(bg.svg) }");
+        Sheet(server, "/dir/inner.css", "#a { color: rgb(0, 128, 0) }");
+        server.Svg("/dir/bg.svg", 20, 20, "blue");
+        await using var session = await OpenAsync(server, "<link rel=stylesheet href=/moved.css><i id=a></i><div id=box></div>");
+
+        using var frame = await session.RenderAsync();
+
+        $"{server.Hits("/moved.css")} {server.Hits("/dir/sheet.css")} {server.Hits("/dir/inner.css")} {server.Hits("/inner.css")}".Should().Be("1 1 1 0");
+        (await ColorAsync(session, "#a")).Should().Be("rgb(0, 128, 0)");
+        server.Hits("/inner.css").Should().Be(0);
+        server.Hits("/bg.svg").Should().Be(0);
+        server.Hits("/dir/bg.svg").Should().BeGreaterThan(0);
+    }
+
+    [SpecFact]
+    [Spec("css-cascade-5", Import, "6.4")]
+    public async Task Font_faces_in_an_import_follow_all_of_its_conditions()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        Sheet(server, "/shown.css", "@font-face { font-family: Shown; src: url(missing.woff2); }");
+        Sheet(server, "/hidden.css", "@font-face { font-family: Hidden; src: url(missing.woff2); }");
+        Sheet(server, "/nested.css", "@import 'hidden.css' print;");
+        await using var session = await OpenAsync(server, """
+            <style>
+              @import url(/shown.css) supports(display: grid) screen;
+              @import url(/hidden.css) supports(not (display: grid)) screen;
+              @import url(/nested.css) screen;
+            </style>
+            <script>
+              window.onload = function () {
+                var families = [];
+                document.fonts.forEach(function (f) { families.push(f.family); });
+                document.getElementById('out').textContent = families.join(',');
+              };
+            </script>
+            """);
+
+        (await SettleAsync(session)).Should().Be("Shown");
+    }
 }

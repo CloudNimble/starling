@@ -401,7 +401,7 @@ public sealed class FontFaceSet
                     case CssomFontFaceRule fontFace when ConnectedFace(fontFace, fontFace.ParentStyleSheet ?? sheet) is { } face:
                         current.Add(face);
                         break;
-                    case CssomImportRule { StyleSheet: { } imported } import when import.CascadeRule is AtRule wrap && FontFaceParser.AppliesFontFaces(wrap, Media):
+                    case CssomImportRule { StyleSheet: { } imported } import when import.CascadeRule is AtRule wrap && ImportApplies(wrap, Media):
                         stack.Push(imported.Rules.Rules.GetEnumerator());
                         break;
                     case CssomGroupingRule group when group.CascadeRule is AtRule atRule && FontFaceParser.AppliesFontFaces(atRule, Media):
@@ -448,6 +448,21 @@ public sealed class FontFaceSet
         {
             SwitchToLoaded();
         }
+    }
+
+    // An import wraps its sheet in one block per condition: media, then
+    // supports, then layer. Every one of them must hold.
+    private static bool ImportApplies(AtRule wrap, MediaContext media)
+    {
+        for (AtRule? current = wrap; current is not null; current = current.Rules is [AtRule { FromImport: true } inner] ? inner : null)
+        {
+            if (!FontFaceParser.AppliesFontFaces(current, media))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static FontFace? ConnectedFace(CssomFontFaceRule rule, CssomStyleSheet sheet)

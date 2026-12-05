@@ -24,6 +24,8 @@ public sealed class CssImportLoaderTests
 
         public ConcurrentBag<string> Fetched { get; } = [];
 
+        public HashSet<string> Opaque { get; } = [];
+
         public string this[string path]
         {
             set => _css[Base + path] = value;
@@ -33,7 +35,7 @@ public sealed class CssImportLoaderTests
         {
             Fetched.Add(url.ToString());
             return Task.FromResult(_css.TryGetValue(url.ToString(), out var css)
-                ? new ImportedStyleSheet(url, CssParser.ParseStyleSheet(css), CorsSameOrigin: true)
+                ? new ImportedStyleSheet(url, CssParser.ParseStyleSheet(css), CorsSameOrigin: !Opaque.Contains(url.ToString()))
                 : null);
         }
     }
@@ -63,6 +65,7 @@ public sealed class CssImportLoaderTests
         a.OwnerRule.Should().BeSameAs(rule);
         a.ParentStyleSheet.Should().BeSameAs(top);
         a.OwnerNode.Should().BeNull();
+        a.Media.Should().BeSameAs(rule.Media);
         a.Media.MediaText.Should().Be("screen");
         rule.LayerName.Should().Be("x");
         rule.SupportsText.Should().Be("display: grid");
@@ -185,5 +188,18 @@ public sealed class CssImportLoaderTests
 
         sheets.Fetched.Should().HaveCount(CssImportLoader.MaxSheets);
         top.CssRules.Rules.OfType<CssomImportRule>().Count(r => r.StyleSheet is not null).Should().Be(CssImportLoader.MaxSheets);
+    }
+
+    [SpecFact]
+    [Spec("cssom-1", "https://drafts.csswg.org/cssom/#concept-css-style-sheet-origin-clean-flag", "6.1")]
+    public async Task A_sheet_under_a_cross_origin_sheet_is_not_origin_clean()
+    {
+        var sheets = new Sheets { ["a.css"] = "@import 'b.css';", ["b.css"] = "q { color: blue }" };
+        sheets.Opaque.Add(Base + "a.css");
+
+        var top = await LoadAsync(sheets, "@import url(a.css);");
+
+        var imported = CssImportLoader.ImportRules([top]).Select(static pair => pair.Rule.StyleSheet!).ToList();
+        imported.Select(static s => $"{s.Href![Base.Length..]}:{s.OriginClean}").Should().Equal("a.css:False", "b.css:False");
     }
 }

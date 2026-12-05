@@ -18,7 +18,8 @@ internal sealed record FetchClient(StarlingUrl Url, Origin Origin);
 /// <param name="Bytes">The body, at most <see cref="SubresourceFetch.MaxResponseBytes"/> long.</param>
 /// <param name="ContentType">The Content-Type header, or null without one.</param>
 /// <param name="CorsSameOrigin">False when the response was opaque.</param>
-internal sealed record SubresourceBody(byte[] Bytes, string? ContentType, bool CorsSameOrigin);
+/// <param name="Url">The response's URL, after redirects. Relative URLs in the body resolve against it.</param>
+internal sealed record SubresourceBody(byte[] Bytes, string? ContentType, bool CorsSameOrigin, StarlingUrl Url);
 
 /// <summary>
 /// The one fetch path for a document's style sheets, scripts and fonts. It
@@ -40,7 +41,7 @@ internal static class SubresourceFetch
         if (url.IsData)
         {
             return DataUrl.TryDecode(url, out var payload) && payload.Bytes.Length <= MaxResponseBytes
-                ? Result<SubresourceBody, string>.Ok(new SubresourceBody(payload.Bytes, payload.MediaType, true))
+                ? Result<SubresourceBody, string>.Ok(new SubresourceBody(payload.Bytes, payload.MediaType, true, url))
                 : Result<SubresourceBody, string>.Err("The data: URL is malformed or too large.");
         }
 
@@ -85,7 +86,7 @@ internal static class SubresourceFetch
         }
 
         return Result<SubresourceBody, string>.Ok(
-            new SubresourceBody(response.Value.Body, response.Value.ContentType, response.Value.Type != ResponseType.Opaque));
+            new SubresourceBody(response.Value.Body, response.Value.ContentType, response.Value.Type != ResponseType.Opaque, response.Value.Url));
     }
 
     private static async Task<Result<SubresourceBody, string>> ReadFileAsync(StarlingUrl url, StarlingUrl documentUrl, CancellationToken ct)
@@ -111,7 +112,7 @@ internal static class SubresourceFetch
         {
             // A file: document has an opaque origin, so CORS never passes for it.
             return Result<SubresourceBody, string>.Ok(
-                new SubresourceBody(await File.ReadAllBytesAsync(info.FullName, ct).ConfigureAwait(false), null, false));
+                new SubresourceBody(await File.ReadAllBytesAsync(info.FullName, ct).ConfigureAwait(false), null, false, url));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

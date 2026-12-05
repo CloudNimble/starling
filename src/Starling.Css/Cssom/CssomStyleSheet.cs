@@ -50,6 +50,9 @@ public sealed class CssomStyleSheet : IStyleSheet
         : this(parsed with { Media = ownerRule.Media.Length == 0 ? null : ownerRule.Media.MediaText }, ownerNode: null, href, originClean)
     {
         OwnerRule = ownerRule;
+        // CSSOM §6.4.5: the sheet's media is the rule's media object. The
+        // rule's cascade form applies it, so an edit notifies the rule.
+        Media = ownerRule.Media;
     }
 
     private CssomStyleSheet(Document constructorDocument, string media, bool disabled)

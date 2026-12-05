@@ -136,6 +136,7 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         // also surfaces cancellation the same way the old sequential loop did.
         await Task.WhenAll(pending.Select(static p => p.Task)).ConfigureAwait(false);
 
+        var responseUrls = new Dictionary<CssomStyleSheet, StarlingUrl>(ReferenceEqualityComparer.Instance);
         foreach (var (link, url, task) in pending)
         {
             var sheet = task.Result; // completed; null = fetch/parse failed
@@ -145,9 +146,13 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
             }
 
             DocumentStyleSheets.SetLinkSheet(link, sheet.Sheet, url.ToString(), sheet.CorsSameOrigin);
+            if (link.Sheet is { } cssom)
+            {
+                responseUrls[cssom] = sheet.Url;
+            }
         }
 
-        await LoadImportsAsync(document, baseUrl, ct).ConfigureAwait(false);
+        await LoadImportsAsync(document, baseUrl, responseUrls, ct).ConfigureAwait(false);
     }
 
     /// <summary>The absolute URL to fetch for <paramref name="link"/>, or null
@@ -209,18 +214,20 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
     public async Task<ImportedStyleSheet?> FetchAsync(StarlingUrl url, StarlingUrl referrer, CancellationToken ct)
     {
         var fetched = await FetchSheetAsync(url, CorsSettings.NoCors, new FetchClient(referrer, _client.Origin), ct).ConfigureAwait(false);
-        return fetched is null ? null : new ImportedStyleSheet(url, fetched.Sheet, fetched.CorsSameOrigin);
+        return fetched is null ? null : new ImportedStyleSheet(fetched.Url, fetched.Sheet, fetched.CorsSameOrigin);
     }
 
-    /// <summary>Loads and attaches the imports of every sheet of
-    /// <paramref name="document"/>. An inline sheet's imports resolve against
-    /// <paramref name="baseUrl"/>.</summary>
-    public async Task LoadImportsAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
+    // Loads and attaches the imports of every sheet of the document. A fetched
+    // sheet's imports resolve against its response URL, an inline sheet's
+    // against the document base.
+    private async Task LoadImportsAsync(
+        Document document, StarlingUrl? baseUrl, Dictionary<CssomStyleSheet, StarlingUrl> responseUrls, CancellationToken ct)
     {
         var loads = new List<(CssomStyleSheet Sheet, Task<LoadedImports> Imports)>();
         foreach (var sheet in document.StyleSheets)
         {
-            var sheetUrl = sheet.Href is { } href && UrlParser.Parse(href) is { IsOk: true } parsed ? parsed.Value : baseUrl;
+            var sheetUrl = responseUrls.TryGetValue(sheet, out var responseUrl) ? responseUrl
+                : sheet.Href is { } href && UrlParser.Parse(href) is { IsOk: true } parsed ? parsed.Value : baseUrl;
             if (sheetUrl is not null)
             {
                 loads.Add((sheet, Imports.LoadAsync(sheet.CascadeSheet, sheetUrl, ct)));
@@ -274,9 +281,9 @@ internal sealed class StylesheetFetcher : IDisposable, IStyleSheetImportFetcher
         var text = DecodeCss(fetched.Value.ContentType, fetched.Value.Bytes);
         // A file page reads only files, and treats its files as its own, as
         // frames do. So their rules stay readable.
-        var originClean = fetched.Value.CorsSameOrigin || (url.IsFile && client.Url.IsFile);
-        var sheet = new FetchedSheet(CssParser.ParseStyleSheet(text, StyleOrigin.Author), originClean);
-        _byUrl[key] = (sheet, url);
+        var originClean = fetched.Value.CorsSameOrigin || (fetched.Value.Url.IsFile && client.Url.IsFile);
+        var sheet = new FetchedSheet(CssParser.ParseStyleSheet(text, StyleOrigin.Author), originClean, fetched.Value.Url);
+        _byUrl[key] = (sheet, fetched.Value.Url);
         StarlingTelemetry.Counter("engine.fetch.stylesheet", 1);
         return sheet;
     }
@@ -379,5 +386,5 @@ internal static partial class StylesheetFetcherLog
 }
 
 /// <summary>A parsed sheet and whether its response was CORS-same-origin,
-/// which sets the CSSOM origin-clean flag.</summary>
-internal sealed record FetchedSheet(StyleSheet Sheet, bool CorsSameOrigin);
+/// which sets the CSSOM origin-clean flag, and the response URL its relative URLs resolve against.</summary>
+internal sealed record FetchedSheet(StyleSheet Sheet, bool CorsSameOrigin, StarlingUrl Url);

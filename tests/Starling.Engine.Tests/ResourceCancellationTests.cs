@@ -117,4 +117,31 @@ public sealed class ResourceCancellationTests
             }
         }
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#fetching-and-processing-a-resource-from-a-link-element", "4.6.7")]
+    [DataRow("/held.css", "l.remove();")]
+    [DataRow("/held.css", "l.href = '/other.css';")]
+    [DataRow("/held-import.css", "l.remove();")]
+    [DataRow("/held-import.css", "l.href = '/other.css';")]
+    public async Task Removing_or_repointing_a_link_aborts_its_sheet_fetches(string held, string change)
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Hold(held);
+        server.Raw("/importer.css", () => ImageRouteServer.Response(200, "text/css", "@import 'held-import.css';"u8.ToArray()));
+        var href = held == "/held.css" ? "/held.css" : "/importer.css";
+        server.Page("/page", "<p id=out>page</p><script>var l; document.addEventListener('click', function () {"
+            + $" if (l) {{ {change} return; }}"
+            + $" l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '{href}'; document.head.appendChild(l); }});</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        await server.Requested(held).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+
+        await server.Aborted(held).WaitAsync(TimeSpan.FromSeconds(10));
+    }
 }
