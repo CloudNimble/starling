@@ -169,11 +169,14 @@ internal static partial class EventsBindings
             JsValue.Boolean(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "isPrimary").IsPrimary));
         IdlInterfaces.Getter(realm, prototype, "persistentDeviceId", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "persistentDeviceId").PersistentDeviceId));
-        IdlInterfaces.Operation(realm, prototype, "getCoalescedEvents", 0, (thisValue, args) =>
+        if (IdlInterfaces.IsSecureContext(realm))
         {
-            var self = IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "getCoalescedEvents");
-            return PointerEventGetCoalescedEvents(realm, self, thisValue.AsObject);
-        });
+            IdlInterfaces.Operation(realm, prototype, "getCoalescedEvents", 0, (thisValue, args) =>
+            {
+                var self = IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "getCoalescedEvents");
+                return PointerEventGetCoalescedEvents(realm, self, thisValue.AsObject);
+            });
+        }
         IdlInterfaces.Operation(realm, prototype, "getPredictedEvents", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<PointerEvent>(realm, thisValue, "PointerEvent", "getPredictedEvents");

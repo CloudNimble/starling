@@ -41,8 +41,11 @@ internal static partial class WindowServicesBindings
     private static void InstallNavigator(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<WindowNavigator>(realm, "Navigator", null);
-        IdlInterfaces.Getter(realm, prototype, "clipboard", IdlInterfaces.SameObject(thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "clipboard").Clipboard)));
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "clipboard", IdlInterfaces.SameObject(thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "clipboard").Clipboard)));
+        }
         IdlInterfaces.Getter(realm, prototype, "userActivation", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userActivation").UserActivation)));
         IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
@@ -86,10 +89,16 @@ internal static partial class WindowServicesBindings
             JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "pdfViewerEnabled").PdfViewerEnabled));
         IdlInterfaces.Getter(realm, prototype, "hardwareConcurrency", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "hardwareConcurrency").HardwareConcurrency));
-        IdlInterfaces.Getter(realm, prototype, "storage", IdlInterfaces.SameObject(thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "storage").Storage)));
-        IdlInterfaces.Getter(realm, prototype, "locks", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "locks").Locks));
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "storage", IdlInterfaces.SameObject(thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "storage").Storage)));
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "locks", thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "locks").Locks));
+        }
     }
 
     private static void InstallPluginArray(JsRealm realm)
