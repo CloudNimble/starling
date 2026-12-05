@@ -36,7 +36,7 @@ public sealed class ModuleHostBytesTests
             var runtime = new JsRuntime();
             using var http = new StarlingHttpClient();
             var host = new StarlingModuleHost(documentUrl, (url, _) =>
-                Task.FromResult<string?>(File.ReadAllText(url.ToFileSystemPath())), http, CancellationToken.None);
+                Task.FromResult<string?>(File.ReadAllText(url.ToFileSystemPath())), http);
 
             new ModuleLoader(runtime, host).LoadAndEvaluate("./entry.js");
 
@@ -49,18 +49,18 @@ public sealed class ModuleHostBytesTests
     }
 
     [TestMethod]
-    public void File_read_observes_the_session_cancellation()
+    public async Task File_read_observes_the_session_cancellation()
     {
         var path = Path.GetTempFileName();
         try
         {
             File.WriteAllBytes(path, s_raw);
             using var http = new StarlingHttpClient();
-            var host = NewHost(http, new CancellationToken(canceled: true));
+            var host = NewHost(http);
 
-            var read = () => host.FetchBytes(new Uri(path).AbsoluteUri);
+            var read = () => host.FetchBytesAsync(new Uri(path).AbsoluteUri, new CancellationToken(canceled: true));
 
-            read.Should().Throw<OperationCanceledException>();
+            await read.Should().ThrowAsync<OperationCanceledException>();
         }
         finally
         {
@@ -69,19 +69,19 @@ public sealed class ModuleHostBytesTests
     }
 
     [TestMethod]
-    public void File_read_failure_returns_null()
+    public async Task File_read_failure_returns_null()
     {
         var path = Path.GetTempFileName();
         try
         {
             File.WriteAllBytes(path, s_raw);
             using var http = new StarlingHttpClient();
-            var host = NewHost(http, CancellationToken.None);
+            var host = NewHost(http);
 
             // An exclusive open makes every other open of the file fail with an IOException.
             using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                host.FetchBytes(new Uri(path).AbsoluteUri).Should().BeNull();
+                (await host.FetchBytesAsync(new Uri(path).AbsoluteUri, CancellationToken.None)).Should().BeNull();
             }
         }
         finally
@@ -106,13 +106,13 @@ public sealed class ModuleHostBytesTests
             }
         });
         using var http = new StarlingHttpClient();
-        var host = NewHost(http, CancellationToken.None);
+        var host = NewHost(http);
 
-        host.FetchBytes(server.BaseUrl + "/data.bin").Should().Equal(s_raw);
-        host.FetchBytes(server.BaseUrl + "/missing.bin").Should().BeNull();
+        (await host.FetchBytesAsync(server.BaseUrl + "/data.bin", CancellationToken.None)).Should().Equal(s_raw);
+        (await host.FetchBytesAsync(server.BaseUrl + "/missing.bin", CancellationToken.None)).Should().BeNull();
     }
 
-    private static StarlingModuleHost NewHost(StarlingHttpClient http, CancellationToken ct) =>
+    private static StarlingModuleHost NewHost(StarlingHttpClient http) =>
         new(UrlParser.Parse("http://127.0.0.1/").Value,
-            (_, _) => Task.FromResult<string?>(null), http, ct);
+            (_, _) => Task.FromResult<string?>(null), http);
 }

@@ -12,6 +12,8 @@ namespace Starling.JsEngineBench;
 // Two variants mirror the classic cold/warm split:
 //   cold      — parse + compile + run every iteration
 //   prepared  — reuse the compiled chunk, run on a fresh runtime each time
+//   reload    — the source was loaded before: reuse its syntax tree, then
+//               compile and run on a fresh runtime
 // Two front-end variants isolate the cost before execution:
 //   parse         — parse only
 //   parse+compile — parse and compile to bytecode, no run
@@ -68,6 +70,8 @@ public class ScriptSuiteBench
     // Prepared artifact, built once per script in GlobalSetup.
     private Chunk? _chunk;
 
+    private readonly ParsedSourceCache _loaded = new(16 * 1024 * 1024);
+
     // "This script is unsupported here" flags, set once per script.
     private bool _skipCold;
     private bool _skipPrepared;
@@ -114,6 +118,9 @@ public class ScriptSuiteBench
     public JsValue Starling_Prepared() => _skipPrepared ? default : RunPrepared();
 
     [Benchmark]
+    public JsValue Starling_Reload() => _skipCold ? default : RunReload();
+
+    [Benchmark]
     public Starling.Js.Ast.Program? Starling_Parse() => _chunk is null ? null : new JsParser(_src).ParseProgram();
 
     [Benchmark]
@@ -127,4 +134,7 @@ public class ScriptSuiteBench
 
     private JsValue RunPrepared() =>
         new JsVm(new JsRuntime()).Run(_chunk!);
+
+    private JsValue RunReload() =>
+        new JsVm(new JsRuntime()).Run(JsCompiler.CompileForEval(_loaded.ParseScript(_src)));
 }
