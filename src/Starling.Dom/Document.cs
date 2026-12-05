@@ -40,6 +40,12 @@ public sealed class Document : Node
         }
     }
 
+    /// <summary>The host's Content Security Policy check for this document's
+    /// inline styles, or null for a document without a policy, whose inline
+    /// styles all apply. It returns whether a style applies and reports any
+    /// violation itself. The host sets it once, when the document gains a policy.</summary>
+    public Func<Element, InlineStyleKind, string, bool>? InlineStyleCheck { get; set; }
+
     public int MutationVersion { get; private set; }
 
     internal void BumpMutationVersion() => MutationVersion++;

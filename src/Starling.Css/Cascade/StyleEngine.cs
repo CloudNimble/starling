@@ -1740,7 +1740,7 @@ public sealed class StyleEngine
         // A style attribute styles its element only, not the element's
         // pseudo-elements (CSS Style Attributes §3).
         var inlineStyle = context?.PseudoElement is null ? element.GetAttribute("style") : null;
-        if (!string.IsNullOrWhiteSpace(inlineStyle) && Cssom.InlineStylePolicy.Allows(element, Cssom.InlineStyleKind.StyleAttribute, inlineStyle))
+        if (!string.IsNullOrWhiteSpace(inlineStyle) && Cssom.InlineStylePolicy.Allows(element, InlineStyleKind.StyleAttribute, inlineStyle))
         {
             var parser = new CssParser(inlineStyle);
             var declarations = parser.ParseDeclarationList();

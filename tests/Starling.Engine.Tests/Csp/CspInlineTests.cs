@@ -138,6 +138,23 @@ public sealed class CspInlineTests
         other.Hits("/parsed.js").Should().Be(0);
     }
 
+    [SpecFact]
+    [Spec("csp3", "https://w3c.github.io/webappsec-csp/#should-block-inline", "4.2.3 Should element's inline type behavior be blocked by Content Security Policy?")]
+    public async Task One_page_style_policy_leaves_a_page_without_a_policy_alone()
+    {
+        const string Probe = "<style>p { color: red }</style><p style='color: blue'>x</p><script>document.body.dataset.sheet = document.querySelector('style').sheet !== null;</script>";
+
+        var strict = await RunAsync("style-src 'none'", Probe);
+        await using var server = CspTestServer.Start();
+        server.Page("/", "<!doctype html><head></head><body>" + Probe);
+        var result = await new StarlingEngine().LayoutPageAsync(server.Origin + "/", Options, CancellationToken.None);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        using var open = result.Value;
+
+        strict.Should().Equal(("sheet", "false"));
+        open.Document.Body!.GetAttribute("data-sheet").Should().Be("true");
+    }
+
     // Loads the page under the header policy and returns the body's data attributes in name order.
     private static async Task<(string Name, string Value)[]> RunAsync(string policy, string bodyHtml)
     {

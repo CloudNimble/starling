@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
-using Starling.Css.Cssom;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Net.Csp;
@@ -38,7 +37,7 @@ public static class InlineCsp
             return;
         }
 
-        InlineStylePolicy.Set(document, AllowsStyle);
+        document.InlineStyleCheck ??= AllowsStyle;
         if (HasHeaderPolicy(list))
         {
             foreach (var element in document.GetElementsByTagName("*"))
@@ -60,7 +59,7 @@ public static class InlineCsp
 
         if (element.LocalName == "meta" && element.OwnerDocument is { } document)
         {
-            InlineStylePolicy.Set(document, AllowsStyle);
+            document.InlineStyleCheck ??= AllowsStyle;
         }
 
         if (HasHeaderPolicy(list))
