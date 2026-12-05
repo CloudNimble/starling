@@ -66,8 +66,9 @@ public static partial class HtmlFormControls
         {
             "reset" => "reset",
             "button" => "button",
-            // The Auto state: a command button is a plain button.
-            _ => element.HasAttribute("commandfor") ? "button" : "submit",
+            "submit" => "submit",
+            // The Auto state: a button with command or commandfor is a plain button.
+            _ => element.HasAttribute("commandfor") || element.HasAttribute("command") ? "button" : "submit",
         },
         _ => (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant(),
     };

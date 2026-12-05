@@ -14,6 +14,27 @@ namespace Starling.Bindings.Tests;
 public sealed class CommandButtonTests
 {
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/form-elements.html#dom-button-type", "4.10.6")]
+    public void Type_is_button_for_an_auto_state_command_button_and_submit_otherwise()
+    {
+        var runtime = BuildEnv("""
+            <form>
+            <button id=plain>p</button>
+            <button id=commandfor commandfor=t>c</button>
+            <button id=command command=--x>c</button>
+            <button id=invalid type=bogus commandfor=t>c</button>
+            <button id=submit type=submit commandfor=t>c</button>
+            <button id=reset type=reset>r</button>
+            </form><div id=t></div>
+            """);
+
+        Eval(runtime, """
+            result = ['plain', 'commandfor', 'command', 'invalid', 'submit', 'reset']
+              .map(function (id) { return document.getElementById(id).type; }).join();
+            """).AsString.Should().Be("submit,button,button,button,submit,reset");
+    }
+
+    [SpecFact]
     public void Command_reflects_known_custom_and_unknown_values()
     {
         var runtime = BuildEnv("<button id=b commandfor=t>b</button><div id=t></div>");

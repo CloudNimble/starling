@@ -672,7 +672,6 @@ internal static class DeclarativeMembersGenerated
             m.Bool("formNoValidate", "formnovalidate");
             m.Str("formTarget", "formtarget");
             m.Str("name", "name");
-            m.Enumerated("type", "type", ["submit", "reset", "button"], "submit", "submit", "submit");
             m.Str("value", "value");
             m.ElementRef("popoverTargetElement", "popovertarget");
             m.Enumerated("popoverTargetAction", "popovertargetaction", ["toggle", "show", "hide"], "toggle", "toggle", "toggle");
