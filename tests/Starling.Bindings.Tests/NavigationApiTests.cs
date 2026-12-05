@@ -369,7 +369,10 @@ public sealed class NavigationApiTests
         page.PumpUntilIdle();
 
         page.Log.Should().Equal("true", "/app/after 1");
-        page.Errors.Should().Contain(error => error.StartsWith("Uncaught (in event listener)", StringComparison.Ordinal));
+        // Which native stack check trips first, the listener call or the
+        // navigate() steps, depends on frame sizes. Either way it is reported.
+        page.Errors.Should().Contain(error => error.StartsWith("Uncaught", StringComparison.Ordinal)
+            && error.Contains("stack", StringComparison.OrdinalIgnoreCase));
     }
 
     [SpecFact]

@@ -612,16 +612,25 @@ public static class EventTargetBinding
         finally
         {
             slot.Value = prevEvent;
-
-            // HTML "clean up after running a callback": a listener the host
-            // invoked with no script running gets its own microtask checkpoint.
-            if (JsVm.IsExecutionContextStackEmpty && WindowBinding.RuntimeForRealm(realm) is { } runtime)
+            if (JsVm.IsExecutionContextStackEmpty)
             {
-                runtime.WithActiveVm(static () => { });
+                CleanUpAfterRunningCallback(realm);
             }
         }
 
         return JsValue.Undefined;
+    }
+
+    // HTML "clean up after running a callback": a listener the host invoked
+    // with no script running gets its own microtask checkpoint. Kept out of
+    // InvokeJsListener so the recursive dispatch path does not grow its frame.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void CleanUpAfterRunningCallback(JsRealm realm)
+    {
+        if (WindowBinding.RuntimeForRealm(realm) is { } runtime)
+        {
+            runtime.WithActiveVm(static () => { });
+        }
     }
 
     /// <summary>HTML "report an exception" for a value thrown by script

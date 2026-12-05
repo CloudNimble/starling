@@ -117,6 +117,7 @@ public sealed class WebEventLoopTests
         loop.PendingTimerCount.Should().Be(1);
         loop.AdvanceBy(2_000_000);
         fired.Should().Be(1);
+    }
 
     [TestMethod]
     public void A_host_driven_clock_runs_one_due_timer_per_turn()
@@ -142,5 +143,49 @@ public sealed class WebEventLoopTests
         (first, second).Should().Be((true, true));
         clock.Should().Be(100);
         log.Should().Equal("again", "again", "again", "later", "again");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public void A_clocked_loop_clamps_a_nested_zero_delay_chain_run_one_timer_at_a_time()
+    {
+        long now = 0;
+        var loop = new WebEventLoop(() => now);
+        var runs = 0;
+
+        void Again()
+        {
+            runs++;
+            loop.StartTimer(Again, 0);
+        }
+
+        loop.StartTimer(Again, 0);
+        while (loop.RunNextDueTimer())
+        {
+        }
+
+        runs.Should().Be(6);
+        loop.NextTimerDueMilliseconds.Should().Be(4);
+
+        now = 4;
+        loop.RunNextDueTimer().Should().BeTrue();
+        runs.Should().Be(7);
+        loop.NextTimerDueMilliseconds.Should().Be(8);
+    }
+
+    [TestMethod]
+    public void Discard_drops_every_pending_timer_frame_and_idle_callback()
+    {
+        var loop = new WebEventLoop();
+        var ran = new List<string>();
+        loop.SetTimeout(() => ran.Add("timer"), 0);
+        loop.RequestAnimationFrame(_ => ran.Add("frame"));
+        loop.RequestIdleCallback(_ => ran.Add("idle"), timeoutMilliseconds: null);
+
+        loop.Discard();
+        loop.AdvanceBy(100);
+
+        ran.Should().BeEmpty();
+        loop.PendingTimerCount.Should().Be(0);
     }
 }

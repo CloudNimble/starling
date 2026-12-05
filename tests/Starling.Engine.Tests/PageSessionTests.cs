@@ -1060,7 +1060,9 @@ public sealed class PageSessionTests
 
         await session.AdvanceAsync(16);
         (await CountAsync(session, "#jobs")).Should().BeGreaterThan(loaded);
+    }
 
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-navigate-event", "7.2.6.10")]
     public async Task A_link_click_fires_navigate_and_a_canceled_navigate_keeps_the_page()
     {
