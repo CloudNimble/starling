@@ -2,6 +2,7 @@
 using AwesomeAssertions;
 using Starling.Dom;
 using Starling.Js.Runtime;
+using Starling.Net;
 using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
@@ -85,6 +86,45 @@ public sealed class AbortSignalTests
     }
 
     [SpecFact]
+    [Spec(Dom, "https://dom.spec.whatwg.org/#abortsignal-dependent-signals", "dependent signals")]
+    [DataRow("AbortSignal.any([c.signal])")]
+    [DataRow("new Request('http://localhost/x', { signal: c.signal }).signal")]
+    public void Dropped_dependents_of_a_long_lived_signal_are_released(string dependent)
+    {
+        var runtime = NewWindowWithFetch(out var http);
+        using var client = http;
+
+        FetchTests.Eval(runtime, $$"""
+            var c = new AbortController();
+            for (var i = 0; i < 100000; i++) { {{dependent}}; }
+            """);
+        CollectGarbage();
+
+        var source = ((AbortControllerObject)runtime.GetGlobal("c").AsObject).Signal;
+        source.TrackedDependentCount.Should().BeLessThan(100);
+    }
+
+    [SpecFact]
+    [Spec(Dom, "https://dom.spec.whatwg.org/#abortsignal-dependent-signals", "dependent signals")]
+    public void A_dropped_dependent_with_an_abort_listener_still_aborts()
+    {
+        var runtime = NewWindow();
+
+        FetchTests.Eval(runtime, """
+            var c = new AbortController();
+            var log = [];
+            (function () {
+              AbortSignal.any([c.signal]).addEventListener('abort', function (e) { log.push(e.target.reason); });
+              AbortSignal.any([c.signal]).onabort = function (e) { log.push('handler'); };
+            })();
+            """);
+        CollectGarbage();
+        FetchTests.Eval(runtime, "c.abort('stop'); globalThis.result = log.join();");
+
+        runtime.GetGlobal("result").AsString.Should().Be("stop,handler");
+    }
+
+    [SpecFact]
     [Spec(Dom, "https://dom.spec.whatwg.org/#dom-abortsignal-timeout", "AbortSignal.timeout")]
     public async Task Timeout_aborts_with_a_TimeoutError()
     {
@@ -98,6 +138,24 @@ public sealed class AbortSignalTests
         await page.PumpUntilLogged(2);
 
         page.Log.Should().Equal("false", "TimeoutError");
+    }
+
+    private static JsRuntime NewWindowWithFetch(out StarlingHttpClient http)
+    {
+        var doc = new Document();
+        doc.AppendChild(doc.CreateElement("html"));
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("http://localhost/"), new WindowInstallOptions());
+        http = new StarlingHttpClient();
+        FetchBinding.Install(runtime, http, doc);
+        return runtime;
+    }
+
+    private static void CollectGarbage()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
     }
 
     private static JsRuntime NewWindow()

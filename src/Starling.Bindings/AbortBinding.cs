@@ -159,11 +159,18 @@ internal sealed class AbortSignalObject : JsObject
     // a source reaches every dependent in one step, however deeply AbortSignal.any
     // calls were nested.
     private readonly List<AbortSignalObject> _sourceSignals = [];
-    private readonly List<AbortSignalObject> _dependentSignals = [];
+
+    // The DOM Standard holds dependents weakly. A source keeps a dependent alive
+    // only while aborting it can be observed: it has abort algorithms or abort
+    // listeners. A dropped dependent is then collected and pruned.
+    private readonly List<WeakReference<AbortSignalObject>> _dependentSignals = [];
+    private readonly HashSet<AbortSignalObject> _observedDependents = [];
+    private int _pruneAt = 16;
     private bool _dependent;
 
     private AbortSignalObject(JsObject prototype) : base(prototype)
     {
+        HostTarget = new AbortSignalTarget(this);
     }
 
     public bool Aborted => !Reason.IsUndefined;
@@ -171,7 +178,17 @@ internal sealed class AbortSignalObject : JsObject
     /// <summary>The abort reason; undefined while the signal is not aborted.</summary>
     public JsValue Reason { get; private set; } = JsValue.Undefined;
 
-    public InMemoryEventTarget HostTarget { get; } = new();
+    public EventTarget HostTarget { get; }
+
+    /// <summary>The dependents this source still tracks, after dropping collected ones.</summary>
+    internal int TrackedDependentCount
+    {
+        get
+        {
+            Prune();
+            return _dependentSignals.Count;
+        }
+    }
 
     /// <summary>A new signal of <paramref name="realm"/> that is not aborted.</summary>
     public static AbortSignalObject Create(JsRealm realm)
@@ -220,7 +237,43 @@ internal sealed class AbortSignalObject : JsObject
         if (!_sourceSignals.Contains(source))
         {
             _sourceSignals.Add(source);
-            source._dependentSignals.Add(this);
+            source.AddDependent(this);
+        }
+    }
+
+    private void AddDependent(AbortSignalObject dependent)
+    {
+        if (_dependentSignals.Count >= _pruneAt)
+        {
+            Prune();
+            _pruneAt = Math.Max(16, _dependentSignals.Count * 2);
+        }
+
+        _dependentSignals.Add(new WeakReference<AbortSignalObject>(dependent));
+    }
+
+    private void Prune() => _dependentSignals.RemoveAll(static d => !d.TryGetTarget(out _));
+
+    /// <summary>Keeps this dependent alive from its sources while aborting it
+    /// can be observed.</summary>
+    internal void UpdateObserved()
+    {
+        if (!_dependent)
+        {
+            return;
+        }
+
+        var observed = !Aborted && (_algorithms.Count > 0 || HostTarget.HasEventListener("abort"));
+        foreach (var source in _sourceSignals)
+        {
+            if (observed)
+            {
+                source._observedDependents.Add(this);
+            }
+            else
+            {
+                source._observedDependents.Remove(this);
+            }
         }
     }
 
@@ -235,10 +288,15 @@ internal sealed class AbortSignalObject : JsObject
 
         var registration = new AbortAlgorithm(this, algorithm);
         _algorithms.Add(registration);
+        UpdateObserved();
         return registration;
     }
 
-    internal void RemoveAlgorithm(AbortAlgorithm algorithm) => _algorithms.Remove(algorithm);
+    internal void RemoveAlgorithm(AbortAlgorithm algorithm)
+    {
+        _algorithms.Remove(algorithm);
+        UpdateObserved();
+    }
 
     /// <summary>DOM "signal abort". An undefined <paramref name="reason"/>
     /// becomes a new "AbortError" DOMException.</summary>
@@ -251,15 +309,17 @@ internal sealed class AbortSignalObject : JsObject
 
         Reason = reason.IsUndefined ? DomExceptionBinding.Make(realm, "AbortError", "The operation was aborted.") : reason;
         var dependentsToAbort = new List<AbortSignalObject>();
-        foreach (var dependent in _dependentSignals)
+        foreach (var weak in _dependentSignals)
         {
-            if (!dependent.Aborted)
+            if (weak.TryGetTarget(out var dependent) && !dependent.Aborted)
             {
                 dependent.Reason = Reason;
                 dependentsToAbort.Add(dependent);
             }
         }
 
+        _dependentSignals.Clear();
+        _observedDependents.Clear();
         RunAbortSteps();
         foreach (var dependent in dependentsToAbort)
         {
@@ -277,12 +337,26 @@ internal sealed class AbortSignalObject : JsObject
         }
 
         HostTarget.DispatchEvent(new Event("abort") { IsTrusted = true });
+        UpdateObserved();
     }
 
     public static AbortSignalObject Require(JsRealm realm, JsValue thisValue) =>
         thisValue.IsObject && thisValue.AsObject is AbortSignalObject signal
             ? signal
             : throw new JsThrow(realm.NewTypeError("'this' is not an AbortSignal"));
+}
+
+/// <summary>The event target of an <c>AbortSignal</c>. It tells the signal
+/// when abort listeners come and go.</summary>
+internal sealed class AbortSignalTarget(AbortSignalObject signal) : EventTarget
+{
+    protected override void ListenersChanged(string type)
+    {
+        if (type == "abort")
+        {
+            signal.UpdateObserved();
+        }
+    }
 }
 
 internal sealed class AbortControllerObject(JsObject prototype, AbortSignalObject signal) : JsObject(prototype)
