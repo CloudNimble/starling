@@ -38,6 +38,7 @@ internal sealed class SharedHostWindow : IDisposable
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
+            CanvasHost = null,
             WindowState = new WindowState(new WebStorage(), new WebStorage(), hub, locks, history,
                 new Js.Hosting.IndexedDb.IndexedDbStorage(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), new SessionClipboard(),
                 NavigationTiming.StartNow(NavigationTimingType.Navigate)),
