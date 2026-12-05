@@ -54,16 +54,19 @@ public sealed class PageSessionWindowHostTests
     public async Task A_frame_lists_its_parent_origin_and_cannot_close_itself()
     {
         using var files = new Pages();
-        files.Write("child.html", "<p>child</p>");
+        // Two file: pages are cross-origin, so the frame reports by postMessage.
+        files.Write("child.html", """
+            <script>parent.postMessage([location.ancestorOrigins.length, location.ancestorOrigins.item(0)].join(), '*');</script>
+            """);
         var url = files.Write("parent.html", """
-            <iframe src="child.html"></iframe>
             <script>
-            window.addEventListener('load', () => {
+            window.onmessage = (e) => {
               var w = document.querySelector('iframe').contentWindow;
               w.close();
-              document.title = [w.location.ancestorOrigins.length, w.location.ancestorOrigins.item(0), w.closed].join();
-            });
+              document.title = [e.data, w.closed].join();
+            };
             </script>
+            <iframe src="child.html"></iframe>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
 
