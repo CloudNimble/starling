@@ -347,7 +347,7 @@ internal sealed partial class ImageFetcher
             {
                 if (element.GetAttribute("href") is { } href && !string.IsNullOrWhiteSpace(href))
                 {
-                    if (UrlParser.Parse(href, _documentUrl) is { IsOk: true } parsed)
+                    if (UrlParser.Parse(href, _documentUrl) is { IsOk: true } parsed && Bindings.DocumentDirectives.AllowsBase(element, parsed.Value))
                     {
                         baseUrl = parsed.Value;
                     }

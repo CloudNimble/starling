@@ -190,10 +190,71 @@ public static partial class IFrameBinding
     private static Url.Url? WithoutFragment(string url) =>
         Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value with { Fragment = null } : null;
 
+    /// <summary>Whether the document at <paramref name="url"/> may load into
+    /// <paramref name="frame"/>: CSP <c>frame-ancestors</c> (§6.4.2.1) when an
+    /// enforced policy of the response has it, else <c>X-Frame-Options</c>.</summary>
+    private static bool AllowsEmbedding(JsRealm realm, Element frame, string url, Net.FrameResources.FrameDocument body)
+    {
+        if (body.Policies is { IsEmpty: false } policies && Url.UrlParser.Parse(url) is { IsOk: true } response)
+        {
+            var list = new Net.Csp.CspList(Net.Csp.CspSelfOrigin.Of(Url.Origin.Of(response.Value), response.Value), policies);
+            if (!AncestorsAllowed(realm, frame, list, response.Value))
+            {
+                return false;
+            }
+
+            // HTML "check a navigation response's adherence to X-Frame-Options" step 2.
+            foreach (var policy in policies)
+            {
+                if (policy.Disposition == Net.Csp.CspDisposition.Enforce && policy.SourceListOf(Net.Csp.CspDirective.FrameAncestors) is not null)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return AllowsXFrameOptions(realm, frame, url, body.XFrameOptions);
+    }
+
+    // CSP §6.4.2.1: every ancestor's origin must match. A loop bounded by the frame depth.
+    private static bool AncestorsAllowed(JsRealm realm, Element frame, Net.Csp.CspList list, Url.Url response)
+    {
+        var resource = new Net.Csp.CspResource.Url(response);
+        var document = frame.OwnerDocument;
+        for (var steps = 0; document is not null && steps <= MaxFrameDepth; steps++)
+        {
+            var origin = EnvironmentOrigins.Of(realm, document);
+            var ancestor = origin.IsOpaque ? null : Url.UrlParser.Parse(origin.Serialize()) is { IsOk: true } parsed ? parsed.Value : null;
+            if (ancestor is null
+                ? HasEnforcedFrameAncestors(list)
+                : list.CheckDocumentDirective(Net.Csp.CspDirective.FrameAncestors, ancestor, resource).Blocked)
+            {
+                return false;
+            }
+
+            document = ContainerOf(document)?.OwnerDocument;
+        }
+
+        return true;
+    }
+
+    // An opaque origin has no URL, so no source expression matches it.
+    private static bool HasEnforcedFrameAncestors(Net.Csp.CspList list)
+    {
+        foreach (var policy in list.Policies)
+        {
+            if (policy.Disposition == Net.Csp.CspDisposition.Enforce && policy.SourceListOf(Net.Csp.CspDirective.FrameAncestors) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>HTML "check a navigation response's adherence to <c>X-Frame-Options</c>"
-    /// for a document at <paramref name="url"/> loading into <paramref name="frame"/>.
-    /// CSP <c>frame-ancestors</c> is not enforced, so it does not override the header.</summary>
-    private static bool AllowsEmbedding(JsRealm realm, Element frame, string url, IReadOnlyList<string> headerValues)
+    /// for a document at <paramref name="url"/> loading into <paramref name="frame"/>.</summary>
+    private static bool AllowsXFrameOptions(JsRealm realm, Element frame, string url, IReadOnlyList<string> headerValues)
     {
         var options = new List<string>();
         foreach (var value in headerValues)

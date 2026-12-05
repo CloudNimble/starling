@@ -441,7 +441,7 @@ public static partial class IFrameBinding
                 session?.EndFrameLoad();
                 try
                 {
-                    if (body is not null && !AllowsEmbedding(parentRealm, frame, resolved, body.XFrameOptions))
+                    if (body is not null && !AllowsEmbedding(parentRealm, frame, resolved, body))
                     {
                         IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
                         refused = true;
@@ -679,7 +679,7 @@ public static partial class IFrameBinding
                 parentEnv.Http, resolved, FrameDestination(frame), EnvironmentPolicies.ForElement(parentRealm, frame), CancellationToken.None).GetAwaiter().GetResult();
             session?.EndFrameLoad();
             session = null;
-            if (body is not null && AllowsEmbedding(parentRealm, frame, resolved, body.XFrameOptions))
+            if (body is not null && AllowsEmbedding(parentRealm, frame, resolved, body))
             {
                 LoadIntoFrame(ctx, parentEnv, resolved, body);
             }

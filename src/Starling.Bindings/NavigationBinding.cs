@@ -791,6 +791,11 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return false;
         }
 
+        if (Url.UrlParser.Parse(target.Url) is { IsOk: true } action && !DocumentDirectives.AllowsFormAction(Document, action.Value))
+        {
+            return true;
+        }
+
         // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
         var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
         var outcome = NavigationOutcome.Handled;
