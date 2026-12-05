@@ -165,6 +165,7 @@ internal sealed class DedicatedWorkerScope
         CryptoBinding.Install(_runtime);
         FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _location.Origin);
         WebAssemblyBinding.Install(_runtime);
+        GeometryBindings.Install(realm);
 
         InstallGlobalScope();
         RemoveWindowOnlyInterfaces();

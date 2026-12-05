@@ -593,6 +593,65 @@ public sealed class WorkerTests
         page.Log.Should().Equal("RangeError", "got:small");
     }
 
+    private const string StressSource = """
+        async function stress(n, who) {
+            var errors = [], ok = 0;
+            var abc = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+            for (var i = 0; i < n; i++) {
+                try {
+                    var url = new URL('../p/' + i + '?q=' + who + '#h', 'https://example.test/a/b/');
+                    var text = new TextDecoder().decode(new TextEncoder().encode('é' + i + who));
+                    var digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc'))))
+                        .map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+                    var blob = new Blob(['x' + i, who], { type: 'text/plain' });
+                    var stream = new ReadableStream({ start: function (c) { c.enqueue(i); c.enqueue(who); c.close(); } });
+                    var reader = stream.getReader(), chunks = [];
+                    for (var r = await reader.read(); !r.done; r = await reader.read()) { chunks.push(r.value); }
+                    var channel = new MessageChannel();
+                    var echoed = await new Promise(function (resolve) {
+                        channel.port2.onmessage = function (e) { resolve(e.data); };
+                        channel.port1.postMessage({ i: i, who: who, list: [i, who] });
+                    });
+                    var clone = structuredClone({ point: new DOMPoint(i, 2), blob: blob, map: new Map([[i, who]]), bytes: new Uint8Array([i & 255]) });
+                    var facts = [
+                        url.href === 'https://example.test/a/p/' + i + '?q=' + who + '#h', text === 'é' + i + who, digest === abc,
+                        (await blob.text()) === 'x' + i + who, chunks.join(',') === i + ',' + who,
+                        echoed.i === i && echoed.list[1] === who, clone.point.x === i, (await clone.blob.text()) === 'x' + i + who,
+                        clone.map.get(i) === who, clone.bytes[0] === (i & 255), ('e\u0301' + i).normalize('NFC') === 'é' + i];
+                    if (facts.every(function (f) { return f === true; })) { ok++; } else { errors.push(i + ':' + facts.join(',')); }
+                } catch (e) {
+                    errors.push(i + ':' + e.name + ':' + e.message);
+                }
+            }
+            return who + ':' + ok + ':' + errors.slice(0, 3).join(' / ');
+        }
+        """;
+
+    [SpecFact]
+    [Spec("html", RunUrl, RunSection)]
+    public async Task Workers_and_the_page_use_shared_web_apis_at_the_same_time()
+    {
+        const int Iterations = 150;
+        var worker = DataWorker(StressSource + "onmessage = async function (e) { postMessage(await stress(e.data.n, e.data.who)); };");
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            {{StressSource}}
+            for (var w = 0; w < 4; w++) {
+                var worker = new Worker({{worker}});
+                worker.onmessage = function (e) { log(e.data); };
+                worker.onerror = function (e) { log('error:' + e.message); };
+                worker.postMessage({ n: {{Iterations}}, who: 'w' + w });
+            }
+            stress({{Iterations}}, 'page').then(log);
+            """);
+
+        await page.PumpUntilLogged(5, timeoutMs: 60_000);
+
+        page.Log.Should().BeEquivalentTo(
+            $"page:{Iterations}:", $"w0:{Iterations}:", $"w1:{Iterations}:", $"w2:{Iterations}:", $"w3:{Iterations}:");
+        page.Errors.Should().BeEmpty();
+    }
+
     [SpecFact]
     [Spec("html", WorkersUrl, WorkersSection)]
     public void A_page_cannot_start_unbounded_worker_threads()

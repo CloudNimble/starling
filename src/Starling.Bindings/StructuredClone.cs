@@ -213,7 +213,7 @@ internal static class StructuredClone
 
         JsObject Geometry(Value value)
         {
-            GeometryBindings.InstallWindow(realm);
+            GeometryBindings.Install(realm);
             object implementation = value switch
             {
                 Value.Point p => p.Mutable ? new DomPoint(p.X, p.Y, p.Z, p.W) : new DomPointReadOnly(p.X, p.Y, p.Z, p.W),
