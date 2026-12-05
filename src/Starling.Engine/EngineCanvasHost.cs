@@ -18,9 +18,10 @@ internal static class EngineCanvasHost
     {
         var (documentUrl, documentOrigin) = client;
         return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
-            HtmlImageElements.HasRequests(element) ? RequestState(element)
+            HtmlImageElements.HasRequests(element) ? RequestState(images, element)
             : images.TryResolve(element, out var resolved)
-                ? new CanvasImageState.Available(new CanvasImage(resolved.Source, element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin)))
+                ? new CanvasImageState.Available(new CanvasImage(
+                    images.HandToCanvas(resolved.Source), element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin)))
                 : images.HasFailed(element) ? new CanvasImageState.Broken() : new CanvasImageState.Pending())
         {
             DecodeImage = DecodeOrNull,
@@ -28,9 +29,9 @@ internal static class EngineCanvasHost
     }
 
     // HTML §4.12.5.1.15: the current request decides, and an opaque response taints.
-    private static CanvasImageState RequestState(Element image) =>
+    private static CanvasImageState RequestState(ImageFetcher images, Element image) =>
         HtmlImageElements.CurrentImage(image) is { } loaded
-            ? new CanvasImageState.Available(new CanvasImage(loaded.Image, loaded.CorsSameOrigin))
+            ? new CanvasImageState.Available(new CanvasImage(images.HandToCanvas(loaded.Image), loaded.CorsSameOrigin))
             : HtmlImageElements.IsBroken(image) ? new CanvasImageState.Broken() : new CanvasImageState.Pending();
 
     private static DecodedImage? DecodeOrNull(ReadOnlyMemory<byte> bytes)

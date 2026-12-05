@@ -10,10 +10,10 @@ internal sealed partial class ImageFetcher
     // The decoded images the fetch cache holds, charged against MaxDecodedBytes.
     // An image no element, CSS reference or recent request uses is released in
     // least-recently-used order when a new one needs room. Release drops the
-    // cache's references but not the pixels, because an ImageBitmap, a canvas
-    // pattern or a display list may still draw them. The charge stays until the
-    // garbage collector frees them, so script that keeps released images alive
-    // still runs out of budget.
+    // cache's references but not the pixels, because a display list or canvas
+    // object may still draw them. An image handed to a canvas, which an
+    // ImageBitmap or pattern can keep, stays charged until the garbage collector
+    // frees it, so script that keeps released images alive runs out of budget.
     private readonly ConcurrentDictionary<DecodedImage, CacheEntry> _entries = new(ReferenceEqualityComparer.Instance);
     private readonly List<(WeakReference<DecodedImage> Image, long Bytes)> _released = [];
     private readonly Lock _cacheLock = new();
@@ -39,6 +39,8 @@ internal sealed partial class ImageFetcher
         // Decoded but not yet handed to the element or style that asked for it.
         public bool Fresh = true;
 
+        public bool HandedToCanvas;
+
         public readonly List<WeakReference<Element>> Claimants = [];
     }
 
@@ -56,13 +58,6 @@ internal sealed partial class ImageFetcher
             if (_decodedBytes + bytes > _limits.MaxDecodedBytes)
             {
                 Sweep(bytes);
-
-                // The released images may only be waiting for a collection.
-                if (_released.Count > 0)
-                {
-                    GC.Collect();
-                    PruneReleased();
-                }
             }
 
             if (_decodedBytes + bytes > _limits.MaxDecodedBytes)
@@ -118,6 +113,20 @@ internal sealed partial class ImageFetcher
         }
     }
 
+    /// <summary>Marks <paramref name="image"/> as given to a canvas, which may keep it past its release.</summary>
+    public DecodedImage HandToCanvas(DecodedImage image)
+    {
+        if (_entries.TryGetValue(image, out var entry))
+        {
+            lock (_cacheLock)
+            {
+                entry.HandedToCanvas = true;
+            }
+        }
+
+        return image;
+    }
+
     private void Pin(DecodedImage image)
     {
         if (_entries.TryGetValue(image, out var entry))
@@ -149,22 +158,36 @@ internal sealed partial class ImageFetcher
         return false;
     }
 
+    // Releases unused entries in least-recently-used order until the new image
+    // fits. A released image whose pixels are still referenced stays charged, so
+    // each round collects garbage and releases more when the first ones live on.
     private void Sweep(long needed)
     {
-        var unused = _entries.Values.Where(entry => !InUse(entry)).OrderBy(static entry => entry.LastUse).ToList();
-        var freed = 0L;
-        foreach (var entry in unused)
+        const int MaxRounds = 3;
+        var unused = new Queue<CacheEntry>(_entries.Values.Where(entry => !InUse(entry)).OrderBy(static entry => entry.LastUse));
+        _cssEpoch++;
+        for (var round = 0; round < MaxRounds && _decodedBytes + needed > _limits.MaxDecodedBytes; round++)
         {
-            if (_decodedBytes - freed + needed <= _limits.MaxDecodedBytes)
+            var freed = 0L;
+            while (unused.Count > 0 && _decodedBytes - freed + needed > _limits.MaxDecodedBytes)
             {
-                break;
+                var entry = unused.Dequeue();
+                Release(entry);
+                freed += entry.Bytes;
             }
 
-            Release(entry);
-            freed += entry.Bytes;
-        }
+            if (_released.Count == 0)
+            {
+                return;
+            }
 
-        _cssEpoch++;
+            GC.Collect();
+            PruneReleased();
+            if (unused.Count == 0)
+            {
+                return;
+            }
+        }
     }
 
     private void PruneReleased()
@@ -184,7 +207,14 @@ internal sealed partial class ImageFetcher
     private void Release(CacheEntry entry)
     {
         _entries.TryRemove(entry.Image, out _);
-        _released.Add((new WeakReference<DecodedImage>(entry.Image), entry.Bytes));
+        if (entry.HandedToCanvas)
+        {
+            _released.Add((new WeakReference<DecodedImage>(entry.Image), entry.Bytes));
+        }
+        else
+        {
+            _decodedBytes -= entry.Bytes;
+        }
         foreach (var (key, fetched) in _fetched)
         {
             if (ReferenceEquals(fetched.Image, entry.Image))
