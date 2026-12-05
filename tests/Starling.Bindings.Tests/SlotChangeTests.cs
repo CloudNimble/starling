@@ -15,7 +15,7 @@ public sealed class SlotChangeTests
         using var page = new SessionPage();
         page.Run("""
             var events = [];
-            function watch(slot, label) { slot.addEventListener('slotchange', function (e) { events.push(label + ':' + (e.target === slot) + ':' + e.bubbles + ':' + e.composed); }); }
+            function watch(slot, label) { slot.addEventListener('slotchange', function (e) { events.push(label + ':' + (e.target === slot && e.isTrusted) + ':' + e.bubbles + ':' + e.composed); }); }
             function flush() { var out = events.join(' ') || '-'; events = []; log(out); }
             """ + setup);
         foreach (var step in steps)

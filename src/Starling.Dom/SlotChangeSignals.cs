@@ -183,7 +183,7 @@ public static class SlotChangeSignals
         state.Pending.Clear();
         foreach (var slot in slots)
         {
-            slot.DispatchEvent(new Event("slotchange", new EventInit(Bubbles: true)));
+            slot.DispatchEvent(new Event("slotchange", new EventInit(Bubbles: true)) { IsTrusted = true });
         }
     }
 
