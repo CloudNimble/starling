@@ -85,37 +85,11 @@ public sealed class AnimationCompositor
             _beforeChange.AddOrUpdate(element, staticStyle);
         }
 
-        // 3. Collect overrides — union of properties touched by an active
-        //    animation and properties with an active transition. Transition
-        //    wins (§3.2). GetEffective returns null when nothing is in
-        //    flight, so the natural cascade value wins by default.
-        Dictionary<PropertyId, CssValue>? overrides = null;
-        var resolve = KeyframeValueResolver(element, staticStyle);
-
-        foreach (var prop in _animations.ActiveProperties(element))
-        {
-            var animVal = _animations.GetEffective(element, prop, resolve);
-            if (animVal is null)
-            {
-                continue;
-            }
-
-            (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = animVal;
-        }
-
-        foreach (var prop in _transitions.ActiveProperties(element))
-        {
-            var transVal = _transitions.GetEffective(element, prop);
-            if (transVal is null)
-            {
-                continue;
-            }
-
-            (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = transVal;
-        }
-
-        return overrides is null ? staticStyle : staticStyle.WithOverrides(overrides);
+        // 3. Overlay the animation and transition samples. A transition
+        //    applies at the transition origin and wins (§3.2).
+        return Overlay(element, staticStyle);
     }
+
 
     /// <summary>
     /// Sampling-only compose: overlays the current animation + transition
@@ -136,12 +110,21 @@ public sealed class AnimationCompositor
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(baseStyle);
 
+        return Overlay(element, baseStyle);
+    }
+
+    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle)
+    {
         Dictionary<PropertyId, CssValue>? overrides = null;
         var resolve = KeyframeValueResolver(element, baseStyle);
 
+        // Each effect composites over the underlying value: the cascaded
+        // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var prop in _animations.ActiveProperties(element))
         {
-            var animVal = _animations.GetEffective(element, prop, resolve);
+            var animVal = baseStyle.TryGet(prop, out var underlying)
+                ? _animations.GetEffective(element, prop, underlying, resolve)
+                : _animations.GetEffective(element, prop, resolve);
             if (animVal is null)
             {
                 continue;

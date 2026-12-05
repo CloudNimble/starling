@@ -1,5 +1,6 @@
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Css.WebAnimations;
 using Starling.Dom;
 
 namespace Starling.Css.Animations;
@@ -13,12 +14,11 @@ namespace Starling.Css.Animations;
 /// Lifecycle: the cascade calls <see cref="OnValueChanged"/> for each
 /// property whose computed value changed on an element. If the property is
 /// listed in <c>transition-property</c> (or covered by <c>all</c>), a new
-/// <see cref="ActiveTransition"/> replaces any prior one for that
-/// (element, property) tuple. The
-/// engine-driver ticks <see cref="Tick"/> from its frame loop
-/// (intended to plug into the event-loop's <c>requestAnimationFrame</c>
-/// queue once that's wired up — see WP notes); each tick advances the
-/// progress and removes completed transitions.
+/// <see cref="CssTransition"/> replaces any prior one for that
+/// (element, property) tuple. Each transition is a Web Animations object in
+/// the document's <see cref="DocumentAnimations"/>, so script can pause,
+/// seek or cancel it. <see cref="Tick"/> advances the document clock and
+/// retires finished and canceled transitions.
 /// </para>
 /// <para>
 /// The engine is single-threaded and not thread-safe; pages own their own
@@ -27,10 +27,8 @@ namespace Starling.Css.Animations;
 /// </summary>
 public sealed class TransitionEngine
 {
-    private readonly Dictionary<(Element, PropertyId), ActiveTransition> _active
+    private readonly Dictionary<(Element, PropertyId), Entry> _active
         = new(ActiveKeyComparer.Instance);
-
-    private double _nowMs;
 
     // Pending transition DOM-event facts (transitionrun / transitionstart /
     // transitionend / transitioncancel) recorded as transitions are created,
@@ -40,43 +38,40 @@ public sealed class TransitionEngine
     // mutate the DOM.
     private readonly List<AnimationEventRecord> _pendingEvents = new();
 
-    /// <summary>
-    /// Snapshot of an active transition for a given (element, property).
-    /// Immutable once created — a new value for the same key replaces the
-    /// record rather than mutating it. (The single exception is
-    /// <see cref="ActiveTransition.StartEventFired"/>, DOM-event bookkeeping
-    /// that does not affect sampling.)
-    /// </summary>
-    public sealed record ActiveTransition(
-        Element Element,
-        PropertyId Property,
-        CssValue From,
-        CssValue To,
-        double StartMs,
-        double DurationMs,
-        double DelayMs,
-        TimingFunction TimingFunction)
+    public TransitionEngine()
+        : this(new DocumentAnimations())
     {
-        public double EndMs => StartMs + DelayMs + DurationMs;
+    }
 
-        /// <summary>True once the <c>transitionstart</c> DOM-event fact was
-        /// queued (the playback head entered the active phase). Event
-        /// bookkeeping only — sampling never reads it.</summary>
-        internal bool StartEventFired;
+    /// <summary>An engine whose transitions live in <paramref name="document"/>.</summary>
+    public TransitionEngine(DocumentAnimations document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        Document = document;
+    }
+
+    /// <summary>The document animation state that holds every transition.</summary>
+    public DocumentAnimations Document { get; }
+
+    private sealed class Entry(CssTransition transition)
+    {
+        public CssTransition Transition { get; } = transition;
+
+        // True once transitionstart was queued (the playback head entered
+        // the active phase).
+        public bool StartEventFired;
     }
 
     /// <summary>
-    /// Current monotonic clock in milliseconds — the engine's notion of
-    /// "now". Tests advance this directly via <see cref="Tick"/>; the host
-    /// is expected to feed it monotonic time (e.g.,
-    /// <see cref="System.Diagnostics.Stopwatch.GetTimestamp"/>-derived).
+    /// Current clock in milliseconds — the engine's notion of "now". Tests
+    /// advance this directly via <see cref="Tick"/>.
     /// </summary>
-    public double NowMs => _nowMs;
+    public double NowMs => Document.Now;
 
-    /// <summary>Number of in-flight transitions; primarily exposed for tests / diagnostics.</summary>
+    /// <summary>Number of running transitions; primarily exposed for tests / diagnostics.</summary>
     public int ActiveCount => _active.Count;
 
-    /// <summary>The elements with at least one in-flight transition. Incremental
+    /// <summary>The elements with at least one running transition. Incremental
     /// layout marks these dirty every frame — a transition changes their computed
     /// style off the clock, with no DOM mutation to record.</summary>
     public IEnumerable<Element> ActiveElements
@@ -89,6 +84,11 @@ public sealed class TransitionEngine
             }
         }
     }
+
+    /// <summary>The running transition of <paramref name="property"/> on
+    /// <paramref name="element"/>, or null.</summary>
+    public CssTransition? GetTransition(Element element, PropertyId property)
+        => _active.TryGetValue((element, property), out var entry) ? entry.Transition : null;
 
     /// <summary>
     /// Reports that <paramref name="property"/> changed from
@@ -114,7 +114,7 @@ public sealed class TransitionEngine
 
         var key = (element, property);
         _active.TryGetValue(key, out var prior);
-        var fromValue = prior is null ? previousValue : Sample(prior, _nowMs);
+        var fromValue = prior is null ? previousValue : Sample(prior.Transition) ?? previousValue;
 
         if (!TryReadLayer(property, readProperty, out var layer)
             || !Interpolator.CanInterpolate(property, fromValue, newValue))
@@ -123,8 +123,7 @@ public sealed class TransitionEngine
             {
                 // It leaves the set of running transitions early, so
                 // transitioncancel fires (CSS Transitions 2).
-                QueueEvent(AnimationEventKind.TransitionCancel, prior);
-                _active.Remove(key);
+                Cancel(key, prior);
             }
             return;
         }
@@ -132,30 +131,23 @@ public sealed class TransitionEngine
         if (prior is not null)
         {
             // The live host re-runs the cascade every animation frame, so the
-            // same target arrives repeatedly. Restarting would reset StartMs and
-            // the transition would never settle.
-            if (CssValueEquality.DeepEquals(prior.To, newValue))
+            // same target arrives repeatedly. Restarting would reset the start
+            // time and the transition would never settle.
+            if (CssValueEquality.DeepEquals(prior.Transition.To, newValue))
             {
                 return;
             }
 
-            QueueEvent(AnimationEventKind.TransitionCancel, prior);
+            Cancel(key, prior);
         }
 
-        var created = new ActiveTransition(
-            Element: element,
-            Property: property,
-            From: fromValue,
-            To: newValue,
-            StartMs: _nowMs,
-            DurationMs: layer.DurationMs,
-            DelayMs: layer.DelayMs,
-            TimingFunction: layer.TimingFunction);
+        var created = new Entry(new CssTransition(
+            Document, element, property, fromValue, newValue, layer.DurationMs, layer.DelayMs, layer.TimingFunction));
         _active[key] = created;
         // transitionrun fires when the transition is created — the start of
         // its delay phase (CSS Transitions 2 §events). transitionstart waits
         // for the active phase and is queued by Tick.
-        QueueEvent(AnimationEventKind.TransitionRun, created);
+        QueueEvent(AnimationEventKind.TransitionRun, created.Transition);
     }
 
     /// <summary>
@@ -166,25 +158,26 @@ public sealed class TransitionEngine
     public CssValue? GetEffective(Element element, PropertyId property)
     {
         var key = (element, property);
-        return _active.TryGetValue(key, out var t) ? Sample(t, _nowMs) : null;
+        return _active.TryGetValue(key, out var t) ? Sample(t.Transition) : null;
     }
 
     /// <summary>
-    /// Advance the engine clock to <paramref name="nowMs"/> and prune any
-    /// transitions that finished at or before this tick. Returns the number
-    /// of transitions completed during this tick — non-zero means the host
-    /// should request a re-paint.
+    /// Advance the document clock to <paramref name="nowMs"/> on the host's
+    /// scale and retire the transitions that finished or that script
+    /// canceled. Returns the number of transitions completed during this tick
+    /// — non-zero means the host should request a re-paint.
     /// </summary>
     public int Tick(double nowMs)
     {
-        if (nowMs < _nowMs)
-        {
-            // Time going backwards is a programming error — clamp to avoid
-            // negative progress and a corrupted sample.
-            nowMs = _nowMs;
-        }
+        Document.AdvanceClock(FrameClockSource.Host, nowMs);
+        Document.UpdateAnimations();
+        return Update();
+    }
 
-        _nowMs = nowMs;
+    /// <summary>Retires finished and canceled transitions at the document's
+    /// current time and queues their event facts.</summary>
+    internal int Update()
+    {
         if (_active.Count == 0)
         {
             return 0;
@@ -192,23 +185,34 @@ public sealed class TransitionEngine
 
         var completed = 0;
         List<(Element, PropertyId)>? toRemove = null;
-        foreach (var (key, t) in _active)
+        foreach (var (key, entry) in _active)
         {
-            if (!t.StartEventFired && _nowMs >= t.StartMs + t.DelayMs)
+            var transition = entry.Transition;
+            var state = transition.PlayState;
+            if (state == WebAnimations.AnimationPlayState.Idle)
+            {
+                QueueEvent(AnimationEventKind.TransitionCancel, transition);
+                (toRemove ??= []).Add(key);
+                continue;
+            }
+
+            if (!entry.StartEventFired && transition.CurrentTime >= transition.Effect!.Timing.Delay)
             {
                 // The playback head entered the active phase: transitionstart
                 // (CSS Transitions 2 §events). A tick that jumps straight past
                 // the end still queues start first, then end below — in order.
-                t.StartEventFired = true;
-                QueueEvent(AnimationEventKind.TransitionStart, t);
+                entry.StartEventFired = true;
+                QueueEvent(AnimationEventKind.TransitionStart, transition);
             }
-            if (_nowMs >= t.EndMs)
+
+            if (state == WebAnimations.AnimationPlayState.Finished && transition.PlaybackRate > 0)
             {
                 completed++;
-                QueueEvent(AnimationEventKind.TransitionEnd, t);
+                QueueEvent(AnimationEventKind.TransitionEnd, transition);
                 (toRemove ??= []).Add(key);
             }
         }
+
         if (toRemove is not null)
         {
             foreach (var k in toRemove)
@@ -221,8 +225,8 @@ public sealed class TransitionEngine
     }
 
     /// <summary>
-    /// Enumerate the <see cref="PropertyId"/>s that currently have an
-    /// in-flight transition for <paramref name="element"/>.
+    /// Enumerate the <see cref="PropertyId"/>s that currently have a
+    /// running transition for <paramref name="element"/>.
     /// </summary>
     public IEnumerable<PropertyId> ActiveProperties(Element element)
     {
@@ -235,7 +239,7 @@ public sealed class TransitionEngine
         }
     }
 
-    /// <summary>True when <paramref name="element"/> has a transition in flight.</summary>
+    /// <summary>True when <paramref name="element"/> has a running transition.</summary>
     public bool HasActiveTransition(Element element)
     {
         foreach (var key in _active.Keys)
@@ -249,8 +253,26 @@ public sealed class TransitionEngine
         return false;
     }
 
+    /// <summary>True when a running transition still advances: playing, not
+    /// paused or finished.</summary>
+    public bool HasInFlight
+    {
+        get
+        {
+            foreach (var entry in _active.Values)
+            {
+                if (entry.Transition.Pending || entry.Transition.PlayState == WebAnimations.AnimationPlayState.Running)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>
-    /// True when at least one in-flight transition on <paramref name="element"/>
+    /// True when at least one running transition on <paramref name="element"/>
     /// targets a layout-affecting property, so incremental layout must recompute
     /// the element. False when every transitioned property is paint- or
     /// composite-only (transform, opacity, color, …) — those need only a repaint.
@@ -276,7 +298,7 @@ public sealed class TransitionEngine
     }
 
     /// <summary>
-    /// Cancel every transition in flight for <paramref name="element"/>.
+    /// Cancel every running transition for <paramref name="element"/>.
     /// Called by the host when an element is detached so we don't leak
     /// Element references through the dictionary.
     /// </summary>
@@ -286,17 +308,20 @@ public sealed class TransitionEngine
         foreach (var k in keys)
         {
             // Destroyed before completing — transitioncancel, not transitionend.
-            QueueEvent(AnimationEventKind.TransitionCancel, _active[k]);
-            _active.Remove(k);
+            Cancel(k, _active[k]);
         }
     }
 
     /// <summary>Reset the engine to an empty state — primarily for tests.</summary>
     public void Reset()
     {
+        foreach (var entry in _active.Values)
+        {
+            entry.Transition.Cancel();
+        }
+
         _active.Clear();
         _pendingEvents.Clear();
-        _nowMs = 0;
     }
 
     /// <summary>True when the engine queued transition DOM-event facts not yet drained.</summary>
@@ -318,40 +343,34 @@ public sealed class TransitionEngine
         _pendingEvents.Clear();
     }
 
+    private void Cancel((Element, PropertyId) key, Entry entry)
+    {
+        QueueEvent(AnimationEventKind.TransitionCancel, entry.Transition);
+        _active.Remove(key);
+        entry.Transition.Cancel();
+    }
+
     /// <summary>Queue one transition DOM-event fact for <paramref name="t"/>.
     /// elapsedTime follows CSS Transitions 2: seconds, excluding the delay
     /// phase — zero for run/start unless the delay is negative, the full
     /// duration for end, and the time spent in the active phase for cancel.</summary>
-    private void QueueEvent(AnimationEventKind kind, ActiveTransition t)
+    private void QueueEvent(AnimationEventKind kind, CssTransition t)
     {
+        var timing = t.Effect!.Timing;
+        var duration = timing.IterationDurationMs;
         var elapsedMs = kind switch
         {
             AnimationEventKind.TransitionRun or AnimationEventKind.TransitionStart
-                => Math.Min(Math.Max(-t.DelayMs, 0), t.DurationMs),
-            AnimationEventKind.TransitionEnd => t.DurationMs,
-            _ => Math.Min(Math.Max(_nowMs - t.StartMs - t.DelayMs, 0), t.DurationMs),
+                => Math.Min(Math.Max(-timing.Delay, 0), duration),
+            AnimationEventKind.TransitionEnd => duration,
+            _ => Math.Min(Math.Max((t.CurrentTime ?? 0) - timing.Delay, 0), duration),
         };
         _pendingEvents.Add(new AnimationEventRecord(
-            t.Element, kind, PropertyName(t.Property), elapsedMs / 1000.0));
+            t.OwningElement!, kind, t.TransitionProperty, elapsedMs / 1000.0));
     }
 
-    private static CssValue Sample(ActiveTransition t, double nowMs)
-    {
-        var elapsed = nowMs - t.StartMs - t.DelayMs;
-        if (elapsed <= 0)
-        {
-            return t.From;
-        }
-
-        if (t.DurationMs <= 0 || elapsed >= t.DurationMs)
-        {
-            return t.To;
-        }
-
-        var linear = elapsed / t.DurationMs;
-        var eased = t.TimingFunction.Evaluate(linear);
-        return Interpolator.Interpolate(t.Property, t.From, t.To, eased);
-    }
+    private static CssValue? Sample(CssTransition t)
+        => t.Effect is KeyframeEffect effect ? effect.Sample(t.Property, underlying: null, resolve: null) : null;
 
     private readonly record struct TransitionLayer(double DurationMs, double DelayMs, TimingFunction TimingFunction);
 

@@ -105,7 +105,7 @@ public sealed partial class PageSession : IAsyncDisposable
             page.Scripting?.UpdateIntersectionObservations(scroll.OffsetX, scroll.OffsetY,
                 page.Viewport.Width, page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
-            _engine.PrepareAnimationFrame(page, _frameTimeMs);
+            _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
             RelayoutIfNeeded();
 
             // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
@@ -188,7 +188,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _hoverStyleTarget = null;
             _lastPointerHit = null;
             _pressTargets.Clear();
-            _engine.PrepareAnimationFrame(_page, 0);
+            _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
             old?.Dispose();
             return Result<PageState, RenderError>.Ok(State());
@@ -248,7 +248,7 @@ public sealed partial class PageSession : IAsyncDisposable
             HoveredElement = old.Style.InteractionContext?.HoveredElement,
             FocusedElement = old.Document.FocusedElement,
         };
-        _engine.PrepareAnimationFrame(old, _frameTimeMs);
+        _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);

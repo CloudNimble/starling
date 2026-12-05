@@ -50,10 +50,6 @@ public static class WindowBinding
     // getBoundingClientRect / offsetWidth / getComputedStyle.
     private static readonly ConditionalWeakTable<JsRealm, ILayoutHost> RealmToLayoutHost = new();
 
-    // realm → animation host (optional): the Web Animations API backend that
-    // element.animate() registers script animations with.
-    private static readonly ConditionalWeakTable<JsRealm, IAnimationHost> RealmToAnimationHost = new();
-
     private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport);
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
@@ -80,11 +76,6 @@ public static class WindowBinding
         if (options.LayoutHost is { } layoutHost)
         {
             RealmToLayoutHost.AddOrUpdate(realm, layoutHost);
-        }
-
-        if (options.AnimationHost is { } animationHost)
-        {
-            RealmToAnimationHost.AddOrUpdate(realm, animationHost);
         }
 
         // 1) EventTarget + Event + Node/Element/Document prototypes.
@@ -266,6 +257,7 @@ public static class WindowBinding
         // 13) CSS-V1 JS-OM: window.CSS namespace (Typed OM numeric factories,
         //     CSS.escape, CSS.registerProperty) + CSSStyleValue.parse.
         CssBinding.Install(realm);
+        WebAnimationsBinding.Install(runtime, document);
 
         // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor,
         //     seeded from the document's @font-face rules.
@@ -309,12 +301,6 @@ public static class WindowBinding
         host.SetRootScrollOffset(x, y);
         return JsValue.Undefined;
     }
-
-    /// <summary>Resolve the optional Web Animations host for the realm; null
-    /// when no engine host was installed (the binding then exposes a no-op
-    /// Animation control surface).</summary>
-    internal static IAnimationHost? AnimationHostForRealm(JsRealm realm)
-        => RealmToAnimationHost.TryGetValue(realm, out var h) ? h : null;
 
     /// <summary>Install <c>window.getComputedStyle(elt, pseudoElt)</c>
     /// (CSSOM §9). Each call returns a new read-only declaration that reads
@@ -763,7 +749,6 @@ public readonly record struct WindowInstallOptions(
     StarlingHttpClient? HttpClient = null,
     CookieJar? CookieJar = null,
     ILayoutHost? LayoutHost = null,
-    IAnimationHost? AnimationHost = null,
     Func<double>? MonotonicTimeMs = null)
 {
     /// <summary>Value of <c>window.devicePixelRatio</c>; null means 1.</summary>

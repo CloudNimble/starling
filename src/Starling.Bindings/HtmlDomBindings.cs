@@ -125,7 +125,7 @@ internal static partial class HtmlDomBindings
             : IFrameBinding.WindowForDocument(realm, self) is { } window ? JsValue.Object(window) : JsValue.Null;
 
     private static partial JsValue DocumentStyleSheets(JsRealm realm, Document self, JsObject wrapper) => CssomBinding.StyleSheetsAccessor(realm, JsValue.Object(wrapper));
-    private static partial JsValue DocumentGetAnimations(JsRealm realm, Document self, JsObject wrapper) => WebAnimationsBinding.GetAnimations(realm, null);
+    private static partial JsValue DocumentGetAnimations(JsRealm realm, Document self, JsObject wrapper) => WebAnimationsBinding.GetTreeAnimations(realm, self);
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
@@ -192,7 +192,7 @@ internal static partial class HtmlDomBindings
             () => WindowBinding.LayoutHostForRealm(realm)?.GetComputedCustomPropertyNames(self) ?? [])));
 
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
-    private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetAnimations(realm, self);
+    private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetElementAnimations(realm, self, args);
 
     private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options) =>
         self.LocalName.Equals("canvas", StringComparison.OrdinalIgnoreCase) && contextId == "2d" ? JsValue.Object(NodeBindings.BuildCanvas2dContext(realm)) : JsValue.Null;

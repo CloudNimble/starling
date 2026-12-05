@@ -294,7 +294,7 @@ public sealed class AnimationCompositorTests
     {
         // CSS Animations 1 §3.2: transitions are layered above animations.
         var engine = MakeEngine("""
-            @keyframes fade { 0% { opacity: 0 } 100% { opacity: 1 } }
+            @keyframes fade { 0% { opacity: 0.2 } 100% { opacity: 0.2 } }
             div { transition: opacity 1s linear; animation: fade 1s linear; opacity: 1 }
             div.x { opacity: 0 }
         """);
@@ -307,16 +307,12 @@ public sealed class AnimationCompositorTests
         el.SetAttribute("class", "x");
         engine.ComputeWithAnimations(el, nowMs: 0);
 
-        // At t=500: animation alone would be 0.5; transition from 1->0
-        // is also 0.5. Make the animation be at a different value (0.75)
-        // by jumping animation clock past transition clock, then verify
-        // the transition value (0.5 — transition advanced to 500/1000)
-        // wins.
-        engine.AnimationEngine.Tick(750);
-        engine.TransitionEngine.Tick(500);
+        // One document clock drives both. At t=500 the animation alone
+        // gives 0.2 and the transition gives 0.5.
+        engine.AnimationEngine.Tick(500);
         var sampled = engine.ComputeWithAnimations(el, nowMs: 500);
         // Transition: from 1, to 0, over 1000ms — at 500ms → 0.5.
-        // Animation: 750/1000 progress → opacity 0.75. Transition wins.
+        // Transition wins.
         ((CssNumber)sampled.Get(PropertyId.Opacity)).Value
             .Should().BeApproximately(0.5, 1e-6);
     }

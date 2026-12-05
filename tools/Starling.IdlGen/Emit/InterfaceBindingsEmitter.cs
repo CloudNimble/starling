@@ -226,7 +226,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
         else if (Listed(group.EscapeHatches, $"{bound.Name}.constructor"))
         {
-            // Web IDL §3.7.1: the length of an overloaded constructor is the shortest required argument count.
+            // The escape hatch receives the raw arguments, so it resolves
+            // overloads itself; length is the shortest overload's.
             Record(bound.Name, "constructor", BindingKind.EscapeHatch);
             int length = constructors.Min(c => Required(c.Arguments));
             if (constructors.Count > 1 || !EmitCallbackConstructor(bound, constructors[0], parent, assign))
@@ -237,7 +238,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
         else if (constructors.Count > 1)
         {
-            throw new InvalidOperationException($"{bound.Name}: the generator has no binding for overloaded constructors; use an escape hatch.");
+            throw new InvalidOperationException($"{bound.Name}: the generator has no binding for overloaded constructors.");
         }
         else
         {

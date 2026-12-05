@@ -1,4 +1,5 @@
 using Starling.Bindings;
+using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
@@ -658,6 +659,12 @@ internal sealed class BoxLayoutHost : ILayoutHost
     }
 
     public string GetComputedProperty(Element element, string propertyName)
+        => ComputedProperty(element, propertyName, includeAnimations: true);
+
+    public string GetBaseComputedProperty(Element element, string propertyName)
+        => ComputedProperty(element, propertyName, includeAnimations: false);
+
+    private string ComputedProperty(Element element, string propertyName, bool includeAnimations)
     {
         if (string.IsNullOrEmpty(propertyName))
         {
@@ -688,7 +695,19 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // ancestor cascades. Without the cache, getComputedStyle in a
             // hot JS loop re-walks the chain per call.
             var computed = _style.Compute(element, context: null, _cascadeCache);
-            return computed?.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element)) ?? string.Empty;
+            if (computed is null)
+            {
+                return string.Empty;
+            }
+
+            // Animations and transitions apply at their cascade origins
+            // (CSS Cascade 5 §6.1), so the computed value includes them.
+            if (includeAnimations && element.OwnerDocument is { } document)
+            {
+                computed = AnimationTimeline.For(document).Compositor.Sample(element, computed);
+            }
+
+            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element));
         }
         catch
         {
