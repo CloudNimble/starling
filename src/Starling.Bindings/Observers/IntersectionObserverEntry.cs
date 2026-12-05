@@ -10,8 +10,7 @@ internal sealed class IntersectionObserverEntry
     /// <summary>Milliseconds since the time origin.</summary>
     public required double Time { get; init; }
 
-    /// <summary>Null when the root is not the implicit root of the target's
-    /// document.</summary>
+    /// <summary>Null only when a script constructs the entry with null.</summary>
     public required DomRectReadOnly? RootBounds { get; init; }
 
     public required DomRectReadOnly BoundingClientRect { get; init; }

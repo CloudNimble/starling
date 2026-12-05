@@ -39,12 +39,19 @@ public sealed class ObserverRecordInterfaceTests
             out(r.type + ',' + r.target.localName + ',' + r.previousSibling + ',' + r.nextSibling + ',' + r.attributeName + ',' + r.oldValue);
             var attr = records[2];
             out(attr.type + ',' + attr.attributeName + ',' + attr.attributeNamespace + ',' + attr.oldValue + ',' + attr.addedNodes.length);
+            var plain = new MutationObserver(function () {});
+            plain.observe(a, { attributes: true });
+            a.setAttribute('same', 'x');
+            a.setAttribute('same', 'y');
+            var twins = plain.takeRecords();
+            out(twins.length + ',' + (twins[0] !== twins[1]));
             out(err(() => new MutationRecord()));
             out(err(() => Object.getOwnPropertyDescriptor(MutationRecord.prototype, 'type').get.call({})));
             """).Should().Equal(
                 "[object MutationRecord]", "0", "function", "true", "0",
                 "childList,div,null,null,null,null",
                 "attributes,k,null,v1,0",
+                "2,true",
                 "TypeError", "TypeError");
     }
 

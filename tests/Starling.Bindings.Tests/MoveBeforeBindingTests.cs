@@ -133,4 +133,19 @@ public sealed class MoveBeforeBindingTests
             out(calls.join());
             """).Should().Equal("m,pd,pc");
     }
+
+    [SpecFact]
+    public void MoveBefore_across_a_shadow_boundary_updates_id_lookups()
+    {
+        Results("""
+            var host = document.body.appendChild(document.createElement('div'));
+            var root = host.attachShadow({ mode: 'open' });
+            var target = document.body.appendChild(document.createElement('p'));
+            target.id = 'moved';
+            root.moveBefore(target, null);
+            out((document.getElementById('moved') === null) + ',' + (root.getElementById('moved') === target));
+            document.body.moveBefore(target, null);
+            out((document.getElementById('moved') === target) + ',' + (root.getElementById('moved') === null));
+            """).Should().Equal("true,true", "true,true");
+    }
 }
