@@ -105,6 +105,11 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
     public void Str(string name, string attr) =>
         Define(name, e => JsValue.String(e.GetAttribute(attr) ?? ""), (e, v) => Write(e, attr, ToDomString(v)));
 
+    // (TrustedHTML or DOMString): a TrustedHTML gives its own data.
+    public void TrustedHtmlStr(string name, string attr) =>
+        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? ""),
+            (e, v) => Write(e, attr, IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(v)?.Data ?? ToDomString(v)));
+
     public void NullableStr(string name, string attr) =>
         Define(name, e => e.GetAttribute(attr) is { } s ? JsValue.String(s) : JsValue.Null,
             (e, v) =>

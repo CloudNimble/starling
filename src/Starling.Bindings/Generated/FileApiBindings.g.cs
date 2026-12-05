@@ -216,7 +216,7 @@ internal static partial class FileApiBindings
             JsValue.String(IdlMarshal.Receiver<ScriptClipboardItem>(realm, thisValue, "ClipboardItem", "presentationStyle").PresentationStyle switch { PresentationStyle.Unspecified => "unspecified", PresentationStyle.Inline => "inline", PresentationStyle.Attachment => "attachment", _ => throw new InvalidOperationException("Invalid PresentationStyle.") }));
         IdlInterfaces.Getter(realm, prototype, "types", thisValue =>
             ClipboardItemTypes(realm, IdlMarshal.Receiver<ScriptClipboardItem>(realm, thisValue, "ClipboardItem", "types"), thisValue.AsObject));
-        IdlInterfaces.Operation(realm, prototype, "getType", 1, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "getType", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<ScriptClipboardItem>(realm, thisValue, "ClipboardItem", "getType");
             IdlMarshal.RequireArguments(realm, args, 1, "ClipboardItem", "getType");
@@ -234,23 +234,23 @@ internal static partial class FileApiBindings
     private static void InstallClipboard(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<WindowClipboard>(realm, "Clipboard", IdlInterfaces.OptionalParent(realm, "EventTarget"));
-        IdlInterfaces.Operation(realm, prototype, "read", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "read", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowClipboard>(realm, thisValue, "Clipboard", "read");
             return ClipboardRead(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "readText", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "readText", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowClipboard>(realm, thisValue, "Clipboard", "readText");
             return ClipboardReadText(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Operation(realm, prototype, "write", 1, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "write", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowClipboard>(realm, thisValue, "Clipboard", "write");
             IdlMarshal.RequireArguments(realm, args, 1, "Clipboard", "write");
             return ClipboardWrite(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "writeText", 1, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "writeText", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowClipboard>(realm, thisValue, "Clipboard", "writeText");
             IdlMarshal.RequireArguments(realm, args, 1, "Clipboard", "writeText");

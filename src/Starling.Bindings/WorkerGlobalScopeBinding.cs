@@ -165,8 +165,8 @@ internal sealed class DedicatedWorkerScope
         FetchBinding.Install(_runtime, _owner.Http, _clientDocument);
         TimersBinding.Install(_runtime, _thread.Loop);
         MessagingBinding.InstallChannel(_runtime);
-        PerformanceBinding.Install(_runtime,
-            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds);
+        PerformanceBinding.InstallWorker(_runtime,
+            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds, _url.ToString());
         CryptoBinding.Install(_runtime);
         FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _location.Origin);
         WebAssemblyBinding.Install(_runtime);

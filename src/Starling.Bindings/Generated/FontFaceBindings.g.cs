@@ -53,7 +53,7 @@ internal static partial class FontFaceBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "lineGapOverride").LineGapOverride), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "lineGapOverride").LineGapOverride = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "status", thisValue =>
             JsValue.String(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "status").Status switch { FontFaceLoadStatus.Unloaded => "unloaded", FontFaceLoadStatus.Loading => "loading", FontFaceLoadStatus.Loaded => "loaded", FontFaceLoadStatus.Error => "error", _ => throw new InvalidOperationException("Invalid FontFaceLoadStatus.") }));
-        IdlInterfaces.Operation(realm, prototype, "load", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "load", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "load");
             return FontFaceLoad(realm, self, thisValue.AsObject);
@@ -93,7 +93,7 @@ internal static partial class FontFaceBindings
             self.Clear();
             return JsValue.Undefined;
         });
-        IdlInterfaces.Operation(realm, prototype, "load", 1, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "load", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "load");
             IdlMarshal.RequireArguments(realm, args, 1, "FontFaceSet", "load");

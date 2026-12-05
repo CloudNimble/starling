@@ -202,6 +202,27 @@ internal static class IdlInterfaces
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>
         EventTargetBinding.DefineMethod(realm, target, name, Translating(realm, body), length);
 
+    /// <summary>Web IDL §3.7.6 for an operation that returns a promise it
+    /// already holds: the body's value is returned as is, and an exception
+    /// becomes a promise rejected with it.</summary>
+    public static void RejectingOperation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body)
+    {
+        var invoke = Translating(realm, body);
+        EventTargetBinding.DefineMethod(realm, target, name, (receiver, args) =>
+        {
+            try
+            {
+                return invoke(receiver, args);
+            }
+            catch (JsThrow ex)
+            {
+                var promise = new JsPromise(realm.PromisePrototype);
+                PromiseCtor.Reject(realm, promise, ex.Value);
+                return JsValue.Object(promise);
+            }
+        }, length);
+    }
+
     public static void PromiseOperation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body)
     {
         var invoke = Translating(realm, body);

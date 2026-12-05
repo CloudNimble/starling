@@ -329,7 +329,7 @@ public sealed partial class JsVm
     {
         // Eval code runs at its caller's function depth.
         var callerFunctionDepth = caller?.Body.FunctionDepth ?? 0;
-        var x = args.Length > 0 ? args[0] : JsValue.Undefined;
+        var x = _runtime.Realm.CodeForEval(args.Length > 0 ? args[0] : JsValue.Undefined);
         if (!x.IsString)
         {
             return x;

@@ -66,6 +66,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         _loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingScriptSession>();
         _loop = new WebEventLoop();
+        if (options.WindowState.Navigation.Fetch is not null)
+        {
+            // HR Time 3 §4: the time origin is the navigation start, so the page
+            // clock begins after the fetch and parse that came before this session.
+            _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
+        }
 
         _runtime = new JsRuntime();
         // wp:M3-68 — page JS reads many host globals this engine doesn't
@@ -293,13 +299,35 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     public void FireDomContentLoaded()
-        => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime));
+    {
+        var performance = PerformanceBinding.For(_runtime.Realm);
+        performance?.NavigationEntry.RecordDomContentLoadedEventStart(performance.Now());
+        _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime));
+        performance?.NavigationEntry.RecordDomContentLoadedEventEnd(performance.Now());
+    }
 
     public void SetDocumentReadiness(DocumentReadyState readiness)
-        => _runtime.WithActiveVm(() => _document.UpdateReadiness(readiness));
+    {
+        // Navigation Timing 2 §3.1: the time before the readiness changes.
+        if (PerformanceBinding.For(_runtime.Realm) is { } performance)
+        {
+            performance.NavigationEntry.RecordReadiness(readiness, performance.Now());
+        }
+
+        _runtime.WithActiveVm(() => _document.UpdateReadiness(readiness));
+    }
 
     public void FireLoad()
-        => _runtime.WithActiveVm(() => WindowBinding.FireLoad(_runtime));
+    {
+        var performance = PerformanceBinding.For(_runtime.Realm);
+        performance?.NavigationEntry.RecordLoadEventStart(performance.Now());
+        _runtime.WithActiveVm(() => WindowBinding.FireLoad(_runtime));
+        if (performance is not null)
+        {
+            performance.NavigationEntry.RecordLoadEventEnd(performance.Now());
+            performance.Timeline.QueueNavigationEntry();
+        }
+    }
 
     public void FireBeforeUnload()
         => _runtime.WithActiveVm(() => WindowBinding.FireBeforeUnload(_runtime));
@@ -720,6 +748,9 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _disposed = true;
         WebSocketBinding.Shutdown(_runtime);
+        BroadcastChannelBinding.Shutdown(_runtime);
+        WindowBinding.ReleaseLocks(_runtime);
+        IFrameBinding.EndFrames(_document);
         WorkerBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();

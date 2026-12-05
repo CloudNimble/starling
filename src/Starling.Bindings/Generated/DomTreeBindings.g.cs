@@ -221,7 +221,7 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttribute");
             IdlMarshal.RequireArguments(realm, args, 2, null, "setAttribute");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "setAttribute", 2);
-            var arg1 = IdlMarshal.RequireString(realm, args, 1, "setAttribute", 2);
+            var arg1 = (IdlInterfaces.Unwrap<TrustedValue>(IdlMarshal.Argument(args, 1))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
             return ElementSetAttribute(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "setAttributeNS", 3, (thisValue, args) =>
@@ -230,7 +230,7 @@ internal static partial class DomTreeBindings
             IdlMarshal.RequireArguments(realm, args, 3, null, "setAttributeNS");
             var arg0 = IdlMarshal.RequireNullableString(realm, args, 0, "setAttributeNS", 3);
             var arg1 = IdlMarshal.RequireString(realm, args, 1, "setAttributeNS", 3);
-            var arg2 = IdlMarshal.RequireString(realm, args, 2, "setAttributeNS", 3);
+            var arg2 = (IdlInterfaces.Unwrap<TrustedValue>(IdlMarshal.Argument(args, 2))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 2)));
             self.SetAttributeNS(arg0, arg1, arg2);
             return JsValue.Undefined;
         });
