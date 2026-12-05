@@ -160,7 +160,7 @@ public sealed class CssImportTests
             </script>
             """);
 
-        for (var step = 0; step < 20 && await ColorAsync(session, "#b") != "rgb(0, 0, 255)"; step++)
+        for (var step = 0; step < 20 && (await ColorAsync(session, "#a") != "rgb(0, 0, 255)" || await ColorAsync(session, "#b") != "rgb(0, 0, 255)"); step++)
         {
             await session.WaitForResourceFetchesAsync();
             await session.AdvanceAsync();
