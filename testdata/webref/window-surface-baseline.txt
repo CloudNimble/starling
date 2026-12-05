@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 404 of 492
-# members: 3628 of 4214
+# members: 3637 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -1593,6 +1593,8 @@ HTMLFormElement.prototype.reset
 HTMLFormElement.prototype.submit
 HTMLFormElement.prototype.target
 HTMLFrameElement
+HTMLFrameElement.prototype.contentDocument
+HTMLFrameElement.prototype.contentWindow
 HTMLFrameElement.prototype.frameBorder
 HTMLFrameElement.prototype.longDesc
 HTMLFrameElement.prototype.marginHeight
@@ -1637,6 +1639,8 @@ HTMLIFrameElement
 HTMLIFrameElement.prototype.align
 HTMLIFrameElement.prototype.allow
 HTMLIFrameElement.prototype.allowFullscreen
+HTMLIFrameElement.prototype.contentDocument
+HTMLIFrameElement.prototype.contentWindow
 HTMLIFrameElement.prototype.frameBorder
 HTMLIFrameElement.prototype.height
 HTMLIFrameElement.prototype.longDesc
@@ -1761,6 +1765,7 @@ HTMLLinkElement.prototype.referrerPolicy
 HTMLLinkElement.prototype.rel
 HTMLLinkElement.prototype.relList
 HTMLLinkElement.prototype.rev
+HTMLLinkElement.prototype.sheet
 HTMLLinkElement.prototype.sizes
 HTMLLinkElement.prototype.target
 HTMLLinkElement.prototype.type
@@ -1828,6 +1833,8 @@ HTMLObjectElement.prototype.checkValidity
 HTMLObjectElement.prototype.code
 HTMLObjectElement.prototype.codeBase
 HTMLObjectElement.prototype.codeType
+HTMLObjectElement.prototype.contentDocument
+HTMLObjectElement.prototype.contentWindow
 HTMLObjectElement.prototype.data
 HTMLObjectElement.prototype.declare
 HTMLObjectElement.prototype.form
@@ -1951,7 +1958,9 @@ HTMLSourceElement.prototype.width
 HTMLSpanElement
 HTMLStyleElement
 HTMLStyleElement.prototype.blocking
+HTMLStyleElement.prototype.disabled
 HTMLStyleElement.prototype.media
+HTMLStyleElement.prototype.sheet
 HTMLStyleElement.prototype.type
 HTMLTableCaptionElement
 HTMLTableCaptionElement.prototype.align
