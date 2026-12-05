@@ -1,34 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+
 namespace Starling.Js.Runtime;
 
 /// <summary>
-/// The value a native getter returns while its host holds one, so a read can
+/// The object a native getter returns while its host holds one, so a read can
 /// skip the call. A call to a <see cref="JsNativeFunction"/> whose
-/// <see cref="JsNativeFunction.Result"/> holds a value returns that value
+/// <see cref="JsNativeFunction.Result"/> holds an object returns that object
 /// without running the body, whatever the receiver and arguments. The host
-/// clears the value whenever the getter's result can change, and the body then
+/// clears it whenever the getter's result can change, and the body then
 /// computes the next one.
 /// </summary>
 public sealed class JsGetterValue
 {
-    private JsValue _value;
-    private bool _held;
+    private JsObject? _held;
 
-    public void Hold(JsValue value)
-    {
-        _value = value;
-        _held = true;
-    }
+    public void Hold(JsObject value) => _held = value ?? throw new ArgumentNullException(nameof(value));
 
-    public void Clear()
-    {
-        _value = default;
-        _held = false;
-    }
+    public void Clear() => _held = null;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryGet(out JsValue value)
     {
-        value = _value;
-        return _held;
+        if (_held is { } held)
+        {
+            value = JsValue.Object(held);
+            return true;
+        }
+
+        value = default;
+        return false;
     }
 }

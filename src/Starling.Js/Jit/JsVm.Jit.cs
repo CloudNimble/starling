@@ -371,7 +371,7 @@ public sealed partial class JsVm
                 }
             }
 
-            return LoadPropertyOutOfLine(chunk, cacheId, o, name);
+            return LoadPropertyOutOfLine(chunk, cacheId, nameIdx, o, name);
         }
 
         if (obj.IsNullish)
