@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Starling.Common.Diagnostics;
 using Starling.Common.Encoding;
 using Starling.Dom;
+using Starling.Js.Hosting;
 using Starling.Net;
 using Starling.Net.Fetch;
 using Starling.Url;
@@ -44,10 +45,10 @@ internal sealed class ScriptFetcher : IDisposable
     private readonly Func<StarlingHttpClient> _httpFactory;
     // Concurrent because FetchAllAsync starts multiple external fetches in
     // parallel; their cache writes (on the network continuation) can race.
-    private readonly ConcurrentDictionary<string, string> _byUrl = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ScriptSource> _byUrl = new(StringComparer.Ordinal);
     // A second request for a URL joins the fetch in flight, so the server
     // sees one request. Lazy: GetOrAdd can build a value it then discards.
-    private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _inFlight = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<ScriptSource?>>> _inFlight = new(StringComparer.Ordinal);
     private readonly List<LoadedScript> _scripts = new();
     private readonly List<LoadedScript> _moduleScripts = new();
     private readonly HashSet<Element> _loadedElements = new(ReferenceEqualityComparer.Instance);
@@ -270,7 +271,7 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, disposition);
         }
 
-        ScriptFetcherLog.ExternalScriptLoaded(_log, disposition.ToString(), source.Length);
+        ScriptFetcherLog.ExternalScriptLoaded(_log, disposition.ToString(), source.Text.Length);
 
         // Large bundles dominate critical-path wall time on real pages
         // (google.com's xjs bundle is ~1 MB Defer / ~2 s of compile+exec and
@@ -288,14 +289,15 @@ internal sealed class ScriptFetcher : IDisposable
         // 200 KB is a heuristic — measure before raising/lowering.
         const int LargeScriptDeferThresholdBytes = 200 * 1024;
         if ((disposition == ScriptDisposition.None || disposition == ScriptDisposition.Defer)
-            && source.Length > LargeScriptDeferThresholdBytes)
+            && source.Text.Length > LargeScriptDeferThresholdBytes)
         {
-            ScriptFetcherLog.DeferringLargeScript(_log, source.Length, disposition.ToString(), absolute.ToString());
+            ScriptFetcherLog.DeferringLargeScript(_log, source.Text.Length, disposition.ToString(), absolute.ToString());
             disposition = ScriptDisposition.Async;
         }
-        return new LoadedScript(script, source, absolute, IsInline: false, disposition)
+        return new LoadedScript(script, source.Text, absolute, IsInline: false, disposition)
         {
             Kind = LoadedScriptKind.Classic,
+            MutedErrors = source.MutedErrors,
         };
     }
 
@@ -373,7 +375,7 @@ internal sealed class ScriptFetcher : IDisposable
             return Failed(script, ScriptDisposition.Defer);
         }
 
-        return new LoadedScript(script, source, absolute, IsInline: false, ScriptDisposition.Defer)
+        return new LoadedScript(script, source.Text, absolute, IsInline: false, ScriptDisposition.Defer)
         {
             Kind = LoadedScriptKind.Module,
         };
@@ -389,7 +391,8 @@ internal sealed class ScriptFetcher : IDisposable
     /// path (file:// + http), reusing the URL cache. Exposed for the engine's
     /// <c>ModuleLoader</c> host so the whole import graph flows through one
     /// mechanism.</summary>
-    public Task<string?> FetchModuleSourceAsync(StarlingUrl url, CancellationToken ct) => FetchAsync(url, CorsSettings.Anonymous, ct);
+    public async Task<string?> FetchModuleSourceAsync(StarlingUrl url, CancellationToken ct) =>
+        (await FetchAsync(url, CorsSettings.Anonymous, ct).ConfigureAwait(false))?.Text;
 
     // HTML §4.12.1: a module script is fetched in cors mode even without crossorigin.
     private static CorsSettings ModuleMode(Element script)
@@ -427,10 +430,10 @@ internal sealed class ScriptFetcher : IDisposable
     /// Shares the same scheme handling, decode, and per-URL cache as the static
     /// parser-batch path so a bundle requested both ways is only fetched once.
     /// Exposed for <c>DynamicScriptRunner</c>.</summary>
-    public Task<string?> FetchSourceAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
+    public Task<ScriptSource?> FetchSourceAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
         => FetchAsync(url, cors, ct);
 
-    private async Task<string?> FetchAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
+    private async Task<ScriptSource?> FetchAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
     {
         var key = cors == CorsSettings.NoCors ? url.ToString() : $"{cors}|{url}";
         while (true)
@@ -440,7 +443,7 @@ internal sealed class ScriptFetcher : IDisposable
                 return cached;
             }
 
-            var started = new Lazy<Task<string?>>(() => FetchOnceAsync(url, key, cors, ct));
+            var started = new Lazy<Task<ScriptSource?>>(() => FetchOnceAsync(url, key, cors, ct));
             var fetch = _inFlight.GetOrAdd(key, started);
             try
             {
@@ -454,7 +457,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<string?> FetchOnceAsync(StarlingUrl url, string key, CorsSettings cors, CancellationToken ct)
+    private async Task<ScriptSource?> FetchOnceAsync(StarlingUrl url, string key, CorsSettings cors, CancellationToken ct)
     {
         try
         {
@@ -466,7 +469,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<string?> FetchUncachedAsync(StarlingUrl url, string key, CorsSettings cors, CancellationToken ct)
+    private async Task<ScriptSource?> FetchUncachedAsync(StarlingUrl url, string key, CorsSettings cors, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "fetch_script");
         Activity.Current?.SetTag("url", key);
@@ -481,7 +484,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
-        var source = Decode(fetched.Value.ContentType, fetched.Value.Bytes);
+        var source = new ScriptSource(Decode(fetched.Value.ContentType, fetched.Value.Bytes), !fetched.Value.CorsSameOrigin);
         _byUrl[key] = source;
         StarlingTelemetry.Counter("engine.fetch.script", 1);
         return source;
@@ -589,6 +592,9 @@ internal sealed record LoadedScript(
     Element Element, string Source, StarlingUrl? BaseUrl, bool IsInline, ScriptDisposition Disposition)
 {
     public required LoadedScriptKind Kind { get; init; }
+
+    /// <summary>True for a classic script whose response was not CORS-same-origin.</summary>
+    public bool MutedErrors { get; init; }
 }
 
 /// <summary>How the engine runs a collected <c>&lt;script&gt;</c>.</summary>

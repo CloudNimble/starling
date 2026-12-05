@@ -109,7 +109,6 @@ internal static class FontFaceBinding
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed
             ? parsed.Value
             : WebSocketBinding.BaseUrl(realm, page.Document);
-        var allowFiles = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true, Value.IsFile: true };
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
@@ -134,7 +133,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, allowFiles, origin).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, origin).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -157,7 +156,7 @@ internal static class FontFaceBinding
 
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
-    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, Origin origin)
+    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin)
     {
         var url = request.Url;
         try
@@ -165,14 +164,6 @@ internal static class FontFaceBinding
             if (url.IsData)
             {
                 return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
-            }
-
-            if (url.IsFile)
-            {
-                // Only a page loaded from a file may read local files.
-                return allowFiles && await GuardedFetch.ReadRegularFileAsync(url.ToFileSystemPath(), MaxFontBytes, default).ConfigureAwait(false) is { IsOk: true } file
-                    ? file.Value
-                    : null;
             }
 
             if ((url.IsHttp || url.IsHttps || url.IsBlob) && http is not null)

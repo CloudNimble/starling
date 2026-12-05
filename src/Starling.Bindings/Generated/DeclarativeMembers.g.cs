@@ -411,7 +411,6 @@ internal static class DeclarativeMembersGenerated
             m.Handler("pointerenter", reflectWindow: false);
             m.Handler("pointerdown", reflectWindow: false);
             m.Handler("pointermove", reflectWindow: false);
-            m.Handler("pointerrawupdate", reflectWindow: false);
             m.Handler("pointerup", reflectWindow: false);
             m.Handler("pointercancel", reflectWindow: false);
             m.Handler("pointerout", reflectWindow: false);
@@ -421,6 +420,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("selectstart", reflectWindow: false);
             m.Handler("selectionchange", reflectWindow: false);
             m.Unscopables("fullscreen", "prepend", "append", "replaceChildren");
+        }
+
+        if (m.Interface("Document") && m.IsSecureContext)
+        {
+            m.Handler("pointerrawupdate", reflectWindow: false);
         }
 
         if (m.Interface("DocumentFragment"))
@@ -831,7 +835,6 @@ internal static class DeclarativeMembersGenerated
             m.Handler("pointerenter", reflectWindow: false);
             m.Handler("pointerdown", reflectWindow: false);
             m.Handler("pointermove", reflectWindow: false);
-            m.Handler("pointerrawupdate", reflectWindow: false);
             m.Handler("pointerup", reflectWindow: false);
             m.Handler("pointercancel", reflectWindow: false);
             m.Handler("pointerout", reflectWindow: false);
@@ -845,6 +848,11 @@ internal static class DeclarativeMembersGenerated
             m.Nonce("nonce");
             m.Bool("autofocus", "autofocus");
             m.TabIndex("tabIndex", "tabindex");
+        }
+
+        if (m.Interface("HTMLElement") && m.IsSecureContext)
+        {
+            m.Handler("pointerrawupdate", reflectWindow: false);
         }
 
         if (m.Interface("HTMLEmbedElement"))
@@ -1510,7 +1518,6 @@ internal static class DeclarativeMembersGenerated
             m.Handler("pointerenter", reflectWindow: false);
             m.Handler("pointerdown", reflectWindow: false);
             m.Handler("pointermove", reflectWindow: false);
-            m.Handler("pointerrawupdate", reflectWindow: false);
             m.Handler("pointerup", reflectWindow: false);
             m.Handler("pointercancel", reflectWindow: false);
             m.Handler("pointerout", reflectWindow: false);
@@ -1522,6 +1529,11 @@ internal static class DeclarativeMembersGenerated
             m.Nonce("nonce");
             m.Bool("autofocus", "autofocus");
             m.TabIndex("tabIndex", "tabindex");
+        }
+
+        if (m.Interface("MathMLElement") && m.IsSecureContext)
+        {
+            m.Handler("pointerrawupdate", reflectWindow: false);
         }
 
         if (m.Interface("MediaError"))
@@ -1599,7 +1611,7 @@ internal static class DeclarativeMembersGenerated
             m.Constant("TYPE_RESERVED", 255);
         }
 
-        if (m.Interface("PreferenceObject"))
+        if (m.Interface("PreferenceObject") && m.IsSecureContext)
         {
             m.Handler("change", reflectWindow: false);
         }
@@ -1724,7 +1736,6 @@ internal static class DeclarativeMembersGenerated
             m.Handler("pointerenter", reflectWindow: false);
             m.Handler("pointerdown", reflectWindow: false);
             m.Handler("pointermove", reflectWindow: false);
-            m.Handler("pointerrawupdate", reflectWindow: false);
             m.Handler("pointerup", reflectWindow: false);
             m.Handler("pointercancel", reflectWindow: false);
             m.Handler("pointerout", reflectWindow: false);
@@ -1736,6 +1747,11 @@ internal static class DeclarativeMembersGenerated
             m.Nonce("nonce");
             m.Bool("autofocus", "autofocus");
             m.TabIndex("tabIndex", "tabindex");
+        }
+
+        if (m.Interface("SVGElement") && m.IsSecureContext)
+        {
+            m.Handler("pointerrawupdate", reflectWindow: false);
         }
 
         if (m.Interface("SVGGradientElement"))
@@ -1995,7 +2011,6 @@ internal static class DeclarativeMembersGenerated
             m.Handler("pointerenter", reflectWindow: false);
             m.Handler("pointerdown", reflectWindow: false);
             m.Handler("pointermove", reflectWindow: false);
-            m.Handler("pointerrawupdate", reflectWindow: false);
             m.Handler("pointerup", reflectWindow: false);
             m.Handler("pointercancel", reflectWindow: false);
             m.Handler("pointerout", reflectWindow: false);
@@ -2022,6 +2037,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("storage", reflectWindow: false);
             m.Handler("unhandledrejection", reflectWindow: false);
             m.Handler("unload", reflectWindow: false);
+        }
+
+        if (m.Global("Window") && m.IsSecureContext)
+        {
+            m.Handler("pointerrawupdate", reflectWindow: false);
         }
 
         if (m.Interface("Worker"))

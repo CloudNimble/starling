@@ -247,6 +247,10 @@ internal static class IdlInterfaces
     /// <summary>True for the realm of a worker global scope.</summary>
     public static bool IsWorker(JsRealm realm) => PerformanceBinding.IsWorker(realm);
 
+    /// <summary>True when the realm's environment is a secure context, so its
+    /// <c>[SecureContext]</c> interfaces and members are installed.</summary>
+    public static bool IsSecureContext(JsRealm realm) => EnvironmentOrigins.IsSecureContext(realm);
+
     /// <summary><paramref name="length"/> is the number of required arguments.</summary>
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>
         EventTargetBinding.DefineMethod(realm, target, name, Translating(realm, body), length);

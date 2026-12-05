@@ -69,7 +69,13 @@ public static class GuardedFetch
 
         if (url.IsFile)
         {
-            // A file: document has an opaque origin, so CORS never passes for it.
+            // A file: document has an opaque origin, so a CORS request for a file
+            // never passes. It fails before the file system is touched.
+            if (MayRead(client.Url, url) && mode != CorsSettings.NoCors)
+            {
+                return Result<SubresourceBody, string>.Err("A CORS request for a local file always fails.");
+            }
+
             var file = await ReadFileAsync(url, client.Url, MaxResponseBytes, ct).ConfigureAwait(false);
             return file.IsErr
                 ? Result<SubresourceBody, string>.Err(file.Error)

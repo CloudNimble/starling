@@ -64,6 +64,25 @@ public class WindowSurfaceTests
     }
 
     [TestMethod]
+    public void Secure_context_marks_come_from_the_definition_that_adds_each_member()
+    {
+        var surface = Build(
+            "[Exposed=Window, SecureContext] interface Vault { attribute long code; };" +
+            "[Exposed=Window] interface A { attribute long open; [SecureContext] attribute long own; };" +
+            "[Exposed=Window, SecureContext] namespace Secrets { undefined reveal(); };" +
+            "[Exposed=Window] namespace Plain { undefined show(); };",
+            "[SecureContext] partial interface A { attribute long fromPartial; };" +
+            "partial interface A { attribute long openPartial; };" +
+            "[SecureContext] interface mixin M { attribute long fromMixin; }; A includes M;" +
+            "interface mixin N { attribute long openMixin; [SecureContext] undefined guarded(); }; A includes N;");
+
+        surface.Where(o => o.SecureContext).Select(o => o.Name).Should().Equal("Secrets", "Vault");
+        surface.Single(o => o.Name == "A").Members.Where(m => m.SecureContext).Select(m => m.Name)
+            .Should().Equal("own", "fromPartial", "fromMixin", "guarded");
+        surface.Single(o => o.Name == "Vault").Members.Should().OnlyContain(m => !m.SecureContext, "the interface mark covers its own members");
+    }
+
+    [TestMethod]
     public void Partials_and_mixins_add_members_from_other_documents()
     {
         var a = Build(

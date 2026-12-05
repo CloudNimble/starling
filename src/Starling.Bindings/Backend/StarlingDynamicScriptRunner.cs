@@ -34,14 +34,14 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ILogger _jsConsoleLog;
     private readonly JsRuntime _runtime;
     private readonly StarlingUrl _baseUrl;
-    private readonly Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> _fetch;
+    private readonly ScriptFetcherDelegate _fetch;
     private readonly Func<StarlingUrl, string, Element, CancellationToken, Task> _runModule;
 
     private readonly Queue<Element> _pending = new();
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
-        Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> fetch,
+        ScriptFetcherDelegate fetch,
         Func<StarlingUrl, string, Element, CancellationToken, Task> runModule)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
@@ -130,7 +130,7 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        string? source;
+        ScriptSource? source;
         try
         {
             source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), ct).ConfigureAwait(false);
@@ -163,7 +163,7 @@ internal sealed class StarlingDynamicScriptRunner
                     document.CurrentScript = script;
                 }
 
-                var program = ParsedSourceCache.Shared.ParseScript(source);
+                var program = ParsedSourceCache.Shared.ParseScript(source.Text);
                 var chunk = JsCompiler.Compile(program);
                 if (document is null)
                 {
@@ -179,7 +179,8 @@ internal sealed class StarlingDynamicScriptRunner
             catch (JsThrow ex)
             {
                 StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
-                if (!ErrorReporting.FireError(_runtime.Realm, ex.Value, ex))
+                var canceled = source.MutedErrors ? ErrorReporting.FireMutedError(_runtime.Realm) : ErrorReporting.FireError(_runtime.Realm, ex.Value, ex);
+                if (!canceled)
                 {
                     StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(
                         _jsConsoleLog, label, StarlingScriptSession.DescribeThrow(ex.Value));
@@ -232,7 +233,7 @@ internal sealed class StarlingDynamicScriptRunner
         var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
             ? CorsSettings.UseCredentials
             : CorsSettings.Anonymous;
-        string? source;
+        ScriptSource? source;
         try
         {
             source = await _fetch(absolute, cors, ct).ConfigureAwait(false);
@@ -253,7 +254,7 @@ internal sealed class StarlingDynamicScriptRunner
             return;
         }
 
-        await RunModuleEntryAsync(absolute, source, script, absolute.ToString(), ct).ConfigureAwait(false);
+        await RunModuleEntryAsync(absolute, source.Text, script, absolute.ToString(), ct).ConfigureAwait(false);
     }
 
     private async Task RunModuleEntryAsync(StarlingUrl url, string source, Element script, string label, CancellationToken ct)

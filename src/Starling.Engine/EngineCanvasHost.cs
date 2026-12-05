@@ -12,7 +12,8 @@ using StarlingUrl = global::Starling.Url.Url;
 namespace Starling.Engine;
 
 /// <summary>The canvas host of one page: CPU rasterization with the page's
-/// fonts, and the page's fetched <c>&lt;img&gt;</c> images.</summary>
+/// fonts, the page's fetched <c>&lt;img&gt;</c> images, and the pixel budget
+/// they share.</summary>
 internal static class EngineCanvasHost
 {
     public static CanvasHost Create(ImageFetcher images, FontFaceRegistry webFonts, Document document, FetchClient client)
@@ -22,8 +23,9 @@ internal static class EngineCanvasHost
             HtmlImageElements.HasRequests(element) ? RequestState(images, element)
             : images.TryResolve(element, out var resolved)
                 ? new CanvasImageState.Available(new CanvasImage(
-                    images.HandToCanvas(resolved.Source), element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin)))
-                : images.HasFailed(element) ? new CanvasImageState.Broken() : new CanvasImageState.Pending())
+                    resolved.Source, element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin)))
+                : images.HasFailed(element) ? new CanvasImageState.Broken() : new CanvasImageState.Pending(),
+            new PixelScope(images.Pixels))
         {
             DecodeImage = DecodeOrNull,
         };
@@ -32,7 +34,7 @@ internal static class EngineCanvasHost
     // HTML §4.12.5.1.15: the current request decides, and an opaque response taints.
     private static CanvasImageState RequestState(ImageFetcher images, Element image) =>
         HtmlImageElements.CurrentImage(image) is { } loaded
-            ? new CanvasImageState.Available(new CanvasImage(images.HandToCanvas(loaded.Image), loaded.CorsSameOrigin))
+            ? new CanvasImageState.Available(new CanvasImage(loaded.Image, loaded.CorsSameOrigin))
             : HtmlImageElements.IsBroken(image) ? new CanvasImageState.Broken() : new CanvasImageState.Pending();
 
     private static DecodedImage? DecodeOrNull(ReadOnlyMemory<byte> bytes)

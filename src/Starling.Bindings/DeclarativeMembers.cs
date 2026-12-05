@@ -46,6 +46,9 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         return true;
     }
 
+    /// <summary>True in a secure context, where the [SecureContext] members are installed.</summary>
+    public bool IsSecureContext => IdlInterfaces.IsSecureContext(realm);
+
     /// <summary>Selects the global object, which holds the members of a
     /// [Global] interface.</summary>
     public bool Global(string name)

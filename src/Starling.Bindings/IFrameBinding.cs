@@ -218,6 +218,7 @@ public static partial class IFrameBinding
     {
         BroadcastChannelBinding.Shutdown(runtime);
         WindowBinding.ReleaseLocks(runtime);
+        CanvasBindings.EndRealm(runtime.Realm);
         Backend.StarlingScriptSession.EndFrameWindow(runtime.Realm);
     }
 
@@ -302,7 +303,7 @@ public static partial class IFrameBinding
             WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
                 HttpClient: parent.Http)
             {
-                CanvasHost = CanvasBindings.HostForRealm(parent.Realm),
+                CanvasHost = CanvasBindings.HostForFrame(parent.Realm),
             });
         }
 

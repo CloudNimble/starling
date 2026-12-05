@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Bindings.Backend;
+using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Net;
@@ -46,7 +47,15 @@ internal sealed class SessionPage : IDisposable
     {
     }
 
-    private SessionPage(WindowState windowState, Func<Element, CanvasImageState> resolveImage, CancellationToken abortToken = default)
+    /// <summary>A page whose canvases charge <paramref name="pixels"/>.</summary>
+    public SessionPage(PixelBudget pixels, Func<Element, CanvasImageState>? resolveImage = null)
+        : this(WindowState.Create(Url), resolveImage ?? (static _ => new CanvasImageState.Pending()), pixels: pixels)
+    {
+    }
+
+    private const long DefaultPixelBytes = 512L * 1024 * 1024;
+
+    private SessionPage(WindowState windowState, Func<Element, CanvasImageState> resolveImage, CancellationToken abortToken = default, PixelBudget? pixels = null)
     {
         var document = new Document();
         Document = document;
@@ -58,7 +67,7 @@ internal sealed class SessionPage : IDisposable
         Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(Url).Value,
-            Fetcher: static (_, _, _) => Task.FromResult<string?>(null),
+            Fetcher: static (_, _, _) => Task.FromResult<ScriptSource?>(null),
             Http: _http,
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
@@ -66,7 +75,7 @@ internal sealed class SessionPage : IDisposable
             WindowState = windowState,
             DevicePixelRatio = 1,
             AbortToken = abortToken,
-            CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage)
+            CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage, new PixelScope(pixels ?? new PixelBudget(DefaultPixelBytes)))
             {
                 DecodeImage = static bytes =>
                 {

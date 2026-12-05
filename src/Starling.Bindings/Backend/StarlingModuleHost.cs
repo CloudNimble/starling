@@ -127,13 +127,6 @@ internal sealed class StarlingModuleHost : IModuleHost
             return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
         }
 
-        if (url.IsFile)
-        {
-            var file = await GuardedFetch.ReadRegularFileAsync(url.ToFileSystemPath(), GuardedFetch.MaxResponseBytes, cancellationToken)
-                .ConfigureAwait(false);
-            return file.IsOk ? file.Value : null;
-        }
-
         if (url.IsHttp || url.IsHttps || url.IsBlob)
         {
             var response = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);

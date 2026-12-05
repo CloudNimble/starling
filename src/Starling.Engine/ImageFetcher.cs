@@ -65,18 +65,20 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private readonly StarlingEngine.LiveFrames? _frames;
     private readonly ImageLoadLimits _limits;
     private readonly SemaphoreSlim _fetchSlots;
+    private readonly IDisposable _reclaimer;
 
     // Each fetched image by request mode and absolute URL, with its tainting.
     private readonly ConcurrentDictionary<string, FetchedImage> _fetched = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ConcurrentQueue<string> _missedCssUrls = new();
     private readonly ConcurrentDictionary<string, byte> _requestedCssUrls = new(StringComparer.Ordinal);
-    private long _decodedBytes;
     private volatile bool _disposed;
     private readonly FetchClient _client;
 
     public ImageFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client, ImageLoadLimits limits)
     {
+        Pixels = new PixelBudget(limits.MaxDecodedBytes);
+        _reclaimer = Pixels.AddReclaimer(Reclaim);
         _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ImageFetcher>();
@@ -86,19 +88,23 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         _fetchSlots = new SemaphoreSlim(limits.MaxConcurrentFetches, limits.MaxConcurrentFetches);
     }
 
+    /// <summary>The frames whose documents this fetcher keeps resources and paints for.</summary>
+    internal int FrameCount => _frames?.Count ?? 0;
+
     /// <summary>
     /// Use a caller-owned <see cref="StarlingHttpClient"/> so resource fetches
     /// share one connection pool — same-origin requests reuse the keep-alive
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// <c>frames</c> paints the documents the page's <c>&lt;iframe&gt;</c> elements
-    /// show, and this fetcher owns it. Null leaves iframes empty.
+    /// show, and this fetcher owns it. Null leaves iframes empty. <c>pixels</c>
+    /// is the page's pixel budget, which the fetcher shares, or null for a
+    /// budget of its own of <see cref="ImageLoadLimits.MaxDecodedBytes"/>.
     /// </summary>
-    /// <summary>The frames whose documents this fetcher keeps resources and paints for.</summary>
-    internal int FrameCount => _frames?.Count ?? 0;
-
-    internal ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client, ImageLoadLimits limits, StarlingEngine.LiveFrames? frames = null)
+    internal ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client, ImageLoadLimits limits, StarlingEngine.LiveFrames? frames = null, PixelBudget? pixels = null)
     {
+        Pixels = pixels ?? new PixelBudget(limits.MaxDecodedBytes);
+        _reclaimer = Pixels.AddReclaimer(Reclaim);
         _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ImageFetcher>();
@@ -109,6 +115,10 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         _limits = limits;
         _fetchSlots = new SemaphoreSlim(limits.MaxConcurrentFetches, limits.MaxConcurrentFetches);
     }
+
+    /// <summary>The decoded pixels the page may hold: this fetcher's images and
+    /// the page's canvases.</summary>
+    public PixelBudget Pixels { get; }
 
     /// <summary>Advances whenever an image that layout or paint reads arrives,
     /// fails or changes. The engine compares it to decide whether to lay out again.</summary>
@@ -539,7 +549,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             if (!Admit(decoded, size))
             {
                 decoded.Dispose();
-                ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), _limits.MaxDecodedBytes);
+                ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), Pixels.CapacityBytes);
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
                 return null;
             }
@@ -658,6 +668,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _reclaimer.Dispose();
         _lifetime.Cancel();
         foreach (var decoded in _byUrl.Values)
         {
@@ -671,6 +682,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
         _byUrl.Clear();
         _fetched.Clear();
+        foreach (var entry in _entries.Values)
+        {
+            entry.Lease.Release();
+        }
+
+        _entries.Clear();
         foreach (var decoded in _inlineSvg)
         {
             decoded.Dispose();

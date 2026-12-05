@@ -19,8 +19,14 @@ internal static partial class WebLocksBindings
             return;
         }
 
-        InstallLockManager(realm);
-        InstallLock(realm);
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallLockManager(realm);
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallLock(realm);
+        }
     }
 
     private static void InstallLockManager(JsRealm realm)

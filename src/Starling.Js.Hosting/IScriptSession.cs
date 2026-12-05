@@ -36,7 +36,13 @@ public enum ConsoleLevel
 /// <param name="cors">The CORS settings of the request: the <c>crossorigin</c> state of a
 /// classic script, and at least <see cref="CorsSettings.Anonymous"/> for a module.</param>
 /// <param name="ct">Cancels the fetch.</param>
-public delegate Task<string?> ScriptFetcherDelegate(StarlingUrl url, CorsSettings cors, CancellationToken ct);
+public delegate Task<ScriptSource?> ScriptFetcherDelegate(StarlingUrl url, CorsSettings cors, CancellationToken ct);
+
+/// <summary>The text of a fetched script.</summary>
+/// <param name="Text">The decoded source.</param>
+/// <param name="MutedErrors">True when the response was not CORS-same-origin. A classic script with
+/// muted errors reports its errors to script only as "Script error." (HTML §8.1.3.1).</param>
+public sealed record ScriptSource(string Text, bool MutedErrors);
 
 /// <summary>
 /// Construction inputs for an <see cref="IScriptSession"/>. The
@@ -100,8 +106,9 @@ public interface IScriptSession : IDisposable
     /// script must not abort the render. <paramref name="label"/> is a
     /// diagnostic source label (URL or <c>"&lt;inline&gt;"</c>).
     /// <paramref name="element"/> is the script element, exposed as
-    /// <c>document.currentScript</c> while the script runs.</summary>
-    void RunClassicScript(string source, string label, Element? element = null);
+    /// <c>document.currentScript</c> while the script runs. With <paramref name="mutedErrors"/>,
+    /// an error the script throws reaches script only as "Script error.".</summary>
+    void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false);
 
     /// <summary>Evaluate <paramref name="source"/> as the entry of an ES module
     /// graph rooted at <paramref name="url"/>. Imported modules are fetched via

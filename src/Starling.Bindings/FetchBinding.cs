@@ -108,9 +108,12 @@ public static class FetchBinding
             return promise;
         }
 
+        // Fetch §4.3 leaves file: to the implementation. Every page's origin is
+        // either another scheme's or opaque, so no file: response could pass
+        // CORS: it is a network error without touching the file system.
         if (request.ParsedUrl.IsFile)
         {
-            FetchFile(runtime, request, document, promise);
+            StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch."));
             return promise;
         }
 
@@ -223,67 +226,6 @@ public static class FetchBinding
             pending.Dispose();
         }, CancellationToken.None);
         return promise;
-    }
-
-    /// <summary>Fetch §4.2 leaves file: URLs to the implementation. Only a page
-    /// loaded from a file may read local files, and only with GET or HEAD.</summary>
-    private static void FetchFile(JsRuntime runtime, FetchRequest request, Document document, JsPromise promise)
-    {
-        var realm = runtime.Realm;
-        if (!WindowBinding.UrlFor(realm, document).StartsWith("file:", StringComparison.OrdinalIgnoreCase))
-        {
-            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {request.Url} is a local file and the page is not"));
-            return;
-        }
-
-        if (request.Method is not ("GET" or "HEAD"))
-        {
-            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: file URL only supports GET or HEAD ({request.Method})"));
-            return;
-        }
-
-        if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri))
-        {
-            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {request.Url} is not a valid file URL"));
-            return;
-        }
-
-        var path = uri.LocalPath;
-        var head = request.Method == "HEAD";
-        var pending = TrackFetch(runtime);
-        _ = Task.Run(async () =>
-        {
-            byte[]? bytes = null;
-            string? error = null;
-            if (!File.Exists(path))
-            {
-                error = $"File not found: {path}";
-            }
-            else if (head)
-            {
-                bytes = [];
-            }
-            else
-            {
-                var file = await GuardedFetch.ReadRegularFileAsync(path, GuardedFetch.MaxResponseBytes, default).ConfigureAwait(false);
-                bytes = file.IsOk ? file.Value : null;
-                error = file.IsOk ? null : file.Error;
-            }
-
-            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-            {
-                if (bytes is null)
-                {
-                    StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {error}"));
-                    return;
-                }
-
-                var response = FetchResponse.FromFile(request.ParsedUrl, path);
-                FetchBodies.Set(response, head ? null : FetchBody.FromBytes(bytes));
-                StreamPromises.Resolve(realm, promise, IdlInterfaces.Wrap(realm, response));
-            }));
-            pending.Dispose();
-        }, CancellationToken.None);
     }
 
     /// <summary>"Extract" a body that is not a stream: its bytes and Content-Type, if any.</summary>

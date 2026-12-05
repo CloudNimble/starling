@@ -2,6 +2,7 @@
 using System.Text;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Common.Image;
 using Starling.Html;
 using Starling.Net;
 using Starling.Url;
@@ -48,6 +49,32 @@ public sealed class ImageLoadLimitTests
         var loaded = await LoadAsync(server, new ImageLoadLimits(1, 1 << 20, 600), "/a.svg", "/b.svg");
 
         loaded.Count(static ok => ok).Should().Be(1);
+    }
+
+    [TestMethod]
+    public async Task Canvas_pixels_and_images_share_the_page_budget()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/a.svg", 10, 10, "red");
+        using var client = new StarlingHttpClient();
+        var document = HtmlParser.Parse("<body><img src=\"/a.svg\"></body>");
+        var page = UrlParser.Parse(server.Origin + "/").Value;
+        var pixels = new PixelBudget(600);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), new ImageLoadLimits(1, 1 << 20, 1 << 30), frames: null, pixels);
+        var canvas = new PixelScope(pixels);
+
+        // A canvas holds 400 of the 600 bytes, so the 400-byte image does not load until it lets go.
+        var held = canvas.TryLease(400, static () => new byte[400]);
+        await fetcher.FetchAllAsync(document, page, CancellationToken.None);
+        var loadedWhileHeld = fetcher.TryResolve(document.GetElementsByTagName("img")[0], out _);
+        held!.Release();
+        document.GetElementsByTagName("img")[0].SetAttribute("src", "/b.svg");
+        server.Svg("/b.svg", 10, 10, "blue");
+        await fetcher.FetchAllAsync(document, page, CancellationToken.None);
+
+        loadedWhileHeld.Should().BeFalse();
+        fetcher.TryResolve(document.GetElementsByTagName("img")[0], out _).Should().BeTrue();
+        canvas.TryLease(400, static () => new byte[400]).Should().BeNull();
     }
 
     [TestMethod]
