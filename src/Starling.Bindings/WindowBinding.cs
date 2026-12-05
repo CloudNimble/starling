@@ -95,6 +95,7 @@ public static class WindowBinding
         //    `addEventListener('load', fn)` still walks the chain to EventTarget.
         var windowProto = InstallWindowInterface(realm);
         realm.WindowPrototype = windowProto;
+        ((WindowNamedProperties)windowProto.GetPrototypeOf()!).Document = document;
 
         var global = realm.GlobalObject;
         global.SetPrototypeOf(windowProto);
@@ -482,10 +483,8 @@ public static class WindowBinding
         }
 
         var prototype = IdlInterfaces.Define<Hosting.WindowHost>(realm, "Window", "EventTarget");
-        var namedProperties = new JsObject(realm.EventTargetPrototype);
-        namedProperties.DefineOwnProperty(SymbolCtor.ToStringTag,
-            PropertyDescriptor.Data(JsValue.String("WindowProperties"), writable: false, enumerable: false, configurable: true));
-        prototype.SetPrototypeOf(namedProperties);
+        prototype.SetPrototypeOf(new WindowNamedProperties(realm,
+            realm.EventTargetPrototype ?? throw new InvalidOperationException("EventTarget is installed before Window.")));
         return prototype;
     }
 

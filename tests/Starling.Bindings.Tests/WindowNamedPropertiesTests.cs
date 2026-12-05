@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Dom;
+using Starling.Js.Bytecode;
+using Starling.Js.Parse;
+using Starling.Js.Runtime;
+using Starling.Spec;
+
+namespace Starling.Bindings.Tests;
+
+/// <summary>HTML "named access on the Window object" through the Web IDL named
+/// properties object of Window.</summary>
+[TestClass]
+public sealed class WindowNamedPropertiesTests
+{
+    private const string NamedAccess = "https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object";
+    private const string NamedAccessSection = "7.2.2.3 Named access on the Window object";
+    private const string NamedPropertiesObject = "https://webidl.spec.whatwg.org/#named-properties-object";
+    private const string NamedPropertiesObjectSection = "3.7.4 Named properties object";
+
+    private static SessionPage PageWith(string bodyHtml)
+    {
+        var page = new SessionPage();
+        page.Run("document.body.innerHTML = " + System.Text.Json.JsonSerializer.Serialize(bodyHtml) + ";");
+        return page;
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void An_element_id_is_a_global_name()
+    {
+        using var page = PageWith("<div id=o></div><dialog id=d></dialog><div id=longer></div>");
+
+        page.Run("""
+            log([typeof o, typeof d, typeof longer, typeof window.longer].join());
+            log(o === document.getElementById('o') && d.localName === 'dialog' && window.longer === longer);
+            """);
+
+        page.Log.Should().Equal("object,object,object,object", "true");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Several_elements_with_one_name_read_as_a_live_html_collection()
+    {
+        using var page = PageWith("<p id=x></p><img name=x><div name=x></div>");
+
+        page.Run("""
+            var c = window.x;
+            log([Object.prototype.toString.call(c), c.length, c[0].localName, c[1].localName].join());
+            document.body.appendChild(document.createElement('form')).name = 'x';
+            log(c.length);
+            """);
+
+        page.Log.Should().Equal("[object HTMLCollection],2,p,img", "3");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Only_embed_form_img_and_object_are_named_by_their_name_attribute()
+    {
+        using var page = PageWith(
+            "<embed name=e1><form name=f1></form><img name=i1><object name=o1></object><div name=d1></div><input name=n1><a name=a1></a>");
+
+        page.Run("""
+            log(['e1', 'f1', 'i1', 'o1', 'd1', 'n1', 'a1'].map(function (n) { return typeof window[n]; }).join());
+            """);
+
+        page.Log.Should().Equal("object,object,object,object,undefined,undefined,undefined");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void An_empty_id_and_a_non_html_element_are_not_named()
+    {
+        using var page = PageWith("<div id=''></div>");
+
+        page.Run("""
+            var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.id = 'svgId';
+            document.body.appendChild(svg);
+            log([typeof window[''], typeof window.svgId].join());
+            """);
+
+        page.Log.Should().Equal("undefined,undefined");
+    }
+
+    [SpecFact]
+    [Spec("webidl", NamedPropertiesObject, NamedPropertiesObjectSection)]
+    public void Named_properties_never_hide_declarations_own_globals_or_prototype_members()
+    {
+        using var page = PageWith(
+            "<div id=declared></div><div id=fn></div><div id=lexical></div><div id=document></div>"
+            + "<div id=addEventListener></div><div id=toString></div><div id=postMessage></div><div id=hasOwnProperty></div>");
+
+        page.Run("""
+            var declared = 1;
+            function fn() { return 2; }
+            let lexical = 3;
+            log([declared, fn(), lexical].join());
+            log([document.nodeType, typeof addEventListener, typeof toString, typeof postMessage, typeof hasOwnProperty].join());
+            log([window.declared, typeof window.fn, window.lexical.localName].join());
+            """);
+
+        page.Log.Should().Equal("1,2,3", "9,function,function,function,function", "1,function,div");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Assigning_a_named_global_creates_an_own_property_that_wins()
+    {
+        using var page = PageWith("<div id=o></div><div id=p></div>");
+
+        page.Run("""
+            o = 1;
+            window.p = 2;
+            log([o, window.o, p, Object.getOwnPropertyDescriptor(window, 'o').value].join());
+            delete window.o;
+            log(typeof o);
+            """);
+
+        page.Log.Should().Equal("1,1,2,1", "object");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void A_named_property_follows_the_document_tree()
+    {
+        using var page = PageWith("<div id=o></div>");
+
+        page.Run("""
+            var el = document.getElementById('o');
+            var seen = [typeof o];
+            el.remove();
+            seen.push(typeof o);
+            document.body.appendChild(el);
+            seen.push(typeof o);
+            el.id = 'renamed';
+            seen.push(typeof o, renamed === el);
+            el.removeAttribute('id');
+            seen.push(typeof renamed);
+            el.setAttribute('id', 'back');
+            seen.push(back === el);
+            log(seen.join());
+            """);
+
+        page.Log.Should().Equal("object,undefined,object,undefined,true,undefined,true");
+    }
+
+    [SpecFact]
+    [Spec("webidl", NamedPropertiesObject, NamedPropertiesObjectSection)]
+    public void A_named_property_is_inherited_and_not_an_own_property_of_window()
+    {
+        using var page = PageWith("<div id=o></div>");
+
+        page.Run("""
+            var named = Object.getPrototypeOf(Window.prototype);
+            var d = Object.getOwnPropertyDescriptor(named, 'o');
+            log(['o' in window, Object.getOwnPropertyNames(window).indexOf('o'), window.hasOwnProperty('o'),
+                 Object.getOwnPropertyDescriptor(window, 'o') === undefined].join());
+            log([d.value === o, d.writable, d.enumerable, d.configurable, Object.keys(window).indexOf('o')].join());
+            log([named[Symbol.toStringTag], Object.getOwnPropertyNames(named).length].join());
+            """);
+
+        page.Log.Should().Equal("true,-1,false,true", "true,true,false,true,-1", "WindowProperties,0");
+    }
+
+    [SpecFact]
+    [Spec("webidl", NamedPropertiesObject, NamedPropertiesObjectSection)]
+    public void The_named_properties_object_rejects_define_delete_extension_and_prototype_changes()
+    {
+        using var page = PageWith("<div id=o></div>");
+
+        page.Run("""
+            var named = Object.getPrototypeOf(Window.prototype);
+            function err(f) { try { return String(f()); } catch (e) { return e.name; } }
+            log([
+              err(function () { Object.defineProperty(named, 'x', { value: 1 }); }),
+              Reflect.defineProperty(named, 'o', { value: 1 }),
+              Reflect.deleteProperty(named, 'o'),
+              Reflect.deleteProperty(named, 'missing'),
+              err(function () { 'use strict'; delete named.o; }),
+              Reflect.setPrototypeOf(named, null),
+              Reflect.setPrototypeOf(named, EventTarget.prototype),
+              err(function () { Object.setPrototypeOf(named, {}); }),
+              Reflect.preventExtensions(named),
+              Object.isExtensible(named),
+              typeof o,
+            ].join());
+            """);
+
+        page.Log.Should().Equal("TypeError,false,false,false,TypeError,false,true,TypeError,false,true,object");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void An_unmatched_name_stays_unresolvable()
+    {
+        // A page session reads unresolved globals leniently; a bare window realm keeps the
+        // ECMAScript ReferenceError.
+        var document = new Document();
+        var html = document.AppendChild(document.CreateElement("html"));
+        var body = html.AppendChild(document.CreateElement("body"));
+        var named = (Element)body.AppendChild(document.CreateElement("div"));
+        named.Id = "o";
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, document, Js.Hosting.WindowState.Create("about:blank"));
+
+        new JsVm(runtime).Run(JsCompiler.Compile(new JsParser("""
+            var r;
+            try { missingName; r = 'resolved'; } catch (e) { r = e.name; }
+            result = [typeof missingName, r, 'missingName' in window, typeof o].join();
+            """).ParseProgram()));
+
+        runtime.GetGlobal("result").AsString.Should().Be("undefined,ReferenceError,false,object");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Shadow_tree_template_and_detached_elements_are_not_named()
+    {
+        using var page = PageWith("<div id=host></div><template><p id=inTemplate></p></template>");
+
+        page.Run("""
+            host.attachShadow({ mode: 'open' }).innerHTML = '<span id=inShadow></span>';
+            (function () {
+              var detached = document.createElement('div');
+              detached.id = 'detached';
+              var inert = document.implementation.createHTMLDocument('');
+              inert.body.innerHTML = '<div id=inInert></div>';
+            })();
+            log([typeof inShadow, typeof inTemplate, typeof window.detached, typeof inInert].join());
+            """);
+
+        page.Log.Should().Equal("undefined,undefined,undefined,undefined");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Moving_an_element_out_of_a_shadow_tree_names_it_and_move_before_keeps_it()
+    {
+        using var page = PageWith("<div id=host></div><div id=target></div>");
+
+        page.Run("""
+            var root = host.attachShadow({ mode: 'open' });
+            root.innerHTML = '<span id=moved></span>';
+            var span = root.firstChild;
+            var before = typeof moved;
+            target.moveBefore(span, null);
+            var after = typeof moved;
+            document.body.moveBefore(target, host);
+            log([before, after, moved === span].join());
+            """);
+
+        page.Log.Should().Equal("undefined,object,true");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Inner_html_adds_and_removes_names()
+    {
+        using var page = PageWith("<div id=container></div>");
+
+        page.Run("""
+            container.innerHTML = '<b id=fromInner></b>';
+            var a = typeof fromInner;
+            container.innerHTML = '';
+            log([a, typeof fromInner].join());
+            """);
+
+        page.Log.Should().Equal("object,undefined");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void A_with_statement_resolves_named_properties_of_window()
+    {
+        using var page = PageWith("<div id=o></div>");
+
+        page.Run("""
+            var r;
+            with (window) { r = typeof o; }
+            log([r, window[Symbol.unscopables] === undefined].join());
+            """);
+
+        page.Log.Should().Equal("object,true");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void An_iframe_name_reads_as_its_window_and_frames_see_only_their_own_document()
+    {
+        using var page = PageWith("<iframe name=child id=frameEl></iframe>");
+
+        page.Run("""
+            var w = frameEl.contentWindow;
+            w.document.body.innerHTML = '<div id=inner></div>';
+            log([child === w, typeof inner, w.inner === w.document.getElementById('inner'), typeof w.frameEl].join());
+            """);
+
+        page.Log.Should().Equal("true,undefined,true,undefined");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void A_global_read_site_follows_an_element_that_comes_and_goes()
+    {
+        using var page = PageWith("<div id=host></div>");
+
+        page.Run("""
+            var counter = 0;
+            function read() { return typeof flicker; }
+            function bump() { counter++; return counter; }
+            var seen = [];
+            var el = document.createElement('div');
+            el.id = 'flicker';
+            for (var i = 0; i < 30; i++) {
+              if (i === 10) { document.body.appendChild(el); }
+              if (i === 20) { el.remove(); }
+              if (i % 10 === 0) { seen.push(read()); }
+              bump();
+            }
+            document.body.appendChild(el);
+            seen.push(read(), counter);
+            log(seen.join());
+            """);
+
+        page.Log.Should().Equal("undefined,object,undefined,object,30");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Deep_trees_and_many_names_are_handled_without_recursion()
+    {
+        using var page = PageWith("<div id=root></div>");
+
+        page.Run("""
+            var node = root;
+            for (var i = 0; i < 20000; i++) {
+              var child = document.createElement('div');
+              node.appendChild(child);
+              node = child;
+            }
+            node.id = 'deepest';
+            var found = deepest === node;
+            for (var j = 0; j < 20000; j++) { var e = document.createElement('i'); e.id = 'n' + j; document.body.appendChild(e); }
+            var misses = 0;
+            for (var k = 0; k < 20000; k++) { if (window['m' + k] === undefined) { misses++; } }
+            root.remove();
+            log([found, typeof deepest, misses, typeof n19999].join());
+            """);
+
+        page.Log.Should().Equal("true,undefined,20000,object");
+    }
+}
