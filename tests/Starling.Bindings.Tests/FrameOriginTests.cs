@@ -201,6 +201,35 @@ public sealed class FrameOriginTests
 
     // Sets the parent's title, adds an iframe, and runs onLoad (default: the
     // parent probes) once it loads.
+    [SpecFact]
+    [Spec(Html, "https://html.spec.whatwg.org/multipage/nav-history-apis.html#windowproxy-getownproperty", "7.2.3.3 [[GetOwnProperty]] ( P )")]
+    public async Task Indexed_access_on_a_cross_origin_window_returns_the_cross_origin_view_of_its_child()
+    {
+        await using var child = await LocalServer.Start(ctx => WriteHtml(ctx, ctx.Request.Url!.AbsolutePath == "/grand.html"
+            ? "<title>grand-secret</title>"
+            : "<iframe src=\"/grand.html\"></iframe>"));
+        await using var parentServer = await LocalServer.Start(_ => { });
+        using var page = new LoopbackPage(parentServer.BaseUrl + "/");
+        LoadFrame(page, child.BaseUrl + "/child.html", """
+            var w = frame.contentWindow;
+            log([
+                probe(function () { return w.length; }),
+                probe(function () { return w[0] === w.frames[0] && w[0] === w.frames['0']; }),
+                probe(function () { return w[0] === frame.contentDocument; }),
+                probe(function () { return w[0].document; }),
+                probe(function () { return Object.getPrototypeOf(w[0]); }),
+                probe(function () { return w[0].parent === w; }),
+                probe(function () { return Object.getOwnPropertyDescriptor(w, '0').value === w[0]; }),
+                probe(function () { return Object.getOwnPropertyNames(w).indexOf('0'); }),
+                probe(function () { return w[1]; }),
+            ].join(','));
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("1,true,false,SecurityError,null,true,true,0,SecurityError");
+    }
+
     private static Element LoadFrame(LoopbackPage page, string src, string? onLoad = null)
     {
         page.Run($$"""
