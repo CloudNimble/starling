@@ -86,4 +86,44 @@ public sealed class TerminalInputDecoderTests
 
         inputs.Should().Equal(Key(new BrowseKey.Text('z')));
     }
+
+    [TestMethod]
+    public void A_graphics_reply_is_one_input_and_none_of_it_is_typed()
+    {
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B_Gi=2;OK\u001B\\\u001B_Gi=1;EINVAL: invalid data\u001B\\q");
+
+        inputs.Should().Equal(
+            new TerminalInput.GraphicsReply(2, Ok: true),
+            new TerminalInput.GraphicsReply(1, Ok: false),
+            Key(new BrowseKey.Text('q')));
+    }
+
+    [TestMethod]
+    public void A_graphics_reply_ends_at_a_backslash_whose_escape_the_console_dropped()
+    {
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B_Gi=1;ENOENT: image not found\\j");
+
+        inputs.Should().Equal(new TerminalInput.GraphicsReply(1, Ok: false), Key(new BrowseKey.Text('j')));
+    }
+
+    [TestMethod]
+    public void A_graphics_reply_split_across_two_reads_is_still_one_input()
+    {
+        var decoder = new TerminalInputDecoder();
+
+        var inputs = Feed(decoder, "\u001B_Gi=1;EINV");
+        inputs.AddRange(Feed(decoder, "AL: x\\"));
+
+        inputs.Should().Equal(new TerminalInput.GraphicsReply(1, Ok: false));
+    }
+
+    [TestMethod]
+    public void A_mouse_report_after_a_graphics_reply_still_arrives()
+    {
+        var inputs = Feed(new TerminalInputDecoder(), "\u001B_Gi=1;ENOENT\u001B\\\u001B[<0;10;5M");
+
+        inputs.Should().Equal(
+            new TerminalInput.GraphicsReply(1, Ok: false),
+            Pointer(new PointerInput.Click(new ScreenCell(9, 4))));
+    }
 }

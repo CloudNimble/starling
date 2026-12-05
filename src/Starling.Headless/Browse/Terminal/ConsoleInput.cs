@@ -26,7 +26,7 @@ internal sealed class ConsoleInput : IDisposable
 
     public static ConsoleInput Start()
     {
-        var input = new ConsoleInput(CurrentSize());
+        var input = new ConsoleInput(TerminalWindow.Current());
 
         // Console.ReadKey cannot be cancelled, so it gets its own background
         // thread that dies with the process instead of blocking exit.
@@ -41,8 +41,6 @@ internal sealed class ConsoleInput : IDisposable
         _stop.Cancel();
         _stop.Dispose();
     }
-
-    private static TerminalSize CurrentSize() => new(Math.Max(1, Console.WindowWidth), Math.Max(1, Console.WindowHeight));
 
     private void ReadKeys()
     {
@@ -73,7 +71,7 @@ internal sealed class ConsoleInput : IDisposable
         {
             while (await timer.WaitForNextTickAsync(ct))
             {
-                var size = CurrentSize();
+                var size = TerminalWindow.Current();
                 if (size != _lastSize)
                 {
                     _lastSize = size;

@@ -223,8 +223,8 @@ public sealed class BrowserSession : IDisposable
         => _engine.CaptureToPng(page, outputPath, nowMs, fullPage);
 
     /// <summary>Pass-through to <see cref="StarlingEngine.RenderViewport"/>.</summary>
-    public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page)
-        => _engine.RenderViewport(page);
+    public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page, float scale)
+        => _engine.RenderViewport(page, scale);
 
     public Task<Result<RenderOutcome, RenderError>> BackAsync(
         RenderOptions options,

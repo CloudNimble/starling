@@ -1101,16 +1101,24 @@ public sealed partial class StarlingEngine
 
     /// <summary>
     /// Paints the page's existing layout to CPU pixels: the viewport-sized
-    /// region at the root scroll offset. The caller owns the bitmap.
+    /// region at the root scroll offset, at <paramref name="scale"/> device
+    /// pixels per CSS pixel. The bitmap is the viewport size times the scale,
+    /// rounded up. The caller owns the bitmap.
     /// </summary>
-    public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page)
+    /// <exception cref="ArgumentOutOfRangeException">The scale is not finite and positive.</exception>
+    public Starling.Common.Image.RenderedBitmap RenderViewport(LaidOutPage page, float scale)
     {
         ArgumentNullException.ThrowIfNull(page);
+        if (!float.IsFinite(scale) || scale <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scale), scale, "The device scale must be finite and positive.");
+        }
+
         var scroll = page.ScrollState.Root;
         return _painter.PaintCpuViewport(
             page.Root,
             new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
-            1f,
+            scale,
             page.Images,
             page.WebFonts,
             page.ScrollState);

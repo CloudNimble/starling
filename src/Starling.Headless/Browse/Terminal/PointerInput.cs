@@ -25,14 +25,16 @@ internal abstract record PointerInput
 }
 
 /// <summary>
-/// Splits the console key stream into keys and SGR mouse reports
-/// (<c>ESC [ &lt; button ; column ; row M</c>). .NET passes an escape
-/// sequence it does not know through one character at a time.
+/// Splits the console key stream into keys, SGR mouse reports
+/// (<c>ESC [ &lt; button ; column ; row M</c>) and Kitty graphics replies
+/// (<c>ESC _ G i=id ; message ESC \</c>). .NET passes an escape sequence it
+/// does not know through one character at a time.
 /// </summary>
 internal sealed class TerminalInputDecoder
 {
     private const char Escape = '\u001B';
     private const int MaxSequenceLength = 32;
+    private const int MaxReplyLength = 128;
 
     private readonly StringBuilder _sequence = new();
     private State _state;
@@ -42,6 +44,8 @@ internal sealed class TerminalInputDecoder
         Ground = 0,
         Escape,
         Sequence,
+        Reply,
+        ReplyEscape,
     }
 
     /// <summary>
@@ -57,6 +61,27 @@ internal sealed class TerminalInputDecoder
             case State.Escape when c == '[':
                 _state = State.Sequence;
                 _sequence.Clear();
+                return [];
+            case State.Escape when c == '_':
+                _state = State.Reply;
+                _sequence.Clear();
+                return [];
+
+            // .NET drops the Esc of a closing ESC \ when nothing is queued behind it.
+            case State.Reply when c == '\\':
+            case State.ReplyEscape:
+                _state = State.Ground;
+                return ParseGraphicsReply(_sequence.ToString()) is { } reply ? [reply] : [];
+            case State.Reply when c == Escape:
+                _state = State.ReplyEscape;
+                return [];
+            case State.Reply:
+                _sequence.Append(c);
+                if (_sequence.Length > MaxReplyLength)
+                {
+                    _state = State.Ground;
+                }
+
                 return [];
             case State.Escape:
                 _state = State.Ground;
@@ -86,6 +111,27 @@ internal sealed class TerminalInputDecoder
         }
 
         return KeyDecoder.Decode(info) is { } key ? [new TerminalInput.Key(key)] : [];
+    }
+
+    /// <summary>Parses <c>Gi=id;message</c>. Returns null for anything else.</summary>
+    internal static TerminalInput.GraphicsReply? ParseGraphicsReply(string reply)
+    {
+        var split = reply.IndexOf(';', StringComparison.Ordinal);
+        if (split < 1 || reply[0] != 'G')
+        {
+            return null;
+        }
+
+        foreach (var key in reply[1..split].Split(','))
+        {
+            if (key.StartsWith("i=", StringComparison.Ordinal)
+                && int.TryParse(key.AsSpan(2), NumberStyles.None, CultureInfo.InvariantCulture, out var imageId))
+            {
+                return new TerminalInput.GraphicsReply(imageId, reply.AsSpan(split + 1) is "OK");
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Returns null for reports the browser ignores: releases, other buttons, sideways wheels.</summary>

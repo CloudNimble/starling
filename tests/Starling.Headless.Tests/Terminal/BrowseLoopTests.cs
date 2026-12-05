@@ -22,7 +22,7 @@ public sealed class BrowseLoopTests
 
     private const string AboutPage = "<!doctype html><title>About</title><h1>About Starling</h1>";
 
-    private static readonly TerminalSize Wide = new(60, 12);
+    private static readonly TerminalSize Wide = new(60, 12, new CellSize.Unknown());
 
     [TestMethod]
     public async Task Opens_the_start_page_in_the_outline_and_quits_with_zero()
@@ -168,7 +168,7 @@ public sealed class BrowseLoopTests
     {
         using var run = new BrowseRun(Wide);
         var home = run.Page("home.html", HomePage);
-        run.Keys(Char('G')).Resize(new TerminalSize(14, 4)).Keys(Char('q'));
+        run.Keys(Char('G')).Resize(new TerminalSize(14, 4, new CellSize.Unknown())).Keys(Char('q'));
 
         await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
 
@@ -178,14 +178,14 @@ public sealed class BrowseLoopTests
     [TestMethod]
     public async Task The_picture_view_draws_the_page_below_the_title_and_v_returns_to_the_outline()
     {
-        using var run = new BrowseRun(new TerminalSize(160, 60));
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
         var started = await RunUntilQuitAsync(run, home, BrowseView.Picture);
 
         started.Picture.Should().Be(new ShownPicture(1, 160, 58));
         started.ReportsPointer.Should().BeTrue();
 
-        using var toggled = new BrowseRun(new TerminalSize(160, 60));
+        using var toggled = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var screen = await RunUntilQuitAsync(toggled, toggled.Page("home.html", HomePage), BrowseView.Picture, Char('v'));
 
         screen.LastPicture.Should().Be(new ShownPicture(1, 160, 58));
@@ -197,7 +197,7 @@ public sealed class BrowseLoopTests
     [TestMethod]
     public async Task The_picture_view_shows_no_picture_when_the_first_open_fails()
     {
-        using var run = new BrowseRun(new TerminalSize(160, 60));
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var missing = run.Page("home.html", HomePage) + ".missing";
 
         var screen = await RunUntilQuitAsync(run, missing, BrowseView.Picture);
@@ -210,7 +210,7 @@ public sealed class BrowseLoopTests
     [TestMethod]
     public async Task Tab_and_enter_in_the_picture_view_activate_the_selected_control()
     {
-        using var run = new BrowseRun(new TerminalSize(160, 60));
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
         run.Page("about.html", AboutPage);
 
@@ -223,7 +223,7 @@ public sealed class BrowseLoopTests
     [TestMethod]
     public async Task A_click_on_a_link_in_the_picture_opens_its_page()
     {
-        using var run = new BrowseRun(new TerminalSize(160, 60));
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
         run.Page("about.html", AboutPage);
         run.Pointers(new PointerInput.Click(new ScreenCell(2, 2)));
@@ -235,9 +235,24 @@ public sealed class BrowseLoopTests
     }
 
     [TestMethod]
+    public async Task A_click_on_a_link_in_a_picture_at_scale_2_opens_its_page()
+    {
+        // The cell centres on CSS y 40, inside the 64 pixel link. Read as CSS, its device y of 80 would hit the field below.
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Pixels(16, 32)));
+        var home = run.Page("home.html", HomePage);
+        run.Page("about.html", AboutPage);
+        run.Pointers(new PointerInput.Click(new ScreenCell(2, 3)));
+
+        var screen = await RunUntilQuitAsync(run, home, BrowseView.Picture);
+
+        screen.Lines[0].Should().StartWith("About — ");
+        screen.Picture.Should().Be(new ShownPicture(1, 160, 58));
+    }
+
+    [TestMethod]
     public async Task A_click_on_a_text_field_in_the_picture_opens_it_for_editing()
     {
-        using var run = new BrowseRun(new TerminalSize(160, 60));
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("home.html", HomePage);
         run.Pointers(new PointerInput.Click(new ScreenCell(2, 6))).Type("x");
 
@@ -249,7 +264,7 @@ public sealed class BrowseLoopTests
     [TestMethod]
     public async Task A_hover_that_changes_the_page_shows_in_the_outline()
     {
-        using var run = new BrowseRun(new TerminalSize(160, 60));
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var home = run.Page("hover.html", """
             <!doctype html><title>Hover</title>
             <style>body { margin: 0 } #h { height: 64px; margin: 0 }</style>
@@ -270,7 +285,7 @@ public sealed class BrowseLoopTests
     [TestMethod]
     public async Task The_page_lays_out_at_the_terminal_size_and_follows_the_last_resize()
     {
-        using var run = new BrowseRun(new TerminalSize(160, 60));
+        using var run = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var page = run.Page("width.html", """
             <!doctype html><title>Width</title>
             <p id="w">unset</p>
@@ -284,9 +299,9 @@ public sealed class BrowseLoopTests
 
         started.Lines[1].Should().Be("> width 1280");
 
-        using var resized = new BrowseRun(new TerminalSize(160, 60));
+        using var resized = new BrowseRun(new TerminalSize(160, 60, new CellSize.Unknown()));
         var again = resized.Page("width.html", File.ReadAllText(new Uri(page).LocalPath));
-        resized.Resize(new TerminalSize(100, 30)).Resize(new TerminalSize(80, 24));
+        resized.Resize(new TerminalSize(100, 30, new CellSize.Unknown())).Resize(new TerminalSize(80, 24, new CellSize.Unknown()));
         var screen = await RunUntilQuitAsync(resized, again, BrowseView.Picture, Char('v'));
 
         screen.LastPicture.Should().Be(new ShownPicture(1, 80, 22));

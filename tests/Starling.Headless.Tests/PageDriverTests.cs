@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Engine;
 using Starling.Engine.Accessibility;
 using Starling.Headless.Browse;
+using Starling.Headless.Browse.Terminal;
 
 namespace Starling.Headless.Tests;
 
@@ -23,7 +24,7 @@ public sealed class PageDriverTests
     public void DeleteFixtureDirectory() => Directory.Delete(_dir, recursive: true);
 
     [TestMethod]
-    public async Task Picture_is_null_before_a_page_opens_and_a_viewport_png_after()
+    public async Task Picture_is_null_before_a_page_opens_and_the_viewport_pixels_after()
     {
         using var driver = NewDriver();
         (await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None)).Should().BeNull();
@@ -31,8 +32,8 @@ public sealed class PageDriverTests
         await driver.OpenAsync(Page("p.html", "<!doctype html><body><h1>Hi</h1></body>"), CancellationToken.None);
         var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
 
-        picture!.Png.Take(4).Should().Equal(0x89, (byte)'P', (byte)'N', (byte)'G');
-        (picture.Width, picture.Height).Should().Be((1280, 800));
+        (picture!.Width, picture.Height).Should().Be((1280, 800));
+        picture.Rgba.Should().HaveCount(1280 * 800 * 4);
     }
 
     [TestMethod]
@@ -55,10 +56,10 @@ public sealed class PageDriverTests
         var bottom = await driver.PictureAsync(new PictureScroll.Bottom(), CancellationToken.None);
         var topAgain = await driver.PictureAsync(new PictureScroll.Top(), CancellationToken.None);
 
-        atLink!.Png.Should().NotEqual(top!.Png);
-        stillAtLink!.Png.Should().Equal(atLink.Png);
-        bottom!.Png.Should().NotEqual(atLink.Png).And.NotEqual(top.Png);
-        topAgain!.Png.Should().Equal(top.Png);
+        atLink!.Rgba.Should().NotEqual(top!.Rgba);
+        stillAtLink!.Rgba.Should().Equal(atLink.Rgba);
+        bottom!.Rgba.Should().NotEqual(atLink.Rgba).And.NotEqual(top.Rgba);
+        topAgain!.Rgba.Should().Equal(top.Rgba);
     }
 
     [TestMethod]
@@ -385,7 +386,7 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var result = await driver.ClickAsync(new PicturePoint(10, 10), CancellationToken.None);
+        var result = await driver.ClickAsync(new ViewportPoint(10, 10), CancellationToken.None);
 
         Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Title.Should().Be("Second");
     }
@@ -397,7 +398,7 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var result = await driver.ClickAsync(new PicturePoint(20, 110), CancellationToken.None);
+        var result = await driver.ClickAsync(new ViewportPoint(20, 110), CancellationToken.None);
 
         Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows
             .Should().Contain(static r => r.Name == "down at 20,110 then click");
@@ -410,7 +411,7 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var result = await driver.ClickAsync(new PicturePoint(20, 210), CancellationToken.None);
+        var result = await driver.ClickAsync(new ViewportPoint(20, 210), CancellationToken.None);
 
         var edit = result.Should().BeOfType<ClickResult.EditRow>().Subject;
         edit.Row.Should().Be(RowOf(edit.Outline, AccessibilityRole.TextField, "Query"));
@@ -430,7 +431,7 @@ public sealed class PageDriverTests
         await driver.OpenAsync(url, CancellationToken.None);
         await driver.PictureAsync(new PictureScroll.Bottom(), CancellationToken.None);
 
-        var result = await driver.ClickAsync(new PicturePoint(50, 750), CancellationToken.None);
+        var result = await driver.ClickAsync(new ViewportPoint(50, 750), CancellationToken.None);
 
         Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Title.Should().Be("Second");
     }
@@ -442,7 +443,7 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         var before = Loaded(await driver.OpenAsync(url, CancellationToken.None));
 
-        var result = await driver.ClickAsync(new PicturePoint(900, 700), CancellationToken.None);
+        var result = await driver.ClickAsync(new ViewportPoint(900, 700), CancellationToken.None);
 
         Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Should().BeEquivalentTo(before);
     }
@@ -454,8 +455,8 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
-        var entered = await driver.HoverAsync(new PicturePoint(20, 310), CancellationToken.None);
-        var stayed = await driver.HoverAsync(new PicturePoint(30, 310), CancellationToken.None);
+        var entered = await driver.HoverAsync(new ViewportPoint(20, 310), CancellationToken.None);
+        var stayed = await driver.HoverAsync(new ViewportPoint(30, 310), CancellationToken.None);
 
         Loaded(entered!).Rows.Should().Contain(static r => r.Name == "over");
         stayed.Should().BeNull();
@@ -475,7 +476,7 @@ public sealed class PageDriverTests
     public async Task The_first_load_uses_the_viewport_set_before_it()
     {
         using var driver = NewDriver();
-        (await driver.ResizeAsync(new ViewportSize(640, 352), CancellationToken.None)).Should().BeNull();
+        (await driver.ResizeAsync(PageFrame.Unscaled(new ViewportSize(640, 352)), CancellationToken.None)).Should().BeNull();
 
         var outline = Loaded(await driver.OpenAsync(Page("w.html", WidthPage), CancellationToken.None));
         var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
@@ -490,13 +491,56 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(Page("w.html", WidthPage), CancellationToken.None);
 
-        var resized = await driver.ResizeAsync(new ViewportSize(480, 320), CancellationToken.None);
-        var unchanged = await driver.ResizeAsync(new ViewportSize(480, 320), CancellationToken.None);
+        var resized = await driver.ResizeAsync(PageFrame.Unscaled(new ViewportSize(480, 320)), CancellationToken.None);
+        var unchanged = await driver.ResizeAsync(PageFrame.Unscaled(new ViewportSize(480, 320)), CancellationToken.None);
         var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
 
         Loaded(resized!).Rows.Should().Contain(static r => r.Name == "resized 480");
         unchanged.Should().BeNull();
         (picture!.Width, picture.Height).Should().Be((480, 320));
+    }
+
+    [TestMethod]
+    public async Task A_scaled_frame_paints_exactly_the_picture_size_and_sets_the_device_pixel_ratio()
+    {
+        // 80x24 cells of 9x20 pixels: the page lays out 640x392 at scale 1.125, painted 720x441 and cut to 720x440.
+        var frame = PictureBox.Frame(new TerminalSize(80, 24, new CellSize.Pixels(9, 20)));
+        using var driver = NewDriver();
+        await driver.ResizeAsync(frame, CancellationToken.None);
+
+        var outline = Loaded(await driver.OpenAsync(Page("r.html", """
+            <!doctype html><title>Ratio</title>
+            <p id="r">unset</p>
+            <script>document.getElementById('r').textContent = 'ratio ' + devicePixelRatio + ' ' + innerWidth + 'x' + innerHeight;</script>
+            """), CancellationToken.None));
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+
+        outline.Rows.Should().Contain(static r => r.Name == "ratio 1.125 640x392");
+        (picture!.Width, picture.Height, picture.Scale).Should().Be((720, 440, 1.125));
+        picture.Rgba.Should().HaveCount(720 * 440 * 4);
+    }
+
+    [TestMethod]
+    public async Task A_scale_change_alone_repaints_at_the_new_scale_and_scripts_read_the_new_ratio()
+    {
+        using var driver = NewDriver();
+        await driver.ResizeAsync(PageFrame.Unscaled(new ViewportSize(640, 352)), CancellationToken.None);
+        await driver.OpenAsync(Page("r.html", """
+            <!doctype html><title>Ratio</title>
+            <p id="r">unset</p>
+            <script>
+              function show() { document.getElementById('r').textContent = 'ratio ' + devicePixelRatio; }
+              show();
+              setInterval(show, 10);
+            </script>
+            """), CancellationToken.None);
+
+        var rescaled = await driver.ResizeAsync(PageFrame.Scaled(new ViewportSize(640, 352), 2, 1280, 704)!, CancellationToken.None);
+        var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
+
+        Loaded(rescaled!).Rows.Should().Contain(static r => r.Name == "ratio 2");
+        (picture!.Width, picture.Height).Should().Be((1280, 704));
+        picture.Rgba.Should().HaveCount(1280 * 704 * 4);
     }
 
     private static PageDriver NewDriver() => new(NullLoggerFactory.Instance);

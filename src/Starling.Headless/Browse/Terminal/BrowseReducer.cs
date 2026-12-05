@@ -34,7 +34,10 @@ internal static class BrowseReducer
             return Next(state);
         }
 
-        PicturePoint? At(ScreenCell cell) => picture.Box.PointAt(cell, picture.Picture.Width, picture.Picture.Height);
+        ViewportPoint? At(ScreenCell cell) =>
+            picture.Box.PointAt(cell, picture.Picture.Width, picture.Picture.Height) is { } point
+                ? picture.Picture.ToViewport(point)
+                : null;
         return pointer switch
         {
             PointerInput.Wheel wheel => Scroll(state, new PictureScroll.Lines(wheel.Lines)),

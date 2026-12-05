@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using System.IO.Compression;
 using System.Text;
 using System.Threading.Channels;
 
@@ -16,6 +17,9 @@ internal abstract record TerminalInput
     internal sealed record Resized(TerminalSize Size) : TerminalInput;
 
     internal sealed record Pointer(PointerInput Value) : TerminalInput;
+
+    /// <summary>The terminal's answer to the Kitty graphics command for image <paramref name="ImageId"/>.</summary>
+    internal sealed record GraphicsReply(int ImageId, bool Ok) : TerminalInput;
 }
 
 internal sealed record PlacedPicture(PagePicture Picture, PictureBox Box);
@@ -23,8 +27,28 @@ internal sealed record PlacedPicture(PagePicture Picture, PictureBox Box);
 /// <summary>Writes frames to a terminal's output and tracks what it shows.</summary>
 internal sealed class TerminalScreen(Stream output)
 {
+    // Names past this many are the oldest, which the terminal has read and removed.
+    private const int MaxTrackedSegments = 64;
+
+    private readonly Queue<string> _segments = new();
     private bool _entered;
     private PlacedPicture? _shown;
+    private bool _shownLost;
+    private PictureTransport _transport = new PictureTransport.Inline();
+
+    private abstract record PictureTransport
+    {
+        private PictureTransport()
+        {
+        }
+
+        internal sealed record Inline : PictureTransport;
+
+        /// <summary>The terminal has been asked whether it can read <paramref name="Segment"/>.</summary>
+        internal sealed record Asked(string Segment) : PictureTransport;
+
+        internal sealed record SharedMemory : PictureTransport;
+    }
 
     /// <summary>Switches to the alternate screen and hides the cursor.</summary>
     public void Enter()
@@ -33,9 +57,55 @@ internal sealed class TerminalScreen(Stream output)
         Write(AnsiFrame.EnterSequence);
     }
 
-    /// <summary>Undoes <see cref="Enter"/>. Does nothing when Enter was not called.</summary>
+    /// <summary>
+    /// Asks the terminal whether it can read this process's shared memory.
+    /// Pictures go through shared memory once it answers yes, in a
+    /// <see cref="TerminalInput.GraphicsReply"/> passed to <see cref="Accept"/>.
+    /// </summary>
+    public void AskForSharedMemory()
+    {
+        if (!OperatingSystem.IsMacOS() || _transport is not PictureTransport.Inline)
+        {
+            return;
+        }
+
+        if (WriteSegment([0, 0, 0, 0]) is { } segment)
+        {
+            _transport = new PictureTransport.Asked(segment);
+            Write(AnsiFrame.SharedMemoryQuery(segment));
+        }
+    }
+
+    /// <summary>
+    /// Takes the terminal's answer to a graphics command. A picture the terminal
+    /// could not read from shared memory is sent again by the next <see cref="Draw"/>.
+    /// </summary>
+    public void Accept(TerminalInput.GraphicsReply reply)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        switch (_transport)
+        {
+            case PictureTransport.Asked when reply.ImageId == AnsiFrame.QueryImageId:
+                _transport = reply.Ok ? new PictureTransport.SharedMemory() : new PictureTransport.Inline();
+                break;
+            case PictureTransport.SharedMemory when reply.ImageId == AnsiFrame.PictureImageId && !reply.Ok:
+                // The terminal drops the picture it was showing when a new one fails.
+                _transport = new PictureTransport.Inline();
+                _shownLost = true;
+                break;
+        }
+    }
+
+    /// <summary>Undoes <see cref="Enter"/>. Does nothing to the screen when Enter was not called.</summary>
     public void Leave()
     {
+        // The terminal leaves a segment it could not open or had not read yet.
+        while (OperatingSystem.IsMacOS() && _segments.TryDequeue(out var segment))
+        {
+            SharedMemoryFrame.Unlink(segment);
+        }
+
+        _transport = new PictureTransport.Inline();
         if (!_entered)
         {
             return;
@@ -54,10 +124,51 @@ internal sealed class TerminalScreen(Stream output)
         var clear = _shown is not null && picture is null
             ? AnsiFrame.ClearPicturesSequence + AnsiFrame.PointerOffSequence
             : "";
-        var draw = picture is null || picture == _shown ? "" : AnsiFrame.ComposePicture(picture);
+        var draw = picture is null || (picture == _shown && !_shownLost) ? "" : ComposePicture(picture);
         var pointerOn = _shown is null && picture is not null ? AnsiFrame.PointerOnSequence : "";
         Write(clear + AnsiFrame.Compose(frame) + draw + pointerOn);
         _shown = picture;
+        _shownLost = false;
+    }
+
+    private string ComposePicture(PlacedPicture picture)
+    {
+        if (_transport is PictureTransport.SharedMemory)
+        {
+            if (WriteSegment(picture.Picture.Rgba) is { } segment)
+            {
+                return AnsiFrame.ComposeSharedPicture(picture, segment);
+            }
+
+            _transport = new PictureTransport.Inline();
+        }
+
+        return AnsiFrame.ComposePicture(picture);
+    }
+
+    /// <summary>Returns null when this machine cannot make the segment.</summary>
+    private string? WriteSegment(byte[] bytes)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return null;
+        }
+
+        try
+        {
+            var segment = SharedMemoryFrame.Write(bytes);
+            _segments.Enqueue(segment);
+            if (_segments.Count > MaxTrackedSegments)
+            {
+                _segments.Dequeue();
+            }
+
+            return segment;
+        }
+        catch (Exception ex) when (ex is IOException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Sends a Program Status Protocol report built by <see cref="ProgramStatus"/>.</summary>
@@ -75,6 +186,9 @@ internal static class AnsiFrame
     // Kitty graphics protocol. q=2 silences replies, which would arrive as key presses.
     public const string ClearPicturesSequence = "\u001B_Ga=d,d=A,q=2\u001B\\";
     private const int PictureChunkChars = 4096;
+
+    public const int PictureImageId = 1;
+    public const int QueryImageId = 2;
 
     public const string EnterSequence = "\u001B[?1049h\u001B[?7l\u001B[?25l\u001B[2J";
     public const string LeaveSequence = PointerOffSequence + "\u001B[0m\u001B[?25h\u001B[?7h\u001B[?1049l";
@@ -117,12 +231,46 @@ internal static class AnsiFrame
     }
 
     /// <summary>
+    /// Builds the question whether the terminal can read the four-byte shared
+    /// memory object <paramref name="segment"/>. The terminal answers for
+    /// <see cref="QueryImageId"/>, or not at all when it has no Kitty graphics.
+    /// </summary>
+    public static string SharedMemoryQuery(string segment) =>
+        string.Create(CultureInfo.InvariantCulture, $"\u001B_Ga=q,t=s,f=32,s=1,v=1,i={QueryImageId};{Base64(segment)}\u001B\\");
+
+    /// <summary>
+    /// Builds the bytes that draw <paramref name="picture"/> from the shared
+    /// memory object <paramref name="segment"/>, which holds its pixels. q=1
+    /// makes the terminal answer only when it cannot draw the picture.
+    /// </summary>
+    public static string ComposeSharedPicture(PlacedPicture picture, string segment) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"\u001B[{PictureBox.TopRow + 1};1H\u001B_Ga=T,t=s,f=32,s={picture.Picture.Width},v={picture.Picture.Height},i={PictureImageId},q=1,C=1,c={picture.Box.Columns},r={picture.Box.Rows};{Base64(segment)}\u001B\\");
+
+    private static string Base64(string text) => Convert.ToBase64String(Encoding.ASCII.GetBytes(text));
+
+    // Fastest: the terminal is usually on this machine, where encoding time
+    // costs more than the extra bytes.
+    private static byte[] Deflate(byte[] bytes)
+    {
+        using var deflated = new MemoryStream();
+        using (var zlib = new ZLibStream(deflated, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            zlib.Write(bytes);
+        }
+
+        return deflated.ToArray();
+    }
+
+    /// <summary>
     /// Builds the bytes that draw <paramref name="picture"/> from the second
-    /// screen line. Sending the same image id again replaces the last picture.
+    /// screen line, with its pixels in the command. Sending the same image id
+    /// again replaces the last picture.
     /// </summary>
     public static string ComposePicture(PlacedPicture picture)
     {
-        var data = Convert.ToBase64String(picture.Picture.Png);
+        var data = Convert.ToBase64String(Deflate(picture.Picture.Rgba));
         var builder = new StringBuilder(data.Length + 256)
             .Append(CultureInfo.InvariantCulture, $"\u001B[{PictureBox.TopRow + 1};1H");
         for (var offset = 0; offset < data.Length; offset += PictureChunkChars)
@@ -133,7 +281,7 @@ internal static class AnsiFrame
             {
                 // C=1 leaves the cursor in place, so the picture cannot scroll the screen.
                 builder.Append(CultureInfo.InvariantCulture,
-                    $"a=T,f=100,i=1,q=2,C=1,c={picture.Box.Columns},r={picture.Box.Rows},");
+                    $"a=T,f=32,o=z,s={picture.Picture.Width},v={picture.Picture.Height},i={PictureImageId},q=2,C=1,c={picture.Box.Columns},r={picture.Box.Rows},");
             }
 
             builder.Append(offset + length < data.Length ? "m=1;" : "m=0;")
@@ -168,8 +316,11 @@ internal static class BrowseLoop
         try
         {
             screen.Enter();
+
+            // On the alternate screen, so a terminal that prints the question loses it on leave.
+            screen.AskForSharedMemory();
             var state = BrowseState.Create(new PageOutline("", startUrl, [])).WithView(startView);
-            await driver.ResizeAsync(PictureBox.Viewport(size), ct).WaitAsync(ct);
+            await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct);
             state = await RunEffectAsync(driver, screen, state, new BrowseEffect.OpenUrl(startUrl), size, ct);
             var picture = await CurrentPictureAsync(driver, state, ct);
             var placed = Draw(screen, state, picture, size);
@@ -184,7 +335,7 @@ internal static class BrowseLoop
                     case TerminalInput.Resized resized:
                         size = resized.Size;
                         state = state.WithCursor(state.Cursor, OutlineRenderer.ViewportHeight(size));
-                        if (await driver.ResizeAsync(PictureBox.Viewport(size), ct).WaitAsync(ct) is { } relaid)
+                        if (await driver.ResizeAsync(PictureBox.Frame(size), ct).WaitAsync(ct) is { } relaid)
                         {
                             state = Apply(state, relaid, toTop: false, size);
                             picture = await CurrentPictureAsync(driver, state, ct);
@@ -203,6 +354,9 @@ internal static class BrowseLoop
                     case TerminalInput.Pointer pointer:
                         (reduced, effect) = BrowseReducer.ReducePointer(state, pointer.Value, placed);
                         (state, picture, _) = await HandleAsync(driver, screen, reduced, effect, picture, placed, size, ct);
+                        break;
+                    case TerminalInput.GraphicsReply reply:
+                        screen.Accept(reply);
                         break;
                     default:
                         throw new InvalidOperationException($"Unknown input {next}.");
@@ -284,7 +438,7 @@ internal static class BrowseLoop
         PageDriver driver,
         TerminalScreen screen,
         BrowseState state,
-        PicturePoint point,
+        ViewportPoint point,
         PlacedPicture? placed,
         TerminalSize size,
         CancellationToken ct)

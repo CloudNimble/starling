@@ -292,19 +292,37 @@ public sealed class BrowseReducerTests
         Press(state, Named(NamedKey.Enter)).Effect.Should().Be(new BrowseEffect.Activate(2));
     }
 
-    private static readonly PlacedPicture Shown = new(new PagePicture([1], 1280, 800), new PictureBox(160, 50));
+    private static readonly PlacedPicture Shown = new(new PagePicture([1], 1280, 800, 1), new PictureBox(160, 50));
 
     [TestMethod]
-    public void Pointer_on_the_picture_clicks_and_hovers_at_the_picture_point_and_the_wheel_scrolls()
+    public void Pointer_on_the_picture_clicks_and_hovers_at_the_page_point_and_the_wheel_scrolls()
     {
         var picture = Start().WithView(BrowseView.Picture);
 
         BrowseReducer.ReducePointer(picture, new PointerInput.Click(new ScreenCell(0, 1)), Shown).Effect
-            .Should().Be(new BrowseEffect.Click(new PicturePoint(4, 8)));
+            .Should().Be(new BrowseEffect.Click(new ViewportPoint(4, 8)));
         BrowseReducer.ReducePointer(picture, new PointerInput.Move(new ScreenCell(0, 1)), Shown).Effect
-            .Should().Be(new BrowseEffect.Hover(new PicturePoint(4, 8)));
+            .Should().Be(new BrowseEffect.Hover(new ViewportPoint(4, 8)));
         BrowseReducer.ReducePointer(picture, new PointerInput.Wheel(3), Shown).Effect
             .Should().Be(new BrowseEffect.ScrollPicture(new PictureScroll.Lines(3)));
+    }
+
+    [TestMethod]
+    public void A_cell_on_a_scaled_picture_maps_to_the_page_point_under_its_centre()
+    {
+        var picture = Start().WithView(BrowseView.Picture);
+
+        // 16x32 pixel cells at scale 2: cell (3, 1 below the title) centres on device (56, 48), CSS (28, 24).
+        var retina = new PlacedPicture(new PagePicture([1], 2560, 1856, 2), new PictureBox(160, 58));
+        BrowseReducer.ReducePointer(picture, new PointerInput.Click(new ScreenCell(3, 2)), retina).Effect
+            .Should().Be(new BrowseEffect.Click(new ViewportPoint(28, 24)));
+
+        // 9x20 pixel cells at scale 1.125: cell (3, 1 below the title) centres on device (31.5, 30), CSS (28, 26.666...).
+        var odd = new PlacedPicture(new PagePicture([1], 720, 440, 1.125), new PictureBox(80, 22));
+        var click = BrowseReducer.ReducePointer(picture, new PointerInput.Click(new ScreenCell(3, 2)), odd).Effect
+            .Should().BeOfType<BrowseEffect.Click>().Subject;
+        click.Point.X.Should().BeApproximately(28, 1e-9);
+        click.Point.Y.Should().BeApproximately(30 / 1.125, 1e-9);
     }
 
     [TestMethod]

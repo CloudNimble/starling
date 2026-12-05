@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
@@ -35,6 +33,7 @@ internal sealed class PageDriver : IDisposable
     private readonly Stopwatch _scriptClock = new();
     private PageScripting? _clockOwner;
 
+    private PageFrame _frame = PageFrame.Unscaled(new ViewportSize(1280, 800));
     private RenderOptions _options = new(new ViewportSize(1280, 800), 16f);
     private OpenPage? _open;
 
@@ -87,22 +86,22 @@ internal sealed class PageDriver : IDisposable
     }
 
     /// <summary>
-    /// Sets the viewport the page lays out in, now and for later loads. Returns
-    /// null when no page is open or the size is unchanged.
+    /// Sets the viewport the page lays out in, its device scale and the size of
+    /// its pictures, now and for later loads. Returns null when no page is open
+    /// or the frame is unchanged.
     /// </summary>
-    public Task<DriveResult?> ResizeAsync(ViewportSize viewport, CancellationToken ct)
+    public Task<DriveResult?> ResizeAsync(PageFrame frame, CancellationToken ct)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(viewport.Width, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(viewport.Height, 1);
-        return GatedAsync(() => ResizeCoreAsync(viewport, ct), ct);
+        ArgumentNullException.ThrowIfNull(frame);
+        return GatedAsync(() => ResizeCoreAsync(frame, ct), ct);
     }
 
     /// <summary>Presses and releases the primary button, then runs the default action of the row under the point.</summary>
-    public Task<ClickResult> ClickAsync(PicturePoint point, CancellationToken ct)
+    public Task<ClickResult> ClickAsync(ViewportPoint point, CancellationToken ct)
         => GatedAsync(() => ClickCoreAsync(point, ct), ct);
 
     /// <summary>Moves the pointer. Returns null when the page did not change.</summary>
-    public Task<DriveResult?> HoverAsync(PicturePoint point, CancellationToken ct)
+    public Task<DriveResult?> HoverAsync(ViewportPoint point, CancellationToken ct)
         => GatedAsync(() => HoverCoreAsync(point, ct), ct);
 
     /// <summary>Returns null when no page is open.</summary>
@@ -122,11 +121,11 @@ internal sealed class PageDriver : IDisposable
             var target = Math.Clamp(ScrollTarget(open.Outline, scroll, root.OffsetY, page.Viewport.Height), 0, root.MaxOffsetY);
             page.ScrollState.WriteRoot(root.OffsetX, target);
 
-            using var bitmap = _session.RenderViewport(page);
-            using var image = Image.LoadPixelData<Rgba32>(bitmap.Rgba, bitmap.Width, bitmap.Height);
-            using var png = new MemoryStream();
-            await image.SaveAsPngAsync(png, ct).ConfigureAwait(false);
-            return new PagePicture(png.ToArray(), bitmap.Width, bitmap.Height);
+            var frame = _frame;
+            using var bitmap = _session.RenderViewport(page, (float)frame.Scale);
+            var width = Math.Min(frame.PictureWidth, bitmap.Width);
+            var height = Math.Min(frame.PictureHeight, bitmap.Height);
+            return new PagePicture(Rows(bitmap.Rgba, bitmap.Width, width, height), width, height, frame.Scale);
         }
         finally
         {
@@ -266,14 +265,27 @@ internal sealed class PageDriver : IDisposable
         return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
     }
 
-    private async Task<DriveResult?> ResizeCoreAsync(ViewportSize viewport, CancellationToken ct)
+    // The painted bitmap goes back to the painter, so the picture keeps its own copy.
+    private static byte[] Rows(byte[] rgba, int sourceWidth, int width, int height)
     {
-        if (viewport == _options.Viewport)
+        var rows = new byte[width * height * 4];
+        for (var row = 0; row < height; row++)
+        {
+            Buffer.BlockCopy(rgba, row * sourceWidth * 4, rows, row * width * 4, width * 4);
+        }
+
+        return rows;
+    }
+
+    private async Task<DriveResult?> ResizeCoreAsync(PageFrame frame, CancellationToken ct)
+    {
+        if (frame == _frame)
         {
             return null;
         }
 
-        _options = _options with { Viewport = viewport };
+        _frame = frame;
+        _options = _options with { Viewport = frame.Viewport, DeviceScaleFactor = frame.Scale };
         if (_open is not { } open)
         {
             return null;
@@ -282,13 +294,14 @@ internal sealed class PageDriver : IDisposable
         var successor = _session.RelayoutCurrent(open.Page, _options);
         open.Page.Dispose();
         _open = null;
-        successor.Scripting?.Resize(viewport.Width, viewport.Height);
+        successor.Scripting?.Resize(frame.Viewport.Width, frame.Viewport.Height);
+        successor.Scripting?.SetDevicePixelRatio(frame.Scale);
         var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, open.Hovered, false, SettleFrames, ct)
             .ConfigureAwait(false);
         return Loaded(settled);
     }
 
-    private async Task<ClickResult> ClickCoreAsync(PicturePoint point, CancellationToken ct)
+    private async Task<ClickResult> ClickCoreAsync(ViewportPoint point, CancellationToken ct)
     {
         if (_open is not { } open)
         {
@@ -324,7 +337,7 @@ internal sealed class PageDriver : IDisposable
             : new ClickResult.Done(Loaded(settled));
     }
 
-    private async Task<DriveResult?> HoverCoreAsync(PicturePoint point, CancellationToken ct)
+    private async Task<DriveResult?> HoverCoreAsync(ViewportPoint point, CancellationToken ct)
     {
         if (_open is not { } open)
         {
@@ -358,8 +371,7 @@ internal sealed class PageDriver : IDisposable
         return domChanged ? Loaded(await SettleAsync(open, domChanged, settleFrames: 0, ct).ConfigureAwait(false)) : null;
     }
 
-    // Pictures are painted at one pixel per CSS pixel, so a picture point is a viewport point.
-    private static Element? HitElement(LaidOutPage page, PicturePoint point)
+    private static Element? HitElement(LaidOutPage page, ViewportPoint point)
     {
         var scroll = page.ScrollState.Root;
         var hit = BoxHitTester.HitTest(
@@ -396,7 +408,7 @@ internal sealed class PageDriver : IDisposable
         return null;
     }
 
-    private static MouseEvent PointerEvent(string type, PicturePoint point, Element? relatedTarget) =>
+    private static MouseEvent PointerEvent(string type, ViewportPoint point, Element? relatedTarget) =>
         new(type, new EventInit(Bubbles: true, Cancelable: true))
         {
             Button = 0,

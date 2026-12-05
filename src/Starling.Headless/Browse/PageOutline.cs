@@ -82,11 +82,22 @@ internal abstract record PictureScroll
     internal sealed record ToRow(int Row) : PictureScroll;
 }
 
-/// <summary>A PNG of the page's viewport at its current scroll position.</summary>
-internal sealed record PagePicture(byte[] Png, int Width, int Height);
+/// <summary>
+/// The page's viewport at its current scroll position, <paramref name="Width"/>
+/// by <paramref name="Height"/> device pixels painted at <paramref name="Scale"/> device
+/// pixels per CSS pixel. <paramref name="Rgba"/> holds the rows from the top,
+/// four bytes per pixel in red, green, blue, alpha order.
+/// </summary>
+internal sealed record PagePicture(byte[] Rgba, int Width, int Height, double Scale)
+{
+    public ViewportPoint ToViewport(PicturePoint point) => new(point.X / Scale, point.Y / Scale);
+}
 
-/// <summary>A point on the latest <see cref="PagePicture"/>, in its pixels from the top left.</summary>
+/// <summary>A point on a <see cref="PagePicture"/>, in its device pixels from the top left.</summary>
 internal readonly record struct PicturePoint(double X, double Y);
+
+/// <summary>A point in the page's viewport, in CSS pixels from its top left.</summary>
+internal readonly record struct ViewportPoint(double X, double Y);
 
 internal abstract record ClickResult
 {

@@ -45,9 +45,9 @@ internal abstract record BrowseEffect
     /// <summary>Scrolls the page under the picture view.</summary>
     internal sealed record ScrollPicture(PictureScroll Scroll) : BrowseEffect;
 
-    internal sealed record Click(PicturePoint Point) : BrowseEffect;
+    internal sealed record Click(ViewportPoint Point) : BrowseEffect;
 
-    internal sealed record Hover(PicturePoint Point) : BrowseEffect;
+    internal sealed record Hover(ViewportPoint Point) : BrowseEffect;
 
     internal sealed record Quit : BrowseEffect;
 }

@@ -6,8 +6,6 @@ using Starling.Engine.Accessibility;
 
 namespace Starling.Headless.Browse.Terminal;
 
-internal readonly record struct TerminalSize(int Columns, int Rows);
-
 internal enum LineStyle
 {
     Plain = 0,
@@ -143,18 +141,46 @@ internal readonly record struct PictureBox(int Columns, int Rows)
     /// <summary>The screen row of the picture's top edge, counted from 0.</summary>
     public const int TopRow = 1;
 
-    // The page gets this many CSS pixels per cell. Rex cells are twice as tall
-    // as they are wide, and 8 by 16 is about a cell at a 1x text size.
-    private const int CellWidthPx = 8;
-    private const int CellHeightPx = 16;
+    // The page gets this many CSS pixels per column, so its layout width does
+    // not depend on the font size. A cell of unknown size is taken to be 8 by
+    // 16 pixels at a scale of 1, about a cell at a 1x text size.
+    private const int CssPixelsPerColumn = 8;
+    private const int UnknownCellWidthPx = 8;
+    private const int UnknownCellHeightPx = 16;
 
-    /// <summary>The page viewport that fills the space between the title bar and the status line.</summary>
-    public static ViewportSize Viewport(TerminalSize size) =>
-        new(Math.Max(1, size.Columns) * CellWidthPx, Math.Max(1, size.Rows - 2) * CellHeightPx);
+    /// <summary>
+    /// The frame that fills the space between the title bar and the status line.
+    /// With a known cell size, its picture is exactly the space's columns and
+    /// rows times the cell's pixels, so the terminal draws it without scaling:
+    /// the scale comes from the cell width, the viewport height from the picture
+    /// height divided by the scale, rounded up, and the bitmap is cut to the picture.
+    /// </summary>
+    public static PageFrame Frame(TerminalSize size)
+    {
+        var columns = Math.Max(1, size.Columns);
+        var rows = Math.Max(1, size.Rows - 2);
+        if (size.Cell is CellSize.Pixels cell)
+        {
+            var pictureWidth = (long)columns * cell.Width;
+            var pictureHeight = (long)rows * cell.Height;
+            var viewportHeight = ((pictureHeight * CssPixelsPerColumn) + cell.Width - 1) / cell.Width;
+            if (pictureWidth <= int.MaxValue && pictureHeight <= int.MaxValue && viewportHeight <= int.MaxValue
+                && PageFrame.Scaled(
+                    new ViewportSize(columns * CssPixelsPerColumn, (int)viewportHeight),
+                    (double)cell.Width / CssPixelsPerColumn,
+                    (int)pictureWidth,
+                    (int)pictureHeight) is { } scaled)
+            {
+                return scaled;
+            }
+        }
+
+        return PageFrame.Unscaled(new ViewportSize(columns * UnknownCellWidthPx, rows * UnknownCellHeightPx));
+    }
 
     /// <summary>
     /// The largest box with the picture's shape that fits between the title bar
-    /// and the status line. A picture of <see cref="Viewport"/> fills it. Null
+    /// and the status line. A picture of <see cref="Frame"/> fills it. Null
     /// when the picture or the screen has no area.
     /// </summary>
     public static PictureBox? Fit(TerminalSize size, int pictureWidth, int pictureHeight)
@@ -165,11 +191,15 @@ internal readonly record struct PictureBox(int Columns, int Rows)
             return null;
         }
 
-        // Integer arithmetic, so a picture of exactly the viewport is never a cell short.
+        var (cellWidth, cellHeight) = size.Cell is CellSize.Pixels cell
+            ? (cell.Width, cell.Height)
+            : (UnknownCellWidthPx, UnknownCellHeightPx);
+
+        // Integer arithmetic, so a picture of exactly the frame is never a cell short.
         long width = pictureWidth;
         long height = pictureHeight;
-        var columns = (int)Math.Min(size.Columns, maxRows * CellHeightPx * width / (height * CellWidthPx));
-        var rowsTimesTwo = 2 * columns * CellWidthPx * height / (width * CellHeightPx);
+        var columns = (int)Math.Min(size.Columns, (long)maxRows * cellHeight * width / (height * cellWidth));
+        var rowsTimesTwo = 2L * columns * cellWidth * height / (width * cellHeight);
         var rows = (int)Math.Min(maxRows, (rowsTimesTwo + 1) / 2);
         return columns < 1 || rows < 1 ? null : new PictureBox(columns, rows);
     }
