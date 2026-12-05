@@ -163,11 +163,28 @@ public sealed class EngineJsExecutionTests
             </script></body>
             """;
 
-        var outcome = await RenderHtmlAsync(html);
+        // A frame's document is readable only from a page of its own origin.
+        var outcome = kind == "iframe" ? await RenderServedAsync(server, html) : await RenderHtmlAsync(html);
 
         outcome.DisplayText.Should().Contain("first-result");
         outcome.DisplayText.Should().Contain("second-result");
         outcome.DisplayText.Should().NotContain("pending");
+    }
+
+    private static async Task<RenderOutcome> RenderServedAsync(ConcurrencyTrackingServer server, string html)
+    {
+        server.Routes["/page"] = new Route("text/html", html, 0);
+        var tempPng = Path.Combine(Path.GetTempPath(), $"starling-js-{Guid.NewGuid():N}.png");
+        try
+        {
+            var result = await new StarlingEngine().RenderAsync($"http://127.0.0.1:{server.Port}/page", DefaultOptions, tempPng, CancellationToken.None);
+            result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+            return result.Value;
+        }
+        finally
+        {
+            File.Delete(tempPng);
+        }
     }
 
     [TestMethod]

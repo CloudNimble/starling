@@ -47,7 +47,16 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly Func<int, bool> _traverseHistory;
     private readonly Js.Hosting.IndexedDb.IdbFactory _indexedDb;
     private readonly IDisposable _animationClock;
+    private readonly ScriptSessionOptions _options;
+    private readonly StarlingScriptSession? _parent;
+    private readonly List<StarlingScriptSession> _frames = [];
     private bool _disposed;
+
+    // The window of each realm a session owns, so a frame's window can be ended by realm.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, StarlingScriptSession> Sessions = [];
+
+    // The last frame time a frame window ran its animation frame callbacks at.
+    private long _lastFrameMs = -1;
 
     // Live-phase (post-load) clock tracking. The shell drives PumpFrame with a
     // cumulative "ms since it began driving" stopwatch; we advance the loop's
@@ -58,15 +67,24 @@ internal sealed class StarlingScriptSession : IScriptSession
     private Action<ConsoleLevel, string> _consoleSink = static (_, _) => { };
 
     public StarlingScriptSession(ScriptSessionOptions options)
+        : this(options, parent: null)
+    {
+    }
+
+    // A frame's window shares its parent's event loop: its clock reads the parent's
+    // and one microtask checkpoint serves both realms.
+    private StarlingScriptSession(ScriptSessionOptions options, StarlingScriptSession? parent)
     {
         ArgumentNullException.ThrowIfNull(options);
+        _options = options;
+        _parent = parent;
         _document = options.Document;
         _baseUrl = options.BaseUrl;
         _fetcher = options.Fetcher;
         _loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingScriptSession>();
-        _loop = new WebEventLoop();
-        if (options.WindowState.Navigation.Fetch is not null)
+        _loop = parent is null ? new WebEventLoop() : new WebEventLoop(() => parent._loop.NowMilliseconds);
+        if (parent is null && options.WindowState.Navigation.Fetch is not null)
         {
             // HR Time 3 §4: the time origin is the navigation start, so the page
             // clock begins after the fetch and parse that came before this session.
@@ -74,6 +92,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _runtime = new JsRuntime();
+        if (parent is not null)
+        {
+            _runtime.JoinEventLoop(parent.Root._runtime);
+            _consoleSink = (level, message) => parent._consoleSink(level, message);
+        }
         // wp:M3-68 — page JS reads many host globals this engine doesn't
         // implement yet (and pages routinely probe `someGlobal` directly). Keep
         // unresolved global reads lenient (yield undefined, the legacy behavior)
@@ -135,6 +158,52 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http, options.AbortToken);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
+        Sessions.AddOrUpdate(_runtime.Realm, this);
+        IFrameBinding.RegisterWindowFactory(_runtime.Realm, CreateFrameWindow);
+    }
+
+    private StarlingScriptSession Root => _parent?.Root ?? this;
+
+    /// <summary>HTML "create a new browsing context and document" for a frame of this
+    /// window: a window with its own realm, timers and tasks on this event loop.</summary>
+    private JsRuntime CreateFrameWindow(IFrameBinding.BrowsingContext context)
+    {
+        var url = global::Starling.Url.UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : _baseUrl;
+        var frame = new StarlingScriptSession(_options with
+        {
+            Document = context.Document,
+            BaseUrl = url,
+            LayoutHost = null,
+            WindowState = _options.WindowState.ForFrame(context.DocumentUrl),
+            ViewportWidth = FrameSize(context.Frame, "width", 300),
+            ViewportHeight = FrameSize(context.Frame, "height", 150),
+        }, this);
+        _frames.Add(frame);
+        // HTML "prepare the script element" for scripts that frame script inserts.
+        context.Document.NodeConnected = frame.OnScriptElementConnected;
+        return frame._runtime;
+    }
+
+    private static int FrameSize(Element frame, string attribute, int fallback) =>
+        int.TryParse(frame.GetAttribute(attribute), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            ? value
+            : fallback;
+
+    /// <summary>The session that owns <paramref name="realm"/>, or null.</summary>
+    internal static StarlingScriptSession? ForRealm(JsRealm realm) => Sessions.TryGetValue(realm, out var session) ? session : null;
+
+    /// <summary>HTML "destroy a document": ends the frame window of <paramref name="realm"/>.
+    /// Its timers, animation frames, tasks and fetch completions never run again.</summary>
+    internal static void EndFrameWindow(JsRealm realm)
+    {
+        if (ForRealm(realm) is not { _parent: { } parent } session || session._disposed)
+        {
+            return;
+        }
+
+        parent._frames.Remove(session);
+        session.FireUnload();
+        session.Dispose();
     }
 
     public Action<ConsoleLevel, string> ConsoleSink
@@ -362,6 +431,14 @@ internal sealed class StarlingScriptSession : IScriptSession
             return true;
         }
 
+        foreach (var frame in _frames.ToArray())
+        {
+            if (frame.PumpFrameWindow(_loop.NowMilliseconds))
+            {
+                return true;
+            }
+        }
+
         // "Run the update intersection observations steps" (IO spec §3.2.2)
         // modelled as a pump front: deliver any queued IntersectionObserver
         // notifications off the layout snapshot. Callbacks can enqueue more work
@@ -407,8 +484,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // events) share the pump with the simulated clock: when both have
         // work, they alternate, so a scheduler that keeps posting to itself
         // cannot starve timers and timers cannot starve it.
-        var clockPending = _loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0
-            || _loop.PendingIdleCallbackCount > 0;
+        var clockPending = HasClockWork;
         if (TaskFrontOpen && !(clockPending && _tasksRanLastPump))
         {
             _tasksRanLastPump = true;
@@ -457,19 +533,106 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    public bool OnlyClockWorkPending =>
-        _runtime.Realm.Microtasks.PendingCount == 0
-        && !_dynamicRunner.HasPending
-        && !Observers.IntersectionObserverBinding.HasPending(_runtime)
-        && !TaskFrontOpen
-        && !Observers.ResizeObserverBinding.HasUnreported(_runtime)
-        // A pending idle callback is clock work: a frame runs it.
-        && (_loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0
-            || _loop.PendingIdleCallbackCount > 0);
+    public bool OnlyClockWorkPending => !HasOtherWork && HasClockWork;
+
+    private bool HasOtherWork =>
+        _runtime.Realm.Microtasks.PendingCount > 0
+        || _dynamicRunner.HasPending
+        || Observers.IntersectionObserverBinding.HasPending(_runtime)
+        || TaskFrontOpen
+        || Observers.ResizeObserverBinding.HasUnreported(_runtime)
+        || _frames.Exists(static frame => frame.HasOtherWork);
+
+    // A pending idle callback is clock work: a frame runs it.
+    private bool HasClockWork =>
+        _loop.PendingTimerCount > 0 || _loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0
+        || _frames.Exists(static frame => frame.HasClockWork);
 
     public long ClockMilliseconds => _loop.NowMilliseconds;
 
-    public bool HasPendingHostAsyncWork => FetchBinding.HasPendingFetches(_runtime);
+    public bool HasPendingHostAsyncWork =>
+        FetchBinding.HasPendingFetches(_runtime) || _frames.Exists(static frame => frame.HasPendingHostAsyncWork);
+
+    /// <summary>One load-time pump step of a frame window at the page's clock time
+    /// <paramref name="now"/>. Returns false when the frame and its own frames had nothing to run.</summary>
+    private bool PumpFrameWindow(long now)
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (_runtime.Realm.Microtasks.PendingCount > 0)
+        {
+            _runtime.WithActiveVm(() => { });
+            return true;
+        }
+
+        if (Observers.IntersectionObserverBinding.HasPending(_runtime))
+        {
+            Observers.IntersectionObserverBinding.RunPending(_runtime);
+            return true;
+        }
+
+        if (_dynamicRunner.HasPending)
+        {
+            _dynamicRunner.DrainAsync(CancellationToken.None).GetAwaiter().GetResult();
+            return true;
+        }
+
+        if (TaskFrontOpen)
+        {
+            _taskBatches++;
+            MessagingBinding.RunPendingTasks(_runtime);
+            return true;
+        }
+
+        var timerDue = _loop.NextTimerDueMilliseconds is { } due && due <= now;
+        var frameDue = now > _lastFrameMs && (_loop.PendingAnimationFrameCount > 0 || _loop.PendingIdleCallbackCount > 0);
+        if (timerDue || frameDue)
+        {
+            RunFrameAt(now);
+            return true;
+        }
+
+        foreach (var frame in _frames.ToArray())
+        {
+            if (frame.PumpFrameWindow(now))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void RunFrameAt(long now)
+    {
+        _lastFrameMs = now;
+        _runtime.WithActiveVm(() => _loop.RunFrame(Math.Max(now, _loop.NowMilliseconds)));
+    }
+
+    /// <summary>The live-phase frame of a frame window at the page's clock time.</summary>
+    private void PumpLiveFrameWindow(long now)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RunFrameAt(now);
+        MessagingBinding.RunPendingTasks(_runtime);
+        Observers.ResizeObserverBinding.Update(_runtime, now, settling: false);
+        if (_dynamicRunner.HasPending)
+        {
+            _ = _dynamicRunner.DrainAsync(CancellationToken.None);
+        }
+
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.PumpLiveFrameWindow(now);
+        }
+    }
 
     /// <summary>HTML §4.12.1 step 8 — only a classic-JavaScript <c>type</c>
     /// (empty/missing, or a JavaScript MIME essence) makes the element a
@@ -710,6 +873,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         });
         MessagingBinding.RunPendingTasks(_runtime);
         Observers.ResizeObserverBinding.Update(_runtime, _loop.NowMilliseconds, settling: false);
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.PumpLiveFrameWindow(_loop.NowMilliseconds);
+        }
 
         // A script that set `src` on a <script> queues an off-thread fetch+run;
         // kick the drain (fire-and-forget — its completion re-enters via jobs the
@@ -747,6 +914,13 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _disposed = true;
+        foreach (var frame in _frames.ToArray())
+        {
+            frame.Dispose();
+        }
+
+        _frames.Clear();
+        _runtime.LeaveEventLoop();
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
         WindowBinding.ReleaseLocks(_runtime);

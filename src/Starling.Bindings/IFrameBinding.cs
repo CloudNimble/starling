@@ -38,6 +38,14 @@ public static partial class IFrameBinding
 
     private static readonly ConditionalWeakTable<Element, BrowsingContext> Contexts = new();
     private static readonly ConditionalWeakTable<JsRealm, ParentEnv> Parents = new();
+    private static readonly ConditionalWeakTable<JsRealm, Func<BrowsingContext, JsRuntime>> WindowFactories = new();
+
+    /// <summary>Gives the frames of <paramref name="realm"/>'s window their windows
+    /// through <paramref name="create"/>, which returns a runtime with the Window
+    /// bindings installed for the context's document. Without one, a frame gets a
+    /// window with no timers, tasks or event loop.</summary>
+    internal static void RegisterWindowFactory(JsRealm realm, Func<BrowsingContext, JsRuntime> create) =>
+        WindowFactories.AddOrUpdate(realm, create);
 
     /// <summary>Per-iframe nested browsing context. Holds the nested document
     /// (always) and the nested runtime + window object (lazily, on first
@@ -197,6 +205,7 @@ public static partial class IFrameBinding
     {
         BroadcastChannelBinding.Shutdown(runtime);
         WindowBinding.ReleaseLocks(runtime);
+        Backend.StarlingScriptSession.EndFrameWindow(runtime.Realm);
     }
 
     /// <summary>Get the existing context for <paramref name="frame"/>, or null
@@ -273,13 +282,22 @@ public static partial class IFrameBinding
             return;
         }
 
-        var runtime = new JsRuntime();
         var state = parent.State.ForFrame(ctx.DocumentUrl);
-        WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
-            HttpClient: parent.Http)
+        JsRuntime runtime;
+        if (WindowFactories.TryGetValue(parent.Realm, out var create))
         {
-            CanvasHost = CanvasBindings.HostForRealm(parent.Realm),
-        });
+            runtime = create(ctx);
+        }
+        else
+        {
+            runtime = new JsRuntime();
+            WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
+                HttpClient: parent.Http)
+            {
+                CanvasHost = CanvasBindings.HostForRealm(parent.Realm),
+            });
+        }
+
         ctx.Runtime = runtime;
         WireFrameWindow(ctx, parent);
         // Propagate the same parent-env onto the child realm so an iframe
@@ -413,7 +431,16 @@ public static partial class IFrameBinding
     {
         AssignDocument(ctx, FrameDocumentParser.Parse(body, contentType), url);
         EnsureRuntime(ctx, parent);
-        ExecuteFrameScripts(ctx, parent, url);
+        var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
+        session?.SetDocumentReadiness(DocumentReadyState.Loading);
+        ExecuteFrameScripts(ctx, parent, url, session);
+        if (session is not null)
+        {
+            session.SetDocumentReadiness(DocumentReadyState.Interactive);
+            session.FireDomContentLoaded();
+            session.SetDocumentReadiness(DocumentReadyState.Complete);
+            session.FireLoad();
+        }
     }
 
     /// <summary>Walk the parsed iframe document for <c>&lt;script&gt;</c>
@@ -422,7 +449,7 @@ public static partial class IFrameBinding
     /// scripts run directly. Modules, defer, and async aren't honoured —
     /// the WPT iframe pattern (a couple of inline + external classic
     /// scripts) doesn't need them.</summary>
-    private static void ExecuteFrameScripts(BrowsingContext ctx, ParentEnv parent, string frameUrl)
+    private static void ExecuteFrameScripts(BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session)
     {
         if (ctx.Runtime is null)
         {
@@ -453,6 +480,21 @@ public static partial class IFrameBinding
             {
                 source = sc.TextContent;
                 label = "<inline:" + frameUrl + ">";
+            }
+
+            if (session is not null)
+            {
+                try
+                {
+                    session.RunClassicScript(source, label, sc);
+                    session.MarkScriptStarted(sc);
+                }
+                catch (Js.Hosting.ScriptThrow ex)
+                {
+                    IFrameBindingLog.SubframeScriptError(parent.Log, ex, label);
+                }
+
+                continue;
             }
 
             try
