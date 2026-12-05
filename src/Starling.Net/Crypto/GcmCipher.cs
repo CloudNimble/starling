@@ -14,6 +14,7 @@ internal static class GcmCipher
 
     public static byte[] Encrypt(byte[] key, byte[] iv, byte[] additionalData, int tagBytes, byte[] plaintext)
     {
+        RequireIv(iv);
         if (plaintext.LongLength > MaxPlaintextBytes)
         {
             throw WebCryptoException.OperationError("The AES-GCM plaintext is too long.");
@@ -36,6 +37,7 @@ internal static class GcmCipher
 
     public static byte[] Decrypt(byte[] key, byte[] iv, byte[] additionalData, int tagBytes, byte[] ciphertext)
     {
+        RequireIv(iv);
         if (ciphertext.Length < tagBytes)
         {
             throw WebCryptoException.OperationError("The AES-GCM ciphertext is shorter than the tag.");
@@ -76,6 +78,15 @@ internal static class GcmCipher
     private static bool KeySizes(KeySizes sizes, int value) =>
         value >= sizes.MinSize && value <= sizes.MaxSize
         && (sizes.SkipSize == 0 ? value == sizes.MinSize : (value - sizes.MinSize) % sizes.SkipSize == 0);
+
+    // NIST SP 800-38D §5.2.1.1 requires an IV of at least one bit.
+    private static void RequireIv(byte[] iv)
+    {
+        if (iv.Length == 0)
+        {
+            throw WebCryptoException.OperationError("The AES-GCM iv must not be empty.");
+        }
+    }
 
     private static (UInt128 HashKey, UInt128 J0) Setup(Aes aes, byte[] iv)
     {

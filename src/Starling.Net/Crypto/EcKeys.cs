@@ -356,7 +356,19 @@ internal static class EcKeys
         try
         {
             using var ec = ECDsa.Create(parameters);
-            return ec.ExportParameters(includePrivate);
+            var exported = ec.ExportParameters(includePrivate);
+            if (includePrivate)
+            {
+                // Platform imports accept a private scalar that does not produce the given point.
+                using var derived = ECDsa.Create(new ECParameters { Curve = parameters.Curve, D = exported.D });
+                var point = derived.ExportParameters(false).Q;
+                if (!point.X.AsSpan().SequenceEqual(exported.Q.X) || !point.Y.AsSpan().SequenceEqual(exported.Q.Y))
+                {
+                    throw WebCryptoException.DataError($"The private key does not match the public point on {CurveName(curve)}.");
+                }
+            }
+
+            return exported;
         }
         catch (CryptographicException ex)
         {

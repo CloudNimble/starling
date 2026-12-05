@@ -213,12 +213,29 @@ internal static class RsaKeys
                 throw WebCryptoException.DataError("The key data has trailing bytes.");
             }
 
-            return rsa.ExportParameters(includePrivate);
+            return RequireConsistent(rsa.ExportParameters(includePrivate));
         }
         catch (CryptographicException ex)
         {
             throw WebCryptoException.DataError("The RSA key data is invalid: " + ex.Message);
         }
+    }
+
+    // Platform imports accept a private key whose CRT members disagree with n, e and d.
+    private static RSAParameters RequireConsistent(RSAParameters key)
+    {
+        if (key.D is null)
+        {
+            return key;
+        }
+
+        static BigInteger Int(byte[]? value) => new(value, isUnsigned: true, isBigEndian: true);
+        var (n, e, d, p, q) = (Int(key.Modulus), Int(key.Exponent), Int(key.D), Int(key.P), Int(key.Q));
+        var consistent = p > 1 && q > 1 && p * q == n
+            && d % (p - 1) == Int(key.DP) && d % (q - 1) == Int(key.DQ)
+            && Int(key.InverseQ) * q % p == 1
+            && e * d % ((p - 1) * (q - 1) / BigInteger.GreatestCommonDivisor(p - 1, q - 1)) == 1;
+        return consistent ? key : throw WebCryptoException.DataError("The RSA private key members are inconsistent.");
     }
 
     private static KeyMaterialResult ImportJwk(RsaHashedImportParams parameters, JsonWebKey jwk, bool extractable, KeyUsages usages)
@@ -265,7 +282,7 @@ internal static class RsaKeys
         {
             using var rsa = RSA.Create();
             rsa.ImportParameters(rsaParameters);
-            rsaParameters = rsa.ExportParameters(isPrivate);
+            rsaParameters = RequireConsistent(rsa.ExportParameters(isPrivate));
         }
         catch (CryptographicException ex)
         {
