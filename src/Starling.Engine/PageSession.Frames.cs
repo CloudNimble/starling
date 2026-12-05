@@ -73,7 +73,7 @@ public sealed partial class PageSession
     private FrameInputs? CurrentFrameInputs()
         => _page is { } page
             ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor,
-                CanvasElements.ContentVersion(page.Document))
+                CanvasElements.ContentVersion(page.Document), FrameSurfaces.ContentVersion(page.Document))
             : null;
 
     private LayoutInputs CurrentLayoutInputs(LaidOutPage page)
@@ -108,7 +108,7 @@ public sealed partial class PageSession
     }
 
     // A canvas drawing changes pixels without changing layout.
-    private readonly record struct FrameInputs(LayoutInputs Layout, int ScrollVersion, double DeviceScale, int CanvasVersion);
+    private readonly record struct FrameInputs(LayoutInputs Layout, int ScrollVersion, double DeviceScale, int CanvasVersion, int FrameVersion);
 
     private readonly record struct LayoutInputs
     {

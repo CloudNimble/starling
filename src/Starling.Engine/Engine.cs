@@ -238,7 +238,7 @@ public sealed partial class StarlingEngine
         }
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
-        using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, rasterScale: 1, http));
+        using var images = new ImageFetcher(_loggerFactory, http, CreateLiveFrames(options, rasterScale: 1, http, depth: 0));
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
         using var scripts = new ScriptFetcher(_loggerFactory, http);
 
@@ -315,8 +315,9 @@ public sealed partial class StarlingEngine
                 await scriptsFetch.ConfigureAwait(false);
             }
             // An event handler content attribute is script too: a page whose
-            // only script is <body onload> still needs a realm.
-            if (scripts.Scripts.Count > 0 || scripts.ModuleScripts.Count > 0 || doc.HasEventHandlerAttributes)
+            // only script is <body onload> still needs a realm. A frame's
+            // document loads into a window, so a page with frames needs one too.
+            if (scripts.Scripts.Count > 0 || scripts.ModuleScripts.Count > 0 || doc.HasEventHandlerAttributes || HasFrames(doc))
             {
                 // Lay out against the pre-script DOM so JS can call
                 // getBoundingClientRect / offsetWidth / getComputedStyle and
@@ -724,7 +725,7 @@ public sealed partial class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, (float)options.DeviceScaleFactor, http));
+            var images = new ImageFetcher(_loggerFactory, http, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0));
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
@@ -761,7 +762,7 @@ public sealed partial class StarlingEngine
                 // blocking scripts and CSS/fonts can delay first paint, but
                 // images and defer/async/module scripts settle after the first
                 // visible frame.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes;
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc);
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, baseUrl: u, ct)
