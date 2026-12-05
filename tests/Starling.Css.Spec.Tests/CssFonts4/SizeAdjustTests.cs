@@ -48,7 +48,7 @@ public sealed class SizeAdjustTests
             }
             """);
         // Once implemented: the rule should be parsed and size-adjust exposed.
-        var rules = Starling.Css.FontFace.FontFaceParser.ParseAll(sheet).ToList();
+        var rules = Starling.Css.FontFace.FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).ToList();
         rules.Should().ContainSingle();
         // No SizeAdjust property on FontFaceRule yet — this is the pending gap.
     }

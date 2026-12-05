@@ -17,7 +17,7 @@ public sealed class UnicodeRangeTests
                 unicode-range: U+4??;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
         rule.UnicodeRange.Should().NotBeNull();
         rule.UnicodeRange!.Contains(0x400).Should().BeTrue();
         rule.UnicodeRange.Contains(0x4FF).Should().BeTrue();
@@ -42,7 +42,7 @@ public sealed class UnicodeRangeTests
                 unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+2122;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
         var r = rule.UnicodeRange!;
         r.Contains('A').Should().BeTrue("Basic Latin (U+0000-00FF) must survive parsing");
         r.Contains(0x00).Should().BeTrue();
@@ -64,7 +64,7 @@ public sealed class UnicodeRangeTests
                 unicode-range: U+0-7F, U+2000-206F, U+1F600;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
         var r = rule.UnicodeRange!;
         r.Contains('A').Should().BeTrue();
         r.Contains(0x2014).Should().BeTrue();   // em-dash
