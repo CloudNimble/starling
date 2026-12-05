@@ -141,7 +141,7 @@ public sealed class EngineJsExecutionTests
     {
         using var server = new ConcurrencyTrackingServer(new()
         {
-            ["/first"] = new Route("text/html", "<body>first-result</body>", 500),
+            ["/first"] = new Route("text/html", "<body><script>parent.postMessage('first-result', '*');</script></body>", 500),
             ["/second"] = new Route("text/plain", "second-result", 100),
         });
         var baseUrl = $"http://127.0.0.1:{server.Port}";
@@ -149,7 +149,8 @@ public sealed class EngineJsExecutionTests
         {
             "fetch" => $"fetch('{baseUrl}/first').then(function(r) {{ return r.text(); }}).then(done);",
             "xhr" => $"var x = new XMLHttpRequest(); x.open('GET', '{baseUrl}/first'); x.onload = function() {{ done(x.responseText); }}; x.send();",
-            "iframe" => $"var f = document.createElement('iframe'); f.onload = function() {{ done(f.contentDocument.body.textContent); }}; document.body.appendChild(f); f.src = '{baseUrl}/first';",
+            // The file: page and the http: frame are cross-origin, so the frame reports by postMessage.
+            "iframe" => $"window.onmessage = function(e) {{ done(e.data); }}; var f = document.createElement('iframe'); document.body.appendChild(f); f.src = '{baseUrl}/first';",
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
         var html = $$"""

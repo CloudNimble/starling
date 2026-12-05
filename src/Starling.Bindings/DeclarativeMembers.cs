@@ -167,7 +167,7 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
     {
         Func<UrlRecord, string> get = name switch
         {
-            "origin" => UrlComponents.Origin,
+            "origin" => UrlComponents.SerializedOrigin,
             "protocol" => UrlComponents.Protocol,
             "username" => u => u.Username ?? "",
             "password" => u => u.Password ?? "",
@@ -240,8 +240,8 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         Define(name, e => JsValue.Number(ReflectedAttributes.GetMeter(e, name)),
             (e, v) => Write(e, name, Format(ToDouble(v))));
 
-    // HTML §4.8.4.3, §4.10.5.1.20: the rendered size, or 0 when the element is not
-    // rendered. The natural size of an image that is not rendered is not read.
+    // HTML §4.8.4.3, §4.10.5.1.20: the rendered size. An image input that is not
+    // rendered gives 0.
     public void RenderedDimension(string name, string attr) =>
         Define(name,
             e =>
@@ -251,7 +251,9 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
                 if (!image || WindowBinding.LayoutHostForRealm(realm) is not { } host
                     || !host.TryGetOffsetMetrics(e, out var metrics))
                 {
-                    return JsValue.Number(0);
+                    // An image that is not rendered gives its natural size.
+                    return JsValue.Number(!HtmlImageElements.IsImage(e) ? 0
+                        : name == "width" ? HtmlImageElements.NaturalWidth(e) : HtmlImageElements.NaturalHeight(e));
                 }
 
                 return JsValue.Number(Math.Truncate(name == "width" ? metrics.ClientWidth : metrics.ClientHeight));

@@ -17,10 +17,10 @@ public sealed class BlobUrlImageTests
     {
         using var client = new StarlingHttpClient();
         var svg = """<svg xmlns="http://www.w3.org/2000/svg" width="7" height="5"><rect width="7" height="5" fill="red"/></svg>"""u8.ToArray();
-        string url = client.BlobUrls.Add(new WebBlob(svg, "image/svg+xml"), "https://page.test", new object());
+        string url = client.BlobUrls.Add(new WebBlob(svg, "image/svg+xml"), Origin.Of(UrlParser.Parse("https://page.test").Value), new object());
         var document = HtmlParser.Parse($"""<body><img src="{url}"><img src="blob:https://page.test/00000000-0000-0000-0000-000000000000"></body>""");
         var images = document.GetElementsByTagName("img").ToList();
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, ImageLoadLimits.Default);
 
         await fetcher.FetchAllAsync(document, UrlParser.Parse("https://page.test/").Value, CancellationToken.None);
 

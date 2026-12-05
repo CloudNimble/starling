@@ -3,7 +3,8 @@
   "namespaces": ["Starling.Css.Cssom"],
   "interfaces": [
     { "name": "ValidityState", "implementation": "ValidityState" },
-    { "name": "SubmitEvent", "implementation": "SubmitEvent" }
+    { "name": "SubmitEvent", "implementation": "SubmitEvent" },
+    { "name": "DOMImplementation", "implementation": "DomImplementation" }
   ],
   "extensions": [
     { "interface": "Node", "members": ["baseURI", "cloneNode"] },
@@ -29,20 +30,15 @@
     { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity"] },
     { "interface": "HTMLIFrameElement", "target": "Element", "members": ["contentDocument", "contentWindow"] },
     { "interface": "HTMLTemplateElement", "members": ["content"] },
-    { "interface": "HTMLTableElement", "members": ["tBodies", "rows"] },
-    { "interface": "HTMLTableSectionElement", "members": ["rows"] },
-    { "interface": "HTMLTableRowElement", "members": ["cells"] },
-    { "interface": "HTMLMapElement", "members": ["areas"] },
     { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
     { "interface": "HTMLLinkElement", "target": "Element", "members": ["sheet"] },
-    { "interface": "HTMLScriptElement", "target": "Element", "members": ["async"] }
+    { "interface": "HTMLScriptElement", "members": ["async"] },
+    { "interface": "HTMLImageElement", "members": ["naturalWidth", "naturalHeight", "complete", "currentSrc", "decode"] }
   ],
-  "instanceMembers": [
-    { "interface": "DOMImplementation", "implementation": "DomImplementation", "members": ["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"] }
-  ],
+  "instanceMembers": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "Document.implementation", "Document.body",
+    "Document.body",
     "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.domain", "Document.referrer", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName", "Document.scrollingElement", "Document.elementFromPoint", "Document.elementsFromPoint", "Document.all", "Document.clear", "Document.captureEvents", "Document.releaseEvents", "Document.execCommand", "Document.queryCommandEnabled", "Document.queryCommandIndeterm", "Document.queryCommandState", "Document.queryCommandSupported", "Document.queryCommandValue", "Element.checkVisibility",
     "Element.getBoundingClientRect", "Element.getClientRects", "Element.clientHeight", "Element.clientTop", "Element.clientLeft", "Element.clientWidth", "Element.scrollWidth", "Element.scrollHeight", "Element.scrollTop", "Element.scrollLeft", "Element.scroll", "Element.scrollBy", "Element.scrollTo", "Element.scrollIntoView", "Element.computedStyleMap", "Element.animate", "Element.getAnimations",
     "HTMLElement.focus", "HTMLElement.innerText", "HTMLElement.outerText", "HTMLElement.style", "HTMLElement.dataset", "HTMLElement.attributeStyleMap", "HTMLElement.offsetParent", "HTMLElement.offsetLeft", "HTMLElement.offsetTop", "HTMLElement.offsetWidth", "HTMLElement.offsetHeight",
@@ -51,12 +47,11 @@
     "HTMLButtonElement.labels", "HTMLSelectElement.options", "HTMLSelectElement.add", "HTMLSelectElement.remove", "HTMLSelectElement.selectedOptions", "HTMLSelectElement.labels",
     "HTMLTextAreaElement.labels", "HTMLTextAreaElement.setRangeText", "HTMLOutputElement.labels", "HTMLFormElement.elements", "HTMLFormElement.requestSubmit", "HTMLFieldSetElement.elements",
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
-    "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument"
+    "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLImageElement.decode"
   ],
   "implementedAs": {
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
     "HTMLTemplateElement.content": "TemplateContent",
-    "HTMLTableElement.rows": "TableRows", "HTMLTableSectionElement.rows": "SectionRows",
     "HTMLInputElement.list": "SuggestionList", "HTMLInputElement.select": "SelectText",
     "HTMLInputElement.selectionStart": "ControlSelectionStart", "HTMLInputElement.selectionEnd": "ControlSelectionEnd", "HTMLInputElement.selectionDirection": "ControlSelectionDirection",
     "HTMLTextAreaElement.select": "SelectText", "HTMLTextAreaElement.type": "ControlType", "HTMLTextAreaElement.defaultValue": "ControlDefaultValue",
@@ -66,7 +61,9 @@
     "HTMLFieldSetElement.type": "ControlType", "HTMLFormElement.length": "FormLength",
     "HTMLOptionElement.text": "OptionTextContent", "HTMLOptionElement.index": "OptionIndex",
     "HTMLLabelElement.control": "LabelControl",
-    "HTMLProgressElement.value": "ProgressValue", "HTMLProgressElement.position": "ProgressPosition"
+    "HTMLProgressElement.value": "ProgressValue", "HTMLProgressElement.position": "ProgressPosition",
+    "HTMLImageElement.naturalWidth": "ImageNaturalWidth", "HTMLImageElement.naturalHeight": "ImageNaturalHeight",
+    "HTMLImageElement.complete": "ImageComplete", "HTMLImageElement.currentSrc": "ImageCurrentSrc"
   },
   "notImplemented": []
 }

@@ -896,6 +896,14 @@ public abstract class Node : EventTarget
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
         HtmlFormControls.ChildrenChanged(this);
+        HtmlImageElements.ChildrenChanged(this, child);
+        // HTML §4.2.6 "update a style block": inserting a style element, or
+        // changing the children of one, replaces its sheet.
+        if (child.IsConnectedToDocument && (IsStyleElement(this) || HoldsStyleElement(child)))
+        {
+            (OwnerDocument ?? this as Document)?.NotifyStyleSheetsChanged();
+        }
+
         var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: childAffectsLayout);
         if (childAffectsLayout)
@@ -1001,8 +1009,9 @@ public abstract class Node : EventTarget
         using var reactions = new CustomElementReactionScope(parent);
         var customElementHost = (OwnerDocument ?? this as Document)?.CustomElementHost;
         var wasConnected = customElementHost is { HasDefinitions: true } && IsConnectedToDocument;
-        // HTML §4.2.4: a link's sheet leaves the cascade with the link.
-        var removesLinkSheet = IsConnectedToDocument && HoldsLinkElement(this);
+        // HTML §4.2.4, §4.2.6: a link's or style element's sheet leaves the
+        // cascade with it, and a style element's sheet follows its children.
+        var removesSheet = IsConnectedToDocument && (HoldsLinkElement(this) || HoldsStyleElement(this) || IsStyleElement(parent));
         var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemoved : null;
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
@@ -1043,6 +1052,7 @@ public abstract class Node : EventTarget
         parent._childNodeList?.ChildRemoved();
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
+        HtmlImageElements.ChildrenChanged(parent, this);
         if (OwnerDocument is { } popoverDocument)
         {
             HtmlPopover.Removed(this, popoverDocument);
@@ -1058,7 +1068,7 @@ public abstract class Node : EventTarget
             document?.RecordSlotTreeChange(parent, this);
         }
 
-        if (removesLinkSheet)
+        if (removesSheet)
         {
             (parent.OwnerDocument ?? parent as Document)?.NotifyStyleSheetsChanged();
         }
@@ -1186,8 +1196,8 @@ public abstract class Node : EventTarget
             document?.RecordSlotTreeChange(this, node);
         }
 
-        // A moved link changes the order of the document's style sheets.
-        if (document is not null && node.IsConnectedToDocument && HoldsLinkElement(node))
+        // A moved link or style element changes the order of the document's style sheets.
+        if (document is not null && node.IsConnectedToDocument && (HoldsLinkElement(node) || HoldsStyleElement(node)))
         {
             document.NotifyStyleSheetsChanged();
         }
@@ -1337,6 +1347,31 @@ public abstract class Node : EventTarget
     }
 
     public IEnumerable<Element> DescendantElements() => Descendants().OfType<Element>();
+
+    internal static bool IsStyleElement(Node? node) => node is Element { LocalName: "style" };
+
+    private static bool HoldsStyleElement(Node root)
+    {
+        if (root is not Element element)
+        {
+            return false;
+        }
+
+        if (IsStyleElement(element))
+        {
+            return true;
+        }
+
+        foreach (var node in element.Descendants())
+        {
+            if (IsStyleElement(node))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool HoldsLinkElement(Node root)
     {

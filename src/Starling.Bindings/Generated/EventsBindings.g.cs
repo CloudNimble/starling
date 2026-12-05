@@ -43,6 +43,8 @@ internal static partial class EventsBindings
         InstallProgressEvent(realm);
         InstallAnimationPlaybackEvent(realm);
         InstallContentVisibilityAutoStateChangeEvent(realm);
+        InstallTextEvent(realm);
+        InstallStorageEvent(realm);
         InstallEvent(realm);
         IdlInterfaces.RegisterWrapper<TouchList>(realm, (proto, self) => TouchListProperties.Wrap(realm, proto, self));
     }
@@ -434,6 +436,56 @@ internal static partial class EventsBindings
             JsValue.Boolean(IdlMarshal.Receiver<ContentVisibilityAutoStateChangeEvent>(realm, thisValue, "ContentVisibilityAutoStateChangeEvent", "skipped").Skipped));
     }
 
+    private static void InstallTextEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<TextEvent>(realm, "TextEvent", "UIEvent");
+        IdlInterfaces.Getter(realm, prototype, "data", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<TextEvent>(realm, thisValue, "TextEvent", "data").Data));
+        IdlInterfaces.Operation(realm, prototype, "initTextEvent", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<TextEvent>(realm, thisValue, "TextEvent", "initTextEvent");
+            IdlMarshal.RequireArguments(realm, args, 1, "TextEvent", "initTextEvent");
+            return TextEventInitTextEvent(realm, self, args);
+        });
+    }
+
+    private static void InstallStorageEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<StorageEvent>(realm, "StorageEvent", "Event", 1, args => ConstructStorageEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "key", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<StorageEvent>(realm, thisValue, "StorageEvent", "key").Key));
+        IdlInterfaces.Getter(realm, prototype, "oldValue", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<StorageEvent>(realm, thisValue, "StorageEvent", "oldValue").OldValue));
+        IdlInterfaces.Getter(realm, prototype, "newValue", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<StorageEvent>(realm, thisValue, "StorageEvent", "newValue").NewValue));
+        IdlInterfaces.Getter(realm, prototype, "url", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<StorageEvent>(realm, thisValue, "StorageEvent", "url").Url));
+        IdlInterfaces.Getter(realm, prototype, "storageArea", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<StorageEvent>(realm, thisValue, "StorageEvent", "storageArea").StorageArea));
+        IdlInterfaces.Operation(realm, prototype, "initStorageEvent", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<StorageEvent>(realm, thisValue, "StorageEvent", "initStorageEvent");
+            IdlMarshal.RequireArguments(realm, args, 1, "StorageEvent", "initStorageEvent");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? false : JsValue.ToBoolean(value1);
+            var value2 = IdlMarshal.Argument(args, 2);
+            var arg2 = value2.IsUndefined ? false : JsValue.ToBoolean(value2);
+            var value3 = IdlMarshal.Argument(args, 3);
+            var arg3 = value3.IsUndefined ? null : (value3.IsNullish ? null : IdlMarshal.ToDomString(realm, value3));
+            var value4 = IdlMarshal.Argument(args, 4);
+            var arg4 = value4.IsUndefined ? null : (value4.IsNullish ? null : IdlMarshal.ToDomString(realm, value4));
+            var value5 = IdlMarshal.Argument(args, 5);
+            var arg5 = value5.IsUndefined ? null : (value5.IsNullish ? null : IdlMarshal.ToDomString(realm, value5));
+            var value6 = IdlMarshal.Argument(args, 6);
+            var arg6 = value6.IsUndefined ? "" : IdlMarshal.ToUsvString(realm, value6);
+            var value7 = IdlMarshal.Argument(args, 7);
+            var arg7 = value7.IsUndefined ? null : IdlMarshal.ToNullableInterface<StorageArea>(realm, value7, "Storage");
+            self.InitStorageEvent(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+            return JsValue.Undefined;
+        });
+    }
+
     private static void InstallEvent(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Event");
@@ -563,4 +615,8 @@ internal static partial class EventsBindings
     private static partial Func<AnimationPlaybackEvent> ConstructAnimationPlaybackEvent(JsRealm realm, JsValue[] args);
 
     private static partial Func<ContentVisibilityAutoStateChangeEvent> ConstructContentVisibilityAutoStateChangeEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue TextEventInitTextEvent(JsRealm realm, TextEvent self, JsValue[] args);
+
+    private static partial Func<StorageEvent> ConstructStorageEvent(JsRealm realm, JsValue[] args);
 }

@@ -25,7 +25,10 @@ public static class ConsoleObj
         DefineOperation(realm, console, "dir", 1, (thisV, args) => { Dir(realm, args); return JsValue.Undefined; });
         DefineOperation(realm, console, "table", 1, (thisV, args) => { Table(realm, args); return JsValue.Undefined; });
         DefineOperation(realm, console, "time", 0, (thisV, args) => { Time(realm, args); return JsValue.Undefined; });
+        DefineOperation(realm, console, "timeLog", 0, (thisV, args) => { TimeLog(realm, args); return JsValue.Undefined; });
         DefineOperation(realm, console, "timeEnd", 0, (thisV, args) => { TimeEnd(realm, args); return JsValue.Undefined; });
+        // Console Standard dirxml(): a host without a DOM tree view logs the values.
+        DefineOperation(realm, console, "dirxml", 0, (thisV, args) => { Write(realm, ConsoleLevel.Log, args); return JsValue.Undefined; });
         DefineOperation(realm, console, "count", 0, (thisV, args) => { Count(realm, args); return JsValue.Undefined; });
         DefineOperation(realm, console, "countReset", 0, (thisV, args) => { CountReset(realm, args); return JsValue.Undefined; });
         DefineOperation(realm, console, "group", 0, (thisV, args) => { Group(realm, args); return JsValue.Undefined; });
@@ -73,6 +76,21 @@ public static class ConsoleObj
     {
         var label = Label(args);
         realm.ConsoleTimers[label] = Stopwatch.StartNew();
+    }
+
+    // Console Standard timeLog(label, ...data): "label: duration" and then the data.
+    private static void TimeLog(JsRealm realm, JsValue[] args)
+    {
+        var label = Label(args);
+        if (!realm.ConsoleTimers.TryGetValue(label, out var sw))
+        {
+            Emit(realm, ConsoleLevel.Warn, $"{label}: no such label");
+            return;
+        }
+
+        var concat = $"{label}: {sw.Elapsed.TotalMilliseconds.ToString("0.###", CultureInfo.InvariantCulture)}ms";
+        var data = args.Length <= 1 ? string.Empty : " " + FormatArgs(args[1..]);
+        Emit(realm, ConsoleLevel.Log, concat + data);
     }
 
     private static void TimeEnd(JsRealm realm, JsValue[] args)

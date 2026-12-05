@@ -319,7 +319,7 @@ internal static partial class WebXhrBindings
             BlobUrlEntry = blobEntry,
             Headers = request.RequestHeaders.Clone(),
             Body = body,
-            Origin = WebSocketBinding.DocumentOrigin(realm, x.Document),
+            Origin = EnvironmentOrigins.Of(realm, x.Document),
             Referrer = UrlParser.Parse(WindowBinding.UrlFor(realm, x.Document)) is { IsOk: true } documentUrl ? documentUrl.Value : null,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Mode = RequestMode.Cors,

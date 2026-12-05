@@ -6,6 +6,7 @@ using Starling.Common.Diagnostics;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
+using Origin = global::Starling.Url.Origin;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net;
@@ -40,10 +41,57 @@ public sealed partial class StarlingHttpClient
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return new FetchRun(this, request).RunAsync(ct);
+        return new FetchRun(this, request, keepOpaqueBody: false).RunAsync(ct);
     }
 
-    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request)
+    /// <summary>
+    /// Runs <see cref="FetchAsync"/> for a subresource that script never reads,
+    /// such as an image, and buffers the body. An opaque response keeps the
+    /// status and body of its internal response, because the element still
+    /// renders it. <see cref="SubresourceResponse.Type"/> says whether the
+    /// response was opaque.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <param name="maxBodyBytes">The largest body to buffer. A longer body is a network error.</param>
+    /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
+    public async Task<Result<SubresourceResponse, FetchFailure>> FetchSubresourceAsync(
+        NetworkRequest request, int maxBodyBytes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var fetched = await new FetchRun(this, request, keepOpaqueBody: true).RunAsync(ct).ConfigureAwait(false);
+        if (fetched.IsErr)
+        {
+            return Result<SubresourceResponse, FetchFailure>.Err(fetched.Error);
+        }
+
+        await using var response = fetched.Value;
+        var body = Array.Empty<byte>();
+        if (response.Body is { } stream)
+        {
+            using var buffer = new MemoryStream();
+            var chunk = new byte[16 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + read > maxBodyBytes)
+                {
+                    return Result<SubresourceResponse, FetchFailure>.Err(
+                        new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBodyBytes} bytes."));
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            body = buffer.ToArray();
+        }
+
+        return Result<SubresourceResponse, FetchFailure>.Ok(
+            new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body));
+    }
+
+    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody)
     {
         private readonly HttpHeaders _headers = request.Headers.Clone();
         private readonly List<StarlingUrl> _urlList = [request.Url];
@@ -55,7 +103,12 @@ public sealed partial class StarlingHttpClient
 
         private StarlingUrl Current => _urlList[^1];
 
-        private string SerializedOrigin => _taintedOrigin ? "null" : request.Origin;
+        // [Fetch] "serializing a request origin": the Origin header and the CORS
+        // check use it, so `Access-Control-Allow-Origin: null` admits any opaque origin.
+        private string SerializedOrigin => _taintedOrigin ? "null" : request.Origin.Serialize();
+
+        // The preflight cache keeps entries only for an untainted tuple origin.
+        private TupleOrigin? CacheOrigin => _taintedOrigin ? null : TupleOrigin.From(request.Origin);
 
         private bool CredentialsIncluded =>
             request.Credentials == RequestCredentials.Include
@@ -149,11 +202,10 @@ public sealed partial class StarlingHttpClient
                 return null;
             }
 
-            // [URL] A blob URL's origin is its entry's environment's origin, which
-            // the client resolved for this request, so an opaque origin matches too.
-            var sameOrigin = Current.IsBlob && request.BlobUrlEntry is { } entry
-                ? entry.Origin == request.Origin
-                : Referrers.SameOrigin(UrlComponents.Origin(Current), request.Origin);
+            // [URL] A blob URL's origin is its entry's environment's origin.
+            var sameOrigin = Current.IsBlob
+                ? (request.BlobUrlEntry ?? client.BlobUrls.Resolve(Current)) is { } entry && entry.Origin == request.Origin
+                : Origin.Of(Current) == request.Origin;
             if (_tainting == Tainting.Basic && sameOrigin)
             {
                 return Current.IsHttp || Current.IsHttps || Current.IsBlob ? null : $"The scheme '{Current.Scheme}' is not supported.";
@@ -233,13 +285,13 @@ public sealed partial class StarlingHttpClient
                 return SerializedOrigin;
             }
 
-            var originIsHttps = request.Origin.StartsWith("https:", StringComparison.Ordinal);
+            var originIsHttps = request.Origin.Serialize().StartsWith("https:", StringComparison.Ordinal);
             return _referrerPolicy switch
             {
                 ReferrerPolicy.NoReferrer => "null",
                 ReferrerPolicy.NoReferrerWhenDowngrade or ReferrerPolicy.StrictOrigin or ReferrerPolicy.StrictOriginWhenCrossOrigin
                     when originIsHttps && !Current.IsHttps => "null",
-                ReferrerPolicy.SameOrigin when !Referrers.SameOrigin(request.Origin, UrlComponents.Origin(Current)) => "null",
+                ReferrerPolicy.SameOrigin when request.Origin != Origin.Of(Current) => "null",
                 _ => SerializedOrigin,
             };
         }
@@ -257,8 +309,12 @@ public sealed partial class StarlingHttpClient
                 return false;
             }
 
+            if (CacheOrigin is not { } origin)
+            {
+                return true;
+            }
+
             var cache = client.PreflightCache;
-            var origin = SerializedOrigin;
             var url = Current.ToString();
             var credentials = request.Credentials == RequestCredentials.Include;
             if (!FetchHeaderRules.IsCorsSafelistedMethod(_method) && !cache.MatchesMethod(origin, url, credentials, _method))
@@ -343,8 +399,12 @@ public sealed partial class StarlingHttpClient
                 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
                 ? seconds
                 : DefaultPreflightMaxAgeSeconds;
+            if (CacheOrigin is not { } origin)
+            {
+                return null;
+            }
+
             var cache = client.PreflightCache;
-            var origin = SerializedOrigin;
             var url = Current.ToString();
             foreach (var method in methods)
             {
@@ -373,9 +433,9 @@ public sealed partial class StarlingHttpClient
                 return "The request was redirected too many times.";
             }
 
-            var locationOrigin = UrlComponents.Origin(location);
+            var locationOrigin = Origin.Of(location);
             var hasCredentials = !string.IsNullOrEmpty(location.Username) || !string.IsNullOrEmpty(location.Password);
-            if (hasCredentials && request.Mode == RequestMode.Cors && !Referrers.SameOrigin(request.Origin, locationOrigin))
+            if (hasCredentials && request.Mode == RequestMode.Cors && request.Origin != locationOrigin)
             {
                 return "A cross-origin redirect URL includes credentials.";
             }
@@ -385,8 +445,8 @@ public sealed partial class StarlingHttpClient
                 return "A CORS redirect URL includes credentials.";
             }
 
-            var currentOrigin = UrlComponents.Origin(Current);
-            if (!Referrers.SameOrigin(locationOrigin, currentOrigin) && !Referrers.SameOrigin(request.Origin, currentOrigin))
+            var currentOrigin = Origin.Of(Current);
+            if (locationOrigin != currentOrigin && request.Origin != currentOrigin)
             {
                 _taintedOrigin = true;
             }
@@ -401,7 +461,7 @@ public sealed partial class StarlingHttpClient
                 }
             }
 
-            if (!Referrers.SameOrigin(currentOrigin, locationOrigin))
+            if (currentOrigin != locationOrigin)
             {
                 _headers.RemoveAll("Authorization");
             }
@@ -424,7 +484,8 @@ public sealed partial class StarlingHttpClient
                 return Blocked("An opaque response cannot be checked against the request's integrity metadata.");
             }
 
-            var nullBody = opaque || _method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode);
+            var keepsInternalBody = keepOpaqueBody && type == ResponseType.Opaque;
+            var nullBody = (opaque && !keepsInternalBody) || _method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode);
             Stream? body = nullBody ? null : response.Body;
             IAsyncDisposable? owner = response;
             if (nullBody || request.Integrity.Length > 0)
@@ -448,6 +509,7 @@ public sealed partial class StarlingHttpClient
 
             var result = type switch
             {
+                ResponseType.Opaque when keepsInternalBody => new NetworkResponse(type, response.StatusCode, "", new HttpHeaders(), [], body, owner),
                 ResponseType.Opaque => new NetworkResponse(type, 0, "", new HttpHeaders(), [], null, null),
                 ResponseType.OpaqueRedirect => new NetworkResponse(type, 0, "", new HttpHeaders(), [.. _urlList], null, null),
                 ResponseType.Cors => new NetworkResponse(type, response.StatusCode, response.ReasonPhrase, CorsHeaders(response.Headers),

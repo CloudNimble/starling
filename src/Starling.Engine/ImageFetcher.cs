@@ -9,6 +9,8 @@ using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout.Tree;
 using Starling.Net;
+using Starling.Net.Fetch;
+using Starling.Net.Http;
 using Starling.Paint.Svg;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -33,7 +35,7 @@ namespace Starling.Engine;
 /// <c>alt</c> text.
 /// </para>
 /// </remarks>
-internal sealed class ImageFetcher : IImageResolver, IDisposable
+internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 {
     private readonly Dictionary<Element, ResolvedImage> _byElement = [];
 
@@ -62,13 +64,25 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     private readonly bool _ownsHttp;
     private readonly FrameRasterizer? _frames;
     private readonly Dictionary<Element, (StarlingUrl Url, DecodedImage Image)> _frameRasters = [];
+    private readonly ImageLoadLimits _limits;
+    private readonly SemaphoreSlim _fetchSlots;
 
-    public ImageFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory)
+    // Each fetched image by request mode and absolute URL, with its tainting.
+    private readonly ConcurrentDictionary<string, FetchedImage> _fetched = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly ConcurrentQueue<string> _missedCssUrls = new();
+    private readonly ConcurrentDictionary<string, byte> _requestedCssUrls = new(StringComparer.Ordinal);
+    private long _decodedBytes;
+    private volatile bool _disposed;
+
+    public ImageFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, ImageLoadLimits limits)
     {
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ImageFetcher>();
         _httpFactory = httpFactory;
         _ownsHttp = true;
+        _limits = limits;
+        _fetchSlots = new SemaphoreSlim(limits.MaxConcurrentFetches, limits.MaxConcurrentFetches);
     }
 
     /// <summary>
@@ -79,7 +93,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     /// <c>frames</c> rasterizes each <c>&lt;iframe src&gt;</c> child document;
     /// null leaves iframes unresolved.
     /// </summary>
-    public ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FrameRasterizer? frames = null)
+    public ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, ImageLoadLimits limits, FrameRasterizer? frames = null)
     {
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ImageFetcher>();
@@ -87,27 +101,40 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         _httpFactory = () => sharedHttp;
         _ownsHttp = false;
         _frames = frames;
+        _limits = limits;
+        _fetchSlots = new SemaphoreSlim(limits.MaxConcurrentFetches, limits.MaxConcurrentFetches);
     }
 
-    /// <summary>
-    /// Total number of resolved images currently cached — both element-keyed
-    /// (<c>&lt;img&gt;</c> intrinsic sizes) and URL-keyed (CSS
-    /// <c>background-image</c> / prefetched url()). The engine snapshots this
-    /// before and after the post-script resource fetch to decide whether a new
-    /// layout-affecting image arrived (a late intrinsic size changes layout); if
-    /// the count is unchanged it can safely reuse the pre-script layout.
-    /// </summary>
-    public int LoadedCount => _byElement.Count + _byUrl.Count;
-
+    /// <summary>Advances whenever an image that layout or paint reads arrives,
+    /// fails or changes. The engine compares it to decide whether to lay out again.</summary>
     public int Version => Volatile.Read(ref _version);
+
+    // While live loads run, the element's requests decide what it shows.
+    private bool OwnsRequests(Element img) => _live is { IsDetached: false } && HtmlImageElements.HasRequests(img);
 
     /// <summary>True when the last fetch of <paramref name="img"/> failed and
     /// its <c>src</c> and <c>srcset</c> have not changed since.</summary>
-    public bool HasFailed(Element img) =>
-        _failed.TryGetValue(img, out var failed) && failed == (img.GetAttribute("src"), img.GetAttribute("srcset"));
+    public bool HasFailed(Element img) => OwnsRequests(img)
+        ? HtmlImageElements.IsBroken(img)
+        : _failed.TryGetValue(img, out var failed) && failed == (img.GetAttribute("src"), img.GetAttribute("srcset"));
 
     public bool TryResolve(Element element, out ResolvedImage image)
-        => _byElement.TryGetValue(element, out image);
+    {
+        // A scripted page keeps the image of each <img> on its current request.
+        if (HtmlImageElements.CurrentImage(element) is { } loaded)
+        {
+            image = new ResolvedImage(loaded.NaturalWidth, loaded.NaturalHeight, loaded.Image);
+            return true;
+        }
+
+        if (OwnsRequests(element))
+        {
+            image = default;
+            return false;
+        }
+
+        return _byElement.TryGetValue(element, out image);
+    }
 
     /// <summary>
     /// Rasterize an inline <c>&lt;svg&gt;</c> on demand: serialize the subtree
@@ -173,9 +200,17 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         // we look up by the same key the resolver code stored.
         if (_byUrl.TryGetValue(url, out var cached))
         {
+            Touch(cached, fromCss: true);
             image = cached;
             return true;
         }
+
+        // A scripted page fetches a CSS image the first time layout or paint asks for it.
+        if (_live is not null && _requestedCssUrls.TryAdd(url, 0))
+        {
+            _missedCssUrls.Enqueue(url);
+        }
+
         image = null!;
         return false;
     }
@@ -208,6 +243,12 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         foreach (var img in document.GetElementsByTagName("img"))
         {
             ct.ThrowIfCancellationRequested();
+            // After the live loads stop, a one-shot render still fetches the
+            // images whose requests had not finished.
+            if (HtmlImageElements.CurrentImage(img) is not null || OwnsRequests(img))
+            {
+                continue;
+            }
 
             var src = img.GetAttribute("src");
             var srcset = img.GetAttribute("srcset");
@@ -229,7 +270,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, density, FetchAndDecodeAsync(absolute, ct)));
+            pending.Add((img, density, DecodeOrNullAsync(absolute, baseUrl, ct)));
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
@@ -250,7 +291,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((video, 1, FetchAndDecodeAsync(absolute, ct)));
+            pending.Add((video, 1, DecodeOrNullAsync(absolute, baseUrl, ct)));
         }
 
         var frames = FetchFramesAsync(document, baseUrl, ct);
@@ -276,6 +317,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             // Intrinsic dims are the true image size even when the decode was
             // resolution-clamped and the pixel buffer is smaller.
             _byElement[img] = new ResolvedImage(decoded.IntrinsicWidth / density, decoded.IntrinsicHeight / density, decoded);
+            Pin(decoded);
             Interlocked.Increment(ref _version);
         }
     }
@@ -284,7 +326,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     /// Rasterize each <c>&lt;iframe src&gt;</c> child document at the frame's
     /// <c>width</c>/<c>height</c> attributes (HTML default 300x150). A frame
     /// keeps its raster while its resolved src is unchanged, so a repeat pass
-    /// does not bump <see cref="LoadedCount"/>. Frames render one at a time
+    /// does not advance <see cref="Version"/>. Frames render one at a time
     /// because each child render runs a full layout and paint.
     /// </summary>
     private async Task FetchFramesAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
@@ -427,7 +469,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((raw, FetchAndDecodeAsync(absolute, ct)));
+            pending.Add((raw, DecodeOrNullAsync(absolute, documentBaseUrl, ct)));
         }
 
         if (pending.Count == 0)
@@ -446,6 +488,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             }
 
             _byUrl[raw] = decoded;
+            Settle(decoded);
             Interlocked.Increment(ref _version);
         }
     }
@@ -509,96 +552,76 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
-    private async Task<DecodedImage?> FetchAndDecodeAsync(StarlingUrl url, CancellationToken ct)
+    private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, StarlingUrl? documentUrl, CancellationToken ct)
+        => (await FetchAndDecodeAsync(url, documentUrl, ImageCorsMode.NoCors, ct).ConfigureAwait(false))?.Image;
+
+    /// <summary>
+    /// Fetches and decodes <paramref name="url"/> for a document at
+    /// <paramref name="documentUrl"/>, through the Fetch Standard's rules for
+    /// the request mode <paramref name="cors"/>. A <c>file:</c> URL loads only
+    /// for a <c>file:</c> document. Returns null on any failure, including a
+    /// response or decoded image past the <see cref="ImageLoadLimits"/>.
+    /// </summary>
+    private async Task<FetchedImage?> FetchAndDecodeAsync(StarlingUrl url, StarlingUrl? documentUrl, ImageCorsMode cors, CancellationToken ct)
     {
-        var key = url.ToString();
-        if (_byUrl.TryGetValue(key, out var cached))
+        var key = cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
+        if (_fetched.TryGetValue(key, out var cached))
         {
+            Touch(cached.Image, fromCss: false);
             return cached;
         }
 
         using var _ = StarlingTelemetry.Span("engine", "fetch_image");
         Activity.Current?.SetTag("url", key);
 
+        await _fetchSlots.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            byte[] bytes;
-            if (url.IsFile)
+            if (_fetched.TryGetValue(key, out cached))
             {
-                var path = url.ToFileSystemPath();
-                if (!File.Exists(path))
-                {
-                    ImageFetcherLog.MissingLocalImage(_log, path);
-                    StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
-                    return null;
-                }
-                bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+                return cached;
             }
-            else if (url.IsHttp || url.IsHttps || url.IsBlob)
+
+            if (await ReadAsync(url, documentUrl, cors, ct).ConfigureAwait(false) is not { } body)
             {
-                _sharedHttp ??= _httpFactory();
-                var response = await _sharedHttp.GetAsync(url, ct).ConfigureAwait(false);
-                if (response.IsErr)
-                {
-                    ImageFetcherLog.ImageFetchFailed(_log, url.ToString(), response.Error.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
-                    return null;
-                }
-                Activity.Current?.SetTag("http.status_code", response.Value.StatusCode);
-                if (response.Value.StatusCode is < 200 or >= 400)
-                {
-                    ImageFetcherLog.ImageFetchHttpError(_log, response.Value.StatusCode, url.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
-                    return null;
-                }
-                bytes = response.Value.Body.ToArray();
-            }
-            else if (url.IsData)
-            {
-                // RFC 2397 data: URLs are decoded locally — never hit the
-                // network. Image-bearing data URIs are very common (Google,
-                // GitHub, many SPAs inline icons), so without this branch
-                // every such <img> degrades to its alt-text fallback.
-                if (!DataUrl.TryDecode(url, out var payload))
-                {
-                    ImageFetcherLog.MalformedDataUrl(_log);
-                    StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
-                    return null;
-                }
-                bytes = payload.Bytes;
-            }
-            else
-            {
-                ImageFetcherLog.UnsupportedImageScheme(_log, url.Scheme, url.ToString());
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
                 return null;
             }
 
-            Activity.Current?.SetTag("bytes", bytes.Length);
+            Activity.Current?.SetTag("bytes", body.Bytes.Length);
             // SVG is a vector (XML) format the OS-native raster codecs cannot
             // touch. Sniff it first and route to the pure-managed rasterizer in
             // Starling.Paint (ImageSharp.Drawing); everything else goes through
             // NativeImageDecoder, which sniffs PNG/JPEG/WebP/GIF/BMP and decodes
-            // via the OS-native codec. Both return a backend-neutral DecodedImage
-            // (straight RGBA8888, top-down, tightly packed) so nothing
-            // downstream names a concrete decoder type.
-            DecodedImage decoded = Decode(bytes);
+            // via the OS-native codec.
+            var decoded = Decode(body.Bytes);
             Activity.Current?.SetTag("image.w", decoded.Width);
             Activity.Current?.SetTag("image.h", decoded.Height);
-            // Two identical URLs discovered in the same parallel pass both miss
-            // the cache probe above and each decode; keep the first to land and
-            // dispose the loser so the cache (and disposal) own exactly one
-            // bitmap per URL.
-            var winner = _byUrl.GetOrAdd(key, decoded);
-            if (!ReferenceEquals(winner, decoded))
+            var size = (long)decoded.Width * decoded.Height * 4;
+            if (_disposed)
             {
                 decoded.Dispose();
-                return winner;
+                return null;
+            }
+
+            if (!Admit(decoded, size))
+            {
+                decoded.Dispose();
+                ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), _limits.MaxDecodedBytes);
+                StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
+                return null;
+            }
+
+            var fetched = new FetchedImage(decoded, body.CorsSameOrigin);
+            _fetched[key] = fetched;
+            if (cors == ImageCorsMode.NoCors)
+            {
+                _byUrl[key] = decoded;
             }
 
             Interlocked.Increment(ref _version);
             StarlingTelemetry.Counter("engine.fetch.image", 1);
-            return decoded;
+            return fetched;
         }
         catch (Exception ex) when (ex is IOException or ImageDecodeException or SvgDecodeException)
         {
@@ -606,6 +629,91 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
             return null;
         }
+        finally
+        {
+            _fetchSlots.Release();
+        }
+    }
+
+    private async Task<(byte[] Bytes, bool CorsSameOrigin)?> ReadAsync(
+        StarlingUrl url, StarlingUrl? documentUrl, ImageCorsMode cors, CancellationToken ct)
+    {
+        if (url.IsFile)
+        {
+            // A page from the network never reads the local file system.
+            if (documentUrl is { IsFile: false })
+            {
+                ImageFetcherLog.UnsupportedImageScheme(_log, url.Scheme, url.ToString());
+                return null;
+            }
+
+            var path = url.ToFileSystemPath();
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length > _limits.MaxResponseBytes)
+            {
+                ImageFetcherLog.MissingLocalImage(_log, path);
+                return null;
+            }
+
+            // A file: document has an opaque origin, so its images taint a canvas.
+            return (await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false), false);
+        }
+
+        if (url.IsData)
+        {
+            // Fetch §4.2 scheme fetch: a data: URL decodes in process and its
+            // response is same-origin, so it never taints a canvas.
+            if (!DataUrl.TryDecode(url, out var payload) || payload.Bytes.Length > _limits.MaxResponseBytes)
+            {
+                ImageFetcherLog.MalformedDataUrl(_log);
+                return null;
+            }
+
+            return (payload.Bytes, true);
+        }
+
+        if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
+        {
+            ImageFetcherLog.UnsupportedImageScheme(_log, url.Scheme, url.ToString());
+            return null;
+        }
+
+        _sharedHttp ??= _httpFactory();
+        var headers = new HttpHeaders();
+        headers.Set("Accept", "image/avif,image/webp,image/svg+xml,image/*,*/*;q=0.8");
+        var request = new NetworkRequest
+        {
+            Method = "GET",
+            Url = url,
+            BlobUrlEntry = null,
+            Headers = headers,
+            Body = null,
+            Origin = documentUrl is null ? Origin.NewOpaque() : Origin.Of(documentUrl),
+            Referrer = documentUrl is { IsHttp: true } or { IsHttps: true } ? documentUrl : null,
+            ReferrerPolicy = ReferrerPolicy.Unset,
+            // HTML §2.5.4 "create a potential-CORS request".
+            Mode = cors == ImageCorsMode.NoCors ? RequestMode.NoCors : RequestMode.Cors,
+            Credentials = cors == ImageCorsMode.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include,
+            Redirect = RequestRedirect.Follow,
+            Cache = RequestCache.Default,
+            Integrity = "",
+            UnsafeRequest = false,
+        };
+        var response = await _sharedHttp.FetchSubresourceAsync(request, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
+        if (response.IsErr)
+        {
+            ImageFetcherLog.ImageFetchFailed(_log, url.ToString(), response.Error.Message);
+            return null;
+        }
+
+        Activity.Current?.SetTag("http.status_code", response.Value.Status);
+        if (response.Value.Status is < 200 or >= 400)
+        {
+            ImageFetcherLog.ImageFetchHttpError(_log, response.Value.Status, url.ToString());
+            return null;
+        }
+
+        return (response.Value.Body, response.Value.Type != ResponseType.Opaque);
     }
 
     /// <summary>Decodes an SVG with the managed rasterizer and any other
@@ -625,12 +733,20 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        _lifetime.Cancel();
         foreach (var decoded in _byUrl.Values)
         {
             decoded.Dispose();
         }
 
+        foreach (var fetched in _fetched.Values)
+        {
+            fetched.Image.Dispose();
+        }
+
         _byUrl.Clear();
+        _fetched.Clear();
         foreach (var decoded in _inlineSvg)
         {
             decoded.Dispose();
@@ -679,11 +795,14 @@ internal static partial class ImageFetcherLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Image fetch HTTP {StatusCode} from {Url}")]
     public static partial void ImageFetchHttpError(ILogger logger, int statusCode, string url);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Malformed data: URL for image")]
-    public static partial void MalformedDataUrl(ILogger logger);
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "Unsupported image scheme '{Scheme}' for {Url}")]
     public static partial void UnsupportedImageScheme(ILogger logger, string scheme, string url);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Image {Url} not kept: the page holds {Budget} bytes of decoded images")]
+    public static partial void DecodedBudgetExceeded(ILogger logger, string url, long budget);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Malformed data: URL for image")]
+    public static partial void MalformedDataUrl(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Image decode failed {Url}")]
     public static partial void ImageDecodeFailed(ILogger logger, Exception ex, string url);

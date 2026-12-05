@@ -9,22 +9,6 @@ namespace Starling.Bindings;
 
 internal static partial class HtmlDomBindings
 {
-    private static partial JsValue DocumentImplementation(JsRealm realm, Document self, JsObject wrapper)
-    {
-        var cached = wrapper.Get("__domImpl__");
-        if (cached.IsUndefined)
-        {
-            var instance = new JsObject(realm.ObjectPrototype);
-            InstallDOMImplementation(realm, instance, self.Implementation);
-            EventTargetBinding.DefineMethod(realm, instance, "createDocumentFragment",
-                (_, _) => IdlMarshal.Wrap(realm, new Document().CreateDocumentFragment()), length: 0);
-            cached = JsValue.Object(instance);
-            wrapper.Set("__domImpl__", cached);
-        }
-
-        return cached;
-    }
-
     private static partial JsValue GetDocumentBody(JsRealm realm, Document self, JsObject wrapper) => IdlMarshal.Wrap(realm, self.HtmlBody);
     private static partial void SetDocumentBody(JsRealm realm, Document self, JsObject wrapper, JsValue value) =>
         self.HtmlBody = IdlMarshal.ToInterface<Element>(realm, value, "HTMLElement");
@@ -145,11 +129,32 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
-    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
-        IFrameBinding.IsFrameElement(self) ? IdlMarshal.Wrap(realm, IFrameBinding.EnsureContext(self).Document) : JsValue.Null;
+    // HTML "content document": null when the frame's document is of another origin.
+    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper)
+    {
+        if (!IFrameBinding.IsFrameElement(self))
+        {
+            return JsValue.Null;
+        }
 
-    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
-        IFrameBinding.IsFrameElement(self) ? JsValue.Object(IFrameBinding.EnsureContentWindow(realm, IFrameBinding.EnsureContext(self))) : JsValue.Null;
+        var context = IFrameBinding.EnsureContext(self);
+        IFrameBinding.EnsureContentWindow(realm, context);
+        return context.Runtime is { } runtime && !WindowProxies.SameOrigin(realm, runtime.Realm)
+            ? JsValue.Null
+            : IdlMarshal.Wrap(realm, context.Document);
+    }
+
+    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper)
+    {
+        if (!IFrameBinding.IsFrameElement(self))
+        {
+            return JsValue.Null;
+        }
+
+        var context = IFrameBinding.EnsureContext(self);
+        IFrameBinding.EnsureContentWindow(realm, context);
+        return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(realm, runtime.Realm)) : JsValue.Null;
+    }
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {

@@ -56,7 +56,7 @@ public sealed class SharedHostThreadTests
         holderLog.Should().Equal("holder granted", "holder releases", "holder done");
         waiterLog.Should().Equal("pending 1", "waiter granted");
         _hub.Count.Should().Be(0);
-        _locks.Snapshot("https://a.test").Held.Should().BeEmpty();
+        _locks.Snapshot(KeyOf("https://a.test/")).Held.Should().BeEmpty();
     }
 
     // An exception on a test thread would end the test host, so keep it for the test thread.
@@ -111,12 +111,12 @@ public sealed class SharedHostThreadTests
             """);
         SharedHostWindow.Pump(window);
         _hub.Count.Should().Be(2000);
-        _locks.Snapshot("https://a.test").Pending.Should().HaveCount(1995);
+        _locks.Snapshot(KeyOf("https://a.test/")).Pending.Should().HaveCount(1995);
 
         window.Dispose();
 
         _hub.Count.Should().Be(0);
-        var snapshot = _locks.Snapshot("https://a.test");
+        var snapshot = _locks.Snapshot(KeyOf("https://a.test/"));
         snapshot.Held.Should().BeEmpty();
         snapshot.Pending.Should().BeEmpty();
     }
@@ -139,5 +139,11 @@ public sealed class SharedHostThreadTests
         receiver.Run("log(count);");
         receiver.Log.Should().Equal(BroadcastChannel.MaxPendingDeliveries.ToString(System.Globalization.CultureInfo.InvariantCulture));
         receiver.Session.PumpOnce().Should().BeFalse();
+    }
+
+    private static StorageKey KeyOf(string url)
+    {
+        var parsed = Starling.Url.UrlParser.Parse(url).Value;
+        return StorageKey.For(Starling.Url.Origin.Of(parsed), parsed)!;
     }
 }

@@ -974,6 +974,7 @@ internal static class DeclarativeMembersGenerated
             m.RenderedDimension("height", "height");
             m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.Enumerated("decoding", "decoding", ["async", "sync", "auto"], "auto", "auto", "auto");
+            m.Enumerated("loading", "loading", ["lazy", "eager"], "eager", "eager", "eager");
             m.Str("name", "name");
             m.Url("lowsrc", "lowsrc");
             m.Str("align", "align");
@@ -1053,6 +1054,7 @@ internal static class DeclarativeMembersGenerated
             m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.TokenList("blocking", "blocking");
             m.Bool("disabled", "disabled");
+            m.Enumerated("fetchPriority", "fetchpriority", ["high", "low", "auto"], "auto", "auto", "auto");
             m.Str("charset", "charset");
             m.Str("rev", "rev");
             m.Str("target", "target");
@@ -1212,7 +1214,9 @@ internal static class DeclarativeMembersGenerated
             m.Bool("defer", "defer");
             m.TokenList("blocking", "blocking");
             m.Enumerated("crossOrigin", "crossorigin", ["anonymous", "use-credentials"], null, "anonymous", "anonymous");
+            m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.Str("integrity", "integrity");
+            m.Enumerated("fetchPriority", "fetchpriority", ["high", "low", "auto"], "auto", "auto", "auto");
             m.Str("charset", "charset");
             m.Str("event", "event");
             m.Str("htmlFor", "for");
@@ -1316,7 +1320,9 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("HTMLTemplateElement"))
         {
+            m.Enumerated("shadowRootMode", "shadowrootmode", ["open", "closed"], "", "", "");
             m.Bool("shadowRootDelegatesFocus", "shadowrootdelegatesfocus");
+            m.Enumerated("shadowRootSlotAssignment", "shadowrootslotassignment", ["named", "manual"], "named", "named", "named");
             m.Bool("shadowRootClonable", "shadowrootclonable");
             m.Bool("shadowRootSerializable", "shadowrootserializable");
             m.Str("shadowRootCustomElementRegistry", "shadowrootcustomelementregistry");

@@ -60,7 +60,7 @@ public sealed partial class StarlingEngine
                 return null;
             }
 
-            using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(baseUrl, options, rasterScale, http, depth + 1));
+            using var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateFrameRasterizer(baseUrl, options, rasterScale, http, depth + 1));
             using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             using var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
@@ -147,6 +147,8 @@ public sealed partial class StarlingEngine
         return (doc, baseUrl);
     }
 
+    // Gates painting a frame into the page image only, never script access, so
+    // every file: frame of a file: page paints.
     private static bool IsSameOrigin(StarlingUrl a, StarlingUrl b)
     {
         if (!string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase))

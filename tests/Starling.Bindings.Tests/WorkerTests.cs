@@ -580,6 +580,67 @@ public sealed class WorkerTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#concept-origin-opaque", "opaque origin")]
+    public async Task Opaque_origin_workers_cannot_read_each_others_blob_urls()
+    {
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var owner = new Worker({{DataWorker("postMessage(URL.createObjectURL(new Blob(['secret'])));")}});
+            var reader = new Worker({{DataWorker("""
+                onmessage = function (e) {
+                  fetch(e.data).then(function (r) { return r.text(); }).then(function (t) { postMessage('read:' + t); }, function (err) { postMessage(err.name); });
+                };
+                """)}});
+            owner.onmessage = function (e) { reader.postMessage(e.data); };
+            reader.onmessage = function (e) { log(e.data); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("TypeError");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#concept-origin-opaque", "opaque origin")]
+    public async Task A_data_worker_cannot_read_a_file_page_blob_url()
+    {
+        using var page = new LoopbackPage("file:///tmp/page.html");
+        page.Run($$"""
+            var url = URL.createObjectURL(new Blob(['secret']));
+            var reader = new Worker({{DataWorker("""
+                onmessage = function (e) {
+                  fetch(e.data).then(function (r) { return r.text(); }).then(function (t) { postMessage('read:' + t); }, function (err) { postMessage(err.name); });
+                };
+                """)}});
+            reader.onmessage = function (e) { log(e.data); };
+            reader.postMessage(url);
+            fetch(url).then(function (r) { return r.text(); }).then(function (t) { log('page:' + t); }, function (err) { log('page:' + err.name); });
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().BeEquivalentTo("page:secret", "TypeError");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/browsers.html#concept-origin-opaque", "opaque origin")]
+    public async Task An_opaque_origin_module_worker_imports_its_own_blob_module()
+    {
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var worker = new Worker({{DataWorker("""
+                var url = URL.createObjectURL(new Blob(['export default 5;'], { type: 'text/javascript' }));
+                import(url).then(function (m) { postMessage('module:' + m.default); }, function (err) { postMessage(err.name); });
+                """)}}, { type: 'module' });
+            worker.onmessage = function (e) { log(e.data); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("module:5");
+    }
+
+    [SpecFact]
     [Spec("html", ScopeUrl, ScopeSection)]
     public async Task Fetch_in_a_worker_resolves_against_the_worker_script()
     {

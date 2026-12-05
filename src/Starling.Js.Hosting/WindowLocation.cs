@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Url;
@@ -19,7 +18,7 @@ public sealed class WindowLocation(Func<string> currentUrl, Action<string, bool>
         set => navigate(Resolve(value), false);
     }
 
-    public string Origin => Parsed is { } url ? UrlComponents.Origin(url) : "null";
+    public string Origin => Parsed is { } url ? UrlComponents.SerializedOrigin(url) : "null";
 
     public string Protocol
     {
@@ -161,8 +160,7 @@ public sealed class DocumentAddress
 
     /// <summary>HTML §7.1.1 serialization of the document's origin: scheme, host and
     /// non-default port, or "null" when the origin is opaque.</summary>
-    public string Origin => ParsedInitialUrl is { Port: var port } url && EffectiveDomain is { } host
-        ? string.Create(CultureInfo.InvariantCulture, $"{url.Scheme}://{host}{(port is null ? "" : ":")}{port}") : "null";
+    public string Origin => ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
 
     /// <summary>Whether the document's URL is potentially trustworthy (Secure Contexts §3.2).
     /// Ancestor documents are not consulted.</summary>
