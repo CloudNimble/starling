@@ -290,6 +290,46 @@ public sealed class PageSessionWebAnimationsTests
         (await session.GetStateAsync()).Title.Should().Be("fade:paused:0,running,paused,0.25");
     }
 
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-keyframeeffect-pseudoelement", "6.6")]
+    [SpecFact]
+    public async Task Pseudo_element_effect_changes_the_pseudo_element_style_and_paint()
+    {
+        using var files = new Pages();
+        var url = files.Write("pseudo.html", Steps + """
+            <style>
+            body{margin:0}
+            #box{width:40px;height:20px;background-color:rgb(0,255,0)}
+            #box::before{content:'';display:block;width:20px;height:20px;background-color:rgb(0,0,255)}
+            </style>
+            <div id=box></div><ul><li id=item>x</li></ul>
+            <script>
+            var box = document.getElementById('box'), item = document.getElementById('item');
+            var steps = [
+              () => {
+                box.animate({ backgroundColor: ['rgb(255, 0, 0)', 'rgb(255, 0, 0)'] }, { duration: 10000, pseudoElement: '::before' });
+                item.animate({ color: ['rgb(255, 0, 0)', 'rgb(255, 0, 0)'] }, { duration: 10000, pseudoElement: '::marker' });
+              },
+              () => {
+                return [getComputedStyle(box, '::before').backgroundColor, getComputedStyle(box).backgroundColor,
+                        getComputedStyle(item, '::marker').color, getComputedStyle(item).color].join('|');
+              },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 80), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(30, 5);
+        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(150);
+        await session.ClickAsync(30, 5);
+        using var frame = await session.RenderAsync();
+
+        (await session.GetStateAsync()).Title.Should().Be("rgb(255, 0, 0)|rgb(0, 255, 0)|rgb(255, 0, 0)|rgb(0, 0, 0)");
+        frame.GetPixel(5, 5).Should().Be(Red, "the ::before box paints the animated colour");
+        frame.GetPixel(30, 5).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255), "the element itself is not animated");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-web-animations-" + Guid.NewGuid());

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
+using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -146,6 +147,48 @@ public sealed class AnimationCompositor
 
         return overrides is null ? baseStyle : baseStyle.WithOverrides(overrides);
     }
+
+    /// <summary>
+    /// Overlays the script animation effects that target the
+    /// <paramref name="pseudo"/> of <paramref name="element"/> onto its
+    /// computed <paramref name="pseudoStyle"/>. Returns
+    /// <paramref name="pseudoStyle"/> when none applies.
+    /// </summary>
+    public ComputedStyle SamplePseudoElement(Element element, PseudoElement pseudo, ComputedStyle pseudoStyle)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(pseudoStyle);
+        var selector = pseudo switch
+        {
+            PseudoElement.Before => "::before",
+            PseudoElement.After => "::after",
+            PseudoElement.Marker => "::marker",
+            _ => null,
+        };
+        if (selector is null)
+        {
+            return pseudoStyle;
+        }
+
+        var document = _animations.Document;
+        var resolve = KeyframeValueResolver(element, pseudoStyle);
+        Dictionary<PropertyId, CssValue>? overrides = null;
+        foreach (var prop in document.AnimatedProperties(element, selector))
+        {
+            var underlying = pseudoStyle.TryGet(prop, out var value) ? value : null;
+            if (document.Sample(element, selector, prop, underlying, resolve) is { } sampled)
+            {
+                (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = sampled;
+            }
+        }
+
+        return overrides is null ? pseudoStyle : pseudoStyle.WithOverrides(overrides);
+    }
+
+    /// <summary>True when a script animation in effect targets a
+    /// pseudo-element of <paramref name="element"/>, so a frame must rebuild
+    /// the element's generated boxes.</summary>
+    public bool AnimatesPseudoElement(Element element) => _animations.Document.AnimatesPseudoElement(element);
 
     // Keyframe values are recomputed against the element's current custom
     // properties on every sample, as computed keyframes are live
