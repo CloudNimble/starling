@@ -338,6 +338,10 @@ internal static class IdlMarshal
         return NodeBindings.MakeArray(realm, items);
     }
 
+    /// <summary>A NodeList over <paramref name="list"/>, live when the list is.</summary>
+    public static JsValue WrapNodeList(JsRealm realm, DomNodeList list) =>
+        JsValue.Object(CollectionsBindings.NodeListProperties.Wrap(realm, NodeBindings.NodeListPrototype(realm), list));
+
     /// <summary>Web IDL static <c>NodeList</c>: a snapshot taken now, which later
     /// tree changes do not alter.</summary>
     public static JsValue WrapStaticNodeList<T>(JsRealm realm, IEnumerable<T> nodes)

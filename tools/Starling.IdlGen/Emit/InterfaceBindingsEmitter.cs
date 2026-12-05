@@ -362,6 +362,48 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private void EmitAttribute(List<string> body, InterfaceImplementation bound, IdlAttribute attribute)
     {
+        int start = body.Count;
+        EmitAttributeAccessors(body, bound, attribute);
+        if (body.Count > start && !attribute.Static && attribute.ExtendedAttributes.Any(a => a.Name == "SameObject"))
+        {
+            WrapGetterInSameObject(body, start);
+        }
+    }
+
+    // Web IDL [SameObject]: the getter emitted from start on returns its first
+    // value for a receiver on every later read.
+    private static void WrapGetterInSameObject(List<string> body, int start)
+    {
+        const string getter = ", thisValue =>";
+        int at = body[start].IndexOf(getter, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            throw new InvalidOperationException($"No getter to wrap in: {body[start]}");
+        }
+
+        body[start] = body[start][..at] + ", IdlInterfaces.SameObject(thisValue =>" + body[start][(at + getter.Length)..];
+        const string setter = ", (thisValue, value) =>";
+        for (int i = start; i < body.Count; i++)
+        {
+            int setterAt = body[i].IndexOf(setter, StringComparison.Ordinal);
+            if (setterAt >= 0)
+            {
+                body[i] = body[i][..setterAt] + ")" + body[i][setterAt..];
+                return;
+            }
+        }
+
+        int last = body.Count - 1;
+        if (!body[last].EndsWith(");", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"No getter end in: {body[last]}");
+        }
+
+        body[last] = body[last][..^2] + "));";
+    }
+
+    private void EmitAttributeAccessors(List<string> body, InterfaceImplementation bound, IdlAttribute attribute)
+    {
         string key = $"{bound.Name}.{attribute.Name}";
         if (Listed(group.NotImplemented, key))
         {
@@ -917,7 +959,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "boolean" => $"JsValue.Boolean({expression})",
             "short" or "unsigned short" or "long" or "long long" or "unsigned long long" or "float" or "unrestricted float" or "double" or "unrestricted double" => $"JsValue.Number({expression})",
             "HTMLCollection" => $"IdlMarshal.WrapHtmlCollection(realm, () => {expression})",
-            "NodeList" => $"IdlMarshal.WrapNodeArray(realm, {expression})",
+            "NodeList" => $"IdlMarshal.WrapNodeList(realm, {expression})",
             // The implementation holds the 32 bits of an unsigned long in an int.
             "unsigned long" => $"JsValue.Number(unchecked((uint){expression}))",
             "DOMString" or "CSSOMString" or "USVString" or "ByteString" => $"IdlMarshal.WrapString({expression})",

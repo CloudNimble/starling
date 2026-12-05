@@ -28,7 +28,11 @@
     { "interface": "HTMLMeterElement", "members": ["labels"] },
     { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity"] },
     { "interface": "HTMLIFrameElement", "target": "Element", "members": ["contentDocument", "contentWindow"] },
-    { "interface": "HTMLTemplateElement", "target": "Element", "members": ["content"] },
+    { "interface": "HTMLTemplateElement", "members": ["content"] },
+    { "interface": "HTMLTableElement", "members": ["tBodies", "rows"] },
+    { "interface": "HTMLTableSectionElement", "members": ["rows"] },
+    { "interface": "HTMLTableRowElement", "members": ["cells"] },
+    { "interface": "HTMLMapElement", "members": ["areas"] },
     { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
     { "interface": "HTMLLinkElement", "target": "Element", "members": ["sheet"] },
     { "interface": "HTMLScriptElement", "target": "Element", "members": ["async"] }
@@ -52,6 +56,7 @@
   "implementedAs": {
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
     "HTMLTemplateElement.content": "TemplateContent",
+    "HTMLTableElement.rows": "TableRows", "HTMLTableSectionElement.rows": "SectionRows",
     "HTMLInputElement.list": "SuggestionList", "HTMLInputElement.select": "SelectText",
     "HTMLInputElement.selectionStart": "ControlSelectionStart", "HTMLInputElement.selectionEnd": "ControlSelectionEnd", "HTMLInputElement.selectionDirection": "ControlSelectionDirection",
     "HTMLTextAreaElement.select": "SelectText", "HTMLTextAreaElement.type": "ControlType", "HTMLTextAreaElement.defaultValue": "ControlDefaultValue",

@@ -22,6 +22,11 @@ public abstract class Node : EventTarget
     public Node? FirstChild { get; internal set; }
     public Node? LastChild { get; internal set; }
 
+    private ChildNodeList? _childNodeList;
+
+    /// <summary>DOM <c>childNodes</c>: one live NodeList per node.</summary>
+    public DomNodeList ChildNodeList => _childNodeList ??= new ChildNodeList(this, ChildNodes.Count());
+
     public virtual Document? OwnerDocument { get; internal set; }
 
     /// <summary>True when this node is reachable from its document root — i.e.
@@ -878,6 +883,8 @@ public abstract class Node : EventTarget
             }
         }
 
+        _childNodeList?.ChildAdded();
+
         // DOM §5.3.4 "insert": update live Range boundary points now that the
         // child is linked into the tree. An appended child lands at the old
         // child count, and no boundary offset on this node can exceed that, so
@@ -1033,6 +1040,7 @@ public abstract class Node : EventTarget
         ParentNode = null;
         PreviousSibling = null;
         NextSibling = null;
+        parent._childNodeList?.ChildRemoved();
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
         if (OwnerDocument is { } popoverDocument)
@@ -1238,6 +1246,7 @@ public abstract class Node : EventTarget
         ParentNode = null;
         PreviousSibling = null;
         NextSibling = null;
+        parent._childNodeList?.ChildRemoved();
     }
 
     // Links child into this node's child list before referenceChild, or last.
@@ -1257,6 +1266,7 @@ public abstract class Node : EventTarget
                 LastChild = child;
             }
 
+            _childNodeList?.ChildAdded();
             return;
         }
 
@@ -1272,6 +1282,8 @@ public abstract class Node : EventTarget
         {
             previous.NextSibling = child;
         }
+
+        _childNodeList?.ChildAdded();
     }
 
     private void NotifyFramesRemoved(Action<Element> frameRemoved)
