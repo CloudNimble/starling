@@ -23,20 +23,23 @@ public sealed class DynamicImageLoadTests
         (await session.QueryAsync(selector)).Single().Text;
 
     // Pumps the live page until the element's text satisfies the predicate.
+    // Each step waits for the fetches in flight, then runs their events.
     private static async Task<string> AdvanceUntilAsync(PageSession session, string selector, Func<string, bool> done)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        while (true)
+        var text = "";
+        for (var step = 0; step < 20; step++)
         {
+            await session.WaitForResourceFetchesAsync(deadline.Token);
             await session.AdvanceAsync(ct: deadline.Token);
-            var text = await TextAsync(session, selector);
+            text = await TextAsync(session, selector);
             if (done(text))
             {
                 return text;
             }
-
-            await Task.Delay(5, deadline.Token);
         }
+
+        throw new InvalidOperationException($"The page did not settle. Last text: {text}");
     }
 
     [SpecFact]

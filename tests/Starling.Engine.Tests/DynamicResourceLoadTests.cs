@@ -21,20 +21,23 @@ public sealed class DynamicResourceLoadTests
     private static async Task<string> TextAsync(PageSession session, string selector) =>
         (await session.QueryAsync(selector)).Single().Text;
 
+    // Each step waits for the fetches in flight, then runs their events.
     private static async Task<string> AdvanceUntilAsync(PageSession session, string selector, Func<string, bool> done)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        while (true)
+        var text = "";
+        for (var step = 0; step < 20; step++)
         {
+            await session.WaitForResourceFetchesAsync(deadline.Token);
             await session.AdvanceAsync(ct: deadline.Token);
-            var text = await TextAsync(session, selector);
+            text = await TextAsync(session, selector);
             if (done(text))
             {
                 return text;
             }
-
-            await Task.Delay(5, deadline.Token);
         }
+
+        throw new InvalidOperationException($"The page did not settle. Last text: {text}");
     }
 
     private static void Css(ImageRouteServer server, string path, string css) =>
@@ -168,15 +171,16 @@ public sealed class DynamicResourceLoadTests
 
         await session.ClickAsync("#out");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        string pixel;
-        do
+        var pixel = "";
+        for (var step = 0; step < 10 && pixel != "0,0,255|0,128,0"; step++)
         {
             await session.AdvanceAsync(ct: deadline.Token);
             using var frame = await session.RenderAsync(deadline.Token);
             pixel = Pixel(frame, 20, 20) + "|" + Pixel(frame, 20, 76);
-            await Task.Delay(5, deadline.Token);
+            await session.WaitForResourceFetchesAsync(deadline.Token);
         }
-        while (pixel != "0,0,255|0,128,0");
+
+        pixel.Should().Be("0,0,255|0,128,0");
 
         server.Hits("/bg.svg").Should().Be(1);
         server.Hits("/rule.svg").Should().Be(1);

@@ -189,6 +189,10 @@ public sealed class PageScripting : IDisposable
         return _session.UpdateIntersectionObservations(viewportX, viewportY, viewportWidth, viewportHeight) | mutated;
     }
 
+    /// <summary>Completes when the image, link and script fetches in flight now have finished.</summary>
+    internal Task WhenFetchesSettle() => _disposed ? Task.CompletedTask
+        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle());
+
     private void FireImageEvent(Element image, string type) => _session.DispatchEvent(image, new Event(type));
 
     /// <summary>Fire <c>beforeunload</c> once, when a navigation to another document begins.</summary>

@@ -157,6 +157,11 @@ public interface IScriptSession : IDisposable
     /// the promise job that will resolve it.</summary>
     bool HasPendingHostAsyncWork { get; }
 
+    /// <summary>Completes when the script-inserted external scripts that a
+    /// frame pump started fetching have run and fired <c>load</c> or
+    /// <c>error</c>, whatever their outcome.</summary>
+    Task WhenInsertedScriptsSettle();
+
     /// <summary>True when the only in-realm work still pending is timers,
     /// <c>requestAnimationFrame</c> or <c>requestIdleCallback</c> callbacks, so the
     /// next <see cref="PumpOnce"/> would only advance the simulated clock. Posted

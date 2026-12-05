@@ -118,6 +118,19 @@ internal sealed class LinkResourceLoader
         return true;
     }
 
+    /// <summary>Completes when the fetches queued now have finished, whatever their outcome.</summary>
+    public Task WhenFetchesSettle()
+    {
+        Task[] fetches;
+        lock (_pending)
+        {
+            fetches = [.. _pending.Select(static r => r.Fetch)];
+        }
+
+        return fetches.Length == 0 ? Task.CompletedTask : Task.WhenAll(fetches).ContinueWith(
+            static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
     /// <summary>Completes the queued requests whose fetch has finished, without
     /// waiting. Returns true when one completed.</summary>
     public bool CompleteFinished()

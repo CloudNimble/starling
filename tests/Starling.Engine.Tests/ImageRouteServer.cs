@@ -1,31 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 
 namespace Starling.Engine.Tests;
 
 /// <summary>
 /// A loopback server with one canned response per path. A path can be held
-/// until the test releases it, so a test decides when a resource arrives.
+/// until the test releases it, so a test decides when a resource arrives. A
+/// held request whose client goes away is reported through <see cref="Aborted"/>.
 /// </summary>
 internal sealed class ImageRouteServer : IDisposable
 {
     private readonly ConcurrentDictionary<string, Func<byte[]>> _routes = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _holds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _holds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _requested = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _aborted = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
-    private readonly StubHttpServer _server;
+    private readonly TcpListener _listener;
+    private readonly CancellationTokenSource _cts = new();
 
-    private ImageRouteServer(StubHttpServer server) => _server = server;
-
-    public static async Task<ImageRouteServer> StartAsync()
+    private ImageRouteServer()
     {
-        ImageRouteServer? self = null;
-        var server = await StubHttpServer.StartAsync(request => self!.Handle(request));
-        self = new ImageRouteServer(server);
-        return self;
+        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener.Start();
+        _ = Task.Run(AcceptAsync);
     }
 
-    public string Origin => $"http://127.0.0.1:{_server.Port}";
+    public static Task<ImageRouteServer> StartAsync() => Task.FromResult(new ImageRouteServer());
+
+    public string Origin => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
 
     public int Hits(string path) => _hits.TryGetValue(path, out var hits) ? hits : 0;
 
@@ -39,9 +44,15 @@ internal sealed class ImageRouteServer : IDisposable
     public void Raw(string path, Func<byte[]> response) => _routes[path] = response;
 
     /// <summary>Holds responses for <paramref name="path"/> until <see cref="Release"/>.</summary>
-    public void Hold(string path) => _holds[path] = new SemaphoreSlim(0);
+    public void Hold(string path) => _holds[path] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public void Release(string path) => _holds[path].Release(1000);
+    public void Release(string path) => _holds[path].TrySetResult();
+
+    /// <summary>Completes when a request for <paramref name="path"/> arrives.</summary>
+    public Task Requested(string path) => Signal(_requested, path).Task;
+
+    /// <summary>Completes when the client of a held request for <paramref name="path"/> closes its connection.</summary>
+    public Task Aborted(string path) => Signal(_aborted, path).Task;
 
     public static string SvgText(int width, int height, string color) =>
         $"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect width="{width}" height="{height}" fill="{color}"/></svg>""";
@@ -53,29 +64,83 @@ internal sealed class ImageRouteServer : IDisposable
         return [.. head, .. body];
     }
 
-    private byte[] Handle(string request)
-    {
-        var line = request.AsSpan(0, Math.Max(0, request.IndexOf('\r', StringComparison.Ordinal)));
-        var parts = line.ToString().Split(' ');
-        var path = parts.Length > 1 ? parts[1] : "/";
-        _hits.AddOrUpdate(path, 1, static (_, n) => n + 1);
-        if (_holds.TryGetValue(path, out var hold))
-        {
-            hold.Wait(TimeSpan.FromSeconds(30));
-        }
+    private static TaskCompletionSource Signal(ConcurrentDictionary<string, TaskCompletionSource> signals, string path) =>
+        signals.GetOrAdd(path, static _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
 
-        return _routes.TryGetValue(path, out var route)
-            ? route()
-            : Response(404, "text/plain", "missing"u8.ToArray());
+    private async Task AcceptAsync()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                var client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                _ = Task.Run(() => ServeAsync(client));
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+            // The server is shutting down.
+        }
+    }
+
+    private async Task ServeAsync(TcpClient client)
+    {
+        using (client)
+        {
+            try
+            {
+                var stream = client.GetStream();
+                var buffer = new byte[16384];
+                var length = 0;
+                while (!Encoding.ASCII.GetString(buffer, 0, length).Contains("\r\n\r\n", StringComparison.Ordinal))
+                {
+                    var read = await stream.ReadAsync(buffer.AsMemory(length), _cts.Token);
+                    if (read == 0)
+                    {
+                        return;
+                    }
+
+                    length += read;
+                }
+
+                var request = Encoding.ASCII.GetString(buffer, 0, length);
+                var parts = request[..request.IndexOf('\r', StringComparison.Ordinal)].Split(' ');
+                var path = parts.Length > 1 ? parts[1] : "/";
+                _hits.AddOrUpdate(path, 1, static (_, n) => n + 1);
+                Signal(_requested, path).TrySetResult();
+                if (_holds.TryGetValue(path, out var hold) && !hold.Task.IsCompleted)
+                {
+                    // A read that ends while the response is held means the client left.
+                    var closed = stream.ReadAsync(new byte[1], _cts.Token).AsTask();
+                    if (await Task.WhenAny(hold.Task, closed) == closed)
+                    {
+                        Signal(_aborted, path).TrySetResult();
+                        return;
+                    }
+                }
+
+                var response = _routes.TryGetValue(path, out var route)
+                    ? route()
+                    : Response(404, "text/plain", "missing"u8.ToArray());
+                await stream.WriteAsync(response, _cts.Token);
+                await stream.FlushAsync(_cts.Token);
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException or SocketException)
+            {
+                // The client or the server went away.
+            }
+        }
     }
 
     public void Dispose()
     {
         foreach (var hold in _holds.Values)
         {
-            hold.Release(1000);
+            hold.TrySetResult();
         }
 
-        _server.Dispose();
+        _cts.Cancel();
+        _listener.Stop();
+        _cts.Dispose();
     }
 }

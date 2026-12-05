@@ -278,6 +278,14 @@ internal sealed partial class ImageFetcher
         private void Start(ImageUpdate.Fetch fetch) =>
             _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, _documentUrl, fetch.Cors, _owner._lifetime.Token), fetch.Density));
 
+        /// <summary>Completes when the fetches in flight now have finished, whatever their outcome.</summary>
+        public Task WhenFetchesSettle()
+        {
+            var fetches = _inFlight.Select(static f => (Task)f.Fetch).Concat(_cssInFlight.Select(static f => (Task)f.Fetch)).ToArray();
+            return fetches.Length == 0 ? Task.CompletedTask : Task.WhenAll(fetches).ContinueWith(
+                static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
         /// <summary>True when a lazy image waits to near the viewport.</summary>
         public bool HasDeferred => _lazy.Count > 0;
 
