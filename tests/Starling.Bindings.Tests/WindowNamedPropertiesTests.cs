@@ -345,6 +345,21 @@ public sealed class WindowNamedPropertiesTests
     }
 
     [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Event_handler_attributes_and_javascript_urls_resolve_named_properties()
+    {
+        using var page = PageWith("<div id=target></div><button onclick=\"log('handler:' + target.localName)\"></button>");
+
+        page.Run("""
+            document.querySelector('button').click();
+            location.href = 'javascript:log("url:" + typeof target)';
+            """);
+        page.PumpUntilIdle();
+
+        page.Log.Should().Equal("handler:div", "url:object");
+    }
+
+    [SpecFact]
     [Spec("webidl", NamedPropertiesObject, NamedPropertiesObjectSection)]
     public void A_warm_inherited_read_keeps_the_prototype_member_when_an_element_takes_its_name()
     {
