@@ -75,6 +75,7 @@ public static class WindowBinding
 
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
+        SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
         var address = Hosting.DocumentAddress.Attach(document, state.History);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);

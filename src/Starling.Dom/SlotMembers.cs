@@ -46,25 +46,39 @@ public static class SlotMembers
             }
 
             var set = new List<Node>(nodes.Count);
+            var seen = new HashSet<Node>(ReferenceEqualityComparer.Instance);
+            var roots = new List<ShadowRoot>();
+            var rootSet = new HashSet<ShadowRoot>(ReferenceEqualityComparer.Instance);
             foreach (var slottable in nodes)
             {
                 if (ManualSlotAssignments.TryGetValue(slottable, out var oldSlot)
+                    && !ReferenceEquals(oldSlot, element)
                     && ManuallyAssignedNodes.TryGetValue(oldSlot, out var oldList))
                 {
                     ManuallyAssignedNodes.AddOrUpdate(oldSlot, Array.FindAll(oldList, n => !ReferenceEquals(n, slottable)));
+                    if (oldSlot.GetRootNode(default) is ShadowRoot oldRoot && rootSet.Add(oldRoot))
+                    {
+                        roots.Add(oldRoot);
+                    }
                 }
 
                 ManualSlotAssignments.AddOrUpdate(slottable, element);
-                if (!set.Contains(slottable))
+                if (seen.Add(slottable))
                 {
                     set.Add(slottable);
                 }
             }
 
             ManuallyAssignedNodes.AddOrUpdate(element, [.. set]);
-            if (element.GetRootNode(default) is ShadowRoot root)
+            if (element.GetRootNode(default) is ShadowRoot root && rootSet.Add(root))
             {
-                root.InvalidateSlotAssignments();
+                roots.Insert(0, root);
+            }
+
+            foreach (var affected in roots)
+            {
+                affected.InvalidateSlotAssignments();
+                SlotChangeSignals.ManualAssignmentChanged(affected);
             }
         }
     }

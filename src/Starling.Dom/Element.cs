@@ -539,6 +539,7 @@ public class Element : Node
         }
 
         AttributeChangedSteps(attribute);
+        SlotChangeSignals.AttributeChanged(this, attribute.Namespace, attribute.LocalName);
 
         if (OwnerDocument is { } d)
         {
