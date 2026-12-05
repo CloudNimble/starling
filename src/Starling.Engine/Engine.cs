@@ -743,7 +743,9 @@ public sealed partial class StarlingEngine
                 // blocking scripts and CSS/fonts can delay first paint, but
                 // images and defer/async/module scripts settle after the first
                 // visible frame.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes;
+                // A session that follows page navigations needs the script session on every document: links, forms and
+                // refresh run their navigation steps there.
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null;
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, baseUrl: u, ct)

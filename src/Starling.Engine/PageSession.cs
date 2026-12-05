@@ -207,8 +207,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }
     }
 
-    // The session loads the same schemes for a page as for the host, except that only a file: page may load
-    // a file: URL.
+    // A page may load only the document schemes the engine fetches, and only a file: page may load a file: URL.
     private string? RefusedNavigation(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var target))
@@ -295,7 +294,9 @@ public sealed partial class PageSession : IAsyncDisposable
             if (outgoingDocument is not null)
             {
                 // The load failed and the outgoing page stays. It can navigate again unless it already unloaded.
+                // HTML "navigate": a navigation that yields no document aborts the page's ongoing navigation.
                 _activeDocument = outgoingDocument;
+                outgoing?.Scripting?.AbortOngoingNavigation();
             }
 
             if (!ReferenceEquals(firstPaint, _page))
@@ -399,13 +400,15 @@ public sealed partial class PageSession : IAsyncDisposable
             return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? Result<PageState, RenderError>.Ok(State()) : result;
         }, ct);
 
-    // Returns true when the page changed. A failed or refused navigation keeps the page and logs a console warning.
+    // Returns true when the page asked for a navigation, which can change the page even when it fails. A failed or
+    // refused navigation keeps the page and logs a console warning.
     private async Task<bool> FollowPageNavigationsAsync(CancellationToken ct)
     {
-        var changed = false;
+        var followed = false;
         for (var count = 0; _scriptNavigation is { } request; count++)
         {
             _scriptNavigation = null;
+            followed = true;
             if (count == MaxPageNavigationsPerCall)
             {
                 _diagnostics.AddConsole(LogLevel.Warning,
@@ -418,13 +421,9 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 _diagnostics.AddConsole(LogLevel.Warning, $"Page navigation not loaded: {result.Error.Message}");
             }
-            else
-            {
-                changed = true;
-            }
         }
 
-        return changed;
+        return followed;
     }
 
     private async Task<T> RunAsync<T>(Func<Task<T>> work, CancellationToken ct)

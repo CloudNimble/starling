@@ -69,6 +69,14 @@ public sealed class PageScripting : IDisposable
 
     internal bool TryNavigateToFragment(string url) => !_disposed && _session.TryNavigateToFragment(url);
 
+    internal void AbortOngoingNavigation()
+    {
+        if (!_disposed)
+        {
+            _session.AbortOngoingNavigation();
+        }
+    }
+
     /// <summary>The document whose realm this drives — equals the owning page's.</summary>
     public Document Document => _document;
 

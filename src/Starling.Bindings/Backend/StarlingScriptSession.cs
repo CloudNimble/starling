@@ -323,6 +323,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         return navigated;
     }
 
+    public void AbortOngoingNavigation()
+    {
+        if (NavigationBindings.For(_document) is { } navigation)
+        {
+            _runtime.WithActiveVm(navigation.AbortNavigationThatLoadedNothing);
+        }
+    }
+
     public void DrainMicrotasks() => _runtime.WithActiveVm(() => { });
 
     public bool PumpOnce()

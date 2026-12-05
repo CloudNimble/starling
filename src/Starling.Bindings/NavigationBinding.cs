@@ -1187,6 +1187,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     private const int MaxScriptedAbortRounds = 32;
 
+    /// <summary>Abort the ongoing navigation after the host could not load its document.</summary>
+    public void AbortNavigationThatLoadedNothing() => Run(AbortOngoingNavigations);
+
     private void AbortOngoingNavigation() => AbortOngoingNavigation(runScript: true);
 
     // HTML "abort the ongoing navigation".

@@ -131,6 +131,12 @@ public interface IScriptSession : IDisposable
     /// non-null fragment. Returns false, doing nothing, for any other URL.</summary>
     bool TryNavigateToFragment(string url) => false;
 
+    /// <summary>HTML "inform the navigation API about aborting navigation", for a navigation the host could not
+    /// load.</summary>
+    void AbortOngoingNavigation()
+    {
+    }
+
     /// <summary>Drain the engine's microtask/promise-job queue to quiescence
     /// against the active VM.</summary>
     void DrainMicrotasks();
