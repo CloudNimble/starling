@@ -468,14 +468,127 @@ internal static partial class CanvasBindings
     };
 
     // CanvasImageSource: this engine draws <img> and <canvas> elements.
-    private static Element ToImageSource(JsRealm realm, JsValue value)
+    private static CanvasSource ToImageSource(JsRealm realm, JsValue value)
     {
         if (DomWrappers.UnwrapAs<Element>(value) is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" } element)
         {
-            return element;
+            return new CanvasSource.ElementSource(element);
         }
 
-        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement)'."));
+        if (IdlInterfaces.Unwrap<ImageBitmap>(value) is { } bitmap)
+        {
+            return new CanvasSource.BitmapSource(bitmap);
+        }
+
+        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement or ImageBitmap)'."));
+    }
+
+    // HTML §8.10 createImageBitmap. The work happens now, and the promise
+    // settles with its outcome. Every failure rejects the promise.
+    private static partial JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args)
+    {
+        try
+        {
+            var bitmap = CreateImageBitmap(realm, args);
+            return FetchBinding.ResolvedPromise(realm, IdlInterfaces.Wrap(realm, bitmap));
+        }
+        catch (JsThrow thrown)
+        {
+            return FetchBinding.RejectedPromise(realm, thrown.Value);
+        }
+    }
+
+    private static ImageBitmap CreateImageBitmap(JsRealm realm, JsValue[] args)
+    {
+        var count = args.Length;
+        if (count is 3 or 4)
+        {
+            throw new JsThrow(realm.NewTypeError("createImageBitmap takes 1, 2, 5 or 6 arguments."));
+        }
+
+        var cropped = count >= 5;
+        CanvasRect? crop = null;
+        if (cropped)
+        {
+            var sx = AbstractOperations.ToInt32(realm, args[1]);
+            var sy = AbstractOperations.ToInt32(realm, args[2]);
+            var sw = AbstractOperations.ToInt32(realm, args[3]);
+            var sh = AbstractOperations.ToInt32(realm, args[4]);
+            crop = new CanvasRect(sx, sy, sw, sh);
+        }
+
+        var options = ToImageBitmapOptions(realm, IdlMarshal.Argument(args, cropped ? 5 : 1));
+        var source = args[0];
+        if (crop is { Width: 0 } or { Height: 0 })
+        {
+            throw new JsThrow(realm.NewRangeError("The crop rectangle has no area."));
+        }
+
+        if (options.ResizeWidth == 0 || options.ResizeHeight == 0)
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The resize size is zero.");
+        }
+
+        var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "This window cannot create bitmaps.");
+        return Translating(realm, () => ImageBitmap.Create(ToBitmapSource(realm, host, source), crop, options, host.Rasterizer));
+    }
+
+    private static CanvasImage ToBitmapSource(JsRealm realm, CanvasHost host, JsValue value)
+    {
+        if (IdlInterfaces.Unwrap<ImageData>(value) is { } data)
+        {
+            return ImageBitmap.FromImageData(data);
+        }
+
+        if (IdlInterfaces.Unwrap<Net.WebBlob>(value) is { } blob)
+        {
+            return host.DecodeImage?.Invoke(blob.Bytes) is { } decoded
+                ? new CanvasImage(decoded, OriginClean: true)
+                : throw DomException.Create("InvalidStateError", "The Blob is not a decodable image.");
+        }
+
+        return CanvasSources.Resolve(ToImageSource(realm, value), host)
+            ?? throw DomException.Create("InvalidStateError", "The image is not ready to draw.");
+    }
+
+    private static ImageBitmapOptions ToImageBitmapOptions(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "ImageBitmapOptions");
+        Enum(realm, IdlMarshal.DictionaryMember(realm, dictionary, "colorSpaceConversion"), "ColorSpaceConversion", "none", "default");
+        var orientation = Enum(realm, IdlMarshal.DictionaryMember(realm, dictionary, "imageOrientation"), "ImageOrientation", "from-image", "flipY");
+        Enum(realm, IdlMarshal.DictionaryMember(realm, dictionary, "premultiplyAlpha"), "PremultiplyAlpha", "none", "premultiply", "default");
+        var resizeHeight = IdlMarshal.DictionaryMember(realm, dictionary, "resizeHeight");
+        int? height = resizeHeight.IsUndefined ? null : (int)Math.Min(unchecked((uint)IdlMarshal.ToUnsignedLongEnforceRange(realm, resizeHeight)), int.MaxValue);
+        var quality = Enum(realm, IdlMarshal.DictionaryMember(realm, dictionary, "resizeQuality"), "ResizeQuality", "pixelated", "low", "medium", "high");
+        var resizeWidth = IdlMarshal.DictionaryMember(realm, dictionary, "resizeWidth");
+        int? width = resizeWidth.IsUndefined ? null : (int)Math.Min(unchecked((uint)IdlMarshal.ToUnsignedLongEnforceRange(realm, resizeWidth)), int.MaxValue);
+        return new ImageBitmapOptions(
+            orientation == "flipY" ? ImageOrientation.FlipY : ImageOrientation.FromImage,
+            quality switch
+            {
+                "pixelated" => ResizeQuality.Pixelated,
+                "medium" => ResizeQuality.Medium,
+                "high" => ResizeQuality.High,
+                _ => ResizeQuality.Low,
+            })
+        {
+            ResizeWidth = width,
+            ResizeHeight = height,
+        };
+    }
+
+    // A Web IDL enumeration member: one of the values, or null when absent.
+    private static string? Enum(JsRealm realm, JsValue value, string type, params string[] values)
+    {
+        if (value.IsUndefined)
+        {
+            return null;
+        }
+
+        var text = IdlMarshal.ToDomString(realm, value);
+        return Array.IndexOf(values, text) >= 0
+            ? text
+            : throw new JsThrow(realm.NewTypeError($"The provided value '{text}' is not a valid enum value of type {type}."));
     }
 
     private static CanvasFillRule ToFillRule(JsRealm realm, JsValue value)

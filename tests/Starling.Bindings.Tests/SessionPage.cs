@@ -5,6 +5,7 @@ using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Net;
 using Starling.Paint.Canvas;
+using Starling.Paint.Svg;
 using Starling.Url;
 
 namespace Starling.Bindings.Tests;
@@ -58,7 +59,20 @@ internal sealed class SessionPage : IDisposable
         {
             WindowState = windowState,
             DevicePixelRatio = 1,
-            CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage),
+            CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage)
+            {
+                DecodeImage = static bytes =>
+                {
+                    try
+                    {
+                        return SvgImageDecoder.Decode(bytes.Span);
+                    }
+                    catch (SvgDecodeException)
+                    {
+                        return null;
+                    }
+                },
+            },
         });
         Session.ConsoleSink = (level, message) =>
         {

@@ -582,9 +582,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             // via the OS-native codec. Both return a backend-neutral DecodedImage
             // (straight RGBA8888, top-down, tightly packed) so nothing
             // downstream names a concrete decoder type.
-            DecodedImage decoded = NativeImageDecoder.IsSvg(bytes)
-                ? SvgImageDecoder.Decode(bytes)
-                : NativeImageDecoder.Decode(bytes);
+            DecodedImage decoded = Decode(bytes);
             Activity.Current?.SetTag("image.w", decoded.Width);
             Activity.Current?.SetTag("image.h", decoded.Height);
             // Two identical URLs discovered in the same parallel pass both miss
@@ -609,6 +607,13 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             return null;
         }
     }
+
+    /// <summary>Decodes an SVG with the managed rasterizer and any other
+    /// format with the native codecs.</summary>
+    /// <exception cref="ImageDecodeException">The bytes are not a supported raster image.</exception>
+    /// <exception cref="SvgDecodeException">The bytes are not a valid SVG.</exception>
+    internal static DecodedImage Decode(ReadOnlySpan<byte> bytes) =>
+        NativeImageDecoder.IsSvg(bytes) ? SvgImageDecoder.Decode(bytes) : NativeImageDecoder.Decode(bytes);
 
     private static StarlingUrl? ResolveAbsolute(string src, StarlingUrl? baseUrl)
     {

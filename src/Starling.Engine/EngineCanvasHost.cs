@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Codecs;
+using Starling.Common.Image;
 using Starling.Dom;
+using Starling.Paint.Svg;
 using Starling.Paint;
 using Starling.Paint.Canvas;
 using Starling.Url;
@@ -17,7 +20,22 @@ internal static class EngineCanvasHost
         return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
             images.TryResolve(element, out var resolved)
                 ? new CanvasImageState.Available(new CanvasImage(resolved.Source, element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin)))
-                : images.HasFailed(element) ? new CanvasImageState.Broken() : new CanvasImageState.Pending());
+                : images.HasFailed(element) ? new CanvasImageState.Broken() : new CanvasImageState.Pending())
+        {
+            DecodeImage = DecodeOrNull,
+        };
+    }
+
+    private static DecodedImage? DecodeOrNull(ReadOnlyMemory<byte> bytes)
+    {
+        try
+        {
+            return ImageFetcher.Decode(bytes.Span);
+        }
+        catch (Exception ex) when (ex is ImageDecodeException or SvgDecodeException)
+        {
+            return null;
+        }
     }
 
     // The fetcher does not record which candidate it loaded or use CORS. An

@@ -28,7 +28,9 @@ internal static partial class CanvasBindings
         InstallTextMetrics(realm);
         InstallImageData(realm);
         InstallPath2D(realm);
+        InstallImageBitmap(realm);
         InstallHTMLCanvasElement(realm);
+        InstallWindow(realm);
     }
 
     private static void InstallCanvasRenderingContext2D(JsRealm realm)
@@ -767,6 +769,21 @@ internal static partial class CanvasBindings
         });
     }
 
+    private static void InstallImageBitmap(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<ImageBitmap>(realm, "ImageBitmap", null);
+        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<ImageBitmap>(realm, thisValue, "ImageBitmap", "width").Width)));
+        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<ImageBitmap>(realm, thisValue, "ImageBitmap", "height").Height)));
+        IdlInterfaces.Operation(realm, prototype, "close", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ImageBitmap>(realm, thisValue, "ImageBitmap", "close");
+            self.Close();
+            return JsValue.Undefined;
+        });
+    }
+
     private static void InstallHTMLCanvasElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLCanvasElement");
@@ -793,6 +810,16 @@ internal static partial class CanvasBindings
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "toBlob");
             IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "toBlob");
             return HTMLCanvasElementToBlob(realm, self, args);
+        });
+    }
+
+    private static void InstallWindow(JsRealm realm)
+    {
+        var prototype = realm.GlobalObject;
+        IdlInterfaces.Operation(realm, prototype, "createImageBitmap", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "Window", "createImageBitmap");
+            return WindowCreateImageBitmap(realm, args);
         });
     }
 
@@ -855,4 +882,6 @@ internal static partial class CanvasBindings
     private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string @type, JsValue @quality);
 
     private static partial JsValue HTMLCanvasElementToBlob(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue WindowCreateImageBitmap(JsRealm realm, JsValue[] args);
 }

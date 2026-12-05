@@ -67,8 +67,6 @@ public sealed record CanvasContextSettings(bool Alpha, bool Desynchronized, bool
 /// </summary>
 public sealed class CanvasRenderingContext2D : ICanvasElementContext
 {
-    private const int MaxSide = 32767;
-
     private static readonly Dictionary<string, CanvasCompositeOperation> CompositeOperations = new(StringComparer.Ordinal)
     {
         ["source-over"] = CanvasCompositeOperation.SourceOver,
@@ -305,7 +303,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
     /// not available. Throws <c>InvalidStateError</c> for a broken image or a
     /// canvas without pixels, and <c>SyntaxError</c> for an unknown repetition.
     /// </summary>
-    public CanvasPattern? CreatePattern(Element image, string repetition)
+    public CanvasPattern? CreatePattern(CanvasSource image, string repetition)
     {
         ArgumentNullException.ThrowIfNull(repetition);
         if (ResolveImage(image) is not { } source)
@@ -489,7 +487,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         };
     }
 
-    public void DrawImage(Element image, double dx, double dy)
+    public void DrawImage(CanvasSource image, double dx, double dy)
     {
         if (!double.IsFinite(dx) || !double.IsFinite(dy) || ResolveImage(image) is not { } source)
         {
@@ -500,7 +498,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         DrawImageRect(source, new CanvasRect(0, 0, width, height), new CanvasRect(dx, dy, width, height));
     }
 
-    public void DrawImage(Element image, double dx, double dy, double dw, double dh)
+    public void DrawImage(CanvasSource image, double dx, double dy, double dw, double dh)
     {
         if (!Finite(dx, dy, dw, dh) || ResolveImage(image) is not { } source)
         {
@@ -510,7 +508,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         DrawImageRect(source, new CanvasRect(0, 0, source.Image.IntrinsicWidth, source.Image.IntrinsicHeight), new CanvasRect(dx, dy, dw, dh));
     }
 
-    public void DrawImage(Element image, double sx, double sy, double sw, double sh, double dx, double dy, double dw, double dh)
+    public void DrawImage(CanvasSource image, double sx, double sy, double sw, double sh, double dx, double dy, double dw, double dh)
     {
         if (!Finite(sx, sy, sw, sh) || !Finite(dx, dy, dw, dh) || ResolveImage(image) is not { } source)
         {
@@ -806,7 +804,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         }
 
         var (width, height) = context is null ? SizeOf(canvas) : (context.BitmapWidth, context.BitmapHeight);
-        if (!IsDrawableSize(width, height))
+        if (!CanvasSources.IsDrawableSize(width, height))
         {
             return null;
         }
@@ -825,7 +823,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
     {
         get
         {
-            if (_surface is null && IsDrawableSize(BitmapWidth, BitmapHeight))
+            if (_surface is null && CanvasSources.IsDrawableSize(BitmapWidth, BitmapHeight))
             {
                 _surface = _host.Rasterizer.CreateSurface(BitmapWidth, BitmapHeight, opaque: !Settings.Alpha);
             }
@@ -833,9 +831,6 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
             return _surface;
         }
     }
-
-    private static bool IsDrawableSize(int width, int height) =>
-        width > 0 && height > 0 && width <= MaxSide && height <= MaxSide && (long)width * height <= ImageData.MaxPixels;
 
     private void ResetState()
     {
@@ -915,102 +910,23 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         _ => ElementStyle()?.RightToLeft ?? false,
     };
 
-    // HTML §4.12.5.1.15 "check the usability of the image argument": a broken
-    // image or a canvas without pixels throws, and an image that is not yet
-    // decoded or has no area gives null, which draws nothing.
-    private CanvasImage? ResolveImage(Element image)
-    {
-        ArgumentNullException.ThrowIfNull(image);
-        if (!CanvasElements.IsCanvas(image))
-        {
-            if (!HasImageSource(image))
-            {
-                throw DomException.Create("InvalidStateError", "The image is in the broken state.");
-            }
+    private CanvasImage? ResolveImage(CanvasSource image) => CanvasSources.Resolve(image, _host);
 
-            return _host.ResolveImage(image) switch
-            {
-                CanvasImageState.Available { Image: var available } when available.Image.IntrinsicWidth > 0 && available.Image.IntrinsicHeight > 0 => available,
-                CanvasImageState.Broken => throw DomException.Create("InvalidStateError", "The image is in the broken state."),
-                _ => null,
-            };
-        }
-
-        var source = CanvasElements.ContextOf(image) as CanvasRenderingContext2D;
-        var (width, height) = source is null ? SizeOf(image) : (source.BitmapWidth, source.BitmapHeight);
-        if (width == 0 || height == 0)
-        {
-            throw DomException.Create("InvalidStateError", "The source canvas has no pixels.");
-        }
-
-        if (!IsDrawableSize(width, height))
-        {
-            return null;
-        }
-
-        var bitmap = source?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
-        return new CanvasImage(bitmap, source?.OriginClean ?? true);
-    }
-
-    // HTML §4.8.4.3.4 "update the image data": an <img> without a src or
-    // srcset selects no source, which puts it in the broken state.
-    private static bool HasImageSource(Element image) =>
-        !string.IsNullOrEmpty(image.GetAttribute("src")) || !string.IsNullOrWhiteSpace(image.GetAttribute("srcset"));
-
-    // HTML §4.12.5.1.16: a source rectangle with negative sides is flipped,
-    // then clipped to the image with the destination clipped in proportion.
     private void DrawImageRect(CanvasImage source, CanvasRect from, CanvasRect to)
     {
-        from = Normalize(from);
-        to = Normalize(to);
-        if (from.Width == 0 || from.Height == 0 || to.Width == 0 || to.Height == 0)
+        if (CanvasSources.Clip(source.Image, from, to) is not var (clippedFrom, clippedTo))
         {
             return;
         }
 
-        var image = source.Image;
-        var scaleX = to.Width / from.Width;
-        var scaleY = to.Height / from.Height;
-        var left = Math.Max(from.X, 0);
-        var top = Math.Max(from.Y, 0);
-        var right = Math.Min(from.X + from.Width, image.IntrinsicWidth);
-        var bottom = Math.Min(from.Y + from.Height, image.IntrinsicHeight);
-        if (right <= left || bottom <= top)
-        {
-            return;
-        }
-
-        var clippedTo = new CanvasRect(to.X + (left - from.X) * scaleX, to.Y + (top - from.Y) * scaleY,
-            (right - left) * scaleX, (bottom - top) * scaleY);
         OriginClean &= source.OriginClean;
         if (Surface is not { } surface)
         {
             return;
         }
 
-        // Source coordinates are in natural pixels. A decoder may keep fewer.
-        var bufferX = (double)image.Width / image.IntrinsicWidth;
-        var bufferY = (double)image.Height / image.IntrinsicHeight;
-        surface.DrawImage(image, new CanvasRect(left * bufferX, top * bufferY, (right - left) * bufferX, (bottom - top) * bufferY), clippedTo, DrawState());
+        surface.DrawImage(source.Image, clippedFrom, clippedTo, DrawState());
         Changed();
-    }
-
-    private static CanvasRect Normalize(CanvasRect rect)
-    {
-        var (x, y, w, h) = (rect.X, rect.Y, rect.Width, rect.Height);
-        if (w < 0)
-        {
-            x += w;
-            w = -w;
-        }
-
-        if (h < 0)
-        {
-            y += h;
-            h = -h;
-        }
-
-        return new CanvasRect(x, y, w, h);
     }
 
     // HTML §4.12.5.1.10 "text preparation": ASCII whitespace becomes spaces.

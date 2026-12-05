@@ -7,14 +7,16 @@
     { "name": "CanvasPattern", "implementation": "CanvasPattern" },
     { "name": "TextMetrics", "implementation": "TextMetrics" },
     { "name": "ImageData", "implementation": "ImageData" },
-    { "name": "Path2D", "implementation": "Path2D" }
+    { "name": "Path2D", "implementation": "Path2D" },
+    { "name": "ImageBitmap", "implementation": "ImageBitmap" }
   ],
   "extensions": [
-    { "interface": "HTMLCanvasElement", "members": ["getContext", "toDataURL", "toBlob"] }
+    { "interface": "HTMLCanvasElement", "members": ["getContext", "toDataURL", "toBlob"] },
+    { "interface": "Window", "members": ["createImageBitmap"] }
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "HTMLCanvasElement.getContext", "HTMLCanvasElement.toDataURL", "HTMLCanvasElement.toBlob",
+    "HTMLCanvasElement.getContext", "HTMLCanvasElement.toDataURL", "HTMLCanvasElement.toBlob", "Window.createImageBitmap",
     "CanvasRenderingContext2D.getContextAttributes", "CanvasRenderingContext2D.setTransform",
     "CanvasRenderingContext2D.strokeStyle", "CanvasRenderingContext2D.fillStyle", "CanvasRenderingContext2D.createPattern",
     "CanvasRenderingContext2D.fill", "CanvasRenderingContext2D.stroke", "CanvasRenderingContext2D.clip",

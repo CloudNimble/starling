@@ -49,6 +49,10 @@ public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, Canv
     /// when the host has none for it. Null for a host without styles: its
     /// canvases resolve like canvases that are not connected.</summary>
     public Func<Element, CanvasElementStyle?>? StyleOf { get; init; }
+
+    /// <summary>Decodes encoded image bytes, or gives null for bytes that are
+    /// not a supported image. Null for a host that decodes nothing.</summary>
+    public Func<ReadOnlyMemory<byte>, DecodedImage?>? DecodeImage { get; init; }
 }
 
 /// <summary>The rendering context bound to a <c>&lt;canvas&gt;</c> element,

@@ -564,4 +564,83 @@ public sealed class CanvasContextTests
         page.Errors.Should().BeEmpty();
         page.Log.Should().Equal("255,0,255|0,255,255|0,0,0|255,0,255|0,255,255");
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-createimagebitmap", "8.10")]
+    public void Image_bitmaps_copy_crop_resize_and_close()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var c = document.createElement('canvas'); c.width = 2; c.height = 2;
+            var ctx = c.getContext('2d');
+            ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 2, 1);
+            ctx.fillStyle = 'blue'; ctx.fillRect(0, 1, 2, 1);
+            var out = [];
+            function px(context, x, y) { var d = context.getImageData(x, y, 1, 1).data; return d[0] + ',' + d[2] + ',' + d[3]; }
+            Promise.all([
+              createImageBitmap(c),
+              createImageBitmap(c, 0, 0, 2, 2, { imageOrientation: 'flipY', resizeWidth: 4, resizeQuality: 'pixelated' }),
+              createImageBitmap(c, 1, 1, -2, -2, { resizeHeight: 6 }),
+              createImageBitmap(new ImageData(new Uint8ClampedArray([0, 255, 0, 255]), 1)),
+              createImageBitmap(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="lime"/></svg>'], { type: 'image/svg+xml' }))
+            ]).then(function (bitmaps) {
+              var copy = bitmaps[0], flipped = bitmaps[1], cropped = bitmaps[2];
+              ctx.clearRect(0, 0, 2, 2);
+              out.push(copy instanceof ImageBitmap, copy.width + 'x' + copy.height, flipped.width + 'x' + flipped.height, cropped.width + 'x' + cropped.height);
+              var target = document.createElement('canvas'); target.width = 8; target.height = 8;
+              var t = target.getContext('2d');
+              t.drawImage(flipped, 0, 0);
+              out.push(px(t, 0, 0), px(t, 3, 3));
+              t.clearRect(0, 0, 8, 8);
+              t.drawImage(cropped, 0, 0);
+              out.push(px(t, 1, 1), px(t, 4, 4));
+              t.drawImage(bitmaps[3], 0, 0);
+              out.push(t.getImageData(0, 0, 1, 1).data[1], bitmaps[4].width + 'x' + bitmaps[4].height);
+              copy.close();
+              out.push(copy.width, name(function () { t.drawImage(copy, 0, 0); }), name(function () { t.createPattern(copy, 'repeat'); }));
+              log(out.join('|'));
+            });
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("true|2x2|4x4|6x6|0,255,255|255,0,255|0,0,0|255,0,255|255|3x2|0|InvalidStateError|InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-createimagebitmap", "8.10")]
+    public void Image_bitmap_failures_reject_the_promise()
+    {
+        var pixel = DecodedImage.FromBuffer(1, 1, [0, 255, 0, 255]);
+        using var page = new SessionPage(element => element.GetAttribute("src") == "foreign.png"
+            ? new CanvasImageState.Available(new CanvasImage(pixel, OriginClean: false))
+            : new CanvasImageState.Pending());
+        page.Run("""
+            var c = document.createElement('canvas'); c.width = 2; c.height = 2;
+            var loading = new Image(); loading.src = 'slow.png';
+            var foreign = new Image(); foreign.src = 'foreign.png';
+            function outcome(p) { return p.then(function () { return 'resolved'; }, function (e) { return e.name; }); }
+            Promise.all([
+              outcome(createImageBitmap(c, 0, 0, 0, 1)),
+              outcome(createImageBitmap(c, { resizeWidth: 0 })),
+              outcome(createImageBitmap(loading)),
+              outcome(createImageBitmap(new Image())),
+              outcome(createImageBitmap(document.createElement('div'))),
+              outcome(createImageBitmap(c, 0, 0)),
+              outcome(createImageBitmap(c, { imageOrientation: 'none' })),
+              outcome(createImageBitmap(new Blob(['not an image']))),
+              outcome(createImageBitmap(c, { resizeWidth: 100000 })),
+              createImageBitmap(foreign).then(function (bitmap) {
+                var t = document.createElement('canvas').getContext('2d');
+                t.drawImage(bitmap, 0, 0);
+                try { t.getImageData(0, 0, 1, 1); return 'readable'; } catch (e) { return e.name; }
+              })
+            ]).then(function (results) { log(results.join('|')); });
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("RangeError|InvalidStateError|InvalidStateError|InvalidStateError|TypeError|TypeError|TypeError|InvalidStateError|InvalidStateError|SecurityError");
+    }
 }
