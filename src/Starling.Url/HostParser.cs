@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Starling.Url;
@@ -14,6 +15,8 @@ namespace Starling.Url;
 /// </remarks>
 internal static class HostParser
 {
+    private static readonly IdnMapping Idna = new();
+
     public enum Error
     {
         Empty,
@@ -50,8 +53,16 @@ internal static class HostParser
 
         if (!isSpecial)
         {
-            // Opaque host — percent-encode anything in the C0 control set
-            // (plus space, tab, etc.) but otherwise verbatim.
+            // §4.5 opaque-host parser: a forbidden host code point fails, the
+            // C0 controls are percent-encoded and the rest stays verbatim.
+            foreach (var ch in input)
+            {
+                if (IsForbiddenHostCodePoint(ch))
+                {
+                    return Result.Fail(Error.InvalidCharacter);
+                }
+            }
+
             return Result.Ok(OpaqueHostString(input));
         }
 
@@ -61,6 +72,37 @@ internal static class HostParser
         //   - validate no forbidden chars
         //   - try IPv4-numeric form
         var decoded = Percent.Decode(input).ToLowerInvariant();
+        if (!Ascii.IsValid(decoded))
+        {
+            // §4.5 "domain to ASCII": UTS #46 processing. U+FFFD, which an
+            // invalid percent-encoded byte decodes to, is disallowed, and a
+            // domain that maps to nothing, such as a lone soft hyphen, fails.
+            if (decoded.Contains('\uFFFD'))
+            {
+                return Result.Fail(Error.InvalidCharacter);
+            }
+
+            decoded = RemoveIgnored(decoded);
+            if (decoded.Length == 0)
+            {
+                return Result.Fail(Error.Empty);
+            }
+
+            try
+            {
+                decoded = Idna.GetAscii(decoded);
+            }
+            catch (ArgumentException)
+            {
+                return Result.Fail(Error.InvalidCharacter);
+            }
+
+            if (decoded.Length == 0)
+            {
+                return Result.Fail(Error.Empty);
+            }
+        }
+
         foreach (var ch in decoded)
         {
             if (IsForbiddenDomainCodePoint(ch))
@@ -78,7 +120,8 @@ internal static class HostParser
             return Result.Ok(ipv4);
         }
 
-        return Result.Ok(decoded);
+        // §4.5 step 9: a domain that ends in a number must be an IPv4 address.
+        return EndsInANumber(decoded) ? Result.Fail(Error.IPv4NumberInvalid) : Result.Ok(decoded);
     }
 
     private static string OpaqueHostString(string input)
@@ -91,14 +134,51 @@ internal static class HostParser
         return sb.ToString();
     }
 
-    private static bool IsForbiddenDomainCodePoint(char c)
+    // §4.5 forbidden host code points.
+    private static bool IsForbiddenHostCodePoint(char c) => c is '\0' or '\t' or '\n' or '\r' or ' '
+        or '#' or '/' or ':' or '<' or '>' or '?' or '@' or '[' or '\\' or ']' or '^' or '|';
+
+    // §4.5 forbidden domain code points: the host ones, the C0 controls, % and U+007F.
+    private static bool IsForbiddenDomainCodePoint(char c) => IsForbiddenHostCodePoint(c) || c <= 0x1F || c is '%' or '\u007F';
+
+    // UTS #46 maps these Basic Multilingual Plane code points to nothing.
+    // The platform IDNA mapping keeps some of them.
+    private static string RemoveIgnored(string domain)
     {
-        // §4.5: forbidden host code points = U+0000, tab, LF, CR, space,
-        //   #, /, :, <, >, ?, @, [, \, ], ^, |
-        // For domain hosts, also: %.
-        return c is '\0' or '\t' or '\n' or '\r' or ' '
-            or '#' or '/' or ':' or '<' or '>' or '?' or '@'
-            or '[' or '\\' or ']' or '^' or '|' or '%';
+        var sb = new StringBuilder(domain.Length);
+        foreach (var c in domain)
+        {
+            if (c is not ('\u00AD' or '\u034F' or (>= '\u180B' and <= '\u180F') or '\u200B' or '\u2060' or '\u2064'
+                or (>= '\uFE00' and <= '\uFE0F') or '\uFEFF'))
+            {
+                sb.Append(c);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    // §4.5 "ends in a number checker".
+    private static bool EndsInANumber(string input)
+    {
+        var parts = input.Split('.');
+        var last = parts[^1];
+        if (last.Length == 0)
+        {
+            if (parts.Length == 1)
+            {
+                return false;
+            }
+
+            last = parts[^2];
+        }
+
+        if (last.Length > 0 && last.All(char.IsAsciiDigit))
+        {
+            return true;
+        }
+
+        return last.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && last[2..].All(char.IsAsciiHexDigit);
     }
 
     // -----------------------------------------------------------------------

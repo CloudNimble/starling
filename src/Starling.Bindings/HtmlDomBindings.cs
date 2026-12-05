@@ -129,32 +129,22 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
-    // HTML "content document": null when the frame's document is of another origin.
-    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper)
-    {
-        if (!IFrameBinding.IsFrameElement(self))
-        {
-            return JsValue.Null;
-        }
+    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.ContentDocument(realm, self);
 
-        var context = IFrameBinding.EnsureContext(self);
-        IFrameBinding.EnsureContentWindow(realm, context);
-        return context.Runtime is { } runtime && !WindowProxies.SameOrigin(realm, runtime.Realm)
-            ? JsValue.Null
-            : IdlMarshal.Wrap(realm, context.Document);
-    }
+    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
+        IFrameBinding.ContentWindow(realm, self);
 
-    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper)
-    {
-        if (!IFrameBinding.IsFrameElement(self))
-        {
-            return JsValue.Null;
-        }
+    private static partial JsValue HTMLFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        HTMLIFrameElementContentDocument(realm, self, wrapper);
 
-        var context = IFrameBinding.EnsureContext(self);
-        IFrameBinding.EnsureContentWindow(realm, context);
-        return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(realm, runtime.Realm)) : JsValue.Null;
-    }
+    private static partial JsValue HTMLFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
+        HTMLIFrameElementContentWindow(realm, self, wrapper);
+
+    // Starling creates no nested navigable for object elements, so they have no content document.
+    private static partial JsValue HTMLObjectElementContentDocument(JsRealm realm, Element self, JsObject wrapper) => JsValue.Null;
+
+    private static partial JsValue HTMLObjectElementContentWindow(JsRealm realm, Element self, JsObject wrapper) => JsValue.Null;
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {
@@ -198,6 +188,12 @@ internal static partial class HtmlDomBindings
     }
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
+
+    private static partial JsValue GetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.GetStyleElementDisabled(self);
+
+    private static partial void SetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper, JsValue value) => CssomBinding.SetStyleElementDisabled(self, value);
+
+    private static partial JsValue HTMLElementAccessKeyLabel(JsRealm realm, Element self, JsObject wrapper) => JsValue.String(HtmlAccessKeys.Label(self));
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForInlineStyle(self));

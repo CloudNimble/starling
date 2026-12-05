@@ -1400,13 +1400,6 @@ public sealed class DisplayListBuilder
     /// </summary>
     private static void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
-        // A canvas bitmap changes after layout, so paint reads it from the element.
-        var source = imageBox.Source ?? (imageBox.Element is { } element && CanvasElements.IsCanvas(element) ? CanvasElements.Snapshot(element) : null);
-        if (source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
-        {
-            return;
-        }
-
         // object-fit positions the replaced content inside the content box
         // (frame minus border and padding).
         var contentX = frameX + imageBox.Border.Left + imageBox.Padding.Left;
@@ -1414,6 +1407,18 @@ public sealed class DisplayListBuilder
         var contentW = imageBox.Frame.Width - imageBox.Border.Left - imageBox.Border.Right - imageBox.Padding.Left - imageBox.Padding.Right;
         var contentH = imageBox.Frame.Height - imageBox.Border.Top - imageBox.Border.Bottom - imageBox.Padding.Top - imageBox.Padding.Bottom;
         if (contentW <= 0 || contentH <= 0)
+        {
+            return;
+        }
+
+        // Canvas bitmaps and frame documents change after layout, so paint reads them from the element.
+        var source = imageBox.Source ?? imageBox.Element switch
+        {
+            { } canvas when CanvasElements.IsCanvas(canvas) => CanvasElements.Snapshot(canvas),
+            { LocalName: "iframe" } frame => FrameSurfaces.Snapshot(frame, (int)Math.Ceiling(contentW), (int)Math.Ceiling(contentH)),
+            _ => null,
+        };
+        if (source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
         {
             return;
         }

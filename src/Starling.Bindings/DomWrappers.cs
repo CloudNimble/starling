@@ -236,29 +236,58 @@ internal sealed class JsDocumentWrapper : JsObject
 
     private static bool NameAccessible(Element e) =>
         e.Namespace == Element.HtmlNamespace
-        && e.LocalName is "embed" or "form" or "iframe" or "img" or "object"
+        && (e.LocalName is "form" or "iframe" or "img" || (e.LocalName is "embed" or "object" && IsExposed(e)))
         && !string.IsNullOrEmpty(e.GetAttribute("name"));
 
-    // id grants a named property for object elements, and for img elements that
-    // also carry a name attribute.
+    // id grants a named property for exposed object elements, and for img
+    // elements that also carry a name attribute.
     private static bool IdAccessible(Element e) =>
         e.Namespace == Element.HtmlNamespace
         && !string.IsNullOrEmpty(e.GetAttribute("id"))
-        && (e.LocalName == "object"
+        && ((e.LocalName == "object" && IsExposed(e))
             || (e.LocalName == "img" && !string.IsNullOrEmpty(e.GetAttribute("name"))));
 
+    // HTML §3.1.5 "exposed": no exposed object ancestor. Starling never renders
+    // an object's own content, so the fallback-content condition is treated as
+    // met by every object; an object then hides every object and embed below it.
+    private static bool IsExposed(Element e)
+    {
+        for (var ancestor = e.ParentNode; ancestor is not null; ancestor = ancestor.ParentNode)
+        {
+            if (ancestor is Element { LocalName: "object", Namespace: Element.HtmlNamespace })
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool Matches(Element e, string name) =>
+        (NameAccessible(e) && e.GetAttribute("name") == name)
+        || (IdAccessible(e) && e.GetAttribute("id") == name);
+
+    // A name no indexed element carries matches nothing; one indexed element
+    // needs no tree walk. Several walk the tree for tree order.
     private List<Element> NamedElements(string name)
     {
         var result = new List<Element>();
-        if (string.IsNullOrEmpty(name))
+        if (string.IsNullOrEmpty(name) || !_doc.MayHaveNamedElement(name))
         {
             return result;
         }
 
+        _doc.NamedElements.CollectCandidates(name, result);
+        result.RemoveAll(e => !Matches(e, name));
+        if (result.Count <= 1)
+        {
+            return result;
+        }
+
+        result.Clear();
         foreach (var e in _doc.DescendantElements())
         {
-            if ((NameAccessible(e) && e.GetAttribute("name") == name)
-                || (IdAccessible(e) && e.GetAttribute("id") == name))
+            if (Matches(e, name))
             {
                 result.Add(e);
             }
@@ -274,9 +303,7 @@ internal sealed class JsDocumentWrapper : JsObject
             var el = matches[0];
             if (el.LocalName == "iframe" && el.Namespace == Element.HtmlNamespace)
             {
-                var context = IFrameBinding.EnsureContext(el);
-                IFrameBinding.EnsureContentWindow(_realm, context);
-                return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(_realm, runtime.Realm)) : JsValue.Null;
+                return IFrameBinding.ContentWindow(_realm, el);
             }
 
             return JsValue.Object(DomWrappers.Wrap(_realm, el));
@@ -312,7 +339,7 @@ internal sealed class JsDocumentWrapper : JsObject
             return own;
         }
 
-        if (ShadowedByPrototype(name))
+        if (!_doc.MayHaveNamedElement(name) || ShadowedByPrototype(name))
         {
             return null;
         }
@@ -336,7 +363,7 @@ internal sealed class JsDocumentWrapper : JsObject
             return base.Get(name);
         }
 
-        if (!ShadowedByPrototype(name) && NamedElements(name) is { Count: > 0 } matches)
+        if (_doc.MayHaveNamedElement(name) && !ShadowedByPrototype(name) && NamedElements(name) is { Count: > 0 } matches)
         {
             return NamedValue(name, matches);
         }
@@ -351,7 +378,7 @@ internal sealed class JsDocumentWrapper : JsObject
             return true;
         }
 
-        return !ShadowedByPrototype(name) && NamedElements(name).Count > 0;
+        return _doc.MayHaveNamedElement(name) && !ShadowedByPrototype(name) && NamedElements(name).Count > 0;
     }
 
     // The supported property names (HTML §3.1.5): the name of each accessible

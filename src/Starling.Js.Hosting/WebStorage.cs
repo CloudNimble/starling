@@ -74,6 +74,79 @@ public sealed class StorageArea
         }
     }
 
+    private readonly List<WeakReference<WindowStorage>> _views = [];
+
+    // HTML setItem() steps 2 to 4: the previous value, and whether storing
+    // the value changed anything.
+    internal (bool Changed, string? OldValue) Exchange(string key, string value)
+    {
+        lock (_lock)
+        {
+            var had = _items.TryGetValue(key, out var oldValue);
+            if (had && string.Equals(oldValue, value, StringComparison.Ordinal))
+            {
+                return (false, oldValue);
+            }
+
+            _items[key] = value;
+            return (true, had ? oldValue : null);
+        }
+    }
+
+    // The removed value, or null when the key was missing.
+    internal string? Take(string key)
+    {
+        lock (_lock)
+        {
+            return _items.Remove(key, out var oldValue) ? oldValue : null;
+        }
+    }
+
+    // False when the area was already empty.
+    internal bool ClearAll()
+    {
+        lock (_lock)
+        {
+            if (_items.Count == 0)
+            {
+                return false;
+            }
+
+            _items.Clear();
+            return true;
+        }
+    }
+
+    internal void Subscribe(WindowStorage view)
+    {
+        lock (_lock)
+        {
+            _views.RemoveAll(static reference => !reference.TryGetTarget(out _));
+            _views.Add(new WeakReference<WindowStorage>(view));
+        }
+    }
+
+    // HTML §12.2.1 "broadcast": every other view of this area hears the change.
+    internal void Broadcast(WindowStorage source, StorageChange change)
+    {
+        List<WindowStorage> targets = [];
+        lock (_lock)
+        {
+            foreach (var reference in _views)
+            {
+                if (reference.TryGetTarget(out var view) && !ReferenceEquals(view, source))
+                {
+                    targets.Add(view);
+                }
+            }
+        }
+
+        foreach (var target in targets)
+        {
+            target.Notify(change);
+        }
+    }
+
     public string[] Keys
     {
         get

@@ -20,14 +20,15 @@ public sealed class StorageEvent : Event
     /// <summary>The URL of the document whose storage changed.</summary>
     public string Url { get; private set; } = string.Empty;
 
-    public StorageArea? StorageArea { get; private set; }
+    /// <summary>The receiving window's storage object, or null.</summary>
+    public WindowStorage? StorageArea { get; private set; }
 
     /// <summary>Builds an event from its init dictionary members.</summary>
-    public static StorageEvent Create(string type, EventInit init, string? key, string? oldValue, string? newValue, string url, StorageArea? storageArea) =>
+    public static StorageEvent Create(string type, EventInit init, string? key, string? oldValue, string? newValue, string url, WindowStorage? storageArea) =>
         new(type, init) { Key = key, OldValue = oldValue, NewValue = newValue, Url = url, StorageArea = storageArea };
 
     /// <summary>HTML <c>initStorageEvent()</c>. Does nothing while the event is dispatched.</summary>
-    public void InitStorageEvent(string type, bool bubbles, bool cancelable, string? key, string? oldValue, string? newValue, string url, StorageArea? storageArea)
+    public void InitStorageEvent(string type, bool bubbles, bool cancelable, string? key, string? oldValue, string? newValue, string url, WindowStorage? storageArea)
     {
         if (IsBeingDispatched)
         {

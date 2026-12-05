@@ -161,11 +161,26 @@ public sealed class Document : Node
     internal void NoteFormStateChange(Element element) => NoteStyleChange(element, change: null);
 
     internal void NoteChildInserted(Node parent, Node child)
-        => NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
+    {
+        NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
+        // The tree-membership walk is as deep as the parent, so it runs only
+        // for a subtree that carries a name.
+        if (_namedElements is { } named && DocumentNamedElements.CarriesName(child) && IsInDocumentTree(parent))
+        {
+            named.AddSubtree(child);
+        }
+    }
 
     internal void NoteChildRemoved(Node parent, Node child)
     {
         NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildRemovedChange(parent, child));
+        // The tree-membership walk is as deep as the parent, so it runs only
+        // for a subtree that carries a name.
+        if (_namedElements is { } named && DocumentNamedElements.CarriesName(child) && IsInDocumentTree(parent))
+        {
+            named.RemoveSubtree(child);
+        }
+
         if (_styleLogRecording && _styleLogComplete && parent.IsConnectedToDocument)
         {
             _removedSubtrees[child] = parent;
@@ -255,13 +270,11 @@ public sealed class Document : Node
 
     // A slot entering or leaving a shadow tree can reassign the host's
     // children to a slot outside the parent's subtree.
-    private static bool MovesSlot(Node parent, Node child)
-    {
-        if (child is not Element element || parent.GetRootNode(default) is not ShadowRoot)
-        {
-            return false;
-        }
+    private static bool MovesSlot(Node parent, Node child) =>
+        child is Element element && parent.IsInShadowTree && HoldsSlot(element);
 
+    private static bool HoldsSlot(Element element)
+    {
         if (FlatTree.IsSlotElement(element))
         {
             return true;
@@ -719,6 +732,38 @@ public sealed class Document : Node
 
             return null;
         }
+    }
+
+    private DocumentNamedElements? _namedElements;
+
+    /// <summary>False when no element of the document tree has
+    /// <paramref name="name"/> as its ID, or as the name of an element kind
+    /// that named-property lookups match; such a lookup then matches nothing.
+    /// True means a match is possible, not certain. The first call indexes the
+    /// tree; later tree and attribute changes keep the index current.</summary>
+    internal bool MayHaveNamedElement(string name) => NamedElements.MayContain(name);
+
+    /// <summary>The index behind <see cref="MayHaveNamedElement"/>, built on first use.</summary>
+    internal DocumentNamedElements NamedElements => _namedElements ??= DocumentNamedElements.Build(this);
+
+    internal void NoteNamedAttributeChange(Element element, string localName, string? oldValue, string? newValue)
+    {
+        if (_namedElements is { } named && IsInDocumentTree(element))
+        {
+            named.AttributeChanged(element, localName, oldValue, newValue);
+        }
+    }
+
+    // The document tree excludes shadow trees, so the walk stops at a shadow root.
+    internal bool IsInDocumentTree(Node node)
+    {
+        var current = node;
+        while (current.ParentNode is { } parent)
+        {
+            current = parent;
+        }
+
+        return ReferenceEquals(current, this);
     }
 
     public Element? GetElementById(string id)

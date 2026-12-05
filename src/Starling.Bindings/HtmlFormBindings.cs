@@ -194,9 +194,9 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLFieldSetElementElements(JsRealm realm, Element self, JsObject wrapper) =>
         FormCollectionBindings.SameObject(realm, self, "elements",
-            () => NodeBindings.BuildHtmlCollection(realm, () => HtmlFormControls.FieldsetElements(self)));
+            () => NodeBindings.BuildHtmlCollection(realm, self, () => HtmlFormControls.FieldsetElements(self)));
 
     private static partial JsValue HTMLDataListElementOptions(JsRealm realm, Element self, JsObject wrapper) =>
         FormCollectionBindings.SameObject(realm, self, "options",
-            () => NodeBindings.BuildHtmlCollection(realm, () => HtmlFormControls.DatalistOptions(self)));
+            () => NodeBindings.BuildHtmlCollection(realm, self, () => HtmlFormControls.DatalistOptions(self)));
 }

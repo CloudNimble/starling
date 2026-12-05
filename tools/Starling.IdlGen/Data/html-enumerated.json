@@ -236,6 +236,17 @@
   },
   {
     "interface": "HTMLInputElement",
+    "attribute": "colorSpace",
+    "contentAttribute": "colorspace",
+    "keywords": [
+      "limited-srgb",
+      "display-p3"
+    ],
+    "missing": "limited-srgb",
+    "invalid": "limited-srgb"
+  },
+  {
+    "interface": "HTMLInputElement",
     "attribute": "formEnctype",
     "contentAttribute": "formenctype",
     "keywords": [

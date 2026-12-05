@@ -49,6 +49,10 @@ internal sealed class PropertyMap
 
     public int Count => _indices.Count;
 
+    /// <summary>Grows on every add and falls only when <see cref="Layout"/>
+    /// changes, so an unchanged pair of the two proves no name was added.</summary>
+    public int EntryCount => _used;
+
     public bool ContainsKey(string name) => _indices.ContainsKey(name);
 
     /// <summary>The entry index of <paramref name="name"/>, or -1.</summary>

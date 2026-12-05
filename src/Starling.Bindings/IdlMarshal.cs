@@ -383,6 +383,11 @@ internal static class IdlMarshal
     public static JsValue WrapHtmlCollection(JsRealm realm, System.Func<IEnumerable<Element>> source) =>
         NodeBindings.BuildHtmlCollection(realm, () => source().ToList());
 
+    /// <summary>Wrap an element source that depends only on the tree and attributes in
+    /// the document of <paramref name="root"/> as an HTMLCollection.</summary>
+    public static JsValue WrapHtmlCollection(JsRealm realm, Node root, System.Func<IEnumerable<Element>> source) =>
+        NodeBindings.BuildHtmlCollection(realm, root, () => source().ToList());
+
     /// <summary>Web IDL §3.2.36 <c>FrozenArray&lt;T&gt;</c>: a frozen JS Array.</summary>
     public static JsValue FrozenArray(JsRealm realm, IReadOnlyList<JsValue> items)
     {

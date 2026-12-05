@@ -12,7 +12,7 @@ public sealed class PromiseOperationTests
     [Spec("webidl", "https://webidl.spec.whatwg.org/#es-operations", "3.7.6 Operations")]
     public void Promise_operations_reject_a_bad_receiver_or_missing_arguments_instead_of_throwing()
     {
-        using var a = new SharedHostWindow("https://a.test/", new BroadcastChannelHub(), new LockRegistry());
+        using var a = new SharedHostWindow("https://a.test/", new BroadcastChannelHub(), new LockRegistry(), new WebStorage());
         a.Run("""
             var cases = [
                 ['locks.request receiver', function () { return LockManager.prototype.request.call({}, 'L', function () {}); }],

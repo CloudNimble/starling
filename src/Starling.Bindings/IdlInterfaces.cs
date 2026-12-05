@@ -32,6 +32,17 @@ internal static class IdlInterfaces
 
     private static readonly ConditionalWeakTable<JsRealm, RealmState> States = [];
 
+    /// <summary>Drops the wrappers of an ended realm. An implementation that outlives
+    /// the realm, such as a shared storage area, would otherwise keep its wrapper,
+    /// and through it the realm, alive.</summary>
+    public static void Release(JsRealm realm)
+    {
+        if (States.TryGetValue(realm, out var state))
+        {
+            state.Wrappers.Clear();
+        }
+    }
+
     private static RealmState State(JsRealm realm) => States.GetValue(realm, _ => new RealmState());
 
     /// <summary>Records that the generated installer of a group runs for this
@@ -220,6 +231,18 @@ internal static class IdlInterfaces
     public static void ArrayValuesIterator(JsRealm realm, JsObject prototype) =>
         prototype.DefineOwnProperty(SymbolCtor.Iterator,
             PropertyDescriptor.Data(realm.ArrayPrototype.Get("values"), writable: true, enumerable: false, configurable: true));
+
+    /// <summary>Web IDL §3.7.9 for a value iterator over an indexed getter: entries, keys,
+    /// values, forEach and @@iterator are the <c>%Array.prototype%</c> functions.</summary>
+    public static void ArrayValueIterable(JsRealm realm, JsObject prototype)
+    {
+        foreach (string name in new[] { "entries", "keys", "values", "forEach" })
+        {
+            prototype.DefineOwnProperty(name, PropertyDescriptor.Data(realm.ArrayPrototype.Get(name), writable: true, enumerable: true, configurable: true));
+        }
+
+        ArrayValuesIterator(realm, prototype);
+    }
 
     /// <summary><paramref name="length"/> is the number of required arguments.</summary>
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>

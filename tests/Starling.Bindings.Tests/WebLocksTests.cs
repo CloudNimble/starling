@@ -14,7 +14,7 @@ public sealed class WebLocksTests
     private readonly BroadcastChannelHub _hub = new();
     private readonly LockRegistry _locks = new();
 
-    private SharedHostWindow Open(string url) => new(url, _hub, _locks);
+    private SharedHostWindow Open(string url) => new(url, _hub, _locks, new WebStorage());
 
     [SpecFact]
     [Spec(Spec, Base + "#api-lock-manager-request", "3.3 request()")]

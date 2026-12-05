@@ -21,6 +21,63 @@ public sealed class HtmlElementMemberTests
     }
 
     [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-domtokenlist-supports", "7.1 DOMTokenList")]
+    public void Token_list_supports_reads_the_attribute_supported_tokens()
+    {
+        Run("""
+            var link = document.createElement('link');
+            var a = document.createElement('a');
+            log([link.relList.supports('stylesheet'), link.relList.supports('PreLoad'), link.relList.supports('modulepreload'),
+                link.relList.supports('bogus'), a.relList.supports('noopener'), document.createElement('form').relList.supports('x'),
+                document.createElement('iframe').sandbox.supports('allow-scripts'), link.blocking.supports('render')].join());
+            log([code(function () { document.body.classList.supports('a'); }), code(function () { link.sizes.supports('any'); }),
+                code(function () { document.createElement('output').htmlFor.supports('x'); })].join());
+            """).Should().Equal("true,true,true,false,false,false,false,true", "TypeError,TypeError,TypeError");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "input.html#dom-input-colorspace", "4.10.5 The input element")]
+    [Spec("html", Html + "interaction.html#dom-accesskeylabel", "6.7.2 The accessKey attribute")]
+    public void Input_color_space_is_limited_to_known_values_and_access_key_label_names_the_key()
+    {
+        Run("""
+            var input = document.createElement('input');
+            log(input.colorSpace);
+            input.setAttribute('colorspace', 'DISPLAY-P3');
+            log(input.colorSpace);
+            input.colorSpace = 'bogus';
+            log(input.getAttribute('colorspace') + ' ' + input.colorSpace);
+            var b = document.createElement('button');
+            log(JSON.stringify(b.accessKeyLabel) + ' ' + has(HTMLElement.prototype, 'accessKeyLabel'));
+            b.accessKey = 'k';
+            log(b.accessKeyLabel);
+            b.accessKey = 'ab ! 7';
+            log(b.accessKeyLabel);
+            """).Should().Equal("limited-srgb", "display-p3", "bogus limited-srgb", "\"\" true", "Alt+Shift+K", "Alt+Shift+7");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "scripting.html#dom-script-async", "4.12.1 The script element")]
+    public void Script_async_follows_the_force_async_flag()
+    {
+        Run("""
+            var made = document.createElement('script');
+            var parsed = document.createElement('div');
+            parsed.innerHTML = '<script></script><script async></script>';
+            log([made.async, made.hasAttribute('async'), parsed.firstChild.async, parsed.lastChild.async].join());
+            made.async = false;
+            log(made.async + ' ' + made.hasAttribute('async'));
+            var added = document.createElement('script');
+            added.setAttribute('async', '');
+            added.removeAttribute('async');
+            var set = document.createElement('script');
+            set.async = true;
+            set.removeAttribute('async');
+            log([added.async, set.async, made.cloneNode().async].join());
+            """).Should().Equal("true,false,false,true", "false false", "false,false,true");
+    }
+
+    [SpecFact]
     [Spec("html", Html + "scripting.html#dom-template-content", "4.12.3 The template element")]
     public void Template_content_and_script_async_live_on_their_own_prototypes()
     {

@@ -50,9 +50,17 @@ public static class WindowBinding
     // getBoundingClientRect / offsetWidth / getComputedStyle.
     private static readonly ConditionalWeakTable<JsRealm, ILayoutHost> RealmToLayoutHost = new();
 
+    // Script can unlink the named properties object from Window.prototype, so keep it here.
+    private static readonly ConditionalWeakTable<JsRealm, WindowNamedProperties> NamedPropertiesObjects = new();
+
     private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport);
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
+
+    /// <summary>The scroll position of the realm's window in CSS pixels, or zero
+    /// when the realm has no window.</summary>
+    internal static (double X, double Y) ScrollOffset(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) ? (parts.Viewport.ScrollX, parts.Viewport.ScrollY) : (0, 0);
 
     /// <summary>Install the full Window / EventTarget / Node / Element /
     /// Document surface on <paramref name="runtime"/>'s realm and bind it to
@@ -70,6 +78,7 @@ public static class WindowBinding
 
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
+        SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
         var address = Hosting.DocumentAddress.Attach(document, state.History);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
@@ -95,6 +104,7 @@ public static class WindowBinding
         //    `addEventListener('load', fn)` still walks the chain to EventTarget.
         var windowProto = InstallWindowInterface(realm);
         realm.WindowPrototype = windowProto;
+        NamedPropertiesObjects.GetValue(realm, static _ => throw new InvalidOperationException("Window is installed first.")).Document = document;
 
         var global = realm.GlobalObject;
         global.SetPrototypeOf(windowProto);
@@ -126,8 +136,15 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("frameElement",
             PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: true, configurable: true));
-        global.DefineOwnProperty("length",
-            PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: true, configurable: true));
+        // HTML [Replaceable]: an assignment replaces the attribute with a data property.
+        EventTargetBinding.DefineAccessor(realm, global, "length",
+            (_, _) => JsValue.Number(IFrameBinding.ChildFrames(AssociatedDocument(realm)).Count),
+            (_, args) =>
+            {
+                global.DefineOwnProperty("length",
+                    PropertyDescriptor.Data(args.Length > 0 ? args[0] : JsValue.Undefined, writable: true, enumerable: true, configurable: true));
+                return JsValue.Undefined;
+            });
         global.DefineOwnProperty("opener",
             PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("document",
@@ -229,7 +246,7 @@ public static class WindowBinding
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, document, state.History);
         NavigationBinding.Install(runtime, document, state);
-        StorageBinding.Install(runtime, state.LocalStorageArea, state.SessionStorageArea);
+        StorageBinding.Install(runtime, document, state.LocalStorageArea, state.SessionStorageArea);
         BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, state.Origin);
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
@@ -482,9 +499,9 @@ public static class WindowBinding
         }
 
         var prototype = IdlInterfaces.Define<Hosting.WindowHost>(realm, "Window", "EventTarget");
-        var namedProperties = new JsObject(realm.EventTargetPrototype);
-        namedProperties.DefineOwnProperty(SymbolCtor.ToStringTag,
-            PropertyDescriptor.Data(JsValue.String("WindowProperties"), writable: false, enumerable: false, configurable: true));
+        var namedProperties = new WindowNamedProperties(realm,
+            realm.EventTargetPrototype ?? throw new InvalidOperationException("EventTarget is installed before Window."));
+        NamedPropertiesObjects.AddOrUpdate(realm, namedProperties);
         prototype.SetPrototypeOf(namedProperties);
         return prototype;
     }

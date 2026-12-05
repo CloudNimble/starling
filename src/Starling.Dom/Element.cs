@@ -283,7 +283,10 @@ public class Element : Node
         ArgumentException.ThrowIfNullOrEmpty(attributeName);
         return new DomTokenList(
             () => GetAttribute(attributeName),
-            value => SetAttribute(attributeName, value));
+            value => SetAttribute(attributeName, value))
+        {
+            SupportedTokens = HtmlSupportedTokens.For(this, attributeName),
+        };
     }
 
     /// <summary>
@@ -523,6 +526,11 @@ public class Element : Node
         {
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
             HtmlImageElements.AttributeChanged(this, attribute.LocalName);
+            // HTML §4.12.1: adding async clears the "force async" flag.
+            if (attribute.LocalName == "async" && LocalName == "script" && ReferenceEquals(attribute.OwnerElement, this))
+            {
+                HtmlElementMembers.ClearForceAsync(this);
+            }
             if (attribute.LocalName == "popover")
             {
                 HtmlPopover.AttributeChanged(this, oldValue, ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
@@ -534,6 +542,12 @@ public class Element : Node
         }
 
         AttributeChangedSteps(attribute);
+        SlotChangeSignals.AttributeChanged(this, attribute.Namespace, attribute.LocalName);
+        if (attribute.Namespace is null && DocumentNamedElements.Counts(this, attribute.LocalName) && OwnerDocument is { } namedDocument)
+        {
+            namedDocument.NoteNamedAttributeChange(this, attribute.LocalName, oldValue,
+                ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+        }
 
         // DOM "change an attribute" handles a set to the same value like any
         // other change. Rendering cannot change, so invalidation skips it.

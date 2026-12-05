@@ -49,6 +49,7 @@ public sealed class ShadowRoot : DocumentFragment
         Clonable = init.Clonable;
         Serializable = init.Serializable;
         OwnerDocument = host.OwnerDocument;
+        SetConnected(host.IsConnectedToDocument);
     }
 
     public Element Host { get; }
@@ -80,6 +81,10 @@ public sealed class ShadowRoot : DocumentFragment
     /// (DOM §4.2.2.3 "find a slot").</summary>
     internal Element? AssignedSlot(Node slottable) =>
         CurrentAssignments().SlotOf.GetValueOrDefault(slottable);
+
+    /// <summary>Drops the cached assignments, for a change that is seen before
+    /// the document's mutation version advances.</summary>
+    internal void ForgetSlotAssignments() => _assignments = null;
 
     /// <summary>Drops the cached assignments after <c>assign()</c>, which
     /// changes the flat tree without a tree mutation.</summary>
