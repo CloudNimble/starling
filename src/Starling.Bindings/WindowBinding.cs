@@ -163,13 +163,15 @@ public static class WindowBinding
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
         var origin = WebSocketBinding.DocumentOrigin(realm, document);
-        var locks = new Hosting.LockManager(state.Locks, origin == "null" ? null : origin);
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), locks);
+        var shelfOrigin = origin == "null" ? null : origin;
+        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock),
+            new Hosting.LockManager(state.Locks, shelfOrigin), new Hosting.StorageManager(shelfOrigin));
         var host = new Hosting.WindowHost(state, navigator);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
         WebLocksBindings.Install(realm);
+        StorageManagerBindings.Install(realm);
         InstallNavigatorExtras(realm, navigator);
         InstallEventTargetWrapper<Hosting.MediaQueryList>(realm);
         InstallEventTargetWrapper<Hosting.VisualViewport>(realm);
