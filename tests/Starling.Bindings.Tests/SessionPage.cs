@@ -25,8 +25,14 @@ internal sealed class SessionPage : IDisposable
     {
     }
 
+    /// <summary>A page whose scripts stop when <paramref name="abortToken"/> is canceled.</summary>
+    public SessionPage(CancellationToken abortToken)
+        : this(WindowState.Create(Url), abortToken)
+    {
+    }
+
     /// <summary>A page whose window shares <paramref name="windowState"/>, and so its storage, with other pages.</summary>
-    public SessionPage(WindowState windowState)
+    public SessionPage(WindowState windowState, CancellationToken abortToken = default)
     {
         var document = new Document();
         Document = document;
@@ -45,6 +51,7 @@ internal sealed class SessionPage : IDisposable
         {
             WindowState = windowState,
             DevicePixelRatio = 1,
+            AbortToken = abortToken,
         });
         Session.ConsoleSink = (level, message) =>
         {

@@ -32,7 +32,7 @@ public sealed class PreprocessedStream
     // so we buffer it across Feed() calls.
     private bool _pendingCr;
 
-    private readonly List<int> _buffer = [];
+    private readonly GapBuffer _buffer = new();
     private int _pos;
 
     // HTML §13.2.4 "insertion point": dynamic markup insertion inserts input
@@ -214,7 +214,7 @@ public sealed class PreprocessedStream
             normalized.Add(ch);
         }
 
-        _buffer.InsertRange(at, normalized);
+        _buffer.Insert(at, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(normalized));
         _insertionPoint = at + normalized.Count;
         if (_savedInsertionPoints.Count > 0)
         {
@@ -224,6 +224,72 @@ public sealed class PreprocessedStream
             {
                 _savedInsertionPoints.Push(saved[i] is { } point && point >= at ? point + normalized.Count : saved[i]);
             }
+        }
+    }
+
+    // Input inserted at the insertion point lands in a gap kept there, so a
+    // write costs its own length, not the length of the input after it.
+    private sealed class GapBuffer
+    {
+        private int[] _items = new int[256];
+        private int _gapStart;
+        private int _gapEnd = 256;
+
+        public int Count => _items.Length - (_gapEnd - _gapStart);
+
+        public int this[int index] => index < _gapStart ? _items[index] : _items[index + _gapEnd - _gapStart];
+
+        public void Add(int item)
+        {
+            MoveGapTo(Count);
+            if (_gapStart == _gapEnd)
+            {
+                Grow(1);
+            }
+
+            _items[_gapStart++] = item;
+        }
+
+        public void Insert(int index, ReadOnlySpan<int> items)
+        {
+            MoveGapTo(index);
+            if (_gapEnd - _gapStart < items.Length)
+            {
+                Grow(items.Length);
+            }
+
+            items.CopyTo(_items.AsSpan(_gapStart));
+            _gapStart += items.Length;
+        }
+
+        private void MoveGapTo(int index)
+        {
+            if (index < _gapStart)
+            {
+                var moved = _gapStart - index;
+                Array.Copy(_items, index, _items, _gapEnd - moved, moved);
+                _gapStart = index;
+                _gapEnd -= moved;
+            }
+            else if (index > _gapStart)
+            {
+                var moved = index - _gapStart;
+                Array.Copy(_items, _gapEnd, _items, _gapStart, moved);
+                _gapStart = index;
+                _gapEnd += moved;
+            }
+        }
+
+        private void Grow(int needed)
+        {
+            var count = Count;
+            var capacity = Math.Max(_items.Length * 2, count + needed);
+            var items = new int[capacity];
+            var tail = _items.Length - _gapEnd;
+            Array.Copy(_items, 0, items, 0, _gapStart);
+            Array.Copy(_items, _gapEnd, items, capacity - tail, tail);
+            _items = items;
+            _gapEnd = capacity - tail;
         }
     }
 }

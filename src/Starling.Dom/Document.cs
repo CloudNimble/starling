@@ -169,7 +169,7 @@ public sealed class Document : Node
         }
     }
 
-    internal void NoteCharacterDataChange(CharacterData node, string oldData)
+    internal void NoteCharacterDataChange(CharacterData node, int oldLength)
     {
         switch (node)
         {
@@ -177,7 +177,7 @@ public sealed class Document : Node
                 // No selector or property reads a comment.
                 break;
             case Text text:
-                NoteStyleChange(text, new TextChange(text, oldData.Length == 0));
+                NoteStyleChange(text, new TextChange(text, oldLength == 0));
                 break;
             default:
                 NoteStyleChange(node, change: null);
@@ -507,9 +507,9 @@ public sealed class Document : Node
     internal Action<Node, IReadOnlyList<Node>?, IReadOnlyList<Node>?, Node?, Node?>? ChildListMutated { get; set; }
 
     /// <summary>Fired after a CharacterData (Text/Comment/CDATA) data change:
-    /// (target, oldData). Subscribed by MutationObserverBinding for characterData
+    /// (target, a reader of the old data). Subscribed by MutationObserverBinding for characterData
     /// MutationRecords.</summary>
-    internal Action<Node, string>? CharacterDataMutated { get; set; }
+    internal Action<Node, Func<string>>? CharacterDataMutated { get; set; }
 
     /// <summary>The custom element registry and reaction queues of this
     /// document's realm. Null for a document without a browsing context.</summary>

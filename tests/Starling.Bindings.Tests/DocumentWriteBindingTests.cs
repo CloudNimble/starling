@@ -230,6 +230,106 @@ public sealed class DocumentWriteBindingTests
         Log(page).Should().Equal("a", "complete", "undefined");
     }
 
+    // Appending each write to the text node by copying it allocates about
+    // 40 GB for 200,000 writes. Linear appends stay far under the bound.
+    private const long LinearWriteAllocationBound = 1L << 30;
+
+    [SpecFact]
+    [Spec("html", WriteUrl, "8.4.3")]
+    public void Two_hundred_thousand_one_character_writes_cost_linear_work()
+    {
+        using var page = new SessionPage();
+        var allocated = AllocatedWhile(() => page.Run("""
+            document.open();
+            document.write('<body>');
+            for (var i = 0; i < 200000; i++) { document.write('x'); }
+            document.close();
+            log(document.body.textContent.length);
+            log(document.body.childNodes.length);
+            """));
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("200000", "1");
+        allocated.Should().BeLessThan(LinearWriteAllocationBound);
+    }
+
+    [SpecFact]
+    [Spec("html", WriteUrl, "8.4.3")]
+    public void One_character_writes_under_a_mutation_observer_cost_linear_work()
+    {
+        using var page = new SessionPage();
+        var allocated = AllocatedWhile(() => page.Run("""
+            var records = 0;
+            new MutationObserver(function (list) { records += list.length; })
+                .observe(document, { characterData: true, childList: true, subtree: true });
+            document.open();
+            document.write('<body>');
+            for (var i = 0; i < 200000; i++) { document.write('x'); }
+            document.close();
+            log(document.body.textContent.length);
+            """));
+        page.PumpUntilIdle();
+        page.Run("log(records > 200000)");
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("200000", "true");
+        allocated.Should().BeLessThan(LinearWriteAllocationBound);
+    }
+
+    [SpecFact]
+    [Spec("html", WriteUrl, "8.4.3")]
+    public void An_endless_write_loop_runs_until_the_script_budget_ends_it()
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        using var page = new SessionPage(budget.Token);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var allocated = AllocatedWhile(() =>
+        {
+            var run = () => page.Run("""
+                document.open();
+                document.write('<body>');
+                while (true) { document.write('x'); }
+                """);
+            run.Should().Throw<OperationCanceledException>();
+        });
+        clock.Stop();
+
+        var written = page.Document.Body!.TextContent.Length;
+        written.Should().BeGreaterThan(1000);
+        allocated.Should().BeLessThan(LinearWriteAllocationBound);
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+    }
+
+    // Moving a 3,000,000 character tail on each of 100,000 writes copies
+    // 1.2 TB. Writes that leave the tail in place finish in about a second.
+    [SpecFact]
+    [Spec("html", WriteUrl, "8.4.3")]
+    public void Writes_before_a_long_unparsed_tail_leave_the_tail_in_place()
+    {
+        using var page = new SessionPage();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var allocated = AllocatedWhile(() => page.Run("""
+            document.open();
+            document.write('<body><script>for (var i = 0; i < 100000; i++) { document.write("x"); }<\/script>' + 'a'.repeat(3000000));
+            document.close();
+            log(document.body.lastChild.data.length);
+            """));
+        clock.Stop();
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("3100000");
+        allocated.Should().BeLessThan(LinearWriteAllocationBound);
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+    }
+
+    // The session runs scripts on the calling thread.
+    private static long AllocatedWhile(Action action)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        action();
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
     // open() replaces the html element that SessionPage.Log reads.
     private static string[] Log(SessionPage page)
         => page.Document.DocumentElement?.GetAttribute("data-log")?.Split(';') ?? [];
