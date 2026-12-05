@@ -129,13 +129,20 @@ internal static partial class EventsBindings
         return JsValue.Undefined;
     }
 
+    // CSSOM View §12: pageX adds the scroll position of the event's window.
+    private static partial JsValue MouseEventPageX(JsRealm realm, MouseEvent self, JsObject wrapper) =>
+        JsValue.Number(self.ClientX + WindowBinding.ScrollOffset(realm).X);
+
+    private static partial JsValue MouseEventPageY(JsRealm realm, MouseEvent self, JsObject wrapper) =>
+        JsValue.Number(self.ClientY + WindowBinding.ScrollOffset(realm).Y);
+
     // CSSOM View: while the event is dispatched, offsetX is relative to the
     // padding edge of the target. Otherwise it is pageX.
     private static partial JsValue MouseEventOffsetX(JsRealm realm, MouseEvent self, JsObject wrapper) =>
-        JsValue.Number(self.ClientX - (PaddingEdge(realm, self)?.X ?? 0));
+        PaddingEdge(realm, self) is { } edge ? JsValue.Number(self.ClientX - edge.X) : MouseEventPageX(realm, self, wrapper);
 
     private static partial JsValue MouseEventOffsetY(JsRealm realm, MouseEvent self, JsObject wrapper) =>
-        JsValue.Number(self.ClientY - (PaddingEdge(realm, self)?.Y ?? 0));
+        PaddingEdge(realm, self) is { } edge ? JsValue.Number(self.ClientY - edge.Y) : MouseEventPageY(realm, self, wrapper);
 
     private static (double X, double Y)? PaddingEdge(JsRealm realm, MouseEvent self)
     {

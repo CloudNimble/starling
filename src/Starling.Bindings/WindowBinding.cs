@@ -54,6 +54,11 @@ public static class WindowBinding
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
 
+    /// <summary>The scroll position of the realm's window in CSS pixels, or zero
+    /// when the realm has no window.</summary>
+    internal static (double X, double Y) ScrollOffset(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) ? (parts.Viewport.ScrollX, parts.Viewport.ScrollY) : (0, 0);
+
     /// <summary>Install the full Window / EventTarget / Node / Element /
     /// Document surface on <paramref name="runtime"/>'s realm and bind it to
     /// <paramref name="document"/>. Idempotent per realm.</summary>

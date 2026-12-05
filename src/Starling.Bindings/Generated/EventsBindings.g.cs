@@ -121,9 +121,9 @@ internal static partial class EventsBindings
             return JsValue.Boolean(self.GetModifierState(arg0));
         });
         IdlInterfaces.Getter(realm, prototype, "pageX", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageX").ClientX));
+            MouseEventPageX(realm, IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageX"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "pageY", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageY").ClientY));
+            MouseEventPageY(realm, IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "pageY"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<MouseEvent>(realm, thisValue, "MouseEvent", "x").ClientX));
         IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
@@ -551,6 +551,10 @@ internal static partial class EventsBindings
     private static partial JsValue UIEventInitUIEvent(JsRealm realm, UiEvent self, JsValue[] args);
 
     private static partial Func<UiEvent> ConstructUIEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue MouseEventPageX(JsRealm realm, MouseEvent self, JsObject wrapper);
+
+    private static partial JsValue MouseEventPageY(JsRealm realm, MouseEvent self, JsObject wrapper);
 
     private static partial JsValue MouseEventOffsetX(JsRealm realm, MouseEvent self, JsObject wrapper);
 
