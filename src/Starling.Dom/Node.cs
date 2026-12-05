@@ -14,9 +14,6 @@ public readonly record struct GetRootNodeOptions(bool Composed);
 /// </remarks>
 public abstract class Node : EventTarget
 {
-    /// <summary>Notifies a host of a removal before the parent link is cleared.</summary>
-    public static Action<Document, Node>? NodeRemovedHook;
-
     public abstract NodeKind Kind { get; }
 
     public Node? ParentNode { get; internal set; }
@@ -1004,7 +1001,6 @@ public abstract class Node : EventTarget
         if ((OwnerDocument ?? this as Document) is { } doc)
         {
             NodeIterator.NotifyNodeRemoval(doc, this);
-            NodeRemovedHook?.Invoke(doc, this);
         }
 
         // DOM §5.3.4 "remove": update live Range boundary points before the
