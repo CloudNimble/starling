@@ -1,4 +1,5 @@
 using Starling.Bindings;
+using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Selectors;
@@ -690,6 +691,16 @@ internal sealed class BoxLayoutHost : ILayoutHost
     }
 
     public string GetComputedProperty(Element element, string propertyName)
+        => ComputedProperty(element, propertyName, includeAnimations: true);
+
+    public string GetBaseComputedProperty(Element element, string propertyName)
+        => ComputedProperty(element, propertyName, includeAnimations: false);
+
+    // The relayout's box-tree build composes every element's style, which is
+    // where CSS animations and transitions observe style changes.
+    public void FlushStyle() => EnsureFresh("flushStyle");
+
+    private string ComputedProperty(Element element, string propertyName, bool includeAnimations)
     {
         if (string.IsNullOrEmpty(propertyName))
         {
@@ -720,7 +731,19 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // ancestor cascades. Without the cache, getComputedStyle in a
             // hot JS loop re-walks the chain per call.
             var computed = _style.Compute(element, context: null, _cascadeCache);
-            return computed?.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element)) ?? string.Empty;
+            if (computed is null)
+            {
+                return string.Empty;
+            }
+
+            // Animations and transitions apply at their cascade origins
+            // (CSS Cascade 5 §6.1), so the computed value includes them.
+            if (includeAnimations && element.OwnerDocument is { } document)
+            {
+                computed = AnimationTimeline.For(document).Compositor.Sample(element, computed);
+            }
+
+            return computed.GetResolvedPropertyValue(propertyName, ParentBoxStyle(element));
         }
         catch
         {
@@ -729,6 +752,25 @@ internal sealed class BoxLayoutHost : ILayoutHost
             // surface is required not to throw, so fall back to the
             // unknown-property empty-string return.
             return string.Empty;
+        }
+    }
+
+    public IReadOnlyCollection<string> GetComputedCustomPropertyNames(Element element)
+    {
+        EnsureCascadeFresh("computedStyleMap");
+        if (_style is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return [.. _style.Compute(element, context: null, _cascadeCache)?.CustomProperties.Keys ?? []];
+        }
+        catch
+        {
+            // Detached elements can make the cascade throw; GetComputedProperty falls back the same way.
+            return [];
         }
     }
 
@@ -766,7 +808,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
         try
         {
             var elementStyle = _style.Compute(element, context: null, _cascadeCache);
-            var pseudo = _style.ComputePseudoElement(element, PseudoElementHelpers.FromName(pseudoElement), elementStyle);
+            var kind = PseudoElementHelpers.FromName(pseudoElement);
+            var pseudo = _style.ComputePseudoElement(element, kind, elementStyle);
+            if (pseudo is not null && element.OwnerDocument is { } document)
+            {
+                pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
+            }
+
             return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle) ?? string.Empty;
         }
         catch

@@ -494,9 +494,9 @@ public sealed partial class PageSession
 
         _linkDocument = document;
         var scripted = HtmlActivation.GetHyperlinkHandler(document);
-        HtmlActivation.SetHyperlinkHandler(document, (anchor, href) =>
+        HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
         {
-            if (scripted?.Invoke(anchor, href) == true)
+            if (scripted?.Invoke(anchor, href, userInvolved) == true)
             {
                 return true;
             }

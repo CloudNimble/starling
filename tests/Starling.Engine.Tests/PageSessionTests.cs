@@ -972,6 +972,85 @@ public sealed class PageSessionTests
         (await session.QueryAsync("#box[data-width='50']")).Should().HaveCount(1);
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-navigate-event", "7.2.6.10")]
+    public async Task A_link_click_fires_navigate_and_a_canceled_navigate_keeps_the_page()
+    {
+        using var files = new Pages();
+        files.Write("links.html", """
+            <a id=go href=next.html>Go</a>
+            <script>
+            var seen = 0;
+            navigation.addEventListener('navigate', function (e) {
+                seen++;
+                document.title = [seen, e.navigationType, e.userInitiated, e.cancelable, e.destination.sameDocument].join(' ');
+                if (seen === 1) { e.preventDefault(); }
+            });
+            </script>
+            """);
+        files.Write("next.html", "<title></title><script>document.title = navigation.activation.navigationType + ' ' + navigation.activation.from.url.split('/').pop()</script>");
+        using var server = await SnapshotHttpServer.StartAsync(files.Directory);
+        var first = $"http://127.0.0.1:{server.Port}/links.html";
+        await using var session = new PageSession();
+        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+
+        var canceled = (await session.ClickAsync("#go")).Value;
+        var loaded = (await session.ClickAsync("#go")).Value;
+
+        canceled.Url.Should().Be(first);
+        canceled.Title.Should().Be("1 push true true false");
+        loaded.Url.Should().Be($"http://127.0.0.1:{server.Port}/next.html");
+        loaded.Title.Should().Be("push links.html");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#fire-a-traverse-navigate-event", "7.2.6.10")]
+    public async Task Host_back_fires_a_traverse_navigate_event_that_cannot_be_canceled()
+    {
+        using var files = new Pages();
+        files.Write("page.html", """
+            <title></title><script>
+            history.pushState(null, '', '#two');
+            navigation.addEventListener('navigate', function (e) {
+                document.title = [e.navigationType, e.userInitiated, e.cancelable, e.destination.index].join(' ');
+                e.preventDefault();
+            });
+            </script>
+            """);
+        using var server = await SnapshotHttpServer.StartAsync(files.Directory);
+        var page = $"http://127.0.0.1:{server.Port}/page.html";
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var back = (await session.BackAsync()).Value;
+
+        back.Url.Should().Be(page);
+        back.Title.Should().Be("traverse true false 0");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigation-activation", "7.2.6.5")]
+    public async Task Activation_reports_how_each_document_became_active()
+    {
+        using var files = new Pages();
+        const string Report = "<title></title><script>document.title = navigation.activation.navigationType + ' ' + (navigation.activation.from ? navigation.activation.from.url.split('/').pop() : 'none')</script>";
+        files.Write("one.html", Report);
+        files.Write("two.html", Report);
+        using var server = await SnapshotHttpServer.StartAsync(files.Directory);
+        var origin = $"http://127.0.0.1:{server.Port}";
+        await using var session = new PageSession();
+
+        var one = (await session.NavigateAsync(origin + "/one.html")).Value;
+        var two = (await session.NavigateAsync(origin + "/two.html")).Value;
+        var back = (await session.BackAsync()).Value;
+        var reload = (await session.ReloadAsync()).Value;
+
+        one.Title.Should().Be("push none");
+        two.Title.Should().Be("push one.html");
+        back.Title.Should().Be("traverse two.html");
+        reload.Title.Should().Be("reload one.html");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-session-" + Guid.NewGuid());

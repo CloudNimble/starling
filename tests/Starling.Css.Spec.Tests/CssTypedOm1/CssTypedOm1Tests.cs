@@ -32,7 +32,7 @@ public sealed class CssTypedOm1Tests
 
     /// <summary>
     /// Parse <c>50%</c> — a percentage token — into
-    /// <see cref="CssUnitValue"/> with Value=50 and Unit="%".
+    /// <see cref="CssUnitValue"/> with Value=50 and Unit="percent".
     /// CSS Typed OM 1 §3.2 / §4.2.
     /// </summary>
     [Spec("css-typed-om-1", "https://www.w3.org/TR/css-typed-om-1/", "parse-percentage")]
@@ -44,7 +44,7 @@ public sealed class CssTypedOm1Tests
         result.Should().BeOfType<CssUnitValue>();
         var unit = (CssUnitValue)result;
         unit.Value.Should().Be(50.0);
-        unit.Unit.Should().Be("%");
+        unit.Unit.Should().Be("percent");
     }
 
     /// <summary>
@@ -81,20 +81,20 @@ public sealed class CssTypedOm1Tests
     }
 
     /// <summary>
-    /// Parse a value that cannot be modelled as a typed value — fall back to
-    /// <see cref="CssUnparsedValue"/> rather than throwing.
-    /// CSS Typed OM 1 §3.2.
+    /// Parse a shorthand value: it reifies as a direct <see cref="CssStyleValue"/>
+    /// that serializes as written, not as a subclass.
+    /// CSS Typed OM 1 §3.2 / §5.
     /// </summary>
     [Spec("css-typed-om-1", "https://www.w3.org/TR/css-typed-om-1/", "parse-fallback")]
     [SpecFact]
     public void Parse_Unmodelable_ReturnsCssUnparsedValue()
     {
-        // "1px solid red" is three tokens — cannot map to a single typed value.
         var result = CssStyleValue.Parse("border", "1px solid red");
 
-        result.Should().BeOfType<CssUnparsedValue>();
-        var unparsed = (CssUnparsedValue)result;
-        unparsed.RawText.Should().Be("1px solid red");
+        result.Should().NotBeAssignableTo<CssNumericValue>();
+        result.Should().NotBeOfType<CssUnparsedValue>();
+        result.Should().NotBeOfType<CssKeywordValue>();
+        result.Stringify().Should().Be("1px solid red");
     }
 
     // ── ToString round-trips — §3 ────────────────────────────────────────────
@@ -111,14 +111,14 @@ public sealed class CssTypedOm1Tests
     }
 
     /// <summary>
-    /// <c>new CssUnitValue(50, "%").ToString()</c> must round-trip to <c>"50%"</c>.
+    /// <c>new CssUnitValue(50, "percent").ToString()</c> must round-trip to <c>"50%"</c>.
     /// CSS Typed OM 1 §4.2.
     /// </summary>
     [Spec("css-typed-om-1", "https://www.w3.org/TR/css-typed-om-1/", "tostring-pct")]
     [SpecFact]
     public void ToString_UnitValue_Percentage_RoundTrips()
     {
-        new CssUnitValue(50, "%").ToString().Should().Be("50%");
+        new CssUnitValue(50, "percent").ToString().Should().Be("50%");
     }
 
     /// <summary>

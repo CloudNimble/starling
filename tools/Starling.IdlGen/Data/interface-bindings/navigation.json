@@ -1,0 +1,50 @@
+{
+  "name": "Navigation",
+  "namespaces": ["Starling.Net"],
+  "exotics": [],
+  "interfaces": [
+    { "name": "Navigation", "implementation": "WindowNavigation" },
+    { "name": "NavigationHistoryEntry", "implementation": "NavigationHistoryEntry" },
+    { "name": "NavigationTransition", "implementation": "NavigationTransition" },
+    { "name": "NavigationActivation", "implementation": "NavigationActivation" },
+    { "name": "NavigateEvent", "implementation": "NavigateEvent" },
+    { "name": "NavigationPrecommitController", "implementation": "NavigationPrecommitController" },
+    { "name": "NavigationDestination", "implementation": "NavigationDestination" },
+    { "name": "NavigationCurrentEntryChangeEvent", "implementation": "NavigationCurrentEntryChangeEvent" }
+  ],
+  "extensions": [],
+  "instanceMembers": [
+    { "interface": "Window", "implementation": "NavigationWindow", "members": ["navigation"] }
+  ],
+  "implementedAs": {},
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "Navigation.entries",
+    "Navigation.updateCurrentEntry",
+    "Navigation.navigate",
+    "Navigation.reload",
+    "Navigation.traverseTo",
+    "Navigation.back",
+    "Navigation.forward",
+    "NavigationHistoryEntry.getState",
+    "NavigationTransition.committed",
+    "NavigationTransition.finished",
+    "NavigateEvent.constructor",
+    "NavigateEvent.signal",
+    "NavigateEvent.info",
+    "NavigateEvent.intercept",
+    "NavigateEvent.scroll",
+    "NavigationPrecommitController.redirect",
+    "NavigationPrecommitController.addHandler",
+    "NavigationDestination.getState",
+    "NavigationCurrentEntryChangeEvent.constructor",
+    "NavigationCurrentEntryChangeEvent.navigationType"
+  ],
+  "notImplemented": [
+    "Navigation.onnavigate",
+    "Navigation.onnavigatesuccess",
+    "Navigation.onnavigateerror",
+    "Navigation.oncurrententrychange",
+    "NavigationHistoryEntry.ondispose"
+  ]
+}

@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
+using System.Text;
+using Starling.Common;
+using Starling.Net;
+using Starling.Net.Http;
+using Starling.Url;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Js.Hosting.Workers;
+
+/// <summary>A worker script body after a successful fetch. <see cref="Url"/>
+/// is the response URL, after redirects.</summary>
+public sealed record WorkerScript(StarlingUrl Url, string Source);
+
+/// <summary>Which of the HTML §10.2.x worker fetch algorithms applies.</summary>
+public enum WorkerScriptKind
+{
+    Unknown = 0,
+
+    /// <summary>"Fetch a classic worker script": same-origin, and the MIME
+    /// check applies to HTTP(S) responses only.</summary>
+    ClassicWorker,
+
+    /// <summary>The top-level script of a module worker: same-origin, and
+    /// every response must have a JavaScript MIME type.</summary>
+    ModuleWorker,
+
+    /// <summary>"Fetch a classic worker-imported script" for
+    /// <c>importScripts()</c>: any origin, and every response must have a
+    /// JavaScript MIME type.</summary>
+    ImportedScript,
+
+    /// <summary>A module that a module worker imports: CORS, and every
+    /// response must have a JavaScript MIME type.</summary>
+    ImportedModule,
+}
+
+/// <summary>
+/// Fetches worker scripts with the request mode and MIME type rules of HTML
+/// §10.2.x. A failure is a network error, described by its message.
+/// </summary>
+public static class WorkerScriptFetch
+{
+    private const int MaxRedirects = 20;
+
+    // MIME Sniffing §4.6: the JavaScript MIME type essences.
+    private static readonly FrozenSet<string> JavaScriptEssences = new[]
+    {
+        "application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
+        "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+        "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
+        "text/x-ecmascript", "text/x-javascript",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Fetch <paramref name="url"/> for a client whose URL is
+    /// <paramref name="clientUrl"/>. For a <c>blob:</c> URL,
+    /// <paramref name="blob"/> is the entry it resolved to when it was
+    /// parsed, or null when it resolved to none. Cancellation throws
+    /// <see cref="OperationCanceledException"/>.</summary>
+    public static async Task<Result<WorkerScript, string>> FetchAsync(
+        StarlingHttpClient http, StarlingUrl url, BlobUrlEntry? blob, StarlingUrl clientUrl, WorkerScriptKind kind, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(clientUrl);
+        if (kind == WorkerScriptKind.Unknown)
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+
+        if (url.IsData)
+        {
+            return DataUrl.TryDecode(url, out var payload)
+                ? Checked(url, payload.MediaType, payload.Bytes, kind, httpResponse: false)
+                : Fail($"Invalid data URL: {url}");
+        }
+
+        if (url.IsBlob)
+        {
+            return FromBlob(url, blob, UrlComponents.Origin(clientUrl), kind);
+        }
+
+        if (url.IsFile)
+        {
+            return clientUrl.IsFile ? await FetchFileAsync(url, kind, ct).ConfigureAwait(false) : Fail($"{url} is a local file and the client is not");
+        }
+
+        if (!url.IsHttp && !url.IsHttps)
+        {
+            return Fail($"Unsupported URL scheme: {url.Scheme}");
+        }
+
+        var clientOrigin = UrlComponents.Origin(clientUrl);
+        var current = url;
+        for (var hop = 0; hop <= MaxRedirects; hop++)
+        {
+            if (kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker
+                && UrlComponents.Origin(current) is var origin && (origin == "null" || origin != clientOrigin))
+            {
+                return Fail($"{current} is not same-origin with {clientOrigin}");
+            }
+
+            var result = await http.GetAsync(current, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (result.IsErr)
+            {
+                return Fail($"Network error {result.Error} for {current}");
+            }
+
+            var response = result.Value;
+            if (response.StatusCode is 301 or 302 or 303 or 307 or 308 && response.Headers.Get("location") is { } location)
+            {
+                var next = UrlParser.Parse(location, current);
+                if (next.IsErr || (!next.Value.IsHttp && !next.Value.IsHttps))
+                {
+                    return Fail($"Invalid redirect from {current}");
+                }
+
+                current = next.Value;
+                continue;
+            }
+
+            if (response.StatusCode is < 200 or > 299)
+            {
+                return Fail($"HTTP {response.StatusCode} for {current}");
+            }
+
+            if (kind == WorkerScriptKind.ImportedModule && !CorsAllows(response.Headers, UrlComponents.Origin(current), clientOrigin))
+            {
+                return Fail($"{current} is cross-origin and its response does not allow {clientOrigin}");
+            }
+
+            return Checked(current, response.Headers.Get("content-type"), response.Body.ToArray(), kind, httpResponse: true);
+        }
+
+        return Fail($"Too many redirects for {url}");
+    }
+
+    /// <summary>MIME Sniffing §4.6: whether the essence of a
+    /// <c>Content-Type</c> value is a JavaScript MIME type.</summary>
+    public static bool IsJavaScriptMimeType(string? contentType)
+    {
+        if (string.IsNullOrEmpty(contentType))
+        {
+            return false;
+        }
+
+        var semicolon = contentType.IndexOf(';', StringComparison.Ordinal);
+        var essence = (semicolon < 0 ? contentType : contentType[..semicolon]).Trim(' ', '\t', '\r', '\n');
+        return JavaScriptEssences.Contains(essence);
+    }
+
+    // Fetch §4.3 "scheme fetch" reads a blob URL from its entry. Only a
+    // no-cors request, as importScripts() makes, may read another origin's blob.
+    private static Result<WorkerScript, string> FromBlob(StarlingUrl url, BlobUrlEntry? blob, string clientOrigin, WorkerScriptKind kind)
+    {
+        if (blob is null)
+        {
+            return Fail($"{url} names no blob");
+        }
+
+        if (kind != WorkerScriptKind.ImportedScript && (clientOrigin == "null" || blob.Origin != clientOrigin))
+        {
+            return Fail($"{url} is not same-origin with {clientOrigin}");
+        }
+
+        return Checked(url, blob.Blob.Type, blob.Blob.Bytes.ToArray(), kind, httpResponse: false);
+    }
+
+    private static async Task<Result<WorkerScript, string>> FetchFileAsync(StarlingUrl url, WorkerScriptKind kind, CancellationToken ct)
+    {
+        var path = url.ToFileSystemPath();
+        if (!File.Exists(path))
+        {
+            return Fail($"File not found: {path}");
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            return Fail(ex.Message);
+        }
+
+        // A file has no Content-Type. Fetch leaves file: responses to the
+        // implementation, which types a script file by its extension.
+        var extension = Path.GetExtension(path);
+        var type = extension.Equals(".js", StringComparison.OrdinalIgnoreCase) || extension.Equals(".mjs", StringComparison.OrdinalIgnoreCase)
+            ? "text/javascript"
+            : null;
+        return Checked(url, type, bytes, kind, httpResponse: false);
+    }
+
+    private static Result<WorkerScript, string> Checked(StarlingUrl url, string? contentType, byte[] body, WorkerScriptKind kind, bool httpResponse)
+    {
+        // HTML "fetch a classic worker script" exempts responses of other
+        // schemes from the MIME check for web compatibility.
+        var checkMime = kind != WorkerScriptKind.ClassicWorker || httpResponse;
+        if (checkMime && !IsJavaScriptMimeType(contentType))
+        {
+            return Fail($"{url} has the MIME type '{contentType}', which is not a JavaScript MIME type");
+        }
+
+        return Result<WorkerScript, string>.Ok(new WorkerScript(url, Utf8Decode(body)));
+    }
+
+    // Encoding §6 "UTF-8 decode": a leading byte order mark is dropped.
+    private static string Utf8Decode(byte[] bytes)
+    {
+        var span = bytes.AsSpan();
+        if (span.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+        {
+            span = span[3..];
+        }
+
+        return Encoding.UTF8.GetString(span);
+    }
+
+    // Fetch §4.9 CORS check: the response allows the request origin.
+    private static bool CorsAllows(HttpHeaders headers, string responseOrigin, string clientOrigin) =>
+        responseOrigin == clientOrigin && clientOrigin != "null"
+        || headers.Get("access-control-allow-origin") is { } allowed && (allowed == "*" || allowed == clientOrigin);
+
+    private static Result<WorkerScript, string> Fail(string message) => Result<WorkerScript, string>.Err(message);
+}

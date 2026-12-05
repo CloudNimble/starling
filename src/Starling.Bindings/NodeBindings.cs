@@ -1027,62 +1027,6 @@ public static class NodeBindings
     internal static JsObject BuildInlineStyleDecl(JsRealm realm, Element element) =>
         CssomBinding.BuildDeclaration(realm, new InlineStyleDeclaration(element));
 
-    /// <summary>CSS Typed OM 1 §6.3 — a mutable <c>StylePropertyMap</c> over the
-    /// element's inline <c>style</c> attribute. <c>get</c>/<c>getAll</c> return
-    /// CSSStyleValue objects (via <see cref="CssBinding"/>); <c>set</c>/<c>append</c>
-    /// accept a CSSStyleValue or a string and serialize back into the attribute.</summary>
-    internal static JsObject BuildInlineStyleMap(JsRealm realm, Element element)
-    {
-        var map = new JsObject(realm.ObjectPrototype);
-        HtmlDomBindings.InstallStylePropertyMap(realm, map, element);
-        InstallStyleMapForEach(realm, map, () => InlineStyleProperties.Entries(element));
-        return map;
-    }
-
-    /// <summary>CSS Typed OM 1 §6.2 — a read-only <c>StylePropertyMapReadOnly</c>
-    /// over the element's computed style, backed by the layout host. Enumeration
-    /// spans the known property set, filtered to properties with a resolved value.</summary>
-    internal static JsObject BuildComputedStyleMap(JsRealm realm, Element element)
-    {
-        var map = new JsObject(realm.ObjectPrototype);
-        var properties = new ComputedStyleProperties(WindowBinding.LayoutHostForRealm(realm), element, Starling.Css.Properties.PropertyRegistry.LonghandNames);
-        HtmlDomBindings.InstallStylePropertyMapReadOnly(realm, map, properties);
-        InstallStyleMapForEach(realm, map, properties.Entries);
-        return map;
-    }
-
-    private static void InstallStyleMapForEach(JsRealm realm, JsObject map, Func<IEnumerable<(string Name, string Value)>> entries) =>
-        EventTargetBinding.DefineMethod(realm, map, "forEach", (_, args) =>
-        {
-            if (args.Length == 0 || !AbstractOperations.IsCallable(args[0]))
-            {
-                return JsValue.Undefined;
-            }
-
-            foreach (var (prop, text) in entries())
-            {
-                AbstractOperations.Call(realm.ActiveVm, args[0], JsValue.Undefined,
-                    new[] { JsValue.Object(CssBinding.WrapDeclaredValue(realm, prop, text)), JsValue.String(prop), JsValue.Object(map) });
-            }
-            return JsValue.Undefined;
-        }, length: 1);
-
-    /// <summary>Coerce a JS argument (CSSStyleValue object or string/number) to
-    /// CSS text for writing into a declaration. Objects are serialized via their
-    /// <c>toString</c> method (CSSStyleValue defines one); primitives use ToString.</summary>
-    internal static string CoerceCssText(JsRealm realm, JsValue v)
-    {
-        if (v.IsObject)
-        {
-            var ts = v.AsObject.Get("toString");
-            if (AbstractOperations.IsCallable(ts))
-            {
-                return JsValue.ToStringValue(AbstractOperations.Call(realm.ActiveVm, ts, v, Array.Empty<JsValue>())).Trim();
-            }
-        }
-        return JsValue.ToStringValue(v).Trim();
-    }
-
     private static string KebabToCamel(string kebab)
     {
         if (kebab.IndexOf('-') < 0)

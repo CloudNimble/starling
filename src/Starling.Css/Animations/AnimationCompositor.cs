@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Css.Cascade;
 using Starling.Css.Properties;
+using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
 
@@ -85,37 +86,11 @@ public sealed class AnimationCompositor
             _beforeChange.AddOrUpdate(element, staticStyle);
         }
 
-        // 3. Collect overrides — union of properties touched by an active
-        //    animation and properties with an active transition. Transition
-        //    wins (§3.2). GetEffective returns null when nothing is in
-        //    flight, so the natural cascade value wins by default.
-        Dictionary<PropertyId, CssValue>? overrides = null;
-        var resolve = KeyframeValueResolver(element, staticStyle);
-
-        foreach (var prop in _animations.ActiveProperties(element))
-        {
-            var animVal = _animations.GetEffective(element, prop, resolve);
-            if (animVal is null)
-            {
-                continue;
-            }
-
-            (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = animVal;
-        }
-
-        foreach (var prop in _transitions.ActiveProperties(element))
-        {
-            var transVal = _transitions.GetEffective(element, prop);
-            if (transVal is null)
-            {
-                continue;
-            }
-
-            (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = transVal;
-        }
-
-        return overrides is null ? staticStyle : staticStyle.WithOverrides(overrides);
+        // 3. Overlay the animation and transition samples. A transition
+        //    applies at the transition origin and wins (§3.2).
+        return Overlay(element, staticStyle);
     }
+
 
     /// <summary>
     /// Sampling-only compose: overlays the current animation + transition
@@ -136,12 +111,21 @@ public sealed class AnimationCompositor
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(baseStyle);
 
+        return Overlay(element, baseStyle);
+    }
+
+    private ComputedStyle Overlay(Element element, ComputedStyle baseStyle)
+    {
         Dictionary<PropertyId, CssValue>? overrides = null;
         var resolve = KeyframeValueResolver(element, baseStyle);
 
+        // Each effect composites over the underlying value: the cascaded
+        // value, or the result of the effects before it (Web Animations 1 §5.4).
         foreach (var prop in _animations.ActiveProperties(element))
         {
-            var animVal = _animations.GetEffective(element, prop, resolve);
+            var animVal = baseStyle.TryGet(prop, out var underlying)
+                ? _animations.GetEffective(element, prop, underlying, resolve)
+                : _animations.GetEffective(element, prop, resolve);
             if (animVal is null)
             {
                 continue;
@@ -163,6 +147,48 @@ public sealed class AnimationCompositor
 
         return overrides is null ? baseStyle : baseStyle.WithOverrides(overrides);
     }
+
+    /// <summary>
+    /// Overlays the script animation effects that target the
+    /// <paramref name="pseudo"/> of <paramref name="element"/> onto its
+    /// computed <paramref name="pseudoStyle"/>. Returns
+    /// <paramref name="pseudoStyle"/> when none applies.
+    /// </summary>
+    public ComputedStyle SamplePseudoElement(Element element, PseudoElement pseudo, ComputedStyle pseudoStyle)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(pseudoStyle);
+        var selector = pseudo switch
+        {
+            PseudoElement.Before => "::before",
+            PseudoElement.After => "::after",
+            PseudoElement.Marker => "::marker",
+            _ => null,
+        };
+        if (selector is null)
+        {
+            return pseudoStyle;
+        }
+
+        var document = _animations.Document;
+        var resolve = KeyframeValueResolver(element, pseudoStyle);
+        Dictionary<PropertyId, CssValue>? overrides = null;
+        foreach (var prop in document.AnimatedProperties(element, selector))
+        {
+            var underlying = pseudoStyle.TryGet(prop, out var value) ? value : null;
+            if (document.Sample(element, selector, prop, underlying, resolve) is { } sampled)
+            {
+                (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = sampled;
+            }
+        }
+
+        return overrides is null ? pseudoStyle : pseudoStyle.WithOverrides(overrides);
+    }
+
+    /// <summary>True when a script animation in effect targets a
+    /// pseudo-element of <paramref name="element"/>, so a frame must rebuild
+    /// the element's generated boxes.</summary>
+    public bool AnimatesPseudoElement(Element element) => _animations.Document.AnimatesPseudoElement(element);
 
     // Keyframe values are recomputed against the element's current custom
     // properties on every sample, as computed keyframes are live

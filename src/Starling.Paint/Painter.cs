@@ -30,13 +30,6 @@ public sealed class Painter
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
 
-    // One animation timeline per document, kept alive across the per-layout
-    // StyleEngine rebuilds. Every StyleEngine this painter builds for a given
-    // document shares its timeline, so animation/transition playback survives
-    // relayouts instead of restarting each pass. Weak-keyed so the timeline GCs
-    // with its document.
-    private readonly ConditionalWeakTable<Document, AnimationTimeline> _timelines = new();
-
     public Painter(FontResolver? fonts = null, ILoggerFactory? loggerFactory = null)
     {
         _fonts = fonts ?? FontResolver.Default;
@@ -45,15 +38,10 @@ public sealed class Painter
     }
 
     /// <summary>The persistent <see cref="AnimationTimeline"/> for
-    /// <paramref name="document"/>, created on first use. The engine grabs this
-    /// to register Web Animations API (<c>element.animate</c>) animations into
-    /// the same long-lived <see cref="AnimationEngine"/> the cascade samples,
-    /// without going through a per-layout re-import.</summary>
-    public AnimationTimeline GetAnimationTimeline(Document document)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-        return _timelines.GetValue(document, static _ => new AnimationTimeline());
-    }
+    /// <paramref name="document"/>, shared with its script realm and kept
+    /// across the per-layout <see cref="StyleEngine"/> rebuilds, so playback
+    /// survives relayouts.</summary>
+    public AnimationTimeline GetAnimationTimeline(Document document) => AnimationTimeline.For(document);
 
     /// <summary>
     /// Run the full pipeline: build a box tree, lay it out, build a paint

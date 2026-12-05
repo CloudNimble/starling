@@ -8,12 +8,10 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings;
 
 /// <summary>
-/// The <c>window.CSS</c> namespace + <c>CSSStyleValue</c> global. Exposes the
-/// Starling CSS Typed OM value model (CSS Typed OM 1) and the <c>@property</c>
-/// registration API (CSS Properties and Values API 1) to scripts. Pure model
-/// exposure: the numeric factories and <see cref="CssStyleValue.Parse"/> reuse
-/// <c>Starling.Css.TypedOm</c>, and <c>registerProperty</c> applies the same
-/// descriptor-validity rules as the <c>@property</c> at-rule parser.
+/// The <c>window.CSS</c> namespace: the CSS Typed OM 1 unit factories,
+/// <c>CSS.escape</c>, <c>CSS.supports</c> and <c>CSS.registerProperty</c>.
+/// <c>registerProperty</c> applies the same descriptor rules as the
+/// <c>@property</c> at-rule parser.
 /// </summary>
 internal static class CssBinding
 {
@@ -24,18 +22,16 @@ internal static class CssBinding
 
         var css = new JsObject(realm.ObjectPrototype);
 
-        // CSS Typed OM 1 §4.1 — numeric value factories. Each returns a
-        // CSSUnitValue-shaped object {value, unit, toString()}.
-        DefineUnitFactory(realm, css, "number", "number");
-        DefineUnitFactory(realm, css, "px", "px");
-        DefineUnitFactory(realm, css, "percent", "%");
-        DefineUnitFactory(realm, css, "em", "em");
-        DefineUnitFactory(realm, css, "rem", "rem");
-        DefineUnitFactory(realm, css, "vw", "vw");
-        DefineUnitFactory(realm, css, "vh", "vh");
-        DefineUnitFactory(realm, css, "deg", "deg");
-        DefineUnitFactory(realm, css, "s", "s");
-        DefineUnitFactory(realm, css, "ms", "ms");
+        // CSS Typed OM 1 § 4.3.2: each factory returns a new CSSUnitValue in its unit.
+        TypedOmBindings.Install(realm);
+        foreach (var unit in CssUnitValue.FactoryUnits)
+        {
+            EventTargetBinding.DefineMethod(realm, css, unit, (_, args) =>
+            {
+                IdlMarshal.RequireArguments(realm, args, 1, "CSS", unit);
+                return IdlInterfaces.Wrap(realm, new CssUnitValue(IdlMarshal.ToDouble(realm, args[0]), unit));
+            }, length: 1);
+        }
 
         // CSSOM §2.1 — CSS.escape(ident).
         EventTargetBinding.DefineMethod(realm, css, "escape", (_, args) =>
@@ -87,44 +83,6 @@ internal static class CssBinding
 
         global.DefineOwnProperty("CSS",
             PropertyDescriptor.Data(JsValue.Object(css), writable: true, enumerable: false, configurable: true));
-
-        // CSS Typed OM 1 §3.2 — CSSStyleValue.parse(property, cssText).
-        var styleValue = new JsObject(realm.ObjectPrototype);
-        EventTargetBinding.DefineMethod(realm, styleValue, "parse", (_, args) =>
-        {
-            var prop = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : string.Empty;
-            var text = args.Length > 1 ? IdlMarshal.ToDomString(realm, args[1]) : string.Empty;
-            return JsValue.Object(BuildStyleValue(realm, CssStyleValue.Parse(prop, text)));
-        }, length: 2);
-        global.DefineOwnProperty("CSSStyleValue",
-            PropertyDescriptor.Data(JsValue.Object(styleValue), writable: true, enumerable: false, configurable: true));
-    }
-
-    /// <summary>Wrap a declared CSS value (property + cssText) as a CSSStyleValue
-    /// object, reusing <see cref="CssStyleValue.Parse"/>. Used by the Typed OM
-    /// style maps (<c>attributeStyleMap</c> / <c>computedStyleMap</c>).</summary>
-    internal static JsObject WrapDeclaredValue(JsRealm realm, string property, string cssText)
-        => BuildStyleValue(realm, CssStyleValue.Parse(property, cssText));
-
-    private static void DefineUnitFactory(JsRealm realm, JsObject css, string name, string unit)
-        => EventTargetBinding.DefineMethod(realm, css, name, (_, args) =>
-            JsValue.Object(BuildStyleValue(realm, new CssUnitValue(args.Length > 0 ? JsValue.ToNumber(args[0]) : 0, unit))), length: 1);
-
-    private static JsObject BuildStyleValue(JsRealm realm, CssStyleValue value)
-    {
-        var o = new JsObject(realm.ObjectPrototype);
-        if (value is CssUnitValue unit)
-        {
-            o.DefineOwnProperty("value", PropertyDescriptor.Data(JsValue.Number(unit.Value), writable: true, enumerable: true, configurable: true));
-            o.DefineOwnProperty("unit", PropertyDescriptor.Data(JsValue.String(unit.Unit), writable: true, enumerable: true, configurable: true));
-        }
-        else if (value is CssKeywordValue keyword)
-        {
-            o.DefineOwnProperty("value", PropertyDescriptor.Data(JsValue.String(keyword.Value), writable: true, enumerable: true, configurable: true));
-        }
-
-        EventTargetBinding.DefineMethod(realm, o, "toString", (_, _) => JsValue.String(value.ToString()), length: 0);
-        return o;
     }
 
     private static string? GetString(JsObject obj, string name)
