@@ -59,7 +59,7 @@ internal sealed class DedicatedWorkerScope
         _location = new WorkerLocation(_url);
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, thread.Termination);
+        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http);
         _modules = new ModuleLoader(_runtime, _moduleHost);
     }
 
