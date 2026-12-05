@@ -132,8 +132,11 @@ internal static partial class ReadableStreamOps
         private void CancelSource()
         {
             var compositeReason = JsValue.Object(new JsArray(_realm, [_reason1, _reason2]));
-            var cancelResult = ReadableStreamCancel(stream, compositeReason);
-            ResolveCancelPromise(JsValue.Object(cancelResult));
+            StreamNesting.Run(_realm, () =>
+            {
+                var cancelResult = ReadableStreamCancel(stream, compositeReason);
+                ResolveCancelPromise(JsValue.Object(cancelResult));
+            });
         }
 
         private void ResolveCancelPromise(JsValue value)
@@ -429,8 +432,11 @@ internal static partial class ReadableStreamOps
         private void CancelSource()
         {
             var compositeReason = JsValue.Object(new JsArray(_realm, [_reason1, _reason2]));
-            var cancelResult = ReadableStreamCancel(stream, compositeReason);
-            ResolveCancelPromise(JsValue.Object(cancelResult));
+            StreamNesting.Run(_realm, () =>
+            {
+                var cancelResult = ReadableStreamCancel(stream, compositeReason);
+                ResolveCancelPromise(JsValue.Object(cancelResult));
+            });
         }
 
         private void ResolveCancelPromise(JsValue value)

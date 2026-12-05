@@ -189,8 +189,9 @@ internal static class StreamSupport
 
 /// <summary>
 /// Runs stream steps that can start the same steps on another stream. A tee
-/// branch pulls from its parent within its own pull, and a parent that closes
-/// closes its branches within its close steps, so a chain of tees nests one
+/// branch pulls from its parent within its own pull, a parent that closes
+/// closes its branches within its close steps, and canceling both branches
+/// cancels the parent within the cancel steps, so a chain of tees nests one
 /// set of native frames per link. Past <see cref="MaxNesting"/> nested steps,
 /// the next step runs in a microtask from a shallow stack instead. The streams
 /// give the same chunks in the same order, later.

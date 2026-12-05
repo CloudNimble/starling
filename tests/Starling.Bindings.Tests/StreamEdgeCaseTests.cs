@@ -311,4 +311,21 @@ public sealed class StreamEdgeCaseTests
 
         page.Log.Should().Equal("1 2");
     }
+    [SpecFact]
+    [Spec("streams", TeeUrl, TeeSection)]
+    [DataRow("default")]
+    [DataRow("bytes")]
+    public void Canceling_the_end_of_a_long_tee_chain_reaches_the_source(string kind)
+    {
+        using var page = new SessionPage();
+        page.Run($$"""
+            const type = '{{kind}}' === 'bytes' ? 'bytes' : undefined;
+            let s = new ReadableStream({ type, cancel(reason) { log('source ' + Array.isArray(reason[0]) + ' ' + reason[1]); } });
+            for (let i = 0; i < 100000; i++) { const t = s.tee(); t[1].cancel('other'); s = t[0]; }
+            s.cancel('end').then(() => log('canceled'), e => log(e.name));
+            """);
+        page.PumpUntilIdle();
+
+        page.Log.Should().Equal("source true other", "canceled");
+    }
 }
