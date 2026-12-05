@@ -284,7 +284,7 @@ public static class FontFaceParser
     /// format or tech the grammar does not define, is dropped and the others
     /// stand.
     /// </summary>
-    private static List<FontFaceSource> ParseSrc(IReadOnlyList<CssComponentValue> value)
+    internal static List<FontFaceSource> ParseSrc(IReadOnlyList<CssComponentValue> value)
     {
         var sources = new List<FontFaceSource>();
         foreach (var entry in SplitOnComma(value))
