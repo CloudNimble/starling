@@ -214,7 +214,7 @@ public class JsCompilerTests
     [TestMethod]
     public void Postfix_increment_on_local_dups_before_mutation()
     {
-        var d = DisassembleNestedFunction(Compile("function f(){ var x = 0; x++; return x; }"));
+        var d = DisassembleNestedFunction(Compile("function f(){ var x = 0; var y = x++; return y; }"));
         d.Should().Contain("Dup").And.Contain("Inc").And.Contain("StoreLocal");
     }
 

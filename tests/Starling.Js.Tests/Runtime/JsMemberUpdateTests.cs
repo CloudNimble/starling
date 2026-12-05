@@ -293,6 +293,111 @@ public class JsMemberUpdateTests
             """).AsString.Should().Be("function");
 
     // -----------------------------------------------------------------
+    //  Updates whose result is discarded: expression statements, the
+    //  for-update clause and the left operand of a comma
+    // -----------------------------------------------------------------
+
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-postfix-increment-operator", "13.4.2 Postfix Increment Operator")]
+    [TestMethod]
+    public void Discarded_update_calls_valueOf_once_per_target()
+        => Eval("""
+            var calls = 0;
+            function counted() { return { valueOf: function () { calls++; return 1; } }; }
+            var g = counted(); g++;
+            var h = counted(); --h;
+            var r = (function () {
+                var l = counted(); l++;
+                let u = counted();
+                (function () { u--; })();
+                var o = { p: counted() }; o.p++;
+                var q = { p: counted() }; q['p']--;
+                var s = counted(); (s++, 0);
+                for (var n = 0, m = counted(); n < 1; n++, m++) {}
+                return [l, u, o.p, q.p, s, m].join();
+            })();
+            calls + ':' + g + ',' + h + ',' + r;
+            """).AsString.Should().Be("8:2,0,2,0,2,0,2,2");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-postfix-increment-operator", "13.4.2 Postfix Increment Operator")]
+    [TestMethod]
+    public void Discarded_update_of_BigInt_stays_BigInt()
+        => Eval("""
+            var g = 1n; g++; ++g; g--;
+            (function () {
+                var l = 1n; l++;
+                let c = 5n;
+                (function () { c--; })();
+                var o = { p: 1n }; o.p++;
+                for (var i = 0n; i < 3n; i++) {}
+                return [typeof l, l, c, o.p, i].join();
+            })() + '|' + typeof g + ' ' + g;
+            """).AsString.Should().Be("bigint,2,4,2,3|bigint 2");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-declarative-environment-records-setmutablebinding-n-v-s", "9.1.1.1.5 SetMutableBinding")]
+    [TestMethod]
+    public void Discarded_update_or_assignment_of_const_throws_TypeError()
+        => Eval("""
+            var out = [];
+            function attempt(f) {
+                try { f(); out.push('no throw'); } catch (e) { out.push(e.constructor.name); }
+            }
+            (function () {
+                const c = 1;
+                attempt(function () { c++; });
+                attempt(function () { (function () { --c; })(); });
+                const d = { valueOf: function () { out.push('valueOf'); return 1; } };
+                try { d--; } catch (e) { out.push(e.constructor.name); }
+                try { c = 5; } catch (e) { out.push(e.constructor.name); }
+                try { c += 1; } catch (e) { out.push(e.constructor.name); }
+                out.push(c);
+            })();
+            out.join();
+            """).AsString.Should().Be("TypeError,TypeError,valueOf,TypeError,TypeError,TypeError,1");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-declarative-environment-records-getbindingvalue-n-s", "9.1.1.1.6 GetBindingValue")]
+    [TestMethod]
+    public void Discarded_update_or_assignment_before_initialization_throws_ReferenceError()
+        => Eval("""
+            var out = [];
+            function attempt(f) {
+                try { f(); out.push('no throw'); } catch (e) { out.push(e.constructor.name); }
+            }
+            attempt(function () { x++; let x = 1; });
+            attempt(function () { w--; let w = 1; function read() { return w; } });
+            attempt(function () { (function () { ++y; })(); let y = 1; });
+            attempt(function () { z = 1; let z; });
+            attempt(function () { v += 1; let v = 1; });
+            out.join();
+            """).AsString.Should().Be("ReferenceError,ReferenceError,ReferenceError,ReferenceError,ReferenceError");
+
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-postfix-increment-operator", "13.4.2 Postfix Increment Operator")]
+    [TestMethod]
+    public void Discarded_updates_and_assignments_of_script_globals()
+    {
+        var vm = new JsVm(new JsRuntime());
+        vm.Run(JsCompiler.Compile(new JsParser("""
+            var calls = 0;
+            var g = { valueOf: function () { calls++; return 1; } };
+            g++; g++;
+            var s = 0;
+            for (var i = 0; i < 4; i++) { s += i; }
+            let b = 1n; b++;
+            const k = 1;
+            var constError = '';
+            try { k++; } catch (e) { constError = e.constructor.name; }
+            """).ParseProgram()));
+
+        var global = vm.Realm.GlobalObject;
+        string.Join(",",
+                JsValue.ToStringValue(global.Get("calls")),
+                JsValue.ToStringValue(global.Get("g")),
+                JsValue.ToStringValue(global.Get("s")),
+                JsValue.ToStringValue(global.Get("i")),
+                JsValue.ToStringValue(global.Get("constError")))
+            .Should().Be("1,3,6,4,TypeError");
+    }
+
+    // -----------------------------------------------------------------
     //  Helpers
     // -----------------------------------------------------------------
 
