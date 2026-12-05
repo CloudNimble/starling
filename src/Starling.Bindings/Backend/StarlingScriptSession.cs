@@ -157,7 +157,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             (url, token) => _fetcher(url, token));
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http, options.AbortToken);
+        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         Sessions.AddOrUpdate(_runtime.Realm, this);
         IFrameBinding.RegisterWindowFactory(_runtime.Realm, CreateFrameWindow);
@@ -253,7 +253,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             Starling.Js.Bytecode.Chunk chunk;
             using (StarlingTelemetry.Span("js", "parse+compile"))
             {
-                var program = new JsParser(source).ParseProgram();
+                var program = ParsedSourceCache.Shared.ParseScript(source);
                 chunk = JsCompiler.Compile(program, label);
             }
             var vm = new JsVm(_runtime);

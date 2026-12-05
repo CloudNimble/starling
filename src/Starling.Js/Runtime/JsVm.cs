@@ -202,6 +202,118 @@ public sealed partial class JsVm
         return true;
     }
 
+    /// <summary>A named read that the fast paths in the dispatch loop did not
+    /// answer: a hit on a data property of a dictionary-mode prototype, or a
+    /// miss, which resolves the property and refills the site's cache.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private JsValue LoadPropertyOutOfLine(Chunk chunk, int cacheId, JsObject o, string name)
+    {
+        var shape = o.Shape;
+        if (shape is null || !o.SupportsInlineCache)
+        {
+            return AbstractOperations.Get(this, o, name);
+        }
+
+        ref readonly var ic = ref chunk.Caches[cacheId];
+        if (ic.Kind == InlineCacheKind.ProtoDictionaryData
+            && ReferenceEquals(shape, ic.Shape) && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
+            && ic.Target!.Shape is null && ic.Target.TryGetDictionaryProperty(name, out var cached) && !cached.IsAccessor)
+        {
+            return cached.Value;
+        }
+
+        // One walk both resolves the read and describes it for the cache. It
+        // reads each object's storage directly, which is [[GetOwnProperty]]
+        // for every object that supports inline caches; any other object
+        // sends the read to the generic [[Get]].
+        if (shape.TryGet(name, out var own))
+        {
+            chunk.Caches[cacheId] = InlineCache.OwnSlot(shape, own.Slot);
+            return o.ReadSlot(own.Slot);
+        }
+
+        var unshadowedNames = o.HasUnshadowedNames;
+        var proto = o.Prototype;
+        var epoch = JsObject.ProtoEpoch;
+        for (var holder = proto; holder is not null; holder = holder.Prototype)
+        {
+            if (!holder.SupportsInlineCache)
+            {
+                return AbstractOperations.Get(this, o, name);
+            }
+
+            unshadowedNames |= holder.HasUnshadowedNames;
+            if (holder.Shape is { } holderShape)
+            {
+                if (holderShape.TryGet(name, out var slot))
+                {
+                    chunk.Caches[cacheId] = InlineCache.ProtoSlot(shape, proto!, epoch, holder, slot.Slot);
+                    return holder.ReadSlot(slot.Slot);
+                }
+
+                continue;
+            }
+
+            if (!holder.TryGetDictionaryProperty(name, out var found))
+            {
+                continue;
+            }
+
+            if (!found.IsAccessor)
+            {
+                chunk.Caches[cacheId] = InlineCache.ProtoDictionaryData(shape, proto!, epoch, holder);
+                return found.Value;
+            }
+
+            if (found.Getter is null)
+            {
+                return JsValue.Undefined;
+            }
+
+            // Filled before the call: a getter that changes the chain bumps
+            // the epoch, which retires this entry.
+            chunk.Caches[cacheId] = InlineCache.ProtoGetter(shape, proto!, epoch, found.Getter);
+            return AbstractOperations.Call(this, JsValue.Object(found.Getter), JsValue.Object(o), Array.Empty<JsValue>());
+        }
+
+        return unshadowedNames ? AbstractOperations.Get(this, o, name) : JsValue.Undefined;
+    }
+
+    /// <summary>A named write that missed the site's cache: runs [[Set]], then
+    /// caches a write to an existing slot or an add transition.
+    /// <paramref name="shape"/> is the receiver's shape before the write.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void StorePropertyOutOfLine(Chunk chunk, int cacheId, JsObject o, Shape shape, string name, JsValue value, bool strict)
+    {
+        if (!AbstractOperations.Set(this, o, name, value))
+        {
+            if (strict)
+            {
+                throw new JsThrow(_runtime.Realm.NewTypeError(
+                    "Cannot assign to read-only property '" + name + "'"));
+            }
+
+            return;
+        }
+
+        var after = o.Shape;
+        if (after is null || !o.SupportsInlineCache || !after.TryGet(name, out var p) || !p.Writable)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(after, shape))
+        {
+            chunk.Caches[cacheId] = InlineCache.StoreSlot(shape, p.Slot);
+        }
+        else if (ChainSupportsInlineCache(o.Prototype))
+        {
+            // An add transition skips [[Set]] on the prototype chain, so it is
+            // cached only when no object on the chain has its own [[Set]].
+            chunk.Caches[cacheId] = InlineCache.StoreAdd(shape, o.Prototype, JsObject.ProtoEpoch, after, p.Slot);
+        }
+    }
+
     /// <summary>The prototype that hosts the methods of a primitive value, or
     /// null if not a primitive with a wrapper prototype. Used to resolve a
     /// property on a primitive without allocating a wrapper object.</summary>
@@ -496,7 +608,7 @@ public sealed partial class JsVm
         // function leaves `this` as the passed value (undefined/null). Arrows
         // capture `this` lexically and ignore this argument; class constructors
         // only run via [[Construct]] with a real `this`, so neither is affected.
-        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.Body.IsStrict
+        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.IsStrict
             && !thisValue.IsObject)
         {
             // Nullish binds the global; any other primitive is boxed in the
@@ -1439,39 +1551,36 @@ public sealed partial class JsVm
                                 var sh = o.Shape;
                                 if (cacheId != 0xFFFF)
                                 {
-                                    var ic = chunk.Caches[cacheId];
+                                    // Slot reads and getter calls are answered here.
+                                    // Dictionary-mode holders and every miss go out
+                                    // of line, to keep their locals off this frame.
+                                    ref readonly var ic = ref chunk.Caches[cacheId];
                                     if (sh is not null && ReferenceEquals(sh, ic.Shape) && o.SupportsInlineCache)
                                     {
-                                        // Own data property at a known slot.
-                                        if (ic.Holder is null) { Push(frame, ref stack, ref sp, ref maxSp, o.ReadSlot(ic.Slot)); break; }
-                                        // One-hop inherited data property. Same shape proves
-                                        // no own shadow; same direct prototype proves the
-                                        // same chain; unchanged epoch proves the holder
-                                        // still has the property at that slot.
-                                        if (ReferenceEquals(o.Prototype, ic.Holder) && ic.Epoch == JsObject.ProtoEpoch)
+                                        if (ic.Kind == InlineCacheKind.OwnSlot)
                                         {
-                                            Push(frame, ref stack, ref sp, ref maxSp, ic.Holder.ReadSlot(ic.Slot));
+                                            Push(frame, ref stack, ref sp, ref maxSp, o.ReadSlot(ic.Slot));
                                             break;
                                         }
-                                    }
-                                    var result = AbstractOperations.Get(this, o, name);
-                                    if (sh is not null && o.SupportsInlineCache)
-                                    {
-                                        if (sh.TryGet(name, out var ownHit))
+
+                                        if (ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch)
                                         {
-                                            chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = ownHit.Slot };
-                                        }
-                                        else if (o.Prototype is { Shape: { } dsh } dp && dp.SupportsInlineCache
-                                            && dsh.TryGet(name, out var pp))
-                                        {
-                                            // Property lives on the DIRECT prototype as fast
-                                            // data (one hop). Multi-hop and accessor/dict
-                                            // holders are left to the slow path.
-                                            chunk.Caches[cacheId] = new InlineCache
-                                            { Shape = sh, Slot = pp.Slot, Holder = dp, Epoch = JsObject.ProtoEpoch };
+                                            if (ic.Kind == InlineCacheKind.ProtoSlot)
+                                            {
+                                                Push(frame, ref stack, ref sp, ref maxSp, ic.Target!.ReadSlot(ic.Slot));
+                                                break;
+                                            }
+
+                                            if (ic.Kind == InlineCacheKind.ProtoGetter)
+                                            {
+                                                Push(frame, ref stack, ref sp, ref maxSp,
+                                                    AbstractOperations.Call(this, JsValue.Object(ic.Target!), obj, Array.Empty<JsValue>()));
+                                                break;
+                                            }
                                         }
                                     }
-                                    Push(frame, ref stack, ref sp, ref maxSp, result);
+
+                                    Push(frame, ref stack, ref sp, ref maxSp, LoadPropertyOutOfLine(chunk, cacheId, o, name));
                                     break;
                                 }
                                 Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, o, name));
@@ -1524,13 +1633,13 @@ public sealed partial class JsVm
                                 var sh = o.Shape;
                                 if (cacheId != 0xFFFF && sh is not null && o.SupportsInlineCache)
                                 {
-                                    var ic = chunk.Caches[cacheId];
+                                    ref readonly var ic = ref chunk.Caches[cacheId];
                                     if (ReferenceEquals(sh, ic.Shape))
                                     {
                                         // Write an existing own writable data slot — an own
                                         // writable data property shadows the chain, so this
                                         // is safe regardless of the prototype.
-                                        if (ic.NextShape is null)
+                                        if (ic.Kind == InlineCacheKind.StoreSlot)
                                         {
                                             o.WriteSlot(ic.Slot, value);
                                             Push(frame, ref stack, ref sp, ref maxSp, value);
@@ -1539,44 +1648,19 @@ public sealed partial class JsVm
                                         // Add a new property via the cached transition.
                                         // Valid only for the same direct prototype (same
                                         // chain) with an unchanged epoch (no inherited
-                                        // setter / non-writable data appeared for this name).
-                                        if (ReferenceEquals(o.Prototype, ic.Holder) && ic.Epoch == JsObject.ProtoEpoch)
+                                        // setter / non-writable data appeared for this name),
+                                        // and for a receiver whose shape proves the name is
+                                        // not one of its own.
+                                        if (ic.Kind == InlineCacheKind.StoreAdd
+                                            && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
+                                            && !o.HasUnshadowedNames)
                                         {
-                                            o.FastAdd(ic.NextShape, ic.Slot, value);
+                                            o.FastAdd(ic.NextShape!, ic.Slot, value);
                                             Push(frame, ref stack, ref sp, ref maxSp, value);
                                             break;
                                         }
                                     }
-                                    // Miss: run the spec [[Set]], then cache an existing-slot
-                                    // write or an add transition.
-                                    var okIc = AbstractOperations.Set(this, o, name, value);
-                                    if (!okIc)
-                                    {
-                                        if (frame.FrameStrict)
-                                        {
-                                            throw new JsThrow(_runtime.Realm.NewTypeError(
-                                                "Cannot assign to read-only property '" + name + "'"));
-                                        }
-                                    }
-                                    else
-                                    {
-                                        var after = o.Shape;
-                                        if (after is not null && o.SupportsInlineCache
-                                            && after.TryGet(name, out var p) && p.Writable)
-                                        {
-                                            // An add transition skips [[Set]] on the prototype chain,
-                                            // so it is cached only when no object on the chain has its
-                                            // own [[Set]] (a Proxy's set trap must run on every add).
-                                            if (ReferenceEquals(after, sh))
-                                            {
-                                                chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot };
-                                            }
-                                            else if (ChainSupportsInlineCache(o.Prototype))
-                                            {
-                                                chunk.Caches[cacheId] = new InlineCache { Shape = sh, Slot = p.Slot, NextShape = after, Holder = o.Prototype, Epoch = JsObject.ProtoEpoch };
-                                            }
-                                        }
-                                    }
+                                    StorePropertyOutOfLine(chunk, cacheId, o, sh, name, value, frame.FrameStrict);
                                     Push(frame, ref stack, ref sp, ref maxSp, value);
                                     break;
                                 }
@@ -1819,18 +1903,18 @@ public sealed partial class JsVm
                             fn.PrivateNameMap = CurrentPrivateNameMap(frame);
                             // §14.11 / §10.2.1 — capture the active with-objects so the
                             // function body resolves free identifiers against them.
-                            if (template.Body.CapturesWith && frame.WithStack is { Count: > 0 })
+                            if (template.CapturesWith && frame.WithStack is { Count: > 0 })
                             {
                                 fn.CapturedWith = frame.WithStack.ToArray();
                             }
                             // wp:M3-64 — §14.2 / §13.2.5: an arrow inherits the enclosing
                             // method's [[HomeObject]] lexically so `super.x` inside it
                             // resolves against the enclosing method's home object.
-                            if (template.Body.IsArrow && frame.CurrentFunction?.HomeObject is { } h1)
+                            if (template.IsArrow && frame.CurrentFunction?.HomeObject is { } h1)
                             {
                                 fn.HomeObject = h1;
                             }
-                            if (template.Body.IsArrow)
+                            if (template.IsArrow)
                             {
                                 StampArrowLexicalContext(fn, frame);
                             }
@@ -1840,7 +1924,7 @@ public sealed partial class JsVm
                             // "inside-initializer" status lexically, so a deferred direct
                             // eval in its body still hits the ContainsArguments early error
                             // when the arrow is later invoked.
-                            if (template.Body.IsArrow && frame.InitDepth > 0)
+                            if (template.IsArrow && frame.InitDepth > 0)
                             {
                                 fn.InInitializer = true;
                             }
@@ -1883,24 +1967,24 @@ public sealed partial class JsVm
                             // §14.11 / §10.2.1 — capture the active with-objects (see
                             // LoadFunction) so the closure body resolves free identifiers
                             // against the enclosing object Environment Records.
-                            if (template.Body.CapturesWith && frame.WithStack is { Count: > 0 })
+                            if (template.CapturesWith && frame.WithStack is { Count: > 0 })
                             {
                                 closure.CapturedWith = frame.WithStack.ToArray();
                             }
                             // wp:M3-64 — an arrow closure inherits the enclosing method's
                             // [[HomeObject]] lexically for `super.x` (see LoadFunction).
-                            if (template.Body.IsArrow && frame.CurrentFunction?.HomeObject is { } h2)
+                            if (template.IsArrow && frame.CurrentFunction?.HomeObject is { } h2)
                             {
                                 closure.HomeObject = h2;
                             }
-                            if (template.Body.IsArrow)
+                            if (template.IsArrow)
                             {
                                 StampArrowLexicalContext(closure, frame);
                             }
                             // wp:M3-81 — an arrow closure created inside an initializer
                             // region inherits the inside-initializer status (see
                             // LoadFunction) for the eval ContainsArguments early error.
-                            if (template.Body.IsArrow && frame.InitDepth > 0)
+                            if (template.IsArrow && frame.InitDepth > 0)
                             {
                                 closure.InInitializer = true;
                             }
@@ -2616,7 +2700,7 @@ public sealed partial class JsVm
     private static void StampArrowLexicalContext(JsFunction arrow, CallFrame frame)
     {
         arrow.LexicalNewTarget = frame.NewTarget;
-        arrow.LexicalThis = frame.CurrentFunction is { Body.IsArrow: true } enclosingArrow
+        arrow.LexicalThis = frame.CurrentFunction is { IsArrow: true } enclosingArrow
             ? enclosingArrow.LexicalThis
             : frame.ThisV;
         arrow.LexicalCtorFrame = frame.CurrentFunction is { } cur
@@ -2658,7 +2742,7 @@ public sealed partial class JsVm
     {
         // §13.3.7.3 MakeSuperPropertyReference — the receiver is
         // GetThisBinding of the nearest non-arrow function environment.
-        var thisV = frame.CurrentFunction is { Body.IsArrow: true } arrow
+        var thisV = frame.CurrentFunction is { IsArrow: true } arrow
             ? arrow.LexicalCtorFrame?.ThisV ?? arrow.LexicalThis
             : frame.ThisV;
         if (thisV.IsObject
@@ -5325,7 +5409,7 @@ public sealed partial class JsVm
         }
         // §10.2.1.2 OrdinaryCallBindThis — same sloppy-this coercion as
         // CallFunctionLocal: nullish binds the global, other primitives box.
-        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.Body.IsStrict
+        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.IsStrict
             && !thisValue.IsObject)
         {
             thisValue = thisValue.IsNullish
@@ -5359,7 +5443,7 @@ public sealed partial class JsVm
         pushed = null!;
         // An arrow or a method has no [[Construct]]; the barrier path's
         // Construct throws the TypeError.
-        if (!IsTrampolinable(ctor, out var fn) || fn.Body.IsArrow || fn.IsMethodDefinition)
+        if (!IsTrampolinable(ctor, out var fn) || fn.IsArrow || fn.IsMethodDefinition)
         {
             return false;
         }

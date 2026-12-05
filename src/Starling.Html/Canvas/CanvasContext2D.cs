@@ -113,7 +113,8 @@ public abstract class CanvasContext2D
     public CanvasContextSettings Settings { get; }
 
     /// <summary>HTML §4.12.5.1: false once content from another origin was
-    /// drawn, after which script cannot read the pixels back.</summary>
+    /// drawn, after which script cannot read the pixels back. Only
+    /// <see cref="NewBitmap"/> sets it back to true.</summary>
     public bool OriginClean { get; private set; } = true;
 
     /// <summary>The bitmap width in pixels.</summary>
@@ -148,7 +149,7 @@ public abstract class CanvasContext2D
     private protected void ResizeBitmap(int width, int height)
     {
         (BitmapWidth, BitmapHeight) = (width, height);
-        _surface = null;
+        NewBitmap();
         ResetState();
     }
 
@@ -159,8 +160,7 @@ public abstract class CanvasContext2D
     {
         var image = Surface?.Snapshot();
         var originClean = OriginClean;
-        _surface = null;
-        OriginClean = true;
+        NewBitmap();
         Changed();
         return image is null ? null : new CanvasImage(image, originClean);
     }
@@ -279,7 +279,7 @@ public abstract class CanvasContext2D
 
     public void SetStrokeStyle(CanvasPattern pattern)
     {
-        OriginClean &= pattern.OriginClean;
+        Taint(pattern.OriginClean);
         _state = _state with { StrokeStyle = new CanvasPatternStyle(pattern) };
     }
 
@@ -296,7 +296,7 @@ public abstract class CanvasContext2D
 
     public void SetFillStyle(CanvasPattern pattern)
     {
-        OriginClean &= pattern.OriginClean;
+        Taint(pattern.OriginClean);
         _state = _state with { FillStyle = new CanvasPatternStyle(pattern) };
     }
 
@@ -794,6 +794,26 @@ public abstract class CanvasContext2D
         }
     }
 
+    // HTML §4.12.5.4: a new bitmap starts origin-clean. The drawing state may
+    // outlive the bitmap, so Paint taints again when a kept pattern is used.
+    private void NewBitmap()
+    {
+        _surface = null;
+        OriginClean = true;
+    }
+
+    private void Taint(bool sourceOriginClean) => OriginClean &= sourceOriginClean;
+
+    private CanvasPaint Paint(CanvasStyle style)
+    {
+        if (style is CanvasPatternStyle { Pattern: var pattern })
+        {
+            Taint(pattern.OriginClean);
+        }
+
+        return style.ToPaint();
+    }
+
     private void ResetState()
     {
         _state = new DrawingState();
@@ -812,23 +832,25 @@ public abstract class CanvasContext2D
 
     private void FillDevice(CanvasPath path, CanvasFillRule rule)
     {
+        var paint = Paint(_state.FillStyle);
         if (Surface is not { } surface)
         {
             return;
         }
 
-        surface.Fill(path, rule, _state.FillStyle.ToPaint(), DrawState());
+        surface.Fill(path, rule, paint, DrawState());
         Changed();
     }
 
     private void StrokeDevice(CanvasPath path)
     {
+        var paint = Paint(_state.StrokeStyle);
         if (Surface is not { } surface)
         {
             return;
         }
 
-        surface.Stroke(path, StrokeStyleState(), _state.StrokeStyle.ToPaint(), DrawState());
+        surface.Stroke(path, StrokeStyleState(), paint, DrawState());
         Changed();
     }
 
@@ -882,7 +904,7 @@ public abstract class CanvasContext2D
             return;
         }
 
-        OriginClean &= source.OriginClean;
+        Taint(source.OriginClean);
         if (Surface is not { } surface)
         {
             return;
@@ -961,6 +983,7 @@ public abstract class CanvasContext2D
         }
 
         var prepared = PrepareText(text);
+        var paint = Paint(stroke ? _state.StrokeStyle : _state.FillStyle);
         if (prepared.Font.SizePx <= 0 || Surface is not { } surface)
         {
             return;
@@ -972,11 +995,11 @@ public abstract class CanvasContext2D
         var run = new CanvasTextRun(prepared.Text, prepared.Font, prepared.Options, left, y + BaselineOffset(measure), scaleX);
         if (stroke)
         {
-            surface.StrokeText(run, StrokeStyleState(), _state.StrokeStyle.ToPaint(), DrawState());
+            surface.StrokeText(run, StrokeStyleState(), paint, DrawState());
         }
         else
         {
-            surface.FillText(run, _state.FillStyle.ToPaint(), DrawState());
+            surface.FillText(run, paint, DrawState());
         }
 
         Changed();
