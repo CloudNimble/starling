@@ -21,6 +21,7 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
         /// <summary>The indexed property setter, or null when the interface has none.</summary>
         public Action<JsRealm, T, int, JsValue>? SetIndex { get; init; }
     }
+
     internal sealed record Mutable(Names Names, Action<JsRealm, T, string, JsValue> Set, Action<T, string> Remove) : Properties(Names);
 
     private bool Shadowed(string name)
@@ -76,7 +77,19 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
                 return false;
             }
 
-            set(Realm, model, (int)index, descriptor.Value);
+            try
+            {
+                set(Realm, model, (int)index, descriptor.Value);
+            }
+            catch (Dom.DomException ex)
+            {
+                throw DomExceptionBinding.Throw(Realm, ex.Name, ex.Message);
+            }
+            catch (Dom.WebIdlTypeError ex)
+            {
+                throw new JsThrow(Realm.NewTypeError(ex.Message));
+            }
+
             return true;
         }
 

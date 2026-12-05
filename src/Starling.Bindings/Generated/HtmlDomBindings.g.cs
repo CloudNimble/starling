@@ -498,19 +498,19 @@ internal static partial class HtmlDomBindings
         var prototype = IdlInterfaces.ExistingPrototype(realm, "SVGElement");
         IdlInterfaces.Operation(realm, prototype, "focus", 0, (thisValue, args) =>
         {
-            var self = IdlMarshal.ElementReceiver(realm, thisValue, "SVGElement", "focus");
+            var self = IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "focus");
             return SVGElementFocus(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "blur", 0, (thisValue, args) =>
         {
-            var self = IdlMarshal.ElementReceiver(realm, thisValue, "SVGElement", "blur");
+            var self = IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "blur");
             self.Blur();
             return JsValue.Undefined;
         });
         IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
-            SVGElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "SVGElement", "style"), thisValue.AsObject));
+            SVGElementStyle(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "style"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "dataset", thisValue =>
-            SVGElementDataset(realm, IdlMarshal.ElementReceiver(realm, thisValue, "SVGElement", "dataset"), thisValue.AsObject));
+            SVGElementDataset(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "dataset"), thisValue.AsObject));
     }
 
     private static void InstallMathMLElement(JsRealm realm)
@@ -1288,11 +1288,11 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper);
 
-    private static partial JsValue SVGElementFocus(JsRealm realm, Element self, JsValue[] args);
+    private static partial JsValue SVGElementFocus(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsValue[] args);
 
-    private static partial JsValue SVGElementStyle(JsRealm realm, Element self, JsObject wrapper);
+    private static partial JsValue SVGElementStyle(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper);
 
-    private static partial JsValue SVGElementDataset(JsRealm realm, Element self, JsObject wrapper);
+    private static partial JsValue SVGElementDataset(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper);
 
     private static partial JsValue MathMLElementFocus(JsRealm realm, Element self, JsValue[] args);
 
