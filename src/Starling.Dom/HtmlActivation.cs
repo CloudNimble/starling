@@ -50,7 +50,7 @@ public static class HtmlActivation
     public static void Click(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (HtmlFormControls.IsFormControl(element) && element.HasAttribute("disabled"))
+        if (HtmlFormControls.IsFormControl(element) && HtmlFormControls.IsActuallyDisabled(element))
         {
             return;
         }
@@ -163,7 +163,7 @@ public static class HtmlActivation
     private static void ActivateInput(Element input, PreActivation pre)
     {
         var type = HtmlFormControls.InputType(input);
-        if (type is not ("checkbox" or "radio") && input.HasAttribute("disabled"))
+        if (type is not ("checkbox" or "radio") && HtmlFormControls.IsActuallyDisabled(input))
         {
             return;
         }
@@ -187,7 +187,7 @@ public static class HtmlActivation
 
     private static void ActivateButton(Element button)
     {
-        if (button.HasAttribute("disabled"))
+        if (HtmlFormControls.IsActuallyDisabled(button))
         {
             return;
         }
@@ -211,22 +211,52 @@ public static class HtmlActivation
         input.DispatchEvent(new Event("change", new EventInit(Bubbles: true)));
     }
 
-    // [HTML] Form submission algorithm, from a submit button. A form that is not connected cannot navigate.
     private static void SubmitFormOwner(Element submitter)
     {
-        if (HtmlFormControls.FormOwner(submitter) is not { IsConnected: true } form)
+        if (HtmlFormControls.FormOwner(submitter) is { } form)
+        {
+            Submit(form, submitter, submittedFromSubmitMethod: false);
+        }
+    }
+
+    /// <summary>
+    /// [HTML] §4.10.21.3 form submission. <paramref name="submitter"/> is a submit button or the form itself.
+    /// Unless <paramref name="submittedFromSubmitMethod"/> is set, controls are validated and a cancelable
+    /// SubmitEvent fires first. A form that is not connected cannot navigate.
+    /// </summary>
+    public static void Submit(Element form, Element submitter, bool submittedFromSubmitMethod)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        ArgumentNullException.ThrowIfNull(submitter);
+        if (!form.IsConnected || SubmissionsInProgress.TryGetValue(form, out _))
         {
             return;
         }
 
-        if (!submitter.HasAttribute("formnovalidate") && !form.HasAttribute("novalidate") && !AllControlsValid(form))
+        if (!submittedFromSubmitMethod)
         {
-            return;
-        }
+            SubmissionsInProgress.Add(form, form);
+            try
+            {
+                var noValidate = submitter.HasAttribute("formnovalidate") || form.HasAttribute("novalidate");
+                if (!noValidate && HtmlFormControls.StaticallyValidate(form).Count > 0)
+                {
+                    return;
+                }
 
-        if (!form.DispatchEvent(new Event("submit", new EventInit(Bubbles: true, Cancelable: true))))
-        {
-            return;
+                var submit = new SubmitEvent("submit", new EventInit(Bubbles: true, Cancelable: true))
+                {
+                    Submitter = ReferenceEquals(submitter, form) ? null : submitter,
+                };
+                if (!form.DispatchEvent(submit))
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                SubmissionsInProgress.Remove(form);
+            }
         }
 
         HtmlFormControls.RecordAutocompleteSubmission(form);
@@ -236,45 +266,23 @@ public static class HtmlActivation
         }
     }
 
-    // [HTML] Interactive validation: fire invalid at every control that fails its constraints.
-    private static bool AllControlsValid(Element form)
-    {
-        var valid = true;
-        foreach (var control in HtmlFormControls.FormControls(form))
-        {
-            if (HtmlFormControls.Validity(control).Valid)
-            {
-                continue;
-            }
-
-            valid = false;
-            control.DispatchEvent(new Event("invalid", new EventInit(Cancelable: true)));
-        }
-
-        return valid;
-    }
+    private static readonly ConditionalWeakTable<Element, object> SubmissionsInProgress = [];
 
     private static void ResetFormOwner(Element control)
     {
-        if (HtmlFormControls.FormOwner(control) is not { IsConnected: true } form)
+        if (HtmlFormControls.FormOwner(control) is { IsConnected: true } form)
         {
-            return;
+            Reset(form);
         }
+    }
 
-        var reset = new Event("reset", new EventInit(Bubbles: true, Cancelable: true));
-        if (!form.DispatchEvent(reset))
+    /// <summary>[HTML] §4.10.21.4 resetting a form: fires a cancelable reset event, then resets each control.</summary>
+    public static void Reset(Element form)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        if (form.DispatchEvent(new Event("reset", new EventInit(Bubbles: true, Cancelable: true))))
         {
-            return;
-        }
-
-        // Checkedness and option selection live in content attributes, so only text values have a separate
-        // default to return to.
-        foreach (var field in HtmlFormControls.FormControls(form))
-        {
-            if (HtmlFormControls.IsTextControl(field))
-            {
-                field.InputValue = null;
-            }
+            HtmlFormControls.ResetControls(form);
         }
     }
 
@@ -323,30 +331,7 @@ public static class HtmlActivation
         Click(control);
     }
 
-    private static Element? LabeledControl(Element label)
-    {
-        if (label.GetAttribute("for") is { } id)
-        {
-            return label.OwnerDocument?.GetElementById(id) is { } byId && IsLabelable(byId) ? byId : null;
-        }
-
-        foreach (var descendant in label.DescendantElements())
-        {
-            if (IsLabelable(descendant))
-            {
-                return descendant;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool IsLabelable(Element element) => element.LocalName switch
-    {
-        "input" => HtmlFormControls.InputType(element) != "hidden",
-        "button" or "meter" or "output" or "progress" or "select" or "textarea" => true,
-        _ => false,
-    };
+    private static Element? LabeledControl(Element label) => HtmlFormControls.LabeledControl(label);
 
     private static bool IsInteractiveContent(Element element) => element.LocalName switch
     {

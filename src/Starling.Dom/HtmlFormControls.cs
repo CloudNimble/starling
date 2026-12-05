@@ -1,6 +1,5 @@
-using System.Globalization;
+// SPDX-License-Identifier: Apache-2.0
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Starling.Dom;
 
@@ -18,61 +17,232 @@ public sealed record FormValidityState(
     bool BadInput,
     bool CustomError)
 {
+    public static readonly FormValidityState None = new(false, false, false, false, false, false, false, false, false, false);
+
     public bool Valid => !(ValueMissing || TypeMismatch || PatternMismatch || TooLong || TooShort
         || RangeUnderflow || RangeOverflow || StepMismatch || BadInput || CustomError);
 }
 
-public static class HtmlFormControls
+/// <summary>HTML form controls (HTML §4.10): values, checkedness, option selectedness, form
+/// owners and the entry list.</summary>
+public static partial class HtmlFormControls
 {
     private static readonly HashSet<string> TextInputTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "", "text", "search", "email", "url", "tel", "password", "number",
+        "text", "search", "email", "url", "tel", "password", "number",
     };
 
-    public static bool IsFormControl(Element element) => element.LocalName switch
+    /// <summary>A listed element (HTML §4.10.2).</summary>
+    public static bool IsFormControl(Element element) => element.Namespace == Element.HtmlNamespace && element.LocalName switch
     {
         "button" or "fieldset" or "input" or "object" or "output" or "select" or "textarea" => true,
         _ => false,
     };
 
+    /// <summary>A submittable element (HTML §4.10.2).</summary>
+    public static bool IsSubmittable(Element element) => element.Namespace == Element.HtmlNamespace
+        && element.LocalName is "button" or "input" or "select" or "textarea";
+
+    /// <summary>A labelable element (HTML §4.10.2).</summary>
+    public static bool IsLabelable(Element element) => element.Namespace == Element.HtmlNamespace && element.LocalName switch
+    {
+        "input" => InputType(element) != "hidden",
+        "button" or "meter" or "output" or "progress" or "select" or "textarea" => true,
+        _ => false,
+    };
+
+    /// <summary>A control whose text the user edits.</summary>
     public static bool IsTextControl(Element element)
         => element.LocalName == "textarea"
             || (element.LocalName == "input" && TextInputTypes.Contains(InputType(element)));
 
-    public static string InputType(Element element)
-        => element.LocalName == "button"
-            ? (element.GetAttribute("type") ?? "submit").Trim().ToLowerInvariant()
-            : (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant();
+    /// <summary>The type state keyword of an input or button element.</summary>
+    public static string InputType(Element element) => element.LocalName switch
+    {
+        "input" => HtmlInputTypes.TypeOf(element),
+        "button" => element.GetAttribute("type")?.ToLowerInvariant() switch
+        {
+            "reset" => "reset",
+            "button" => "button",
+            _ => "submit",
+        },
+        _ => (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant(),
+    };
+
+    /// <summary>HTML §4.10.2 submit button: a button in the Submit Button state, or an input
+    /// whose type is submit or image.</summary>
+    public static bool IsSubmitButton(Element element) =>
+        element.Namespace == Element.HtmlNamespace
+        && element.LocalName switch
+        {
+            "button" => InputType(element) == "submit",
+            "input" => InputType(element) is "submit" or "image",
+            _ => false,
+        };
+
+    // ---- values -------------------------------------------------------------------------
 
     public static string Value(Element element) => element.LocalName switch
     {
-        "textarea" => element.InputValue ?? element.TextContent,
+        "textarea" => NormalizeNewlines(element.InputValue ?? element.TextContent),
         "select" => SelectValue(element),
         "option" => OptionValue(element),
         "button" => element.GetAttribute("value") ?? element.TextContent.Trim(),
+        "output" => element.TextContent,
+        "input" => InputValue(element),
         _ => element.InputValue ?? element.GetAttribute("value") ?? string.Empty,
     };
 
+    private static string InputValue(Element input)
+    {
+        var type = HtmlInputTypes.TypeOf(input);
+        return HtmlInputTypes.ValueMode(type) switch
+        {
+            InputValueMode.Value => input.InputValue ?? HtmlInputTypes.Sanitize(input, type, input.GetAttribute("value") ?? ""),
+            InputValueMode.DefaultOn => input.GetAttribute("value") ?? "on",
+            InputValueMode.Filename => "",
+            _ => input.GetAttribute("value") ?? "",
+        };
+    }
+
+    /// <summary>The value IDL setter of input, textarea and select.</summary>
+    /// <exception cref="DomException">InvalidStateError for a non-empty value on a file input.</exception>
     public static void SetValue(Element element, string value)
     {
-        if (element.LocalName == "select")
+        switch (element.LocalName)
         {
-            SelectOptionByValue(element, value);
-        }
-        else
-        {
-            element.InputValue = value;
-        }
-
-        if (IsTextControl(element))
-        {
-            SetSelectionRange(element, value.Length, value.Length, "none");
+            case "select":
+                SelectOptionByValue(element, value);
+                return;
+            case "textarea":
+                SetTextValue(element, value);
+                return;
+            case "output":
+                SetOutputValue(element, value);
+                return;
+            case "input":
+                SetInputValue(element, value);
+                return;
+            default:
+                element.InputValue = value;
+                return;
         }
     }
 
-    public static bool Checked(Element element)
-        => element.LocalName == "input" && element.HasAttribute("checked");
+    private static void SetInputValue(Element input, string value)
+    {
+        var type = HtmlInputTypes.TypeOf(input);
+        switch (HtmlInputTypes.ValueMode(type))
+        {
+            case InputValueMode.Value:
+                SetTextValue(input, HtmlInputTypes.Sanitize(input, type, value));
+                return;
+            case InputValueMode.Filename:
+                if (value.Length != 0)
+                {
+                    throw DomException.Create("InvalidStateError", "A file input's value can only be set to the empty string.");
+                }
 
+                return;
+            default:
+                input.SetAttribute("value", value);
+                return;
+        }
+    }
+
+    // Sets the dirty value and moves the cursor to the end when the value changed.
+    private static void SetTextValue(Element control, string stored)
+    {
+        var old = Value(control);
+        control.InputValue = stored;
+        var current = Value(control);
+        if (!string.Equals(old, current, StringComparison.Ordinal))
+        {
+            control.SelectionStart = current.Length;
+            control.SelectionEnd = current.Length;
+            control.SelectionDirection = "none";
+        }
+    }
+
+    /// <summary>A value change from user editing. Unlike the script setter it enables the
+    /// tooLong and tooShort constraints.</summary>
+    public static void SetValueFromUser(Element element, string value)
+    {
+        if (element.LocalName == "input")
+        {
+            var type = HtmlInputTypes.TypeOf(element);
+            element.InputValue = HtmlInputTypes.ValueMode(type) == InputValueMode.Value ? HtmlInputTypes.Sanitize(element, type, value) : value;
+        }
+        else
+        {
+            SetValue(element, value);
+        }
+
+        element.FormState.UserEditedValue = true;
+    }
+
+    /// <summary>Sets the value with the dirty flag but without moving the cursor, as
+    /// setRangeText does.</summary>
+    internal static void SetRelevantValue(Element control, string value)
+    {
+        if (control.LocalName == "input")
+        {
+            var type = HtmlInputTypes.TypeOf(control);
+            control.InputValue = HtmlInputTypes.Sanitize(control, type, value);
+        }
+        else
+        {
+            control.InputValue = value;
+        }
+    }
+
+    public static string NormalizeNewlines(string value) =>
+        value.Contains('\r', StringComparison.Ordinal) ? value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n') : value;
+
+    /// <summary>The defaultValue of textarea and output.</summary>
+    public static string DefaultValue(Element element) => element.LocalName switch
+    {
+        "output" => element.FormStateIfAny?.OutputDefaultOverride ?? element.TextContent,
+        "textarea" => element.TextContent,
+        _ => element.GetAttribute("value") ?? "",
+    };
+
+    public static void SetDefaultValue(Element element, string value)
+    {
+        switch (element.LocalName)
+        {
+            case "output":
+                if (element.FormStateIfAny?.OutputDefaultOverride is null)
+                {
+                    element.TextContent = value;
+                }
+                else
+                {
+                    element.FormState.OutputDefaultOverride = value;
+                }
+
+                return;
+            case "textarea":
+                element.TextContent = value;
+                return;
+            default:
+                element.SetAttribute("value", value);
+                return;
+        }
+    }
+
+    private static void SetOutputValue(Element output, string value)
+    {
+        output.FormState.OutputDefaultOverride ??= DefaultValue(output);
+        output.TextContent = value;
+    }
+
+    // ---- checkedness ----------------------------------------------------------------------
+
+    public static bool Checked(Element element)
+        => element.LocalName == "input" && (element.FormStateIfAny?.Checkedness ?? element.HasAttribute("checked"));
+
+    /// <summary>The checked IDL setter: sets checkedness and the dirty checkedness flag.</summary>
     public static void SetChecked(Element element, bool value)
     {
         if (element.LocalName != "input")
@@ -80,22 +250,37 @@ public static class HtmlFormControls
             return;
         }
 
-        if (!value)
+        element.FormState.Checkedness = value;
+        element.NoteFormStateChanged();
+        if (value && InputType(element) == "radio")
         {
-            element.RemoveAttribute("checked");
+            UncheckOtherRadios(element);
+        }
+    }
+
+    private static void UncheckOtherRadios(Element radio)
+    {
+        foreach (var other in OtherRadioGroupMembers(radio))
+        {
+            if (Checked(other))
+            {
+                other.FormState.Checkedness = false;
+                other.NoteFormStateChanged();
+            }
+        }
+    }
+
+    public static bool Indeterminate(Element element) => element.FormStateIfAny?.Indeterminate ?? false;
+
+    public static void SetIndeterminate(Element element, bool value)
+    {
+        if (Indeterminate(element) == value)
+        {
             return;
         }
 
-        element.SetAttribute("checked", string.Empty);
-        if (InputType(element) != "radio")
-        {
-            return;
-        }
-
-        foreach (var other in OtherRadioGroupMembers(element))
-        {
-            other.RemoveAttribute("checked");
-        }
+        element.FormState.Indeterminate = value;
+        element.NoteFormStateChanged();
     }
 
     /// <summary>The other radio buttons in <paramref name="radio"/>'s group. A radio without a name has no group.</summary>
@@ -108,7 +293,7 @@ public static class HtmlFormControls
         }
 
         var owner = FormOwner(radio);
-        foreach (var other in radio.OwnerDocument?.DescendantElements() ?? Root(radio).DescendantElements())
+        foreach (var other in TreeRoot(radio).DescendantElements())
         {
             if (ReferenceEquals(other, radio))
             {
@@ -134,18 +319,117 @@ public static class HtmlFormControls
         }
     }
 
+    // ---- attribute and tree changes -------------------------------------------------------
+
+    internal static void AttributeChanged(Element element, string name, string? oldValue)
+    {
+        switch (element.LocalName, name)
+        {
+            case ("input", "checked"):
+                if (element.FormStateIfAny?.Checkedness is null && element.HasAttribute("checked") && InputType(element) == "radio")
+                {
+                    UncheckOtherRadios(element);
+                }
+
+                break;
+            case ("input", "type"):
+                TypeChanged(element, oldValue);
+                break;
+            case ("option", "selected"):
+                SelectedAttributeChanged(element);
+                break;
+            case ("select", "multiple" or "size"):
+                AskForReset(element);
+                break;
+        }
+    }
+
+    // HTML §4.10.5: the type attribute's change steps move the value between value modes.
+    private static void TypeChanged(Element input, string? oldValue)
+    {
+        var oldType = HtmlInputTypes.TypeKeyword(oldValue);
+        var newType = HtmlInputTypes.TypeOf(input);
+        var oldMode = HtmlInputTypes.ValueMode(oldType);
+        var newMode = HtmlInputTypes.ValueMode(newType);
+        if (oldMode == InputValueMode.Value && newMode is InputValueMode.Default or InputValueMode.DefaultOn)
+        {
+            if (input.InputValue is { Length: > 0 } value)
+            {
+                input.InputValue = null;
+                input.SetAttribute("value", value);
+            }
+
+            input.InputValue = null;
+        }
+        else if (oldMode != InputValueMode.Value && newMode == InputValueMode.Value)
+        {
+            input.InputValue = null;
+        }
+        else if (newMode == InputValueMode.Filename)
+        {
+            input.InputValue = null;
+        }
+        else if (input.InputValue is { } dirty)
+        {
+            input.InputValue = HtmlInputTypes.Sanitize(input, newType, dirty);
+        }
+
+        if (!HtmlInputTypes.SupportsSelection(oldType) && HtmlInputTypes.SupportsSelection(newType))
+        {
+            input.SelectionStart = 0;
+            input.SelectionEnd = 0;
+            input.SelectionDirection = "none";
+        }
+    }
+
+    /// <summary>Runs the select's selectedness algorithm after a child list change.</summary>
+    internal static void ChildrenChanged(Node parent)
+    {
+        if (parent is not Element { Namespace: Element.HtmlNamespace } element)
+        {
+            return;
+        }
+
+        if (element.LocalName == "select")
+        {
+            AskForReset(element);
+        }
+        else if (element.LocalName == "optgroup" && element.ParentNode is Element { LocalName: "select" } select)
+        {
+            AskForReset(select);
+        }
+    }
+
+    /// <summary>HTML cloning steps of input, textarea, option and output.</summary>
+    internal static void CloneState(Element source, Element clone)
+    {
+        clone.InputValue = source.InputValue;
+        if (source.FormStateIfAny is { } state)
+        {
+            clone.FormState.CopyFrom(state);
+        }
+    }
+
+    // ---- form owners and listed elements ---------------------------------------------------
+
+    /// <summary>The form owner (HTML §4.10.17.3). A form attribute that names no form gives no owner.</summary>
     public static Element? FormOwner(Element element)
     {
-        var formId = element.GetAttribute("form");
-        if (!string.IsNullOrEmpty(formId)
-            && element.OwnerDocument?.GetElementById(formId) is { LocalName: "form" } explicitOwner)
+        if (element.Namespace != Element.HtmlNamespace)
         {
-            return explicitOwner;
+            return null;
+        }
+
+        if (IsFormControl(element) && element.GetAttribute("form") is { } formId)
+        {
+            return formId.Length > 0 && FindById(element, formId) is { LocalName: "form", Namespace: Element.HtmlNamespace } explicitOwner
+                ? explicitOwner
+                : null;
         }
 
         for (Node? n = element.ParentNode; n is not null; n = n.ParentNode)
         {
-            if (n is Element { LocalName: "form" } form)
+            if (n is Element { LocalName: "form", Namespace: Element.HtmlNamespace } form)
             {
                 return form;
             }
@@ -154,6 +438,36 @@ public static class HtmlFormControls
         return null;
     }
 
+    /// <summary>The form-associated element whose form IDL attribute this is: the owner for
+    /// listed elements, the select's owner for an option, and the control's owner for a label.</summary>
+    public static Element? FormOf(Element element) => element.LocalName switch
+    {
+        "option" => SelectOf(element) is { } select ? FormOwner(select) : null,
+        "label" => LabeledControl(element) is { } control && IsFormControl(control) ? FormOwner(control) : null,
+        "legend" => element.ParentElement is { LocalName: "fieldset" } fieldset ? FormOwner(fieldset) : null,
+        _ => FormOwner(element),
+    };
+
+    /// <summary>The first element in tree order in <paramref name="context"/>'s tree with the ID.</summary>
+    public static Element? FindById(Element context, string id)
+    {
+        if (id.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (var candidate in TreeRoot(context).DescendantElements())
+        {
+            if (candidate.Id == id)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The form's listed elements in tree order, including image buttons.</summary>
     public static IReadOnlyList<Element> FormControls(Element form)
     {
         if (form.LocalName != "form")
@@ -162,7 +476,7 @@ public static class HtmlFormControls
         }
 
         var results = new List<Element>();
-        foreach (var element in form.DescendantElements())
+        foreach (var element in TreeRoot(form).DescendantElements())
         {
             if (IsFormControl(element) && ReferenceEquals(FormOwner(element), form))
             {
@@ -170,29 +484,108 @@ public static class HtmlFormControls
             }
         }
 
-        var id = form.GetAttribute("id");
-        if (form.OwnerDocument is not null && !string.IsNullOrEmpty(id))
-        {
-            foreach (var element in form.OwnerDocument.DescendantElements())
-            {
-                if (!IsFormControl(element))
-                {
-                    continue;
-                }
-
-                if (!string.Equals(element.GetAttribute("form"), id, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (!results.Contains(element))
-                {
-                    results.Add(element);
-                }
-            }
-        }
         return results;
     }
+
+    /// <summary>The elements of HTMLFormElement.elements: listed elements without image buttons.</summary>
+    public static IReadOnlyList<Element> FormElements(Element form)
+    {
+        var controls = FormControls(form);
+        var results = new List<Element>(controls.Count);
+        foreach (var control in controls)
+        {
+            if (!(control.LocalName == "input" && InputType(control) == "image"))
+            {
+                results.Add(control);
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>The listed elements that descend from a fieldset.</summary>
+    public static IReadOnlyList<Element> FieldsetElements(Element fieldset)
+    {
+        var results = new List<Element>();
+        foreach (var element in fieldset.DescendantElements())
+        {
+            if (IsFormControl(element))
+            {
+                results.Add(element);
+            }
+        }
+
+        return results;
+    }
+
+    // ---- labels and lists -------------------------------------------------------------------
+
+    /// <summary>The labeled control of a label element (HTML §4.10.4).</summary>
+    public static Element? LabeledControl(Element label)
+    {
+        if (label.GetAttribute("for") is { } id)
+        {
+            return FindById(label, id) is { } byId && IsLabelable(byId) ? byId : null;
+        }
+
+        foreach (var descendant in label.DescendantElements())
+        {
+            if (IsLabelable(descendant))
+            {
+                return descendant;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The label elements whose labeled control is <paramref name="control"/>, in tree
+    /// order, or null for an element that is not labelable.</summary>
+    public static IReadOnlyList<Element>? Labels(Element control)
+    {
+        if (!IsLabelable(control))
+        {
+            return null;
+        }
+
+        var labels = new List<Element>();
+        foreach (var candidate in TreeRoot(control).DescendantElements())
+        {
+            if (candidate is { LocalName: "label", Namespace: Element.HtmlNamespace } && ReferenceEquals(LabeledControl(candidate), control))
+            {
+                labels.Add(candidate);
+            }
+        }
+
+        return labels;
+    }
+
+    /// <summary>The input's suggestions source element, or null.</summary>
+    public static Element? List(Element input)
+    {
+        if (!HtmlInputTypes.SupportsList(HtmlInputTypes.TypeOf(input)) || input.GetAttribute("list") is not { } id)
+        {
+            return null;
+        }
+
+        return FindById(input, id) is { LocalName: "datalist", Namespace: Element.HtmlNamespace } datalist ? datalist : null;
+    }
+
+    public static IReadOnlyList<Element> DatalistOptions(Element datalist)
+    {
+        var options = new List<Element>();
+        foreach (var element in datalist.DescendantElements())
+        {
+            if (element.LocalName == "option")
+            {
+                options.Add(element);
+            }
+        }
+
+        return options;
+    }
+
+    // ---- entry list and reset -----------------------------------------------------------
 
     public static IReadOnlyList<FormEntry> ConstructEntryList(Element form, Element? submitter = null)
     {
@@ -223,128 +616,57 @@ public static class HtmlFormControls
         return string.Join("&", parts);
     }
 
-    public static FormValidityState Validity(Element element)
+    /// <summary>The reset algorithm of a form (HTML §4.10.21.4), without the reset event.</summary>
+    public static void ResetControls(Element form)
     {
-        if (!WillValidate(element))
+        foreach (var control in FormControls(form))
         {
-            return new FormValidityState(false, false, false, false, false, false, false, false, false, false);
+            ResetControl(control);
         }
-
-        var value = Value(element);
-        var missing = element.HasAttribute("required") && ValueMissing(element, value);
-        var typeMismatch = TypeMismatch(element, value);
-        var patternMismatch = PatternMismatch(element, value);
-        var tooLong = LengthMismatch(element, value, "maxlength", over: true);
-        var tooShort = LengthMismatch(element, value, "minlength", over: false);
-        var rangeUnderflow = RangeMismatch(element, value, "min", under: true);
-        var rangeOverflow = RangeMismatch(element, value, "max", under: false);
-        var customError = !string.IsNullOrEmpty(element.CustomValidationMessage);
-        return new FormValidityState(
-            missing, typeMismatch, patternMismatch, tooLong, tooShort,
-            rangeUnderflow, rangeOverflow, false, false, customError);
     }
 
-    public static bool CheckValidity(Element element)
+    private static void ResetControl(Element control)
     {
-        if (element.LocalName == "form")
+        switch (control.LocalName)
         {
-            foreach (var control in FormControls(element))
-            {
-                if (!Validity(control).Valid)
+            case "input":
+                control.InputValue = null;
+                if (control.FormStateIfAny is { } state)
                 {
-                    return false;
+                    state.Checkedness = null;
+                    state.UserEditedValue = false;
                 }
-            }
 
-            return true;
+                control.NoteFormStateChanged();
+                break;
+            case "textarea":
+                control.InputValue = null;
+                if (control.FormStateIfAny is { } textState)
+                {
+                    textState.UserEditedValue = false;
+                }
+
+                break;
+            case "select":
+                foreach (var option in Options(control))
+                {
+                    option.FormState.ResetSelectedness();
+                    option.FormState.SetSelectedness(option.HasAttribute("selected"), dirty: false);
+                }
+
+                AskForReset(control);
+                control.NoteFormStateChanged();
+                break;
+            case "output":
+                var value = DefaultValue(control);
+                if (control.FormStateIfAny is { } outputState)
+                {
+                    outputState.OutputDefaultOverride = null;
+                }
+
+                control.TextContent = value;
+                break;
         }
-        return Validity(element).Valid;
-    }
-
-    public static bool WillValidate(Element element)
-    {
-        if (element.HasAttribute("disabled"))
-        {
-            return false;
-        }
-
-        return element.LocalName switch
-        {
-            "textarea" or "select" => true,
-            "input" => InputType(element) is not ("hidden" or "button" or "submit" or "reset" or "image" or "file"),
-            _ => false,
-        };
-    }
-
-    public static string ValidationMessage(Element element)
-    {
-        if (!string.IsNullOrEmpty(element.CustomValidationMessage))
-        {
-            return element.CustomValidationMessage;
-        }
-
-        var validity = Validity(element);
-        if (validity.Valid)
-        {
-            return string.Empty;
-        }
-
-        if (validity.ValueMissing)
-        {
-            return "Please fill out this field.";
-        }
-
-        if (validity.TypeMismatch)
-        {
-            return "Please enter a valid value.";
-        }
-
-        if (validity.PatternMismatch)
-        {
-            return "Please match the requested format.";
-        }
-
-        if (validity.TooLong)
-        {
-            return "Please shorten this text.";
-        }
-
-        if (validity.TooShort)
-        {
-            return "Please lengthen this text.";
-        }
-
-        if (validity.RangeUnderflow)
-        {
-            return "Please enter a larger value.";
-        }
-
-        if (validity.RangeOverflow)
-        {
-            return "Please enter a smaller value.";
-        }
-
-        return "Please enter a valid value.";
-    }
-
-    public static void SetSelectionRange(Element element, int start, int end, string direction)
-    {
-        if (!IsTextControl(element))
-        {
-            return;
-        }
-
-        var length = Value(element).Length;
-        var s = Math.Clamp(start, 0, length);
-        var e = Math.Clamp(end, 0, length);
-        if (e < s)
-        {
-            s = e;
-        }
-
-        element.SelectionStart = s;
-        element.SelectionEnd = e;
-        element.SelectionDirection = direction is "forward" or "backward" ? direction : "none";
     }
 
     public static IReadOnlyList<string> AutocompleteSuggestions(Element element)
@@ -408,7 +730,7 @@ public static class HtmlFormControls
 
     private static void AppendEntries(List<FormEntry> entries, Element control, Element? submitter)
     {
-        if (control.HasAttribute("disabled"))
+        if (IsActuallyDisabled(control) || HasDatalistAncestor(control))
         {
             return;
         }
@@ -451,14 +773,17 @@ public static class HtmlFormControls
             case "select":
                 foreach (var option in SelectedOptions(control))
                 {
-                    entries.Add(new FormEntry(name, OptionValue(option)));
+                    if (!IsOptionDisabled(option))
+                    {
+                        entries.Add(new FormEntry(name, OptionValue(option)));
+                    }
                 }
 
                 return;
             case "button":
                 if (InputType(control) == "submit" && ReferenceEquals(control, submitter))
                 {
-                    entries.Add(new FormEntry(name, Value(control)));
+                    entries.Add(new FormEntry(name, control.GetAttribute("value") ?? ""));
                 }
 
                 return;
@@ -480,90 +805,300 @@ public static class HtmlFormControls
         return !(element.LocalName == "input" && InputType(element) == "password");
     }
 
-    private static bool ValueMissing(Element element, string value)
+    /// <summary>HTML §4.10.18.5: disabled by its own attribute, or inside a disabled fieldset
+    /// but not inside that fieldset's first legend.</summary>
+    public static bool IsActuallyDisabled(Element element)
     {
-        if (element.LocalName == "input" && InputType(element) is "checkbox" or "radio")
+        if (element.LocalName is "button" or "input" or "select" or "textarea" or "fieldset" or "optgroup" or "option"
+            && element.HasAttribute("disabled"))
         {
-            return !Checked(element);
+            return true;
         }
 
-        if (element.LocalName == "select")
+        if (element.LocalName is not ("button" or "input" or "select" or "textarea" or "fieldset" or "object" or "output"))
         {
-            return string.IsNullOrEmpty(SelectValue(element));
+            return element.LocalName == "option" && IsOptionDisabled(element);
         }
 
-        return string.IsNullOrEmpty(value);
+        Element? child = element;
+        for (var ancestor = element.ParentElement; ancestor is not null; child = ancestor, ancestor = ancestor.ParentElement)
+        {
+            if (ancestor is not { LocalName: "fieldset", Namespace: Element.HtmlNamespace } || !ancestor.HasAttribute("disabled"))
+            {
+                continue;
+            }
+
+            if (child is { LocalName: "legend" } && ReferenceEquals(FirstLegend(ancestor), child))
+            {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
-    private static bool TypeMismatch(Element element, string value)
+    private static Element? FirstLegend(Element fieldset)
     {
-        if (string.IsNullOrEmpty(value) || element.LocalName != "input")
+        foreach (var child in fieldset.Children)
         {
-            return false;
+            if (child.LocalName == "legend")
+            {
+                return child;
+            }
         }
 
-        return InputType(element) switch
+        return null;
+    }
+
+    internal static bool HasDatalistAncestor(Element element)
+    {
+        for (var ancestor = element.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
         {
-            "email" => !value.Contains('@', StringComparison.Ordinal) || value.StartsWith("@", StringComparison.Ordinal)
-                || value.EndsWith("@", StringComparison.Ordinal),
-            "url" => !Uri.TryCreate(value, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Scheme),
-            _ => false,
+            if (ancestor is { LocalName: "datalist", Namespace: Element.HtmlNamespace })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // ---- select and option ------------------------------------------------------------------
+
+    /// <summary>The select's list of options: option children and option children of optgroup children.</summary>
+    public static IReadOnlyList<Element> Options(Element select)
+    {
+        var options = new List<Element>();
+        foreach (var child in select.Children)
+        {
+            if (child.Namespace != Element.HtmlNamespace)
+            {
+                continue;
+            }
+
+            if (child.LocalName == "option")
+            {
+                options.Add(child);
+            }
+            else if (child.LocalName == "optgroup")
+            {
+                foreach (var grandchild in child.Children)
+                {
+                    if (grandchild is { LocalName: "option", Namespace: Element.HtmlNamespace })
+                    {
+                        options.Add(grandchild);
+                    }
+                }
+            }
+        }
+
+        return options;
+    }
+
+    /// <summary>The select whose list of options contains <paramref name="option"/>, or null.</summary>
+    public static Element? SelectOf(Element option)
+    {
+        if (option.LocalName != "option")
+        {
+            return null;
+        }
+
+        return option.ParentElement switch
+        {
+            { LocalName: "select", Namespace: Element.HtmlNamespace } select => select,
+            { LocalName: "optgroup", ParentElement: { LocalName: "select", Namespace: Element.HtmlNamespace } select } => select,
+            _ => null,
         };
     }
 
-    private static bool PatternMismatch(Element element, string value)
+    /// <summary>The Option() legacy factory function (HTML §4.10.10). A null value leaves the
+    /// value attribute absent. The selectedness is <paramref name="selected"/> even when
+    /// <paramref name="defaultSelected"/> sets the selected attribute.</summary>
+    public static Element CreateOption(Document document, string text, string? value, bool defaultSelected, bool selected)
     {
-        if (string.IsNullOrEmpty(value) || element.GetAttribute("pattern") is not { Length: > 0 } pattern)
+        var option = document.CreateElement("option");
+        if (text.Length > 0)
         {
-            return false;
+            option.AppendChild(document.CreateTextNode(text));
         }
 
-        try
+        if (value is not null)
         {
-            return !Regex.IsMatch(value, "^(?:" + pattern + ")$", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+            option.SetAttribute("value", value);
         }
-        catch (ArgumentException)
+
+        if (defaultSelected)
         {
-            return false;
+            option.SetAttribute("selected", "");
+        }
+
+        option.FormState.SetSelectedness(selected, dirty: false);
+        return option;
+    }
+
+    public static bool OptionSelected(Element option) =>
+        option.FormStateIfAny?.Selectedness ?? option.HasAttribute("selected");
+
+    /// <summary>The selected IDL setter of option.</summary>
+    public static void SetOptionSelected(Element option, bool value)
+    {
+        option.FormState.SetSelectedness(value, dirty: true);
+        if (SelectOf(option) is { } select)
+        {
+            if (value && !select.HasAttribute("multiple"))
+            {
+                DeselectOthers(select, option);
+            }
+
+            AskForReset(select);
+            select.NoteFormStateChanged();
+        }
+        else
+        {
+            option.NoteFormStateChanged();
         }
     }
 
-    private static bool LengthMismatch(Element element, string value, string attr, bool over)
+    private static void SelectedAttributeChanged(Element option)
     {
-        if (!int.TryParse(element.GetAttribute(attr), NumberStyles.Integer, CultureInfo.InvariantCulture, out var limit)
-            || limit < 0)
+        if (option.FormStateIfAny is { SelectednessDirty: true })
         {
-            return false;
+            return;
         }
 
-        return over ? value.Length > limit : value.Length > 0 && value.Length < limit;
+        var selected = option.HasAttribute("selected");
+        option.FormState.SetSelectedness(selected, dirty: false);
+        if (SelectOf(option) is { } select)
+        {
+            if (selected && !select.HasAttribute("multiple"))
+            {
+                DeselectOthers(select, option);
+            }
+
+            AskForReset(select);
+        }
     }
 
-    private static bool RangeMismatch(Element element, string value, string attr, bool under)
+    private static void DeselectOthers(Element select, Element keep)
     {
-        if (element.LocalName != "input" || InputType(element) != "number")
+        foreach (var other in Options(select))
         {
-            return false;
+            if (!ReferenceEquals(other, keep) && OptionSelected(other))
+            {
+                other.FormState.SetSelectedness(false, dirty: false);
+            }
+        }
+    }
+
+    /// <summary>The display size of a select (HTML §4.10.7).</summary>
+    public static int DisplaySize(Element select)
+    {
+        var size = ReflectedAttributes.GetNonNegativeLong(select, "size", 0);
+        if (size > 0)
+        {
+            return (int)size;
         }
 
-        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+        return select.HasAttribute("multiple") ? 4 : 1;
+    }
+
+    /// <summary>HTML §4.10.7: the selectedness setting algorithm.</summary>
+    internal static void AskForReset(Element select)
+    {
+        if (select.HasAttribute("multiple"))
         {
-            return false;
+            return;
         }
 
-        if (!double.TryParse(element.GetAttribute(attr), NumberStyles.Float, CultureInfo.InvariantCulture, out var limit))
+        var options = Options(select);
+        Element? last = null;
+        var count = 0;
+        foreach (var option in options)
         {
-            return false;
+            if (OptionSelected(option))
+            {
+                last = option;
+                count++;
+            }
         }
 
-        return under ? number < limit : number > limit;
+        if (count == 0 && DisplaySize(select) == 1)
+        {
+            foreach (var option in options)
+            {
+                if (!IsOptionDisabled(option))
+                {
+                    option.FormState.SetSelectedness(true, dirty: false);
+                    return;
+                }
+            }
+        }
+        else if (count > 1 && last is not null)
+        {
+            DeselectOthers(select, last);
+        }
+    }
+
+    public static bool IsOptionDisabled(Element option) =>
+        option.HasAttribute("disabled")
+        || option.ParentElement is { LocalName: "optgroup" } group && group.HasAttribute("disabled");
+
+    public static IReadOnlyList<Element> SelectedOptions(Element select)
+    {
+        var selected = new List<Element>();
+        foreach (var option in Options(select))
+        {
+            if (OptionSelected(option))
+            {
+                selected.Add(option);
+            }
+        }
+
+        return selected;
+    }
+
+    public static int SelectedIndex(Element select)
+    {
+        var options = Options(select);
+        for (var i = 0; i < options.Count; i++)
+        {
+            if (OptionSelected(options[i]))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    public static void SetSelectedIndex(Element select, int index)
+    {
+        var options = Options(select);
+        for (var i = 0; i < options.Count; i++)
+        {
+            if (i == index)
+            {
+                options[i].FormState.SetSelectedness(true, dirty: true);
+            }
+            else
+            {
+                options[i].FormState.SetSelectedness(false, dirty: false);
+            }
+        }
+
+        select.NoteFormStateChanged();
     }
 
     private static string SelectValue(Element select)
     {
-        foreach (var option in SelectedOptions(select))
+        foreach (var option in Options(select))
         {
-            return OptionValue(option);
+            if (OptionSelected(option))
+            {
+                return OptionValue(option);
+            }
         }
 
         return string.Empty;
@@ -572,51 +1107,40 @@ public static class HtmlFormControls
     private static void SelectOptionByValue(Element select, string value)
     {
         var matched = false;
-        foreach (var option in select.DescendantElements())
+        foreach (var option in Options(select))
         {
-            if (option.LocalName != "option")
-            {
-                continue;
-            }
-
             if (!matched && string.Equals(OptionValue(option), value, StringComparison.Ordinal))
             {
-                option.SetAttribute("selected", string.Empty);
+                option.FormState.SetSelectedness(true, dirty: true);
                 matched = true;
             }
-            else if (!select.HasAttribute("multiple"))
+            else
             {
-                option.RemoveAttribute("selected");
+                option.FormState.SetSelectedness(false, dirty: false);
             }
         }
+
+        select.NoteFormStateChanged();
     }
 
-    private static IEnumerable<Element> SelectedOptions(Element select)
+    /// <summary>The option's index in its select's list of options, or 0.</summary>
+    public static int OptionIndex(Element option)
     {
-        Element? first = null;
-        var any = false;
-        foreach (var option in select.DescendantElements())
+        if (SelectOf(option) is not { } select)
         {
-            if (option.LocalName != "option")
-            {
-                continue;
-            }
+            return 0;
+        }
 
-            first ??= option;
-            if (option.HasAttribute("selected"))
+        var options = Options(select);
+        for (var i = 0; i < options.Count; i++)
+        {
+            if (ReferenceEquals(options[i], option))
             {
-                any = true;
-                yield return option;
-                if (!select.HasAttribute("multiple"))
-                {
-                    yield break;
-                }
+                return i;
             }
         }
-        if (!any && first is not null)
-        {
-            yield return first;
-        }
+
+        return 0;
     }
 
     private static string OptionValue(Element option)
@@ -667,7 +1191,7 @@ public static class HtmlFormControls
         }
     }
 
-    private static Node Root(Node node)
+    internal static Node TreeRoot(Node node)
     {
         var root = node;
         while (root.ParentNode is not null)

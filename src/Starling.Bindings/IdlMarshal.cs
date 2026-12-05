@@ -54,6 +54,13 @@ internal static class IdlMarshal
             $"Failed to execute '{op}' on '{iface}': Illegal invocation"));
     }
 
+    /// <summary>Unwrap an element receiver that implements <paramref name="iface"/>, or throw a JS
+    /// TypeError (illegal invocation).</summary>
+    public static Element ElementReceiver(JsRealm realm, JsValue thisV, string iface, string op) =>
+        Unwrap<Element>(thisV) is { } element && ElementInterfaces.Implements(element, iface)
+            ? element
+            : throw new JsThrow(realm.NewTypeError($"Failed to execute '{op}' on '{iface}': Illegal invocation"));
+
     /// <summary>Convert a required interface argument to a non-null
     /// <typeparamref name="T"/>, or throw a JS TypeError.</summary>
     public static T RequireInterface<T>(JsRealm realm, JsValue[] args, int index, string op, string typeName, int requiredCount)

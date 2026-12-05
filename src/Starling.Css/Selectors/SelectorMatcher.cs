@@ -440,7 +440,12 @@ public static class SelectorMatcher
             "target" => context.TargetElement == element,
             "target-within" => context.TargetElement is not null &&
                 (context.TargetElement == element || HasAncestor(context.TargetElement, element)),
-            "checked" => element.HasAttribute("checked") || element.HasAttribute("selected"),
+            "checked" => element.LocalName switch
+            {
+                "input" => HtmlFormControls.Checked(element),
+                "option" => HtmlFormControls.OptionSelected(element),
+                _ => false,
+            },
             "disabled" => element.HasAttribute("disabled"),
             "enabled" => !element.HasAttribute("disabled") && IsFormElement(element),
             "required" => element.HasAttribute("required"),
@@ -449,7 +454,7 @@ public static class SelectorMatcher
                 string.IsNullOrEmpty(element.GetAttribute("value")),
             "read-only" => IsReadOnly(element),
             "read-write" => !IsReadOnly(element) && IsEditable(element),
-            "indeterminate" => element.HasAttribute("indeterminate"),
+            "indeterminate" => HtmlFormControls.Indeterminate(element) || element.HasAttribute("indeterminate"),
             "default" => element.HasAttribute("selected") || element.HasAttribute("checked") ||
                 (IsFormElement(element) && string.Equals(element.GetAttribute("type"), "submit", StringComparison.OrdinalIgnoreCase)),
             "defined" => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,

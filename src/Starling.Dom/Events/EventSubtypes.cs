@@ -54,6 +54,14 @@ public class FocusEvent : UiEvent
     public EventTarget? RelatedTarget { get; init; }
 }
 
+/// <summary>SubmitEvent (HTML §4.10.21.3). <see cref="Submitter"/> is null when the form
+/// itself started the submission.</summary>
+public class SubmitEvent : Event
+{
+    public SubmitEvent(string type, EventInit init = default) : base(type, init) { }
+    public Element? Submitter { get; init; }
+}
+
 /// <summary>CustomEvent — user-defined event with arbitrary detail payload.</summary>
 public class CustomEvent : Event
 {

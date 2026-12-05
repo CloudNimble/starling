@@ -440,7 +440,7 @@ public sealed class CssomViewBindingTests
         {
             if (Rects.TryGetValue(element, out var r))
             {
-                metrics = new OffsetMetrics(r.Width, r.Height, r.Y, r.X, r.Width, r.Height);
+                metrics = new OffsetMetrics(r.Width, r.Height, r.Y, r.X, r.Width, r.Height, null);
                 return true;
             }
             metrics = default;
