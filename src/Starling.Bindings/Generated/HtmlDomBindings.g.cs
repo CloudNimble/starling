@@ -592,86 +592,6 @@ internal static partial class HtmlDomBindings
         });
     }
 
-    internal static void InstallStylePropertyMap(JsRealm realm, JsObject prototype, Element implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "get", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "get");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapGet(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "getAll", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "getAll");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapGetAll(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "has", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "has");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return JsValue.Boolean(self.HasStyleProperty(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "set", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "set");
-            return StylePropertyMapSet(realm, self, prototype, args);
-        });
-        IdlInterfaces.Operation(realm, prototype, "append", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "append");
-            return StylePropertyMapAppend(realm, self, prototype, args);
-        });
-        IdlInterfaces.Operation(realm, prototype, "delete", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "delete");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            self.DeleteStyleProperty(arg0);
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Operation(realm, prototype, "clear", 0, (thisValue, args) =>
-        {
-            var self = implementation;
-            self.ClearStyle();
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Getter(realm, prototype, "size", thisValue =>
-            JsValue.Number(unchecked((uint)implementation.InlinePropertyCount)));
-    }
-
-    internal static void InstallStylePropertyMapReadOnly(JsRealm realm, JsObject prototype, ComputedStyleProperties implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "get", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMapReadOnly", "get");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapReadOnlyGet(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "getAll", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMapReadOnly", "getAll");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapReadOnlyGetAll(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "has", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMapReadOnly", "has");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return JsValue.Boolean(self.Has(arg0));
-        });
-        IdlInterfaces.Getter(realm, prototype, "size", thisValue =>
-            JsValue.Number(unchecked((uint)implementation.Size)));
-    }
-
     private static CheckVisibilityOptions ToCheckVisibilityOptions(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "CheckVisibilityOptions");
@@ -796,16 +716,4 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper);
-
-    private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string @property);
-
-    private static partial JsValue StylePropertyMapGetAll(JsRealm realm, Element self, JsObject wrapper, string @property);
-
-    private static partial JsValue StylePropertyMapSet(JsRealm realm, Element self, JsObject wrapper, JsValue[] args);
-
-    private static partial JsValue StylePropertyMapAppend(JsRealm realm, Element self, JsObject wrapper, JsValue[] args);
-
-    private static partial JsValue StylePropertyMapReadOnlyGet(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string @property);
-
-    private static partial JsValue StylePropertyMapReadOnlyGetAll(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string @property);
 }

@@ -3,6 +3,7 @@
 #nullable enable
 using Starling.Css.Cssom;
 using Starling.Css.Selectors;
+using Starling.Css.TypedOm;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Html;
@@ -247,6 +248,8 @@ internal static partial class CssomBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "selectorText").SelectorText), (thisValue, value) => IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "selectorText").SelectorText = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style), "cssText", value));
+        IdlInterfaces.Getter(realm, prototype, "styleMap", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "styleMap").StyleMap));
     }
 
     private static void InstallCSSConditionRule(JsRealm realm)

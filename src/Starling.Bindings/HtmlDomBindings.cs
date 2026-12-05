@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Css.Cssom;
+using Starling.Css.TypedOm;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
@@ -195,53 +196,18 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
-    private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildInlineStyleMap(realm, self));
-    private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) => JsValue.Object(NodeBindings.BuildComputedStyleMap(realm, self));
+    private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
+        IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForInlineStyle(self));
+
+    private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper)
+    {
+        var host = WindowBinding.LayoutHostForRealm(realm);
+        return IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForComputedStyle(
+            new ComputedStyleDeclaration(name => host?.GetComputedProperty(self, name) ?? string.Empty)));
+    }
+
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetAnimations(realm, self);
-
-    private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string property)
-    {
-        var name = InlineStyleProperties.NormalizeName(property);
-        return WrapStyleValue(realm, name, InlineStyleProperties.Get(self, name));
-    }
-
-    private static partial JsValue StylePropertyMapReadOnlyGet(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string property)
-    {
-        var name = InlineStyleProperties.NormalizeName(property);
-        return WrapStyleValue(realm, name, self.GetPropertyValue(name));
-    }
-
-    private static JsValue WrapStyleValue(JsRealm realm, string property, string text) => text.Length == 0 ? JsValue.Undefined : JsValue.Object(CssBinding.WrapDeclaredValue(realm, property, text));
-
-    private static partial JsValue StylePropertyMapGetAll(JsRealm realm, Element self, JsObject wrapper, string property) =>
-        StyleValueArray(realm, StylePropertyMapGet(realm, self, wrapper, property));
-
-    private static partial JsValue StylePropertyMapReadOnlyGetAll(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string property) =>
-        StyleValueArray(realm, StylePropertyMapReadOnlyGet(realm, self, wrapper, property));
-
-    private static JsValue StyleValueArray(JsRealm realm, JsValue value) => NodeBindings.MakeArray(realm, value.IsUndefined ? [] : [value]);
-
-    private static partial JsValue StylePropertyMapSet(JsRealm realm, Element self, JsObject wrapper, JsValue[] args)
-    {
-        if (args.Length >= 2)
-        {
-            InlineStyleProperties.Set(self, IdlMarshal.ToUsvString(realm, args[0]), NodeBindings.CoerceCssText(realm, args[1]));
-        }
-
-        return JsValue.Undefined;
-    }
-
-    private static partial JsValue StylePropertyMapAppend(JsRealm realm, Element self, JsObject wrapper, JsValue[] args)
-    {
-        if (args.Length >= 2)
-        {
-            var name = InlineStyleProperties.NormalizeName(IdlMarshal.ToUsvString(realm, args[0]));
-            self.AppendStyleProperty(name, NodeBindings.CoerceCssText(realm, args[1]));
-        }
-
-        return JsValue.Undefined;
-    }
 
     private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options) =>
         self.LocalName.Equals("canvas", StringComparison.OrdinalIgnoreCase) && contextId == "2d" ? JsValue.Object(NodeBindings.BuildCanvas2dContext(realm)) : JsValue.Null;

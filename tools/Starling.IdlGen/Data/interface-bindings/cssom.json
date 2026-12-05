@@ -1,6 +1,6 @@
 {
   "name": "Cssom",
-  "namespaces": ["Starling.Css.Cssom"],
+  "namespaces": ["Starling.Css.Cssom", "Starling.Css.TypedOm"],
   "interfaces": [
     { "name": "MediaList", "implementation": "CssomMediaList" },
     { "name": "StyleSheet", "implementation": "IStyleSheet" },
@@ -49,5 +49,5 @@
   },
   "associatedDocumentConstructors": [],
   "escapeHatches": ["CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList"],
-  "notImplemented": ["CSSStyleRule.styleMap", "CSSMediaRule.matches", "CSSContainerRule.conditions"]
+  "notImplemented": ["CSSMediaRule.matches", "CSSContainerRule.conditions"]
 }
