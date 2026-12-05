@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 158 of 492
-# members: 1734 of 4214
+# objects: 161 of 492
+# members: 1763 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -91,6 +91,10 @@ CharacterData.prototype.remove
 CharacterData.prototype.replaceData
 CharacterData.prototype.replaceWith
 CharacterData.prototype.substringData
+CloseEvent
+CloseEvent.prototype.code
+CloseEvent.prototype.reason
+CloseEvent.prototype.wasClean
 Comment
 CompositionEvent
 CompositionEvent.prototype.data
@@ -492,6 +496,17 @@ Event.prototype.stopPropagation
 Event.prototype.target
 Event.prototype.timeStamp
 Event.prototype.type
+EventSource
+EventSource.CLOSED
+EventSource.CONNECTING
+EventSource.OPEN
+EventSource.prototype.close
+EventSource.prototype.onerror
+EventSource.prototype.onmessage
+EventSource.prototype.onopen
+EventSource.prototype.readyState
+EventSource.prototype.url
+EventSource.prototype.withCredentials
 EventTarget
 EventTarget.prototype.addEventListener
 EventTarget.prototype.dispatchEvent
@@ -1678,6 +1693,23 @@ URLSearchParams.prototype.has
 URLSearchParams.prototype.set
 URLSearchParams.prototype.size
 URLSearchParams.prototype.sort
+WebSocket
+WebSocket.CLOSED
+WebSocket.CLOSING
+WebSocket.CONNECTING
+WebSocket.OPEN
+WebSocket.prototype.binaryType
+WebSocket.prototype.bufferedAmount
+WebSocket.prototype.close
+WebSocket.prototype.extensions
+WebSocket.prototype.onclose
+WebSocket.prototype.onerror
+WebSocket.prototype.onmessage
+WebSocket.prototype.onopen
+WebSocket.prototype.protocol
+WebSocket.prototype.readyState
+WebSocket.prototype.send
+WebSocket.prototype.url
 WheelEvent
 WheelEvent.DOM_DELTA_LINE
 WheelEvent.DOM_DELTA_PAGE
