@@ -687,4 +687,55 @@ public sealed class CanvasContextTests
             "[object OffscreenCanvas]|true|4x3|true|true|true||TypeError|TypeError|TypeError|TypeError|255,0,255|255,0,255|4x3|0,0,0|255,0,255"
             + "|2|#000000|0,0,0|InvalidStateError|image/png:true|image/jpeg:true|SecurityError|IndexSizeError");
     }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-settransform-matrix", "4.12.5.1.6")]
+    public void Matrix_arguments_accept_dommatrix_objects_and_other_sources_throw()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            var c = document.createElement('canvas'); c.width = 4; c.height = 4;
+            var ctx = c.getContext('2d');
+            ctx.setTransform(new DOMMatrix([2, 0, 0, 2, 1, 0]));
+            var out = [ctx.getTransform().a + ',' + ctx.getTransform().e];
+            ctx.resetTransform();
+            var p = new Path2D(); p.rect(0, 0, 1, 1);
+            var moved = new Path2D(); moved.addPath(p, new DOMMatrix().translate(2, 2));
+            out.push(ctx.isPointInPath(moved, 2.5, 2.5), ctx.isPointInPath(moved, 0.5, 0.5));
+            var source = document.createElement('canvas'); source.width = 1; source.height = 1;
+            var pattern = ctx.createPattern(source, 'repeat');
+            out.push(name(function () { pattern.setTransform(new DOMMatrixReadOnly([1, 0, 0, 1, 3, 3])); }));
+            // A 3D matrix converts as a DOMMatrix2DInit, which reads only its 2D members.
+            out.push(name(function () { ctx.setTransform(new DOMMatrix([1, 0, 5, 0, 0, 1, 0, 0, 0, 0, 1, 0, 7, 0, 0, 1])); }), ctx.getTransform().e);
+            var svgImage = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+            out.push(name(function () { ctx.drawImage(svgImage, 0, 0); }));
+            log(out.join('|'));
+            """);
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("2,1|true|false|none|none|7|TypeError");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#the-offscreencanvas-interface", "4.12.5.3")]
+    public void Oversized_offscreen_canvases_and_image_blobs_stay_within_the_caps()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var oc = new OffscreenCanvas(100000, 100000);
+            var ctx = oc.getContext('2d');
+            ctx.fillRect(0, 0, 10, 10);
+            var out = [oc.width, ctx.getImageData(0, 0, 1, 1).data[3]];
+            function outcome(p) { return p.then(function (v) { return 'resolved'; }, function (e) { return e.name; }); }
+            var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="100000"><rect width="10" height="10"/></svg>';
+            Promise.all([outcome(oc.convertToBlob()), outcome(createImageBitmap(oc)),
+                         createImageBitmap(new Blob([svg], { type: 'image/svg+xml' })).then(function (b) { return Math.max(b.width, b.height) <= 4096; })])
+              .then(function (results) { log(out.concat(results).join('|')); });
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("100000|0|EncodingError|InvalidStateError|true");
+    }
 }

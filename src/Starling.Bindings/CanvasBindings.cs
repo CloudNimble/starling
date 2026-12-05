@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Common.Canvas;
-using Starling.Css.Geometry;
 using Starling.Dom;
 using Starling.Html.Canvas;
 using Starling.Js.Intrinsics;
@@ -550,10 +549,6 @@ internal static partial class CanvasBindings
             var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "ImageEncodeOptions");
             var quality = IdlMarshal.DictionaryMember(realm, dictionary, "quality");
             double? level = quality.IsUndefined ? null : AbstractOperations.ToNumber(realm, quality);
-            if (level is { } number && !double.IsFinite(number))
-            {
-                throw new JsThrow(realm.NewTypeError("The quality is not a finite number."));
-            }
 
             var type = IdlMarshal.DictionaryMember(realm, dictionary, "type");
             var mimeType = type.IsUndefined ? "image/png" : IdlMarshal.ToDomString(realm, type);
@@ -855,39 +850,8 @@ internal static partial class CanvasBindings
     /// <summary>Converts a <c>DOMMatrix2DInit</c> and runs "validate and fixup (2D)".</summary>
     private static CanvasMatrix ToMatrix2D(JsRealm realm, JsValue value)
     {
-        var dictionary = IdlMarshal.ToDictionary(realm, value, "DOMMatrix2DInit");
-        var init = new DomMatrixInit
-        {
-            A = Member(realm, dictionary, "a"),
-            B = Member(realm, dictionary, "b"),
-            C = Member(realm, dictionary, "c"),
-            D = Member(realm, dictionary, "d"),
-            E = Member(realm, dictionary, "e"),
-            F = Member(realm, dictionary, "f"),
-            M11 = Member(realm, dictionary, "m11"),
-            M12 = Member(realm, dictionary, "m12"),
-            M21 = Member(realm, dictionary, "m21"),
-            M22 = Member(realm, dictionary, "m22"),
-            M41 = Member(realm, dictionary, "m41"),
-            M42 = Member(realm, dictionary, "m42"),
-            M13 = 0,
-            M14 = 0,
-            M23 = 0,
-            M24 = 0,
-            M31 = 0,
-            M32 = 0,
-            M33 = 1,
-            M34 = 0,
-            M43 = 0,
-            M44 = 1,
-        };
-        if (!init.TryValidateAndFixup(out var matrix, out var error))
-        {
-            throw new JsThrow(realm.NewTypeError($"Invalid DOMMatrix2DInit: {error}"));
-        }
-
         // The elements are column-major: m11 m12 . . m21 m22 . . . . . . m41 m42.
-        var e = matrix.Elements;
+        var e = GeometryBindings.ToMatrix2D(realm, value).Elements;
         return new CanvasMatrix(e[0], e[1], e[4], e[5], e[12], e[13]);
     }
 
