@@ -85,8 +85,8 @@ internal static class FontFaceBinding
                 throw new JsThrow(realm.NewTypeError("FontFace requires family and source arguments"));
             }
 
-            var family = JsValue.ToStringValue(args[0]);
-            var source = JsValue.ToStringValue(args[1]);
+            var family = IdlMarshal.ToDomString(realm, args[0]);
+            var source = IdlMarshal.ToDomString(realm, args[1]);
             var desc = args.Length > 2 && args[2].IsObject ? args[2].AsObject : null;
 
             var face = new FontFaceModel(

@@ -525,6 +525,83 @@ public sealed class AttrBindingTests
         """).AsBool.Should().BeTrue();
     }
 
+    // ---- DOMString argument conversion --------------------------------------
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void SetAttribute_converts_object_value_with_its_toString()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('div');
+            el.setAttribute('title', { toString() { return 'test-toString'; } });
+            result = el.getAttribute('title');
+        """).AsString.Should().Be("test-toString");
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void SetAttribute_converts_object_value_with_valueOf_when_toString_is_null()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('div');
+            el.setAttribute('title', { valueOf() { return 'test-valueOf'; }, toString: null });
+            result = el.getAttribute('title');
+        """).AsString.Should().Be("test-valueOf");
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void SetAttribute_propagates_exception_thrown_by_toString()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('div');
+            var marker = new Error('from toString');
+            var caught = null;
+            try { el.setAttribute('title', { toString() { throw marker; } }); } catch (e) { caught = e; }
+            result = caught === marker && !el.hasAttribute('title');
+        """).AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void SetAttribute_throws_TypeError_for_Symbol_value()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('div');
+            var caught = null;
+            try { el.setAttribute('title', Symbol('s')); } catch (e) { caught = e; }
+            result = caught instanceof TypeError && !el.hasAttribute('title');
+        """).AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void SetAttributeNS_converts_object_namespace_with_its_toString()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('div');
+            el.setAttributeNS({ toString() { return 'urn:test'; } }, 'x', 'v');
+            result = el.getAttributeNS('urn:test', 'x');
+        """).AsString.Should().Be("v");
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void Append_converts_object_argument_with_its_toString()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var el = document.createElement('div');
+            el.append({ toString() { return 'text'; } });
+            result = el.textContent;
+        """).AsString.Should().Be("text");
+    }
+
     // ---- Helpers ------------------------------------------------------------
 
     private static (JsRuntime, Document) BuildEnv(string? url = null)

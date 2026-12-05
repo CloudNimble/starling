@@ -82,8 +82,8 @@ internal static partial class WebXhrBindings
     private static partial JsValue XMLHttpRequestOpen(JsRealm realm, XhrRequest self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "XMLHttpRequest", "open");
-        var method = JsValue.ToStringValue(args[0]);
-        var url = JsValue.ToStringValue(args[1]);
+        var method = IdlMarshal.ToDomString(realm, args[0]);
+        var url = IdlMarshal.ToDomString(realm, args[1]);
         if (args.Length > 2 && !args[2].IsUndefined && !JsValue.ToBoolean(args[2]))
         {
             throw new JsThrow(realm.NewError(realm.ErrorPrototype, "Synchronous XMLHttpRequest is not supported"));
@@ -147,7 +147,7 @@ internal static partial class WebXhrBindings
     }
 
     private static partial JsValue GetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper) => JsValue.String(self.ResponseType);
-    private static partial void SetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper, JsValue value) => self.ResponseType = JsValue.ToStringValue(value);
+    private static partial void SetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper, JsValue value) => self.ResponseType = IdlMarshal.ToDomString(realm, value);
     private static partial JsValue XMLHttpRequestResponseXML(JsRealm realm, XhrRequest self, JsObject wrapper) => JsValue.Null;
     private static partial JsValue XMLHttpRequestResponse(JsRealm realm, XhrRequest self, JsObject wrapper) => self.ResponseType switch
     {

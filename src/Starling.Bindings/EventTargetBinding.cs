@@ -159,7 +159,7 @@ public static class EventTargetBinding
                 throw new JsThrow(realm.NewTypeError("Event constructor requires a type"));
             }
 
-            var type = JsValue.ToStringValue(args[0]);
+            var type = IdlMarshal.ToDomString(realm, args[0]);
             var init = default(EventInit);
             if (args.Length > 1 && args[1].IsObject)
             {
@@ -214,7 +214,7 @@ public static class EventTargetBinding
             if (TryGetHostEvent(thisV, out var e))
             {
                 e.InitEvent(
-                    JsValue.ToStringValue(args[0]),
+                    IdlMarshal.ToDomString(realm, args[0]),
                     args.Length > 1 && JsValue.ToBoolean(args[1]),
                     args.Length > 2 && JsValue.ToBoolean(args[2]));
                 if (thisV.AsObject is JsCustomEventWrapper cw)
@@ -233,7 +233,7 @@ public static class EventTargetBinding
                 throw new JsThrow(realm.NewTypeError("CustomEvent constructor requires a type"));
             }
 
-            var type = JsValue.ToStringValue(args[0]);
+            var type = IdlMarshal.ToDomString(realm, args[0]);
             var init = default(EventInit);
             var detail = JsValue.Null;
             if (args.Length > 1 && args[1].IsObject)
@@ -457,7 +457,7 @@ public static class EventTargetBinding
                     throw new JsThrow(realm.NewTypeError($"{name}: 'view' member is not a Window"));
                 }
             }
-            var host = build(JsValue.ToStringValue(args[0]), init);
+            var host = build(IdlMarshal.ToDomString(realm, args[0]), init);
             return JsValue.Object(Track(new JsEventWrapper(IdlInterfaces.NewTargetPrototype(realm, newTarget, name, proto), host, init)));
         }, isConstructor: true);
         ctor.DefineOwnProperty("prototype", PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
@@ -581,7 +581,7 @@ public static class EventTargetBinding
             return JsValue.Undefined;
         }
 
-        var type = JsValue.ToStringValue(args[0]);
+        var type = IdlMarshal.ToDomString(realm, args[0]);
         // DOM §addEventListener: flatten the options first (so a `capture` getter
         // runs) even if the callback is null. The listener may be a callable
         // (a function) OR any object with a callable `handleEvent` method; a null
@@ -630,7 +630,7 @@ public static class EventTargetBinding
             return JsValue.Undefined;
         }
 
-        var type = JsValue.ToStringValue(args[0]);
+        var type = IdlMarshal.ToDomString(realm, args[0]);
         // Flatten options (running any `capture` getter) before bailing on a
         // null/non-object callback, matching addEventListener.
         var (capture, _, _) = ParseListenerOptions(args.Length > 2 ? args[2] : JsValue.Undefined);

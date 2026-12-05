@@ -142,7 +142,7 @@ public static class WindowBinding
             (_, _) => JsValue.Object(LocationObjectFor(realm, document)),
             (_, args) =>
             {
-                var target = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+                var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
                 if (!NavigateLocation(realm, document, target, replace: false))
                 {
                     realm.ConsoleSink(ConsoleLevel.Warn,
@@ -321,7 +321,7 @@ public static class WindowBinding
                 throw new JsThrow(realm.NewTypeError("getComputedStyle requires an Element argument"));
             }
 
-            var pseudoElement = args.Length > 1 && !args[1].IsNullish ? JsValue.ToStringValue(args[1]) : string.Empty;
+            var pseudoElement = args.Length > 1 && !args[1].IsNullish ? IdlMarshal.ToDomString(realm, args[1]) : string.Empty;
             return JsValue.Object(CssomBinding.BuildDeclaration(realm, ComputedStyle(realm, element, pseudoElement)));
         }, isConstructor: false);
         global.DefineOwnProperty("getComputedStyle",
@@ -360,7 +360,7 @@ public static class WindowBinding
     {
         EventTargetBinding.DefineMethod(realm, global, "matchMedia", (_, args) =>
         {
-            var query = args.Length > 0 && !args[0].IsNullish ? JsValue.ToStringValue(args[0]) : "";
+            var query = args.Length > 0 && !args[0].IsNullish ? IdlMarshal.ToDomString(realm, args[0]) : "";
             var mql = new JsObject(realm.ObjectPrototype);
             WindowServicesBindings.InstallMediaQueryList(realm, mql, viewport.MatchMedia(query));
             mql.DefineOwnProperty("onchange",
@@ -391,7 +391,7 @@ public static class WindowBinding
             (_, _) => JsValue.String(location.Href),
             (_, args) =>
             {
-                var target = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+                var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
                 if (!NavigateLocation(realm, doc, target, replace: false))
                 {
                     realm.ConsoleSink(ConsoleLevel.Warn,
@@ -404,7 +404,7 @@ public static class WindowBinding
         EventTargetBinding.DefineAccessor(realm, loc, "hash", (_, _) => JsValue.String(location.Hash), (_, args) =>
         {
             // The setter distinguishes a missing argument from an explicit undefined fragment.
-            location.Hash = args.Length == 0 ? "" : JsValue.ToStringValue(args[0]);
+            location.Hash = args.Length == 0 ? "" : IdlMarshal.ToDomString(realm, args[0]);
             return JsValue.Undefined;
         });
         // Keep origin after hash in Location's observable own-key order.
@@ -413,7 +413,7 @@ public static class WindowBinding
             (_, _) => JsValue.String(location.Href), length: 0);
         EventTargetBinding.DefineMethod(realm, loc, "assign", (_, args) =>
         {
-            var target = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+            var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
             if (!NavigateLocation(realm, doc, target, replace: false))
             {
                 realm.ConsoleSink(ConsoleLevel.Warn, $"location.assign ignored (cross-document navigation not yet wired): {target}");
@@ -423,7 +423,7 @@ public static class WindowBinding
         }, length: 1);
         EventTargetBinding.DefineMethod(realm, loc, "replace", (_, args) =>
         {
-            var target = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+            var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
             if (!NavigateLocation(realm, doc, target, replace: true))
             {
                 realm.ConsoleSink(ConsoleLevel.Warn, $"location.replace ignored (cross-document navigation not yet wired): {target}");

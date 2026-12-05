@@ -40,7 +40,7 @@ internal static partial class WebDataBindings
         var end = IdlMarshal.Argument(args, 1);
         var type = IdlMarshal.Argument(args, 2);
         return IdlInterfaces.Wrap(realm, self.Slice(start.IsUndefined ? 0 : (int)JsValue.ToNumber(start),
-            end.IsUndefined ? self.Size : (int)JsValue.ToNumber(end), type.IsUndefined ? "" : JsValue.ToStringValue(type)));
+            end.IsUndefined ? self.Size : (int)JsValue.ToNumber(end), type.IsUndefined ? "" : IdlMarshal.ToDomString(realm, type)));
     }
 
     private static partial Func<WebFormData> ConstructFormData(JsRealm realm, JsValue[] args) => static () => new WebFormData();

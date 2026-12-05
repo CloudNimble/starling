@@ -39,7 +39,7 @@ internal static class CssBinding
 
         // CSSOM §2.1 — CSS.escape(ident).
         EventTargetBinding.DefineMethod(realm, css, "escape", (_, args) =>
-            JsValue.String(SelectorSerializer.SerializeIdent(args.Length > 0 ? JsValue.ToStringValue(args[0]) : string.Empty)), length: 1);
+            JsValue.String(SelectorSerializer.SerializeIdent(args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : string.Empty)), length: 1);
 
         // CSS Properties and Values API 1 §3 — CSS.registerProperty(definition).
         // Validates the descriptor and rejects duplicates; a per-realm set
@@ -75,9 +75,9 @@ internal static class CssBinding
                 throw new JsThrow(realm.NewTypeError("CSS.supports requires an argument"));
             }
 
-            var first = JsValue.ToStringValue(args[0]);
+            var first = IdlMarshal.ToDomString(realm, args[0]);
             return JsValue.Boolean(args.Length >= 2 && !args[1].IsUndefined
-                ? SupportsEvaluator.Supports(first, JsValue.ToStringValue(args[1])) : SupportsEvaluator.Supports(first));
+                ? SupportsEvaluator.Supports(first, IdlMarshal.ToDomString(realm, args[1])) : SupportsEvaluator.Supports(first));
         }, length: 1);
 
         // WebIDL §3.7.3 — a namespace object has an @@toStringTag of its name,
@@ -92,8 +92,8 @@ internal static class CssBinding
         var styleValue = new JsObject(realm.ObjectPrototype);
         EventTargetBinding.DefineMethod(realm, styleValue, "parse", (_, args) =>
         {
-            var prop = args.Length > 0 ? JsValue.ToStringValue(args[0]) : string.Empty;
-            var text = args.Length > 1 ? JsValue.ToStringValue(args[1]) : string.Empty;
+            var prop = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : string.Empty;
+            var text = args.Length > 1 ? IdlMarshal.ToDomString(realm, args[1]) : string.Empty;
             return JsValue.Object(BuildStyleValue(realm, CssStyleValue.Parse(prop, text)));
         }, length: 2);
         global.DefineOwnProperty("CSSStyleValue",

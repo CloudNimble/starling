@@ -116,6 +116,21 @@ public sealed class XhrTests
         runtime.GetGlobal("constants").AsBool.Should().BeTrue();
     }
 
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void Xhr_open_and_responseType_convert_objects_with_their_toString()
+    {
+        var env = FetchTests.NewEnv("http://127.0.0.1/");
+        FetchTests.Eval(env.Runtime, """
+            function s(text) { return { toString() { return text; } }; }
+            var x = new XMLHttpRequest();
+            x.open(s('GET'), s('/foo'));
+            x.responseType = s('text');
+            globalThis.opened = x.readyState === 1 && x.responseType === 'text';
+            """);
+        env.Runtime.GetGlobal("opened").AsBool.Should().BeTrue();
+    }
+
     [TestMethod]
     public void Xhr_sync_open_throws()
     {

@@ -90,8 +90,8 @@ public static class DomExceptionBinding
         var ctor = new JsNativeFunction(realm, "DOMException", 0, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "DOMException");
-            var message = args.Length > 0 && !args[0].IsUndefined ? JsValue.ToStringValue(args[0]) : "";
-            var name = args.Length > 1 && !args[1].IsUndefined ? JsValue.ToStringValue(args[1]) : "Error";
+            var message = args.Length > 0 && !args[0].IsUndefined ? IdlMarshal.ToDomString(realm, args[0]) : "";
+            var name = args.Length > 1 && !args[1].IsUndefined ? IdlMarshal.ToDomString(realm, args[1]) : "Error";
             var instance = MakeInstance(realm, name, message);
             instance.SetPrototypeOf(IdlInterfaces.NewTargetPrototype(realm, newTarget, "DOMException", proto));
             return JsValue.Object(instance);

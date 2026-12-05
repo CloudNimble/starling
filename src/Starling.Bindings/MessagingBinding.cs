@@ -188,7 +188,7 @@ internal static class MessagingBinding
             }
             else
             {
-                targetOrigin = JsValue.ToStringValue(second);
+                targetOrigin = IdlMarshal.ToDomString(realm, second);
                 transfer = Arg(args, 2);
             }
 

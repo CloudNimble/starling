@@ -43,6 +43,6 @@ internal static partial class EventsBindings
         {
             throw new JsThrow(realm.NewTypeError("Event constructor requires a type"));
         }
-        return (JsValue.ToStringValue(type), IdlMarshal.Argument(args, 1));
+        return (IdlMarshal.ToDomString(realm, type), IdlMarshal.Argument(args, 1));
     }
 }

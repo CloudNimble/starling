@@ -166,7 +166,7 @@ public static class NodeBindings
             {
                 if (DomWrappers.UnwrapNode(thisV) is CharacterData cd)
                 {
-                    cd.Data = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+                    cd.Data = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
                 }
 
                 return JsValue.Undefined;
@@ -191,7 +191,7 @@ public static class NodeBindings
         {
             if (DomWrappers.UnwrapNode(thisV) is CharacterData cd)
             {
-                var s = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+                var s = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
                 var at = cd.Data.Length;
                 cd.Data += s;
                 Starling.Dom.DomRange.OnReplaceData(cd, at, 0, s.Length);
@@ -206,7 +206,7 @@ public static class NodeBindings
             }
 
             var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
-            var s = args.Length > 1 ? JsValue.ToStringValue(args[1]) : "";
+            var s = args.Length > 1 ? IdlMarshal.ToDomString(realm, args[1]) : "";
             offset = Math.Max(0, Math.Min(offset, cd.Data.Length));
             cd.Data = cd.Data[..offset] + s + cd.Data[offset..];
             Starling.Dom.DomRange.OnReplaceData(cd, offset, 0, s.Length);
@@ -241,7 +241,7 @@ public static class NodeBindings
 
             var offset = CdataOffset(args[0]);
             var count = CdataOffset(args[1]);
-            var s = JsValue.ToStringValue(args[2]);
+            var s = IdlMarshal.ToDomString(realm, args[2]);
             var len = cd.Data.Length;
             if (offset > len)
             {
@@ -572,7 +572,7 @@ public static class NodeBindings
                 ? IdlMarshal.Wrap(realm, c.Item((int)JsValue.ToNumber(args[0]))) : JsValue.Null, length: 1);
         EventTargetBinding.DefineMethod(realm, proto, "namedItem", (thisV, args) =>
             IdlInterfaces.Unwrap<HtmlCollection>(thisV) is { } c && args.Length > 0
-                ? IdlMarshal.Wrap(realm, c.NamedItem(JsValue.ToStringValue(args[0]))) : JsValue.Null, length: 1);
+                ? IdlMarshal.Wrap(realm, c.NamedItem(IdlMarshal.ToDomString(realm, args[0]))) : JsValue.Null, length: 1);
         JsValue Iterate(JsValue thisV, JsValue[] _)
         {
             if (IdlInterfaces.Unwrap<HtmlCollection>(thisV) is { } c)
@@ -697,7 +697,7 @@ public static class NodeBindings
         var list = new List<Node>(args.Length);
         foreach (var a in args)
         {
-            list.Add(DomWrappers.UnwrapNode(a) is { } n ? n : doc.CreateTextNode(JsValue.ToStringValue(a)));
+            list.Add(DomWrappers.UnwrapNode(a) is { } n ? n : doc.CreateTextNode(IdlMarshal.ToDomString(realm, a)));
         }
 
         return list;
@@ -732,7 +732,7 @@ public static class NodeBindings
             {
                 if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
                 {
-                    var s = args.Length > 0 && !args[0].IsNullish ? JsValue.ToStringValue(args[0]) : "";
+                    var s = args.Length > 0 && !args[0].IsNullish ? IdlMarshal.ToDomString(realm, args[0]) : "";
                     var oldLen = cd.Data.Length;
                     cd.Data = s;
                     Starling.Dom.DomRange.OnReplaceData(cd, 0, oldLen, s.Length);
@@ -745,7 +745,7 @@ public static class NodeBindings
             {
                 if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
                 {
-                    var s = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+                    var s = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
                     var oldLen = cd.Data.Length;
                     cd.Data = s;
                     Starling.Dom.DomRange.OnReplaceData(cd, 0, oldLen, s.Length);
@@ -771,7 +771,7 @@ public static class NodeBindings
         var textCtor = new JsNativeFunction(realm, "Text", 1, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "Text");
-            var data = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+            var data = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
             // Create a detached text node (ownerDocument is null).
             var doc = realm.DocumentPrototype is not null
                 ? new Document()
@@ -794,7 +794,7 @@ public static class NodeBindings
         var commentCtor = new JsNativeFunction(realm, "Comment", 1, (newTarget, args) =>
         {
             IdlInterfaces.RequireNew(realm, newTarget, "Comment");
-            var data = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+            var data = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "Comment", commentProto);
             return JsValue.Object(DomWrappers.WrapWithProto(realm, new Comment(data), prototype));
         }, isConstructor: true);
@@ -923,7 +923,7 @@ public static class NodeBindings
 
         EventTargetBinding.DefineMethod(realm, ctx, "measureText", (thisV, args) =>
         {
-            var text = args.Length > 0 ? JsValue.ToStringValue(args[0]) : "";
+            var text = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
             var metrics = new JsObject(realm.ObjectPrototype);
             metrics.Set("width", JsValue.Number(CanvasTextMetrics.MeasureWidth(text, thisV.IsObject && thisV.AsObject.Get("font") is { IsString: true } font ? font.AsString : null)));
             return JsValue.Object(metrics);

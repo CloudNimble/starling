@@ -219,7 +219,7 @@ internal static class IdlMarshal
                 $"Failed to execute '{op}': {requiredCount} argument{(requiredCount == 1 ? "" : "s")} required, but only {args.Length} present."));
         }
 
-        return JsValue.ToStringValue(index < args.Length ? args[index] : JsValue.Undefined);
+        return ToDomString(realm, index < args.Length ? args[index] : JsValue.Undefined);
     }
 
     /// <summary>Convert a required nullable <c>DOMString?</c> argument: the
@@ -239,7 +239,7 @@ internal static class IdlMarshal
             return null;
         }
 
-        return JsValue.ToStringValue(args[index]);
+        return ToDomString(realm, args[index]);
     }
 
     /// <summary>Convert a required <c>unsigned long</c> argument via the Web IDL
@@ -330,7 +330,7 @@ internal static class IdlMarshal
         var nodes = new List<Node>(System.Math.Max(0, args.Length - start));
         for (int i = start; i < args.Length; i++)
         {
-            nodes.Add(DomWrappers.UnwrapNode(args[i]) is { } n ? n : doc.CreateTextNode(JsValue.ToStringValue(args[i])));
+            nodes.Add(DomWrappers.UnwrapNode(args[i]) is { } n ? n : doc.CreateTextNode(ToDomString(realm, args[i])));
         }
 
         return nodes;

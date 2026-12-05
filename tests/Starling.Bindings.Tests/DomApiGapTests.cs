@@ -591,6 +591,35 @@ public sealed class DomApiGapTests
         """).AsBool.Should().BeTrue();
     }
 
+    // Each script gets `s(text)`, an object whose toString returns text, and returns its check.
+    [SpecFact]
+    [DataRow("return new Event(s('v')).type === 'v'")]
+    [DataRow("return new CustomEvent(s('v')).type === 'v'")]
+    [DataRow("return new MouseEvent(s('v')).type === 'v'")]
+    [DataRow("return new TransitionEvent(s('v')).type === 'v'")]
+    [DataRow("var e = new CustomEvent('a'); e.initCustomEvent(s('v')); return e.type === 'v'")]
+    [DataRow("var n = 0; document.addEventListener(s('v'), () => n++); document.dispatchEvent(new Event('v')); return n === 1")]
+    [DataRow("var n = 0, f = () => n++; document.addEventListener('v', f); document.removeEventListener(s('v'), f); document.dispatchEvent(new Event('v')); return n === 0")]
+    [DataRow("location.hash = s('v'); return location.hash === '#v'")]
+    [DataRow("return matchMedia(s('screen')).media === 'screen'")]
+    [DataRow("return CSS.escape(s('v')) === 'v'")]
+    [DataRow("return CSS.supports(s('(display: block)'))")]
+    [DataRow("return new FontFace(s('v'), 'url(x.woff)').family === 'v'")]
+    [DataRow("var e = new DOMException(s('m'), s('NotFoundError')); return e.message === 'm' && e.name === 'NotFoundError'")]
+    [DataRow("return new Blob(['ab']).slice(0, 1, s('text/plain')).type === 'text/plain'")]
+    [DataRow("return new Text(s('v')).data === 'v'")]
+    [DataRow("return new Comment(s('v')).data === 'v'")]
+    [DataRow("var d = document.createElement('div'); d.innerHTML = '<p id=v></p>'; return d.children.namedItem(s('v')) === d.firstChild")]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#js-DOMString")]
+    public void DomString_argument_converts_object_with_its_toString(string script)
+    {
+        var (runtime, _) = BuildEnv("http://example.com/");
+        Eval(runtime, $$"""
+            function s(text) { return { toString() { return text; } }; }
+            result = (function () { {{script}} })();
+        """).AsBool.Should().BeTrue();
+    }
+
     // ---- Helpers ------------------------------------------------------------
 
     private static (JsRuntime, Document) BuildEnv(string? url = null)
