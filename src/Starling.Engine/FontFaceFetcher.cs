@@ -229,7 +229,7 @@ internal sealed class FontFaceFetcher : IDisposable
                 }
                 bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
             }
-            else if (absolute.IsHttp || absolute.IsHttps)
+            else if (absolute.IsHttp || absolute.IsHttps || absolute.IsBlob)
             {
                 _sharedHttp ??= _httpFactory();
                 var response = await _sharedHttp.GetAsync(absolute, ct).ConfigureAwait(false);

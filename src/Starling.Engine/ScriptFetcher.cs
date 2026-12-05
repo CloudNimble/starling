@@ -487,7 +487,7 @@ internal sealed class ScriptFetcher : IDisposable
                 }
                 bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
             }
-            else if (url.IsHttp || url.IsHttps)
+            else if (url.IsHttp || url.IsHttps || url.IsBlob)
             {
                 _sharedHttp ??= _httpFactory();
                 var response = await _sharedHttp.GetAsync(url, ct).ConfigureAwait(false);

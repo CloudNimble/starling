@@ -92,9 +92,11 @@ public sealed partial class StarlingEngine
         // McMaster's tokenauthorization.aspx → ProdPageWebPart.aspx), which 403s
         // without the cookie. Also forward logger so net spans/logs surface.
         var sharedCookies = new Starling.Net.Http.Cookies.CookieJar();
+        var sharedBlobUrls = new BlobUrlStore();
         _httpFactory = httpFactory ?? (() => new StarlingHttpClient(new StarlingHttpClientOptions
         {
             CookieJar = sharedCookies,
+            BlobUrls = sharedBlobUrls,
             LoggerFactory = _loggerFactory,
         }));
     }
