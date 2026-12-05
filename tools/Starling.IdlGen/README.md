@@ -383,6 +383,7 @@ An interface with an indexed getter and no iterable declaration gets
 | Declaration | Binding |
 | --- | --- |
 | `iterable<K, V>` with string keys and values (`ByteString`, `USVString`) | Generated from the implementation's `Entries` |
+| `iterable<V>` on an interface with an indexed getter | Generated. `entries`, `keys`, `values`, `forEach` and `Symbol.iterator` are the `%Array.prototype%` functions. |
 | Any other `iterable` or `async iterable` | `Foo.iterable` escape hatch |
 | `setlike` | `Foo.setlike` escape hatch |
 | `maplike` | Not supported. `emit` fails. |
@@ -421,7 +422,7 @@ Results and attribute getters:
 | An enumeration | The keyword string |
 | An interface | Its wrapper |
 | A union of element interfaces | The element wrapper |
-| `HTMLCollection` attribute | A live collection |
+| `HTMLCollection` | A live collection |
 | `NodeList` from an operation | A static snapshot |
 | `sequence` of strings | An array of strings |
 | `sequence` of a `Node` interface, such as `sequence<Node>` | An array of node wrappers |
@@ -542,7 +543,8 @@ Notes on some groups:
 - `Headers` and `URLSearchParams` each use one constructor escape hatch to read
   the initializer. Their other members are typed. Their string-pair iterables
   bind the implementation's `Entries` property.
-- `Storage` binds its members to `StorageArea` in `Starling.Js.Hosting`.
+- `Storage` binds its members to `WindowStorage` in `Starling.Js.Hosting`, one
+  window's view of a shared `StorageArea`.
   `implementedAs` maps `length`, `key`, `setItem` and `removeItem`. Its
   `exotics` entry supplies the named properties.
 - `History` binds `length` and `scrollRestoration` to `SessionHistory`. Its
