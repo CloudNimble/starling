@@ -87,9 +87,7 @@ public sealed partial class JsVm
                         _lastLoadName = property.Name;
                         value = (entry.Flags & PropertyDescriptor.AccessorFlag) == 0
                             ? entry.Value
-                            : entry.Getter is JsNativeFunction { Result: { } result } && result.TryGet(out var held)
-                                ? held
-                                : CallGlobalGetter(realm, entry.Getter);
+                            : CallGlobalGetter(realm, entry.Getter);
                         return true;
                     }
                 }
@@ -159,10 +157,12 @@ public sealed partial class JsVm
     // §10.1.8.1 OrdinaryGet and §10.1.9.2 OrdinarySetWithOwnDescriptor for an
     // own accessor, with the global object as the receiver.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private JsValue CallGlobalGetter(JsRealm realm, JsObject? getter)
-        => getter is null
-            ? JsValue.Undefined
-            : AbstractOperations.Call(this, JsValue.Object(getter), JsValue.Object(realm.GlobalObject), Array.Empty<JsValue>());
+    private JsValue CallGlobalGetter(JsRealm realm, JsObject? getter) => getter switch
+    {
+        null => JsValue.Undefined,
+        JsNativeFunction { Result: { } result } when result.TryGet(out var held) => held,
+        _ => AbstractOperations.Call(this, JsValue.Object(getter), JsValue.Object(realm.GlobalObject), Array.Empty<JsValue>()),
+    };
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CallGlobalSetter(JsRealm realm, JsObject setter, JsValue value)
