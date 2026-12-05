@@ -148,7 +148,7 @@ public sealed class WindowHostTests
     }
 
     [SpecFact]
-    [Spec("html", Html + "system-state.html#navigator-compatibility-mode", "navigator compatibility mode")]
+    [Spec("html", Html + "system-state.html#concept-navigator-compatibility-mode", "navigator compatibility mode")]
     public void Gecko_compatibility_mode_exposes_oscpu_and_taintEnabled()
     {
         var env = new Env();
@@ -157,7 +157,7 @@ public sealed class WindowHostTests
     }
 
     [SpecFact]
-    [Spec("html", Html + "system-state.html#navigator-compatibility-mode", "navigator compatibility mode")]
+    [Spec("html", Html + "system-state.html#concept-navigator-compatibility-mode", "navigator compatibility mode")]
     public void Chrome_compatibility_mode_hides_the_Gecko_members()
     {
         var env = new Env(options: new WindowInstallOptions(UserAgent: ChromeUserAgent));
@@ -339,12 +339,12 @@ public sealed class WindowHostTests
         var env = new Env(options: new WindowInstallOptions(InnerWidth: 640, InnerHeight: 480));
         env.Eval("""
             var log = [];
-            visualViewport.addEventListener('resize', e => log.push(e.type + ':' + visualViewport.width));
+            visualViewport.addEventListener('resize', e => log.push(e.type + ':' + e.isTrusted + ':' + visualViewport.width));
             visualViewport.onresize = () => log.push('handler');
             """);
         env.Runtime.WithActiveVm(() => WindowBinding.ViewportResized(env.Runtime, 640, 480));
         env.Runtime.WithActiveVm(() => WindowBinding.ViewportResized(env.Runtime, 800, 600));
-        env.Eval("result = log.join();").AsString.Should().Be("resize:800,handler");
+        env.Eval("result = log.join();").AsString.Should().Be("resize:true:800,handler");
     }
 
     // ---- MediaQueryList -------------------------------------------------------
@@ -371,7 +371,7 @@ public sealed class WindowHostTests
         env.Eval("""
             var log = [];
             var mql = matchMedia('(min-width: 500px)');
-            mql.addEventListener('change', e => log.push('event:' + (e instanceof MediaQueryListEvent) + ':' + e.matches + ':' + e.media));
+            mql.addEventListener('change', e => log.push('event:' + (e instanceof MediaQueryListEvent && e.isTrusted) + ':' + e.matches + ':' + e.media));
             function legacy(e) { log.push('legacy:' + e.matches); }
             mql.addListener(legacy);
             mql.onchange = e => log.push('handler:' + e.matches);
@@ -403,7 +403,7 @@ public sealed class WindowHostTests
     }
 
     [SpecFact]
-    [Spec("cssom-view", CssomView + "#the-mediaquerylistevent-interface", "MediaQueryListEvent")]
+    [Spec("cssom-view", CssomView + "#the-mediaquerylist-interface", "MediaQueryListEvent")]
     public void MediaQueryListEvent_reads_its_init_dictionary()
     {
         var env = new Env();

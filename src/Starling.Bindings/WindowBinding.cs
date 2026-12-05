@@ -547,7 +547,7 @@ public static class WindowBinding
 
         if (parts.Viewport.Resize(width, height))
         {
-            parts.Viewport.VisualViewport.DispatchEvent(new Event("resize"));
+            parts.Viewport.VisualViewport.DispatchEvent(new Event("resize") { IsTrusted = true });
         }
 
         ReportMediaQueryChanges(runtime);
@@ -565,6 +565,7 @@ public static class WindowBinding
 
         foreach (var (target, change) in parts.Viewport.ReportMediaQueryChanges())
         {
+            change.IsTrusted = true;
             target.DispatchEvent(change);
         }
     }

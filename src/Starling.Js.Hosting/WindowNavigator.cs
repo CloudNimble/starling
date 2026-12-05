@@ -26,7 +26,7 @@ public sealed class WindowNavigator(string? userAgent, UserActivation userActiva
     /// <summary>HTML productSub: "20100101" in Gecko mode, else "20030107".</summary>
     public string ProductSub => Compatibility == NavigatorCompatibility.Gecko ? "20100101" : "20030107";
 
-    /// <summary>HTML §8.9.1.1: "Google Inc." or "Apple Computer, Inc." when the user agent
+    /// <summary>HTML vendor: "Google Inc." or "Apple Computer, Inc." when the user agent
     /// string claims that engine, else the empty string.</summary>
     public string Vendor => Compatibility switch
     {
@@ -59,7 +59,7 @@ public sealed class WindowNavigator(string? userAgent, UserActivation userActiva
 
     public UserActivation UserActivation { get; } = userActivation;
 
-    /// <summary>WebDriver §4: true only under remote control, which Starling does not offer.</summary>
+    /// <summary>WebDriver navigator.webdriver: true only under remote control, which Starling does not offer.</summary>
     public bool Webdriver => false;
     public bool JavaEnabled() => false;
 }
