@@ -56,9 +56,12 @@ public sealed partial class StarlingHttpClient
 
         private StarlingUrl Current => _urlList[^1];
 
-        // [Fetch] "serializing a request origin": the Origin header, CORS check
-        // and preflight cache key compare this byte serialization.
+        // [Fetch] "serializing a request origin": the Origin header and the CORS
+        // check use it, so `Access-Control-Allow-Origin: null` admits any opaque origin.
         private string SerializedOrigin => _taintedOrigin ? "null" : request.Origin.Serialize();
+
+        // The preflight cache keeps entries only for an untainted tuple origin.
+        private TupleOrigin? CacheOrigin => _taintedOrigin ? null : TupleOrigin.From(request.Origin);
 
         private bool CredentialsIncluded =>
             request.Credentials == RequestCredentials.Include
@@ -259,8 +262,12 @@ public sealed partial class StarlingHttpClient
                 return false;
             }
 
+            if (CacheOrigin is not { } origin)
+            {
+                return true;
+            }
+
             var cache = client.PreflightCache;
-            var origin = SerializedOrigin;
             var url = Current.ToString();
             var credentials = request.Credentials == RequestCredentials.Include;
             if (!FetchHeaderRules.IsCorsSafelistedMethod(_method) && !cache.MatchesMethod(origin, url, credentials, _method))
@@ -345,8 +352,12 @@ public sealed partial class StarlingHttpClient
                 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
                 ? seconds
                 : DefaultPreflightMaxAgeSeconds;
+            if (CacheOrigin is not { } origin)
+            {
+                return null;
+            }
+
             var cache = client.PreflightCache;
-            var origin = SerializedOrigin;
             var url = Current.ToString();
             foreach (var method in methods)
             {
