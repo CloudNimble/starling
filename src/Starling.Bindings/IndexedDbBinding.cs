@@ -103,8 +103,6 @@ public static class IndexedDbBinding
 
 internal static partial class IndexedDbBindings
 {
-    private const double MaxSafeInteger = 9007199254740991;
-
     private sealed class Slot
     {
         public int Version = -1;
@@ -259,23 +257,6 @@ internal static partial class IndexedDbBindings
 
     // ---- Web IDL conversions the generator has no form for
 
-    private static ulong ToUnsignedLongLongEnforceRange(JsRealm realm, JsValue value)
-    {
-        var number = AbstractOperations.ToNumber(realm, value);
-        if (!double.IsFinite(number))
-        {
-            throw TypeError(realm, "The value is not a finite number.");
-        }
-
-        number = Math.Truncate(number);
-        if (number is < 0 or > MaxSafeInteger)
-        {
-            throw TypeError(realm, "The value is outside the range of unsigned long long.");
-        }
-
-        return (ulong)number;
-    }
-
     private static IDBCursorDirection ToDirection(JsRealm realm, JsValue value)
     {
         if (value.IsUndefined)
@@ -360,9 +341,9 @@ internal static partial class IndexedDbBindings
         var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "IDBVersionChangeEventInit");
         var init = EventTargetBinding.ReadInit(dictionary is null ? JsValue.Undefined : JsValue.Object(dictionary));
         var newVersionValue = IdlMarshal.DictionaryMember(realm, dictionary, "newVersion");
-        ulong? newVersion = newVersionValue.IsNullish ? null : ToUnsignedLongLongEnforceRange(realm, newVersionValue);
+        ulong? newVersion = newVersionValue.IsNullish ? null : IdlMarshal.ToUnsignedLongLongEnforceRange(realm, newVersionValue);
         var oldVersionValue = IdlMarshal.DictionaryMember(realm, dictionary, "oldVersion");
-        var oldVersion = oldVersionValue.IsUndefined ? 0 : ToUnsignedLongLongEnforceRange(realm, oldVersionValue);
+        var oldVersion = oldVersionValue.IsUndefined ? 0 : IdlMarshal.ToUnsignedLongLongEnforceRange(realm, oldVersionValue);
         return () => new IdbVersionChangeEvent(type, init, oldVersion, newVersion);
     }
 
@@ -430,7 +411,7 @@ internal static partial class IndexedDbBindings
     {
         var name = IdlMarshal.ToDomString(realm, args[0]);
         var versionValue = IdlMarshal.Argument(args, 1);
-        ulong? version = versionValue.IsUndefined ? null : ToUnsignedLongLongEnforceRange(realm, versionValue);
+        ulong? version = versionValue.IsUndefined ? null : IdlMarshal.ToUnsignedLongLongEnforceRange(realm, versionValue);
         try
         {
             return IdlInterfaces.Wrap(realm, self.Open(name, version));
