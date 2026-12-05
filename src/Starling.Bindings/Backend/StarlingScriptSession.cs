@@ -42,6 +42,9 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly StarlingDynamicScriptRunner _dynamicRunner;
+
+    // The drain a frame pump started last. Its fetch and run continue off the pump.
+    private Task _insertedScripts = Task.CompletedTask;
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _moduleLoader;
     private readonly Func<int, bool> _traverseHistory;
@@ -591,6 +594,9 @@ internal sealed class StarlingScriptSession : IScriptSession
             || essence.Equals("text/ecmascript", StringComparison.OrdinalIgnoreCase);
     }
 
+    public Task WhenInsertedScriptsSettle() => _insertedScripts.ContinueWith(
+        static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
     public void OnScriptElementConnected(Node scriptEl)
     {
         ArgumentNullException.ThrowIfNull(scriptEl);
@@ -828,7 +834,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // next pump catches).
         if (_dynamicRunner.HasPending)
         {
-            _ = _dynamicRunner.DrainAsync(CancellationToken.None);
+            _insertedScripts = _dynamicRunner.DrainAsync(CancellationToken.None);
         }
 
         return _document.MutationVersion != before;

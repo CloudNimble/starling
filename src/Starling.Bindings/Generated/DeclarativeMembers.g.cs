@@ -957,6 +957,7 @@ internal static class DeclarativeMembersGenerated
             m.RenderedDimension("height", "height");
             m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.Enumerated("decoding", "decoding", ["async", "sync", "auto"], "auto", "auto", "auto");
+            m.Enumerated("loading", "loading", ["lazy", "eager"], "eager", "eager", "eager");
             m.Str("name", "name");
             m.Url("lowsrc", "lowsrc");
             m.Str("align", "align");

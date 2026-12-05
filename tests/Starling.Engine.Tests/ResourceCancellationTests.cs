@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>A page that goes away stops the fetches it started.</summary>
+[TestClass]
+public sealed class ResourceCancellationTests
+{
+    private const string Unload = "https://html.spec.whatwg.org/multipage/document-lifecycle.html#unloading-documents";
+
+    // Each script starts one held fetch when the page is clicked.
+    private static readonly Dictionary<string, (string Path, string Script)> Kinds = new()
+    {
+        ["image"] = ("/held.svg", "var i = new Image(); i.src = '/held.svg';"),
+        ["stylesheet"] = ("/held.css", "var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/held.css'; document.head.appendChild(l);"),
+        ["font"] = ("/held.woff2", "new FontFace('Held', 'url(/held.woff2)').load().catch(function () {});"),
+    };
+
+    private static async Task<(ImageRouteServer Server, PageSession Session, string Path)> StartHeldFetchAsync(string kind)
+    {
+        var (path, script) = Kinds[kind];
+        var server = await ImageRouteServer.StartAsync();
+        server.Hold(path);
+        server.Page("/page", $"<p id=out>page</p><script>document.addEventListener('click', function () {{ {script} }});</script>");
+        server.Page("/next", "<p id=out>next</p>");
+        var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        await server.Requested(path).WaitAsync(TimeSpan.FromSeconds(10));
+        return (server, session, path);
+    }
+
+    [SpecFact]
+    [Spec("html", Unload, "7.5")]
+    [DataRow("image")]
+    [DataRow("stylesheet")]
+    [DataRow("font")]
+    public async Task Navigating_away_aborts_a_fetch_in_flight(string kind)
+    {
+        var (server, session, path) = await StartHeldFetchAsync(kind);
+        using (server)
+        {
+            await using (session)
+            {
+                (await session.NavigateAsync(server.Origin + "/next")).IsOk.Should().BeTrue();
+
+                await server.Aborted(path).WaitAsync(TimeSpan.FromSeconds(10));
+                (await session.QueryAsync("#out")).Single().Text.Should().Be("next");
+            }
+        }
+    }
+
+    [SpecFact]
+    [Spec("html", Unload, "7.5")]
+    [DataRow("image")]
+    [DataRow("stylesheet")]
+    [DataRow("font")]
+    public async Task Disposing_the_session_aborts_a_fetch_in_flight(string kind)
+    {
+        var (server, session, path) = await StartHeldFetchAsync(kind);
+        using (server)
+        {
+            await session.DisposeAsync();
+
+            await server.Aborted(path).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+}
