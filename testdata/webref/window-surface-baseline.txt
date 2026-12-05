@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 384 of 492
-# members: 3321 of 4214
+# members: 3338 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -2642,14 +2642,26 @@ ReadableStreamDefaultReader.prototype.releaseLock
 Request
 Request.prototype.arrayBuffer
 Request.prototype.blob
+Request.prototype.body
 Request.prototype.bodyUsed
+Request.prototype.bytes
+Request.prototype.cache
+Request.prototype.clone
 Request.prototype.credentials
+Request.prototype.destination
+Request.prototype.duplex
 Request.prototype.formData
 Request.prototype.headers
+Request.prototype.integrity
+Request.prototype.isHistoryNavigation
+Request.prototype.isReloadNavigation
 Request.prototype.json
+Request.prototype.keepalive
 Request.prototype.method
 Request.prototype.mode
 Request.prototype.redirect
+Request.prototype.referrer
+Request.prototype.referrerPolicy
 Request.prototype.signal
 Request.prototype.text
 Request.prototype.url
@@ -2667,10 +2679,13 @@ ResizeObserverSize
 ResizeObserverSize.prototype.blockSize
 ResizeObserverSize.prototype.inlineSize
 Response
+Response.error
+Response.json
 Response.prototype.arrayBuffer
 Response.prototype.blob
 Response.prototype.body
 Response.prototype.bodyUsed
+Response.prototype.bytes
 Response.prototype.clone
 Response.prototype.formData
 Response.prototype.headers
@@ -2682,6 +2697,7 @@ Response.prototype.statusText
 Response.prototype.text
 Response.prototype.type
 Response.prototype.url
+Response.redirect
 SVGAElement
 SVGAElement.prototype.download
 SVGAElement.prototype.href
@@ -3654,6 +3670,7 @@ XMLHttpRequest.prototype.status
 XMLHttpRequest.prototype.statusText
 XMLHttpRequest.prototype.timeout
 XMLHttpRequest.prototype.upload
+XMLHttpRequest.prototype.withCredentials
 XMLHttpRequestEventTarget
 XMLHttpRequestEventTarget.prototype.onabort
 XMLHttpRequestEventTarget.prototype.onerror
