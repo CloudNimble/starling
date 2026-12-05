@@ -57,6 +57,21 @@ public sealed class GithubRuntimeTests
         return $"{description} @ {frame}";
     }
 
+    // GitHub's bundles take Math.random-sampled paths (React profiling loads a
+    // lazy chunk on 2% of page loads), and that changes which bundle throws.
+    // A fixed-seed generator (mulberry32) keeps the report the same on every run.
+    private const string SeededMathRandom = """
+        (() => {
+            let state = 0x2545f491;
+            Math.random = function random() {
+                state = (state + 0x6d2b79f5) | 0;
+                let t = Math.imul(state ^ (state >>> 15), 1 | state);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+        })();
+        """;
+
     private static string DescribeErrorObject(JsObject error)
     {
         var name = error.Get("name");
@@ -83,6 +98,7 @@ public sealed class GithubRuntimeTests
 
         using var http = new StarlingHttpClient();
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://github.com/"), new WindowInstallOptions(HttpClient: http));
+        new JsVm(runtime).Run(JsCompiler.Compile(new JsParser(SeededMathRandom).ParseProgram(), "<harness>"));
 
         var parseCompileFailures = new List<string>();
         var runtimeThrows = new List<string>();
