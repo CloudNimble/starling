@@ -997,6 +997,82 @@ public sealed class IndexedDbTests
     }
 
     [SpecFact]
+    [Spec(Spec, Base + "#factory-interface", "4.3 The IDBFactory interface")]
+    public void Iframe_window_has_no_indexedDB()
+    {
+        var log = Run("""
+            var frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            var child = frame.contentWindow;
+            log([child.indexedDB === undefined, 'indexedDB' in child, typeof indexedDB].join('|'));
+            """);
+
+        log.Should().Equal("true|false|object");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#convert-value-to-key", "7.5 Convert a value to a key")]
+    public void Deeply_nested_array_key_throws_DataError()
+    {
+        var log = Run("""
+            var deep = [];
+            for (var i = 0, inner = deep; i < 100000; i++) { var next = []; inner.push(next); inner = next; }
+            log(attempt(function () { indexedDB.cmp(deep, 1); }));
+            log(attempt(function () { IDBKeyRange.only(deep); }));
+            """);
+
+        log.Should().Equal("DataError", "DataError");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#valid-key-path", "2.5 Key path")]
+    public void Long_key_path_and_deep_values_do_not_exhaust_the_stack()
+    {
+        var log = Run("""
+            var parts = [];
+            for (var i = 0; i < 100000; i++) { parts.push('a'); }
+            var path = parts.join('.');
+            var deep = {};
+            for (var j = 0, inner = deep; j < 100000; j++) { inner.a = {}; inner = inner.a; }
+            openDb('db', 1, function (db) {
+                var store = db.createObjectStore('s', { keyPath: path });
+                store.createIndex('i', [path, path]);
+                log([store.keyPath.length, attempt(function () { store.put({ a: { a: 1 } }); }),
+                     attempt(function () { store.put(deep); }) !== 'ok', attempt(function () { db.createObjectStore('t', { keyPath: path + '.' }); })].join(','));
+            }, function () { log('opened'); });
+            """);
+
+        log.Should().Equal("199999,DataError,true,SyntaxError", "opened");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#retrieve-multiple-items-from-an-object-store", "6.2 Object store retrieval operations")]
+    public void Huge_counts_cost_only_what_the_store_holds()
+    {
+        var log = Run("""
+            openDb('db', 1, function (db) {
+                var store = db.createObjectStore('s');
+                store.createIndex('i', 'v');
+                store.put({ v: 1 }, 1);
+                store.put({ v: 2 }, 2);
+            }, function (db) {
+                var store = db.transaction('s').objectStore('s');
+                var max = Math.pow(2, 32) - 1;
+                store.getAll(null, max).onsuccess = function (e) { log('getAll:' + e.target.result.length); };
+                store.index('i').getAllKeys({ count: max }).onsuccess = function (e) { log('index:' + e.target.result.length); };
+                store.getAllRecords({ count: max, direction: 'prev' }).onsuccess = function (e) { log('records:' + e.target.result.length); };
+                var cursor = store.openCursor();
+                var advanced = false;
+                cursor.onsuccess = function () {
+                    if (!advanced) { advanced = true; cursor.result.advance(max); } else { log('advance:' + cursor.result); }
+                };
+            });
+            """);
+
+        log.Should().Equal("getAll:2", "index:2", "records:2", "advance:null");
+    }
+
+    [SpecFact]
     [Spec(Spec, Base + "#request-api", "4.1 The IDBRequest interface")]
     public void Result_values_keep_their_identity_until_they_change()
     {

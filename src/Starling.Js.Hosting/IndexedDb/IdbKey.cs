@@ -7,6 +7,11 @@ public abstract class IdbKey : IComparable<IdbKey>, IEquatable<IdbKey>
 {
     private IdbKey() { }
 
+    /// <summary>The deepest nesting of array keys that conversion accepts. A
+    /// deeper array is an invalid key, so comparing and converting keys never
+    /// recurses further than this.</summary>
+    public const int MaxArrayDepth = 1000;
+
     private int TypeRank => this switch
     {
         Number => 0,

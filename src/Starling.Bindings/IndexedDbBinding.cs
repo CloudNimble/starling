@@ -150,7 +150,7 @@ internal static partial class IndexedDbBindings
 
     /// <summary>"Convert a value to a key". Null means failure. <paramref name="invalidType"/>
     /// tells "invalid type" from "invalid value".</summary>
-    private static IdbKey? ConvertToKey(JsRealm realm, JsValue input, HashSet<JsObject>? seen, out bool invalidType)
+    private static IdbKey? ConvertToKey(JsRealm realm, JsValue input, HashSet<JsObject>? seen, int depth, out bool invalidType)
     {
         invalidType = false;
         if (input.IsNumber)
@@ -181,7 +181,7 @@ internal static partial class IndexedDbBindings
                 return view.Buffer.IsDetached || view.IsOutOfBounds ? null : new IdbKey.Binary(view.Buffer.GetSpan(view.ByteOffset, view.ViewByteLength));
             case JsArray array:
                 seen ??= new HashSet<JsObject>(ReferenceEqualityComparer.Instance);
-                if (!seen.Add(array))
+                if (depth == IdbKey.MaxArrayDepth || !seen.Add(array))
                 {
                     return null;
                 }
@@ -197,7 +197,7 @@ internal static partial class IndexedDbBindings
                     }
 
                     var entry = AbstractOperations.Get(realm.ActiveVm, array, name);
-                    if (ConvertToKey(realm, entry, seen, out _) is not { } key)
+                    if (ConvertToKey(realm, entry, seen, depth + 1, out _) is not { } key)
                     {
                         return null;
                     }
@@ -213,7 +213,7 @@ internal static partial class IndexedDbBindings
     }
 
     private static IdbKey ToKey(JsRealm realm, JsValue value) =>
-        ConvertToKey(realm, value, null, out _)
+        ConvertToKey(realm, value, null, depth: 0, out _)
             ?? throw DomExceptionBinding.Throw(realm, "DataError", "The value is not a valid key.");
 
     private static JsValue KeyValue(JsRealm realm, IdbKey key) => key switch
@@ -253,7 +253,7 @@ internal static partial class IndexedDbBindings
             return true;
         }
 
-        ConvertToKey(realm, value, null, out var invalidType);
+        ConvertToKey(realm, value, null, depth: 0, out var invalidType);
         return !invalidType;
     }
 

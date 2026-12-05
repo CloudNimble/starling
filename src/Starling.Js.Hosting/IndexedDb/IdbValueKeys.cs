@@ -8,9 +8,9 @@ namespace Starling.Js.Hosting.IndexedDb;
 internal static class IdbValueKeys
 {
     /// <summary>"Convert a value to a key". Null means the value is not a valid key.</summary>
-    public static IdbKey? ToKey(SerializedValue value) => ToKey(value, new HashSet<SerializedValue>(ReferenceEqualityComparer.Instance));
+    public static IdbKey? ToKey(SerializedValue value) => ToKey(value, new HashSet<SerializedValue>(ReferenceEqualityComparer.Instance), depth: 0);
 
-    private static IdbKey? ToKey(SerializedValue value, HashSet<SerializedValue> seen)
+    private static IdbKey? ToKey(SerializedValue value, HashSet<SerializedValue> seen, int depth)
     {
         switch (value)
         {
@@ -27,7 +27,7 @@ internal static class IdbValueKeys
             case SerializedValue.DataView v:
                 return new IdbKey.Binary(v.Backing.Bytes.AsSpan(v.ByteOffset, v.ByteLength));
             case SerializedValue.Array array:
-                if (!seen.Add(array))
+                if (depth == IdbKey.MaxArrayDepth || !seen.Add(array))
                 {
                     return null;
                 }
@@ -36,7 +36,7 @@ internal static class IdbValueKeys
                 for (uint i = 0; i < array.Length; i++)
                 {
                     if (!array.Properties.TryGetValue(i.ToString(CultureInfo.InvariantCulture), out var entry)
-                        || ToKey(entry, seen) is not { } key)
+                        || ToKey(entry, seen, depth + 1) is not { } key)
                     {
                         return null;
                     }
@@ -60,11 +60,12 @@ internal static class IdbValueKeys
         }
 
         var keys = new List<IdbKey>();
+        var unique = new HashSet<IdbKey>();
         for (uint i = 0; i < array.Length; i++)
         {
             if (array.Properties.TryGetValue(i.ToString(CultureInfo.InvariantCulture), out var entry)
-                && ToKey(entry, new HashSet<SerializedValue>(ReferenceEqualityComparer.Instance) { array }) is { } key
-                && !keys.Contains(key))
+                && ToKey(entry, new HashSet<SerializedValue>(ReferenceEqualityComparer.Instance) { array }, depth: 1) is { } key
+                && unique.Add(key))
             {
                 keys.Add(key);
             }
