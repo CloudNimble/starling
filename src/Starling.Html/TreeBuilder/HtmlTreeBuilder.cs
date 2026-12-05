@@ -66,6 +66,10 @@ public sealed partial class HtmlTreeBuilder
     // have put them rather than after content it parsed later.
     private readonly Dictionary<Node, Node?>? _resumeAnchors;
 
+    // HTML §13.2.6.4.4: the document's "allow declarative shadow roots" for a
+    // document parse, or the fragment parser's flag of the same name.
+    private bool _allowDeclarativeShadowRoots;
+
     public HtmlTreeBuilder(HtmlTokenizer tokenizer,
         CountingParseErrorSink? errorCounter = null, bool scriptingEnabled = false)
         : this(tokenizer, new Document(), errorCounter, scriptingEnabled)
@@ -181,14 +185,17 @@ public sealed partial class HtmlTreeBuilder
         return null;
     }
 
-    public static Document Parse(string html, bool scriptingEnabled = false)
+    public static Document Parse(string html, bool scriptingEnabled = false, bool allowDeclarativeShadowRoots = false)
     {
         ArgumentNullException.ThrowIfNull(html);
         var errorCounter = new CountingParseErrorSink();
         var tokenizer = new HtmlTokenizer(errorCounter);
         tokenizer.Feed(html);
         tokenizer.EndOfInput();
-        var builder = new HtmlTreeBuilder(tokenizer, errorCounter, scriptingEnabled);
+        var builder = new HtmlTreeBuilder(tokenizer, errorCounter, scriptingEnabled)
+        {
+            _allowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
+        };
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
         return builder.Run();
     }
@@ -204,7 +211,7 @@ public sealed partial class HtmlTreeBuilder
     /// resulting nodes as a detached <see cref="DocumentFragment"/>.
     /// </summary>
     public static DocumentFragment ParseFragment(string markup, Element contextElement,
-        Document ownerDocument, bool scriptingEnabled = false)
+        Document ownerDocument, bool scriptingEnabled = false, bool allowDeclarativeShadowRoots = false)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(contextElement);
@@ -221,7 +228,10 @@ public sealed partial class HtmlTreeBuilder
         tokenizer.Feed(markup);
         tokenizer.EndOfInput();
 
-        var builder = new HtmlTreeBuilder(tokenizer, contextElement, errorCounter, scriptingEnabled);
+        var builder = new HtmlTreeBuilder(tokenizer, contextElement, errorCounter, scriptingEnabled)
+        {
+            _allowDeclarativeShadowRoots = allowDeclarativeShadowRoots,
+        };
         tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
         return builder.RunFragment(ownerDocument);
     }

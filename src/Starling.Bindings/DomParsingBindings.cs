@@ -83,4 +83,61 @@ internal static partial class DomParsingBindings
 
         return strings;
     }
+
+    private static partial JsValue ElementGetHTML(JsRealm realm, Element self, JsValue[] args) =>
+        JsValue.String(self.GetHTML(ToShadowRootSelection(realm, IdlMarshal.Argument(args, 0))));
+
+    private static partial JsValue ShadowRootGetHTML(JsRealm realm, ShadowRoot self, JsValue[] args) =>
+        JsValue.String(self.GetHTML(ToShadowRootSelection(realm, IdlMarshal.Argument(args, 0))));
+
+    // Web IDL §3.2.17: GetHTMLOptions, members in lexicographic order.
+    private static ShadowRootSelection ToShadowRootSelection(JsRealm realm, JsValue value)
+    {
+        var options = IdlMarshal.ToDictionary(realm, value, "GetHTMLOptions");
+        var serializable = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, options, "serializableShadowRoots"));
+        var rootsValue = IdlMarshal.DictionaryMember(realm, options, "shadowRoots");
+        var roots = new HashSet<ShadowRoot>(ReferenceEqualityComparer.Instance);
+        if (!rootsValue.IsUndefined)
+        {
+            if (!rootsValue.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("Failed to read the 'shadowRoots' property from 'GetHTMLOptions': The value is not iterable."));
+            }
+
+            var vm = realm.ActiveVm;
+            var record = AbstractOperations.GetIterator(realm, vm, rootsValue);
+            while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
+            {
+                roots.Add(DomWrappers.UnwrapNode(AbstractOperations.IteratorValue(vm, step)) as ShadowRoot
+                    ?? throw new JsThrow(realm.NewTypeError("Failed to read the 'shadowRoots' property from 'GetHTMLOptions': A member is not of type 'ShadowRoot'.")));
+            }
+        }
+
+        return new ShadowRootSelection(serializable, roots);
+    }
+
+    /// <summary>HTML §8.5.2 static <c>Document.parseHTMLUnsafe()</c>.
+    /// Generated extensions add no static operations, so this installs it on
+    /// the Document interface object.</summary>
+    internal static void InstallParseHtmlUnsafe(JsRealm realm)
+    {
+        var documentInterface = IdlInterfaces.InterfaceObject(realm, "Document");
+        IdlInterfaces.Operation(realm, documentInterface, "parseHTMLUnsafe", 1, (_, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "Document", "parseHTMLUnsafe");
+            var html = IdlMarshal.ToDomString(realm, args[0]);
+            var document = Document.ParseHTMLUnsafe(html);
+
+            // A new Document's URL is about:blank. Its origin is that of the
+            // current global's associated Document.
+            WindowBinding.SetParsedDocumentUrl(document, "about:blank");
+            var wrapper = DomWrappers.Wrap(realm, document);
+            if (realm.DocumentPrototype is { } documentPrototype)
+            {
+                wrapper.SetPrototypeOf(documentPrototype);
+            }
+
+            return JsValue.Object(wrapper);
+        });
+    }
 }

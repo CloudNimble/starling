@@ -123,7 +123,11 @@ public sealed partial class HtmlTreeBuilder
                 ParseGenericText(start, TokenizerState.ScriptData);
                 return;
             case StartTagToken start when start.Name == "template":
-                InsertHtmlElement(start);
+                if (!TryInsertDeclarativeShadowRoot(start))
+                {
+                    InsertHtmlElement(start);
+                }
+
                 _activeFormatting.AddMarker();
                 _framesetOk = false;
                 _mode = InsertionMode.InTemplate;
@@ -248,6 +252,89 @@ public sealed partial class HtmlTreeBuilder
         _framesetOk = false;
         _mode = InsertionMode.InBody;
         return true;
+    }
+
+    /// <summary>
+    /// §13.2.6.4.4 "in head", a template start tag, steps 6 and 7: a template
+    /// with a valid <c>shadowrootmode</c> attaches a shadow root to the
+    /// adjusted current node and parses its contents into that root. The
+    /// template element itself goes only on the stack of open elements.
+    /// Returns false when the ordinary template steps apply.
+    /// </summary>
+    private bool TryInsertDeclarativeShadowRoot(StartTagToken start)
+    {
+        if (!_allowDeclarativeShadowRoots
+            || ShadowRootModeOf(start) is not { } mode
+            || AdjustedCurrentNode is not { } host
+            || ReferenceEquals(host, _openElements[0]))
+        {
+            return false;
+        }
+
+        var template = (HtmlTemplateElement)CreateElementForToken(start, HtmlNs);
+        ShadowRoot? shadow = null;
+        if (host.ShadowRoot is null)
+        {
+            try
+            {
+                shadow = host.AttachShadow(new ShadowRootInit
+                {
+                    Mode = mode,
+                    DelegatesFocus = HasAttribute(start, "shadowrootdelegatesfocus"),
+                    SlotAssignment = SlotAssignmentMode.Named,
+                    Clonable = HasAttribute(start, "shadowrootclonable"),
+                    Serializable = HasAttribute(start, "shadowrootserializable"),
+                });
+            }
+            catch (DomException)
+            {
+                // Step 7.f.2: report the exception, then insert the template
+                // as an ordinary element.
+            }
+        }
+
+        if (shadow is null)
+        {
+            InsertElementAtAppropriatePlace(template);
+        }
+        else
+        {
+            template.UseAsTemplateContents(shadow);
+        }
+
+        _openElements.Push(template);
+        return true;
+    }
+
+    private static ShadowRootMode? ShadowRootModeOf(StartTagToken start)
+    {
+        foreach (var attribute in start.Attributes)
+        {
+            if (attribute.Name == "shadowrootmode")
+            {
+                if (attribute.Value.Equals("open", StringComparison.OrdinalIgnoreCase))
+                {
+                    return ShadowRootMode.Open;
+                }
+
+                return attribute.Value.Equals("closed", StringComparison.OrdinalIgnoreCase) ? ShadowRootMode.Closed : null;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasAttribute(StartTagToken start, string name)
+    {
+        foreach (var attribute in start.Attributes)
+        {
+            if (attribute.Name == name)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>§13.2.6.4.4 — the "in head" / "in template" &lt;/template&gt;

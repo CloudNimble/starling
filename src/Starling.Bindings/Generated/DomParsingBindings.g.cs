@@ -22,6 +22,8 @@ internal static partial class DomParsingBindings
         InstallDOMParser(realm);
         InstallXMLSerializer(realm);
         InstallDocument(realm);
+        InstallElement(realm);
+        InstallShadowRoot(realm);
     }
 
     private static void InstallDOMParser(JsRealm realm)
@@ -79,6 +81,42 @@ internal static partial class DomParsingBindings
         });
     }
 
+    private static void InstallElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        IdlInterfaces.Operation(realm, prototype, "getHTML", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getHTML");
+            return ElementGetHTML(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "setHTMLUnsafe", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setHTMLUnsafe");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "setHTMLUnsafe");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "setHTMLUnsafe", 1);
+            self.SetHTMLUnsafe(arg0);
+            return JsValue.Undefined;
+        });
+    }
+
+    private static void InstallShadowRoot(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "ShadowRoot");
+        IdlInterfaces.Operation(realm, prototype, "getHTML", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "getHTML");
+            return ShadowRootGetHTML(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "setHTMLUnsafe", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "setHTMLUnsafe");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "setHTMLUnsafe");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "setHTMLUnsafe", 1);
+            self.SetHTMLUnsafe(arg0);
+            return JsValue.Undefined;
+        });
+    }
+
     private static partial JsValue DOMParserParseFromString(JsRealm realm, DomParser self, JsValue[] args);
 
     private static partial JsValue DocumentOpen(JsRealm realm, Document self, JsValue[] args);
@@ -86,4 +124,8 @@ internal static partial class DomParsingBindings
     private static partial JsValue DocumentWrite(JsRealm realm, Document self, JsValue[] args);
 
     private static partial JsValue DocumentWriteln(JsRealm realm, Document self, JsValue[] args);
+
+    private static partial JsValue ElementGetHTML(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue ShadowRootGetHTML(JsRealm realm, ShadowRoot self, JsValue[] args);
 }

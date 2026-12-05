@@ -13,30 +13,42 @@ namespace Starling.Html;
 /// attribute values are escaped per the spec; raw-text elements
 /// (<c>&lt;script&gt;</c>, <c>&lt;style&gt;</c>, …) emit their text verbatim;
 /// comments, doctypes, and CDATA are serialized.
-/// A <c>&lt;template&gt;</c> serializes its template contents.
+/// A <c>&lt;template&gt;</c> serializes its template contents, and a shadow
+/// host can serialize its shadow root as a declarative shadow root template.
+/// The walk keeps its own stack, so tree depth does not grow the call stack.
 /// <para><b>Deferred:</b> the spec's <c>&lt;pre&gt;</c>/<c>&lt;textarea&gt;</c>
 /// leading-newline rule.</para>
 /// </remarks>
 public static class HtmlSerializer
 {
-    private const char Nbsp = '\u00A0'; // U+00A0 NO-BREAK SPACE
+    private const char Nbsp = ' '; // U+00A0 NO-BREAK SPACE
 
     /// <summary>Serialize the children of <paramref name="node"/> (the
     /// <c>innerHTML</c> shape — the node's own tag is not emitted).</summary>
-    public static string SerializeChildren(Node node)
+    public static string SerializeChildren(Node node) => SerializeChildren(node, ShadowRootSelection.None);
+
+    /// <summary>HTML §13.3 "HTML fragment serialization algorithm" with the
+    /// shadow roots that <paramref name="shadowRoots"/> selects
+    /// (<c>getHTML()</c>).</summary>
+    public static string SerializeChildren(Node node, ShadowRootSelection shadowRoots)
     {
         ArgumentNullException.ThrowIfNull(node);
-        var sb = new StringBuilder();
-        var source = ChildSource(node);
-        for (var child = source.FirstChild; child is not null; child = child.NextSibling)
+        ArgumentNullException.ThrowIfNull(shadowRoots);
+
+        // Step 1: a node that serializes as void has no markup.
+        if (node is Element element && IsVoidElement(element.TagName))
         {
-            SerializeNode(child, source, sb);
+            return "";
         }
 
+        var sb = new StringBuilder();
+        var work = new Stack<Work>();
+        PushChildren(node, shadowRoots, work);
+        Drain(work, shadowRoots, sb);
         return sb.ToString();
     }
 
-    // §13.3 step 1: a template element stands for its template contents.
+    // §13.3 step 3: a template element stands for its template contents.
     private static Node ChildSource(Node node) => node is HtmlTemplateElement template ? template.Content : node;
 
     /// <summary>Serialize <paramref name="node"/> itself and its subtree (the
@@ -45,44 +57,104 @@ public static class HtmlSerializer
     {
         ArgumentNullException.ThrowIfNull(node);
         var sb = new StringBuilder();
-        SerializeNode(node, node.ParentNode, sb);
+        var work = new Stack<Work>();
+        work.Push(new Work(node, node.ParentNode, null));
+        Drain(work, ShadowRootSelection.None, sb);
         return sb.ToString();
     }
 
-    private static void SerializeNode(Node node, Node? parent, StringBuilder sb)
-    {
-        switch (node)
-        {
-            case Element element:
-                SerializeElement(element, sb);
-                break;
-            case CData cdata:
-                sb.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
-                break;
-            case Text text:
-                AppendText(text.Data, parent, sb);
-                break;
-            case Comment comment:
-                sb.Append("<!--").Append(comment.Data).Append("-->");
-                break;
-            case ProcessingInstruction pi:
-                sb.Append("<?").Append(pi.Target).Append(' ').Append(pi.Data).Append('>');
-                break;
-            case DocumentType doctype:
-                sb.Append("<!DOCTYPE ").Append(doctype.Name).Append('>');
-                break;
-            default:
-                // Document / DocumentFragment: serialize the children only.
-                for (var child = node.FirstChild; child is not null; child = child.NextSibling)
-                {
-                    SerializeNode(child, node, sb);
-                }
+    // One step of the walk: a node to serialize, or markup to append once the
+    // node's children are done.
+    private readonly record struct Work(Node? Node, Node? Parent, string? Markup);
 
-                break;
+    private static void Drain(Stack<Work> work, ShadowRootSelection shadowRoots, StringBuilder sb)
+    {
+        while (work.TryPop(out var item))
+        {
+            if (item.Markup is { } markup)
+            {
+                sb.Append(markup);
+                continue;
+            }
+
+            switch (item.Node)
+            {
+                case Element element:
+                    SerializeElement(element, shadowRoots, work, sb);
+                    break;
+                case CData cdata:
+                    sb.Append("<![CDATA[").Append(cdata.Data).Append("]]>");
+                    break;
+                case Text text:
+                    AppendText(text.Data, item.Parent, sb);
+                    break;
+                case Comment comment:
+                    sb.Append("<!--").Append(comment.Data).Append("-->");
+                    break;
+                case ProcessingInstruction pi:
+                    sb.Append("<?").Append(pi.Target).Append(' ').Append(pi.Data).Append('>');
+                    break;
+                case DocumentType doctype:
+                    sb.Append("<!DOCTYPE ").Append(doctype.Name).Append('>');
+                    break;
+                case { } other:
+                    // Document / DocumentFragment: serialize the children only.
+                    PushChildren(other, shadowRoots, work);
+                    break;
+            }
         }
     }
 
-    private static void SerializeElement(Element element, StringBuilder sb)
+    // Pushes the markup of node's children so that it pops in tree order: a
+    // selected shadow root first (§13.3 step 4), then the children (step 5).
+    private static void PushChildren(Node node, ShadowRootSelection shadowRoots, Stack<Work> work)
+    {
+        var source = ChildSource(node);
+        for (var child = source.LastChild; child is not null; child = child.PreviousSibling)
+        {
+            work.Push(new Work(child, source, null));
+        }
+
+        if (node is Element { ShadowRoot: { } shadow } && shadowRoots.Includes(shadow))
+        {
+            work.Push(new Work(null, null, "</template>"));
+            for (var child = shadow.LastChild; child is not null; child = child.PreviousSibling)
+            {
+                work.Push(new Work(child, shadow, null));
+            }
+
+            work.Push(new Work(null, null, DeclarativeShadowRootStartTag(shadow)));
+        }
+    }
+
+    private static string DeclarativeShadowRootStartTag(ShadowRoot shadow)
+    {
+        var sb = new StringBuilder("<template shadowrootmode=\"");
+        sb.Append(shadow.Mode == ShadowRootMode.Open ? "open" : "closed").Append('"');
+        if (shadow.DelegatesFocus)
+        {
+            sb.Append(" shadowrootdelegatesfocus=\"\"");
+        }
+
+        if (shadow.Serializable)
+        {
+            sb.Append(" shadowrootserializable=\"\"");
+        }
+
+        if (shadow.SlotAssignment == SlotAssignmentMode.Manual)
+        {
+            sb.Append(" shadowrootslotassignment=\"manual\"");
+        }
+
+        if (shadow.Clonable)
+        {
+            sb.Append(" shadowrootclonable=\"\"");
+        }
+
+        return sb.Append('>').ToString();
+    }
+
+    private static void SerializeElement(Element element, ShadowRootSelection shadowRoots, Stack<Work> work, StringBuilder sb)
     {
         var tag = element.TagName;
         sb.Append('<').Append(tag);
@@ -109,17 +181,13 @@ public static class HtmlSerializer
                     sb.Append(t.Data);
                 }
             }
-        }
-        else
-        {
-            var source = ChildSource(element);
-            for (var child = source.FirstChild; child is not null; child = child.NextSibling)
-            {
-                SerializeNode(child, source, sb);
-            }
+
+            sb.Append("</").Append(tag).Append('>');
+            return;
         }
 
-        sb.Append("</").Append(tag).Append('>');
+        work.Push(new Work(null, null, "</" + tag + ">"));
+        PushChildren(element, shadowRoots, work);
     }
 
     private static void AppendText(string data, Node? parent, StringBuilder sb)
@@ -171,4 +239,15 @@ public static class HtmlSerializer
             or "noscript" or "plaintext" => true,
         _ => false,
     };
+}
+
+/// <summary>The shadow roots that HTML §13.3 serializes: with
+/// <see cref="SerializableShadowRoots"/>, every serializable one, and always
+/// those in <see cref="ShadowRoots"/>.</summary>
+public sealed record ShadowRootSelection(bool SerializableShadowRoots, IReadOnlySet<ShadowRoot> ShadowRoots)
+{
+    /// <summary>No shadow roots, as <c>innerHTML</c> serializes.</summary>
+    public static ShadowRootSelection None { get; } = new(false, new HashSet<ShadowRoot>());
+
+    public bool Includes(ShadowRoot shadow) => (SerializableShadowRoots && shadow.Serializable) || ShadowRoots.Contains(shadow);
 }
