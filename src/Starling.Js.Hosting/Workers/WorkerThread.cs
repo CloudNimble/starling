@@ -29,7 +29,9 @@ public sealed class WorkerThread : IDisposable
     private readonly object _lock = new();
     private readonly Queue<(Action Task, IDisposable? Hold)> _tasks = new();
     private readonly AutoResetEvent _wake = new(false);
-    private readonly CancellationTokenSource _terminate;
+    private readonly CancellationTokenSource _terminate = new();
+    private readonly CancellationToken _lifetime;
+    private CancellationTokenRegistration _lifetimeRegistration;
     private readonly Stopwatch _clock = new();
     private readonly Thread _thread;
     private readonly Func<WorkerThread, WorkerThreadSteps> _setup;
@@ -48,12 +50,13 @@ public sealed class WorkerThread : IDisposable
         ArgumentNullException.ThrowIfNull(faulted);
         _setup = setup;
         _faulted = faulted;
-        _terminate = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        _lifetime = lifetime;
+        Loop = new WebEventLoop(() => (long)NowMilliseconds);
         _thread = new Thread(Run, StackSize) { IsBackground = true, Name = "starling-worker" };
     }
 
     /// <summary>The worker's timers. Use it only on the worker thread.</summary>
-    public WebEventLoop Loop { get; } = new();
+    public WebEventLoop Loop { get; }
 
     /// <summary>Milliseconds since the thread started.</summary>
     public double NowMilliseconds => _clock.Elapsed.TotalMilliseconds;
@@ -82,6 +85,10 @@ public sealed class WorkerThread : IDisposable
     public void Start()
     {
         Interlocked.Increment(ref s_running);
+
+        // The registration ends with the thread, so a page that starts many
+        // short-lived workers does not pile up callbacks on its lifetime.
+        _lifetimeRegistration = _lifetime.Register(Terminate);
         _thread.Start();
     }
 
@@ -186,15 +193,14 @@ public sealed class WorkerThread : IDisposable
                     continue;
                 }
 
-                var now = (long)NowMilliseconds;
-                var due = Loop.NextTimerDueMilliseconds;
-                if (due <= now)
+                if (Loop.RunNextDueTimer())
                 {
-                    Loop.RunFrame(Math.Max(now, Loop.NowMilliseconds));
                     continue;
                 }
 
-                var wait = due is { } next ? TimeSpan.FromMilliseconds(next - now) : Timeout.InfiniteTimeSpan;
+                var wait = Loop.NextTimerDueMilliseconds is { } next
+                    ? TimeSpan.FromMilliseconds(Math.Max(next - Loop.NowMilliseconds, 1))
+                    : Timeout.InfiniteTimeSpan;
                 WaitHandle.WaitAny([_wake, _terminate.Token.WaitHandle], wait);
             }
         }
@@ -214,6 +220,7 @@ public sealed class WorkerThread : IDisposable
             }
 
             DiscardTasks();
+            _lifetimeRegistration.Dispose();
             Interlocked.Decrement(ref s_running);
         }
     }
