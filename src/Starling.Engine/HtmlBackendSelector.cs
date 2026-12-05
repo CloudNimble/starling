@@ -67,7 +67,7 @@ internal static class HtmlBackendSelector
     private static IHtmlParserBackend CreateBackend() => Selected switch
     {
         HtmlBackendKind.Starling => new StarlingHtmlBackend(),
-        HtmlBackendKind.AngleSharp => new AngleSharpHtmlBackend(),
+        HtmlBackendKind.AngleSharp => new ParsedScriptTextBackend(new AngleSharpHtmlBackend()),
         _ => throw new InvalidOperationException($"Unhandled HTML parser: {Selected}."),
     };
 #pragma warning restore CA1859

@@ -951,7 +951,7 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("HTMLIFrameElement"))
         {
             m.Url("src", "src");
-            m.TrustedHtmlStr("srcdoc", "srcdoc");
+            m.TrustedSinkStr("srcdoc", "srcdoc");
             m.Str("name", "name");
             m.TokenList("sandbox", "sandbox");
             m.Str("allow", "allow");
@@ -1217,7 +1217,7 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("HTMLScriptElement"))
         {
             m.Str("type", "type");
-            m.Url("src", "src");
+            m.TrustedSinkUrl("src", "src");
             m.Bool("noModule", "nomodule");
             m.Bool("defer", "defer");
             m.TokenList("blocking", "blocking");

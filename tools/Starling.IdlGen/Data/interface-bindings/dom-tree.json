@@ -186,6 +186,10 @@
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "Element.setAttribute",
+    "Element.setAttributeNS",
+    "Node.nodeValue",
+    "Node.textContent",
+    "Attr.value",
     "Element.attachShadow",
     "Element.assignedSlot",
     "Text.assignedSlot"
@@ -194,7 +198,6 @@
   "implementedAs": {
     "Node.nodeName": "QualifiedNodeName",
     "Node.childNodes": "ChildNodeList",
-    "Node.textContent": "DomTextContent",
     "Node.appendChild": "PreAppend",
     "Node.replaceChild": "PreReplace",
     "Node.removeChild": "PreRemove",

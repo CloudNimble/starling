@@ -9,6 +9,18 @@ namespace Starling.Bindings;
 
 internal static partial class HtmlDomBindings
 {
+    private static partial JsValue ElementSetAttributeNode(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr)
+    {
+        TrustedTypeSinks.CheckAttributeNode(realm, self, @attr);
+        return IdlMarshal.Wrap<AttrNode>(realm, self.SetAttributeNode(@attr));
+    }
+
+    private static partial JsValue ElementSetAttributeNodeNS(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr)
+    {
+        TrustedTypeSinks.CheckAttributeNode(realm, self, @attr);
+        return IdlMarshal.Wrap<AttrNode>(realm, self.SetAttributeNodeNS(@attr));
+    }
+
     private static partial JsValue GetDocumentBody(JsRealm realm, Document self, JsObject wrapper) => IdlMarshal.Wrap(realm, self.HtmlBody);
     private static partial void SetDocumentBody(JsRealm realm, Document self, JsObject wrapper, JsValue value) =>
         self.HtmlBody = IdlMarshal.ToInterface<Element>(realm, value, "HTMLElement");
@@ -165,7 +177,9 @@ internal static partial class HtmlDomBindings
         JsValue.String(RenderedText.Get(LayoutHostFor(realm, self.OwnerDocument), self));
 
     private static partial void SetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper, JsValue value) =>
-        self.SetInnerText(LegacyNullToEmptyString(realm, value));
+        self.SetInnerText(self.LocalName == "script" && self.Namespace == Element.HtmlNamespace
+            ? TrustedTypeSinks.ScriptText(realm, self, "innerText", value, nullAsEmpty: true)
+            : LegacyNullToEmptyString(realm, value));
 
     private static partial JsValue GetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper) =>
         GetHTMLElementInnerText(realm, self, wrapper);

@@ -566,9 +566,14 @@ public sealed partial class HtmlTreeBuilder
                 var popped = _openElements.Current;
                 _openElements.Pop();
                 _mode = _originalMode;
-                if (_dynamic is not null && popped is { Namespace: HtmlNs, LocalName: "script" })
+                if (popped is { Namespace: HtmlNs, LocalName: "script" })
                 {
-                    _scriptReady = popped;
+                    // Trusted Types: the parser's text is the script's trusted text.
+                    ScriptTextSlot.Set(popped, popped.ChildText);
+                    if (_dynamic is not null)
+                    {
+                        _scriptReady = popped;
+                    }
                 }
 
                 return;

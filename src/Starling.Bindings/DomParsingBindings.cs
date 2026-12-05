@@ -9,7 +9,7 @@ internal static partial class DomParsingBindings
 {
     private static partial JsValue DOMParserParseFromString(JsRealm realm, DomParser self, JsValue[] args)
     {
-        var markup = IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(args[0])?.Data ?? IdlMarshal.ToDomString(realm, args[0]);
+        var markup = TrustedTypeSinks.Html(realm, args[0], "DOMParser parseFromString");
         var keyword = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
         var type = DomParser.ParseType(keyword);
         if (type == DomParserSupportedType.Unknown)
@@ -61,27 +61,30 @@ internal static partial class DomParsingBindings
 
     private static partial JsValue DocumentWrite(JsRealm realm, Document self, JsValue[] args)
     {
-        self.Write(DomStrings(realm, args), lineFeed: false);
+        self.Write([WrittenMarkup(realm, args, "Document write")], lineFeed: false);
         return JsValue.Undefined;
     }
 
     private static partial JsValue DocumentWriteln(JsRealm realm, Document self, JsValue[] args)
     {
-        self.Write(DomStrings(realm, args), lineFeed: true);
+        self.Write([WrittenMarkup(realm, args, "Document writeln")], lineFeed: true);
         return JsValue.Undefined;
     }
 
-    // Starling has no Trusted Types, so each (TrustedHTML or DOMString) value
-    // converts as a DOMString.
-    private static string[] DomStrings(JsRealm realm, JsValue[] args)
+    // HTML "document write steps": the arguments join into one string, which
+    // the Trusted Types check sees whole unless every argument is a TrustedHTML.
+    private static string WrittenMarkup(JsRealm realm, JsValue[] args, string sink)
     {
-        var strings = new string[args.Length];
-        for (var i = 0; i < args.Length; i++)
+        var markup = new System.Text.StringBuilder();
+        var allTrusted = true;
+        foreach (var arg in args)
         {
-            strings[i] = IdlMarshal.ToDomString(realm, args[i]);
+            var input = TrustedTypeSinks.ToHtmlInput(realm, arg);
+            allTrusted &= input.Trusted is not null;
+            markup.Append(input.Text);
         }
 
-        return strings;
+        return allTrusted ? markup.ToString() : TrustedTypeSinks.Compliant(realm, Js.Hosting.TrustedTypeKind.Html, markup.ToString(), sink);
     }
 
     private static partial JsValue ElementGetHTML(JsRealm realm, Element self, JsValue[] args) =>
@@ -125,7 +128,7 @@ internal static partial class DomParsingBindings
         IdlInterfaces.Operation(realm, documentInterface, "parseHTMLUnsafe", 1, (_, args) =>
         {
             IdlMarshal.RequireArguments(realm, args, 1, "Document", "parseHTMLUnsafe");
-            var html = IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(args[0])?.Data ?? IdlMarshal.ToDomString(realm, args[0]);
+            var html = TrustedTypeSinks.Html(realm, args[0], "Document parseHTMLUnsafe");
             var document = Document.ParseHTMLUnsafe(html);
 
             // A new Document's URL is about:blank. Its origin is that of the

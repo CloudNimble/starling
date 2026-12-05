@@ -6,11 +6,18 @@ namespace Starling.Bindings;
 
 internal static partial class DomTreeBindings
 {
-    // DOM §4.9: only an HTML element in an HTML document lower-cases the name.
-    // Element.SetAttribute always lower-cases, so other elements keep the case here.
-    private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsObject wrapper, string qualifiedName, string value)
+    // DOM §4.9 setAttribute(): the value goes through the Trusted Types check of
+    // the attribute it lands in, once the name is known. Only an HTML element in
+    // an HTML document lower-cases the name. Element.SetAttribute always
+    // lower-cases, so other elements keep the case here.
+    private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsValue[] args)
     {
-        if (self.Namespace == Element.HtmlNamespace && (self.OwnerDocument?.IsHtml ?? true))
+        var qualifiedName = IdlMarshal.ToDomString(realm, args[0]);
+        var input = TrustedTypeSinks.ToAttributeInput(realm, args[1]);
+        var html = self.Namespace == Element.HtmlNamespace && (self.OwnerDocument?.IsHtml ?? true);
+        var name = html ? qualifiedName.ToLowerInvariant() : qualifiedName;
+        var value = TrustedTypeSinks.AttributeValue(realm, self, name, null, input);
+        if (html)
         {
             self.SetAttribute(qualifiedName, value);
         }
@@ -26,6 +33,45 @@ internal static partial class DomTreeBindings
         NodeBindings.AfterReflectedAttributeSet(realm, self, qualifiedName);
         return JsValue.Undefined;
     }
+
+    private static partial JsValue ElementSetAttributeNS(JsRealm realm, Element self, JsValue[] args)
+    {
+        var ns = args[0].IsNullish ? null : IdlMarshal.ToDomString(realm, args[0]);
+        var qualifiedName = IdlMarshal.ToDomString(realm, args[1]);
+        var input = TrustedTypeSinks.ToAttributeInput(realm, args[2]);
+        self.SetAttributeNS(ns, qualifiedName, TrustedTypeSinks.AttributeValue(realm, self, NamedNodeMap.LocalNameOf(qualifiedName), ns, input));
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue GetNodeNodeValue(JsRealm realm, Node self, JsObject wrapper) => IdlMarshal.WrapString(self.NodeValue);
+
+    // An Attr's value goes through "set an existing attribute value".
+    private static partial void SetNodeNodeValue(JsRealm realm, Node self, JsObject wrapper, JsValue value)
+    {
+        var text = value.IsNullish ? null : IdlMarshal.ToDomString(realm, value);
+        self.NodeValue = self is AttrNode attr ? TrustedTypeSinks.ExistingAttributeValue(realm, attr, text ?? "") : text;
+    }
+
+    private static partial JsValue GetNodeTextContent(JsRealm realm, Node self, JsObject wrapper) => IdlMarshal.WrapString(self.DomTextContent);
+
+    // An Attr's value goes through "set an existing attribute value", and an
+    // HTML script's text through the TrustedScript check of its textContent.
+    private static partial void SetNodeTextContent(JsRealm realm, Node self, JsObject wrapper, JsValue value)
+    {
+        if (self is Element { LocalName: "script", Namespace: Element.HtmlNamespace } script)
+        {
+            script.DomTextContent = TrustedTypeSinks.ScriptText(realm, script, "textContent", value.IsUndefined ? JsValue.Null : value, nullAsEmpty: true);
+            return;
+        }
+
+        var text = value.IsNullish ? null : IdlMarshal.ToDomString(realm, value);
+        self.DomTextContent = self is AttrNode attr ? TrustedTypeSinks.ExistingAttributeValue(realm, attr, text ?? "") : text;
+    }
+
+    private static partial JsValue GetAttrValue(JsRealm realm, AttrNode self, JsObject wrapper) => IdlMarshal.WrapString(self.Value);
+
+    private static partial void SetAttrValue(JsRealm realm, AttrNode self, JsObject wrapper, JsValue value) =>
+        self.Value = TrustedTypeSinks.ExistingAttributeValue(realm, self, IdlMarshal.ToDomString(realm, value));
 
     // ShadowRootInit has enumeration members and a default that is not false,
     // which the generator does not convert. Web IDL reads dictionary members

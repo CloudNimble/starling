@@ -116,7 +116,7 @@ public sealed partial class InterfaceBindingsEmitter
         }
         else
         {
-            string conversion = Convert(result, "returned") ?? throw new InvalidOperationException($"{name}.{operation}: unsupported callback result {result.Name}.");
+            string conversion = Convert(result, "returned", null) ?? throw new InvalidOperationException($"{name}.{operation}: unsupported callback result {result.Name}.");
             string returnType = ParameterType(name, new IdlArgument { Name = "result", Type = result });
             Line($"        internal {returnType} {Pascal(operation)}({string.Join(", ", parameters)})");
             Line("        {");

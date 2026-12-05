@@ -361,7 +361,8 @@ public sealed class CspList
 
     /// <summary>CSP §4.4.1 "EnsureCSPDoesNotBlockStringCompilation", CSP part:
     /// whether the <c>script-src</c> (or <c>default-src</c>) of each policy
-    /// allows <c>'unsafe-eval'</c>.</summary>
+    /// allows <c>'unsafe-eval'</c>, or <c>'trusted-types-eval'</c> while an
+    /// enforced policy requires Trusted Types.</summary>
     /// <param name="source">The code, for the sample.</param>
     public CspVerdict CheckEval(string source)
     {
@@ -374,11 +375,12 @@ public sealed class CspList
 
         var blocked = false;
         var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        // 'trusted-types-eval' allows only where an enforced policy requires Trusted Types.
+        var trustedTypesEnforced = RequiresTrustedTypes(includeReportOnly: false);
         foreach (var policy in policies)
         {
             var list = policy.SourceListOf(CspDirective.ScriptSrc) ?? policy.SourceListOf(CspDirective.DefaultSrc);
-            // 'trusted-types-eval' allows only where Trusted Types are enforced, which Starling does not do.
-            if (list is null || list.Has(CspKeyword.UnsafeEval))
+            if (list is null || list.Has(CspKeyword.UnsafeEval) || (trustedTypesEnforced && list.Has(CspKeyword.TrustedTypesEval)))
             {
                 continue;
             }
@@ -450,6 +452,110 @@ public sealed class CspList
         }
 
         return new CspVerdict(blocked, violations.ToImmutable());
+    }
+
+    /// <summary>Trusted Types §4.2.3 "Should Trusted Type policy creation be
+    /// blocked by Content Security Policy?".</summary>
+    /// <param name="policyName">The name passed to <c>createPolicy</c>.</param>
+    /// <param name="createdPolicyNames">The names of the policies the global already created.</param>
+    public CspVerdict CheckTrustedTypePolicy(string policyName, IReadOnlySet<string> createdPolicyNames)
+    {
+        ArgumentNullException.ThrowIfNull(policyName);
+        ArgumentNullException.ThrowIfNull(createdPolicyNames);
+        var policies = _policies;
+        if (policies.IsEmpty)
+        {
+            return CspVerdict.Allowed;
+        }
+
+        var blocked = false;
+        var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        foreach (var policy in policies)
+        {
+            if (policy.TrustedTypes is not { } directive)
+            {
+                continue;
+            }
+
+            var duplicate = createdPolicyNames.Contains(policyName) && !directive.AllowDuplicates;
+            var unlisted = !directive.AnyName && !directive.PolicyNames.Contains(policyName);
+            if (!duplicate && !unlisted)
+            {
+                continue;
+            }
+
+            violations.Add(new CspViolation(policy, "trusted-types", new CspResource.TrustedTypesPolicy())
+            {
+                Sample = Sample(policyName),
+            });
+            blocked |= policy.Disposition == CspDisposition.Enforce;
+        }
+
+        return new CspVerdict(blocked, violations.ToImmutable());
+    }
+
+    /// <summary>Trusted Types §4.2.4 "Does sink type require trusted types?" for
+    /// the <c>'script'</c> sink group, the only group the directive defines.</summary>
+    /// <param name="includeReportOnly">Whether a report-only policy counts.</param>
+    public bool RequiresTrustedTypes(bool includeReportOnly)
+    {
+        foreach (var policy in _policies)
+        {
+            if (policy.RequiresTrustedTypesForScript && (includeReportOnly || policy.Disposition == CspDisposition.Enforce))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Trusted Types §4.2.5 "Should sink type mismatch violation be
+    /// blocked by Content Security Policy?" for the <c>'script'</c> sink group.</summary>
+    /// <param name="sink">The sink name, such as <c>Element innerHTML</c>.</param>
+    /// <param name="source">The string the sink refused, for the sample.</param>
+    public CspVerdict CheckTrustedTypesSink(string sink, string source)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        ArgumentNullException.ThrowIfNull(source);
+        var policies = _policies;
+        if (policies.IsEmpty)
+        {
+            return CspVerdict.Allowed;
+        }
+
+        var sample = sink == "Function" ? WithoutFunctionPrefix(source) : source.AsSpan();
+        var blocked = false;
+        var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        foreach (var policy in policies)
+        {
+            if (!policy.RequiresTrustedTypesForScript)
+            {
+                continue;
+            }
+
+            violations.Add(new CspViolation(policy, "require-trusted-types-for", new CspResource.TrustedTypesSink())
+            {
+                Sample = string.Concat(sink, "|", sample.Length <= 40 ? sample : sample[..40]),
+            });
+            blocked |= policy.Disposition == CspDisposition.Enforce;
+        }
+
+        return new CspVerdict(blocked, violations.ToImmutable());
+    }
+
+    // The code of a dynamic function starts with its own header, which the sample drops.
+    private static ReadOnlySpan<char> WithoutFunctionPrefix(string source)
+    {
+        foreach (var prefix in (ReadOnlySpan<string>)["function anonymous", "async function anonymous", "function* anonymous", "async function* anonymous"])
+        {
+            if (source.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return source.AsSpan(prefix.Length);
+            }
+        }
+
+        return source;
     }
 
     /// <summary>The first 40 UTF-16 code units of <paramref name="source"/>.</summary>

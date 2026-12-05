@@ -80,12 +80,38 @@ public sealed partial class JsRealm
     /// <c>eval</c> stands for, or null when <c>eval</c> returns the object unchanged.</summary>
     public Func<JsObject, string?>? HostGetCodeForEval { get; set; }
 
-    /// <summary>ECMA-262 HostEnsureCanCompileStrings: called with the code
-    /// before <c>eval</c> or a dynamic function constructor parses a string. It
+    /// <summary>ECMA-262 HostEnsureCanCompileStrings: called before
+    /// <c>eval</c>, a dynamic function constructor or a host parses a string. It
     /// throws to refuse. Null allows every string.</summary>
-    public Action<string>? HostEnsureCanCompileStrings { get; set; }
+    public Action<StringCompilationRequest>? HostEnsureCanCompileStrings { get; set; }
 
-    internal void EnsureCanCompileStrings(string code) => HostEnsureCanCompileStrings?.Invoke(code);
+    /// <summary>HostEnsureCanCompileStrings for <c>eval</c> of <paramref name="code"/>,
+    /// which came from <paramref name="argument"/>.</summary>
+    internal void EnsureCanCompileEval(JsValue argument, string code) =>
+        HostEnsureCanCompileStrings?.Invoke(new StringCompilationRequest(StringCompilationType.Eval, code, argument.IsObject));
+
+    /// <summary>HostEnsureCanCompileStrings for CreateDynamicFunction:
+    /// <paramref name="parts"/> holds the string of each of <paramref name="args"/>.</summary>
+    internal void EnsureCanCompileFunction(string code, JsValue[] args, string[] parts)
+    {
+        if (HostEnsureCanCompileStrings is not { } host)
+        {
+            return;
+        }
+
+        // A body or parameter argument whose HostGetCodeForEval text is its own
+        // string is host-trusted code; the whole source is trusted only when every
+        // argument is, and there is at least the body.
+        var trusted = args.Length > 0;
+        for (var i = 0; trusted && i < args.Length; i++)
+        {
+            trusted = args[i].IsObject
+                && HostGetCodeForEval?.Invoke(args[i].AsObject) is { } text
+                && string.Equals(text, parts[i], StringComparison.Ordinal);
+        }
+
+        host(new StringCompilationRequest(StringCompilationType.Function, code, trusted));
+    }
 
     // ECMA-262 §19.2.1.1 PerformEval steps 2 and 3.
     internal JsValue CodeForEval(JsValue x) =>

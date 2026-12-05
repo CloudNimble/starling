@@ -84,6 +84,37 @@ public sealed class CspWorkerTests
         hits.Should().BeEmpty();
     }
 
+    [SpecFact]
+    [Spec("trusted-types", "https://w3c.github.io/trusted-types/dist/spec/#integration-with-html", "4.5 Integration with HTML")]
+    public async Task A_worker_enforces_trusted_types_from_its_own_response()
+    {
+        var hits = new ConcurrentDictionary<string, int>();
+        await using var server = await Serve(hits, path => path == "/lib.js"
+            ? ("text/javascript", "self.libRan = 'lib';", null)
+            : ("text/javascript", """
+                function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
+                var r = [typeof trustedTypes];
+                r.push(attempt(function () { return eval('1'); }));
+                r.push(attempt(function () { importScripts('lib.js'); return 'imported'; }));
+                r.push(attempt(function () { setTimeout('1'); return 'started'; }));
+                var p = trustedTypes.createPolicy('p', { createScript: function (s) { return s; }, createScriptURL: function (s) { return s; } });
+                r.push(attempt(function () { return eval(p.createScript('2')); }));
+                r.push(attempt(function () { importScripts(p.createScriptURL('lib.js')); return self.libRan; }));
+                postMessage(r.join('|'));
+                """, "require-trusted-types-for 'script'; script-src 'self' 'unsafe-eval'"));
+        using var page = new LoopbackPage(server.BaseUrl + "/index.html");
+        page.Run("""
+            var worker = new Worker('w.js');
+            worker.onmessage = function (e) { log(e.data); };
+            worker.onerror = function (e) { log('error ' + e.message); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("object|EvalError|TypeError|TypeError|2|lib");
+        hits.GetValueOrDefault("/lib.js").Should().Be(1);
+    }
+
     private static void Enforce(LoopbackPage page, string pageUrl, string policy)
     {
         var url = UrlParser.Parse(pageUrl + "/index.html").Value;

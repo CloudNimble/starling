@@ -156,7 +156,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         // setTimeout / setInterval / rAF / idle callbacks ride the same simulated
         // WebEventLoop clock; PumpOnce and PumpFrame advance it.
-        TimersBinding.Install(_runtime, _loop);
+        TimersBinding.Install(_runtime, _loop, "Window");
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
         MessagingBinding.Install(_runtime);
@@ -483,10 +483,20 @@ internal sealed class StarlingScriptSession : IScriptSession
         // element"): document.currentScript is the element while it runs, then
         // the previous value. Shadow-root scripts would report null, but this
         // DOM has no shadow roots.
-        // HTML "prepare the script element" step 19: an inline script runs only if CSP allows it.
-        if (element is { LocalName: "script" } script && !script.HasAttribute("src") && !InlineCsp.AllowsScript(script, source))
+        // HTML "prepare the script element": an inline script runs its Trusted
+        // Types-checked text (step 5), and only if CSP allows it (step 19).
+        if (element is { LocalName: "script" } script && !script.HasAttribute("src"))
         {
-            return;
+            if (PrepareScriptText(script, source) is not { } prepared)
+            {
+                return;
+            }
+
+            source = prepared;
+            if (!InlineCsp.AllowsScript(script, source))
+            {
+                return;
+            }
         }
 
         var previousScript = _document.CurrentScript;
@@ -526,6 +536,19 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             _document.CurrentScript = previousScript;
         }
+    }
+
+    // Trusted Types "prepare the script text". The default policy it may call is script.
+    private string? PrepareScriptText(Element script, string source)
+    {
+        if (script.Namespace != Element.HtmlNamespace || TrustedTypeSinks.MatchesScriptText(script, source))
+        {
+            return source;
+        }
+
+        string? prepared = null;
+        _runtime.WithActiveVm(() => prepared = TrustedTypeSinks.PrepareScriptText(_runtime.Realm, script, source));
+        return prepared;
     }
 
     /// <summary>Pull the JS-side <c>error.stack</c> string off a thrown Error
@@ -569,9 +592,18 @@ internal sealed class StarlingScriptSession : IScriptSession
         // (url == baseUrl with source provided) is registered under a synthetic
         // key so its imports resolve against the document base.
         var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
-        if (isInline && !InlineCsp.AllowsScript(element, source))
+        if (isInline)
         {
-            return;
+            if (PrepareScriptText(element, source) is not { } prepared)
+            {
+                return;
+            }
+
+            source = prepared;
+            if (!InlineCsp.AllowsScript(element, source))
+            {
+                return;
+            }
         }
 
         Exception? captured = null;

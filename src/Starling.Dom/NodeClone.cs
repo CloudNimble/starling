@@ -102,6 +102,7 @@ public static class NodeClone
             clone.SetIsValue(isValue);
         }
 
+        ScriptTextSlot.Copy(el, clone);
         HtmlImageElements.Cloned(clone);
 
         if (clone.CustomElementState == CustomElementState.Undefined)
