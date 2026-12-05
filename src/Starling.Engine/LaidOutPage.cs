@@ -135,6 +135,10 @@ public sealed class LaidOutPage : IDisposable
     internal LayoutSession GetOrCreateLayoutSession(ILoggerFactory loggerFactory)
         => _layoutSession ??= new LayoutSession(Style, _images, loggerFactory) { ScrollState = ScrollState };
 
+    // The session keeps its tree while the viewport and DOM hold, so a change to
+    // another media feature must start a new one.
+    internal void DiscardLayoutSession() => _layoutSession = null;
+
     /// <summary>Attach the live JS context after construction — used by the
     /// interactive path when the first-paint page is returned unchanged (no
     /// deferred-script DOM mutation), so the already-built page goes live.</summary>

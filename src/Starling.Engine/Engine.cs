@@ -330,7 +330,7 @@ public sealed partial class StarlingEngine
                         var sw = System.Diagnostics.Stopwatch.StartNew();
                         (var root, var style, scriptLayout) = _painter.LayoutDocumentForScript(
                             scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
-                            options.PreferredColorScheme, scrollState, ct);
+                            options.PreferredColorScheme, options.DeviceScaleFactor, scrollState, ct);
                         sw.Stop();
                         // Surface wall time alongside the trigger so the
                         // structured-logs view shows where forced-reflow time
@@ -346,7 +346,7 @@ public sealed partial class StarlingEngine
                 Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
                     => _painter.BuildStyleEngine(
                         doc, viewport, options.FontSize, stylesheets.Resolve,
-                        options.PreferredColorScheme);
+                        options.PreferredColorScheme, options.DeviceScaleFactor);
                 jsLayoutHost = new BoxLayoutHost(doc, Relayout, BuildCascadeOnly, scrollState);
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
@@ -468,7 +468,9 @@ public sealed partial class StarlingEngine
                     images,
                     stylesheets.Resolve,
                     webFonts,
-                    colorScheme: options.PreferredColorScheme);
+                    nowMs: null,
+                    options.PreferredColorScheme,
+                    options.DeviceScaleFactor);
             }
             Activity.Current?.SetTag("image.w", bitmap.Width);
             Activity.Current?.SetTag("image.h", bitmap.Height);
@@ -792,7 +794,7 @@ public sealed partial class StarlingEngine
                             var sw = System.Diagnostics.Stopwatch.StartNew();
                             (var root, var style, scriptLayout) = _painter.LayoutDocumentForScript(
                                 scriptLayout, doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
-                                options.PreferredColorScheme, scrollState, ct);
+                                options.PreferredColorScheme, options.DeviceScaleFactor, scrollState, ct);
                             sw.Stop();
                             // Surface wall time alongside the trigger so the
                             // structured-logs view shows where forced-reflow time
@@ -807,7 +809,7 @@ public sealed partial class StarlingEngine
                     Starling.Css.Cascade.StyleEngine BuildCascadeOnly()
                         => _painter.BuildStyleEngine(
                             doc, viewport, options.FontSize, stylesheets.Resolve,
-                            options.PreferredColorScheme);
+                            options.PreferredColorScheme, options.DeviceScaleFactor);
 
                     // Re-fetch resources a script run injected (new <img> / <link>),
                     // plus CSS background images, before laying out for paint.
@@ -849,8 +851,8 @@ public sealed partial class StarlingEngine
                         else
                         {
                             (root, style) = _painter.LayoutDocumentWithStyle(
-                                doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
-                                colorScheme: options.PreferredColorScheme, ct: ct, scrollState: scrollState);
+                                doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
+                                options.PreferredColorScheme, options.DeviceScaleFactor, ct, scrollState);
                             staticLayoutInputs = LayoutInputs.Current(doc, images, webFonts, style);
                         }
                         return new LaidOutPage(
@@ -958,8 +960,8 @@ public sealed partial class StarlingEngine
                             // page1 safely.
                             await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                             var (root2, style2) = _painter.LayoutDocumentWithStyle(
-                                doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts,
-                                colorScheme: options.PreferredColorScheme, ct: ct, scrollState: scrollState);
+                                doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
+                                options.PreferredColorScheme, options.DeviceScaleFactor, ct, scrollState);
                             return Result<LaidOutPage, RenderError>.Ok(HandOff(page1.Relayout(root2, style2, viewport)));
                         }
                         catch
@@ -1026,7 +1028,8 @@ public sealed partial class StarlingEngine
     /// (e.g. after a window resize) <em>without</em> re-fetching: the page's
     /// already-parsed <see cref="LaidOutPage.Document"/> and resource resolvers
     /// are reused, only the box tree and cascade are rebuilt against the new
-    /// <paramref name="options"/> viewport. Returns a fresh <see cref="LaidOutPage"/>
+    /// <paramref name="options"/> viewport, colour scheme and device scale. The page's
+    /// <c>window.devicePixelRatio</c> becomes the new device scale. Returns a fresh <see cref="LaidOutPage"/>
     /// that owns the shared resources; the caller must show it and dispose the
     /// old one. Synchronous — runs on the caller's thread.
     /// </summary>
@@ -1050,19 +1053,45 @@ public sealed partial class StarlingEngine
 
         // Reuse the page's persistent StyleEngine and a retained box tree,
         // recomputing only the subtrees this frame's mutations touched. The
-        // session detects a viewport change and falls back to a full rebuild, so
-        // resize stays correct — but the cascade reads the viewport off the
-        // MediaContext, so refresh it first.
+        // session sees DOM and viewport changes but not other media features,
+        // so any media change starts a new session and a full rebuild.
         page.Document.RecordLayoutMutations = true;
-        page.Style.MediaContext = page.Style.MediaContext with
+        var media = options.MediaFor(page.Style.MediaContext);
+        var mediaChanged = media != page.Style.MediaContext;
+        if (mediaChanged)
         {
-            ColorScheme = options.PreferredColorScheme,
-            ViewportWidthPx = viewport.Width,
-            ViewportHeightPx = viewport.Height,
-        };
+            page.DiscardLayoutSession();
+            page.Style.MediaContext = media;
+            page.Scripting?.SetDevicePixelRatio(options.DeviceScaleFactor);
+        }
+
         var session = page.GetOrCreateLayoutSession(_loggerFactory);
         var incRoot = _painter.LayoutDocumentIncremental(session, page.Document, viewport, page.WebFonts);
-        return page.Relayout(incRoot, page.Style, viewport);
+        var successor = page.Relayout(incRoot, page.Style, viewport);
+        if (mediaChanged)
+        {
+            AdoptScriptLayout(successor, static () => null);
+        }
+
+        return successor;
+    }
+
+    /// <summary>Points script reads of <paramref name="page"/> at its own style engine and viewport, replacing
+    /// the load-time callbacks, which captured the load's options.</summary>
+    internal void AdoptScriptLayout(LaidOutPage page, Func<double?> nowMs)
+        => page.Scripting?.LayoutHost?.AdoptLayout(page.Root, page.Style, _ =>
+        {
+            RefreshStyleSheets(page);
+            return (LayoutWithPageStyle(page, page.Viewport, nowMs()), page.Style);
+        });
+
+    /// <summary>Builds a new box tree for <paramref name="page"/> with its retained style engine.</summary>
+    internal Starling.Layout.Box.BlockBox LayoutWithPageStyle(LaidOutPage page, LayoutSize viewport, double? nowMs)
+    {
+        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
+        var layout = new Starling.Layout.LayoutEngine(page.Style, measurer, page.Images, _loggerFactory)
+        { ScrollState = page.ScrollState };
+        return layout.LayoutDocument(page.Document, viewport, nowMs);
     }
 
     /// <summary>
@@ -2366,6 +2395,17 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     /// <c>window.devicePixelRatio</c> and <see cref="PageSession.RenderAsync"/> paints at this scale.
     /// </summary>
     public double DeviceScaleFactor { get; init; } = 1;
+
+    /// <summary>The media features these options set, over <paramref name="media"/>'s other features.
+    /// The <c>resolution</c> feature is <see cref="DeviceScaleFactor"/>, the value scripts read as
+    /// <c>window.devicePixelRatio</c>.</summary>
+    internal Starling.Css.Media.MediaContext MediaFor(Starling.Css.Media.MediaContext media) => media with
+    {
+        ColorScheme = PreferredColorScheme,
+        Resolution = DeviceScaleFactor,
+        ViewportWidthPx = Viewport.Width,
+        ViewportHeightPx = Viewport.Height,
+    };
 }
 
 /// <summary>

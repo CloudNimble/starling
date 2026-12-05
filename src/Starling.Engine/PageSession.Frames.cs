@@ -15,7 +15,8 @@ public sealed partial class PageSession
 
     /// <summary>
     /// Sets device pixels per CSS pixel. Layout and input stay in CSS pixels. Works before the first
-    /// navigation; a loaded page sees the new <c>window.devicePixelRatio</c> at once.
+    /// navigation; a loaded page sees the new <c>window.devicePixelRatio</c> and <c>resolution</c> media
+    /// feature at once, and its styles cascade again.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The scale is not finite and positive, or the frame would be too large.</exception>
     public Task<PageState> SetDeviceScaleAsync(double scale, CancellationToken ct = default)
@@ -23,7 +24,13 @@ public sealed partial class PageSession
         {
             ValidateFrame(_options.Viewport, scale);
             _options = _options with { DeviceScaleFactor = scale };
-            _page?.Scripting?.SetDevicePixelRatio(scale);
+            if (_page is null)
+            {
+                return State();
+            }
+
+            _page.Scripting?.SetDevicePixelRatio(scale);
+            Relayout();
             return State();
         }, ct);
 

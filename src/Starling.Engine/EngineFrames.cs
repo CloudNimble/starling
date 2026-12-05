@@ -84,7 +84,9 @@ public sealed partial class StarlingEngine
                 images,
                 stylesheets.Resolve,
                 webFonts,
-                colorScheme: options.PreferredColorScheme);
+                nowMs: null,
+                options.PreferredColorScheme,
+                options.DeviceScaleFactor);
             return DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

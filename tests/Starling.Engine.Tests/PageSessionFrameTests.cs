@@ -42,6 +42,73 @@ public sealed class PageSessionFrameTests
         (await session.ClickAsync(10, 10)).Value.Title.Should().Be("1.5");
     }
 
+    private const string ResolutionPage = """
+        <style>
+        body{margin:0}div{height:5px}
+        #min2{width:10px}
+        @media (min-resolution: 2dppx){#min2{width:20px}}
+        #dpi{width:10px}
+        @media (resolution: 144dpi){#dpi{width:15px}}
+        #attr{width:10px}
+        </style>
+        <style media="(min-resolution: 1.5dppx)">#attr{width:30px}</style>
+        <div id="min2"></div><div id="dpi"></div><div id="attr"></div>
+        <script>
+        function show() {
+            document.title = [devicePixelRatio, matchMedia('(min-resolution: 2dppx)').matches,
+                matchMedia('(resolution: 1.5dppx)').matches].join(' ');
+        }
+        show();
+        document.addEventListener('click', show);
+        </script>
+        """;
+
+    [SpecFact]
+    [Spec("mediaqueries-4", "https://drafts.csswg.org/mediaqueries-4/#resolution", "5.3")]
+    [DataRow(1.0, "1 false false", "10px", "10px", "10px")]
+    [DataRow(1.5, "1.5 false true", "10px", "15px", "30px")]
+    [DataRow(2.0, "2 true false", "20px", "10px", "30px")]
+    public async Task Resolution_media_queries_match_the_device_scale_at_load(
+        double scale, string title, string min2, string dpi, string attr)
+    {
+        using var files = new Pages();
+        var url = files.Write("resolution.html", ResolutionPage);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        await session.SetDeviceScaleAsync(scale);
+
+        var loaded = await session.NavigateAsync(url);
+
+        loaded.Value.Title.Should().Be(title);
+        (await session.GetComputedStyleAsync("#min2", Starling.Css.Properties.PropertyId.Width)).Should().Be(min2);
+        (await session.GetComputedStyleAsync("#dpi", Starling.Css.Properties.PropertyId.Width)).Should().Be(dpi);
+        (await session.GetComputedStyleAsync("#attr", Starling.Css.Properties.PropertyId.Width)).Should().Be(attr);
+    }
+
+    [SpecFact]
+    [Spec("mediaqueries-4", "https://drafts.csswg.org/mediaqueries-4/#resolution", "5.3")]
+    public async Task Resolution_media_queries_follow_a_device_scale_change_on_a_live_page()
+    {
+        using var files = new Pages();
+        var url = files.Write("resolution.html", ResolutionPage);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).Value.Title.Should().Be("1 false false");
+
+        await session.SetDeviceScaleAsync(2);
+
+        (await session.GetComputedStyleAsync("#min2", Starling.Css.Properties.PropertyId.Width)).Should().Be("20px");
+        (await session.GetComputedStyleAsync("#attr", Starling.Css.Properties.PropertyId.Width)).Should().Be("30px");
+        (await session.ClickAsync(2, 2)).Value.Title.Should().Be("2 true false");
+
+        await session.ResizeAsync(new ViewportSize(90, 60));
+        (await session.GetComputedStyleAsync("#min2", Starling.Css.Properties.PropertyId.Width)).Should().Be("20px");
+
+        await session.SetDeviceScaleAsync(1.5);
+
+        (await session.GetComputedStyleAsync("#min2", Starling.Css.Properties.PropertyId.Width)).Should().Be("10px");
+        (await session.GetComputedStyleAsync("#dpi", Starling.Css.Properties.PropertyId.Width)).Should().Be("15px");
+        (await session.ClickAsync(2, 2)).Value.Title.Should().Be("1.5 false true");
+    }
+
     [TestMethod]
     [DataRow(81, 61, 1.25, 102, 77)]
     [DataRow(80, 60, 1.0, 80, 60)]

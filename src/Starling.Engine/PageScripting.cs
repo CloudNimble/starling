@@ -71,7 +71,7 @@ public sealed class PageScripting : IDisposable
 
     public void Resize(int width, int height) => _session.Resize(width, height);
 
-    public void SetDevicePixelRatio(double ratio) => _session.SetDevicePixelRatio(ratio);
+    internal void SetDevicePixelRatio(double ratio) => _session.SetDevicePixelRatio(ratio);
 
     /// <summary>
     /// Dispatch <paramref name="evt"/> to <paramref name="target"/> with the

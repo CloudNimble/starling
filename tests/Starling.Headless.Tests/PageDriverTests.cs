@@ -529,7 +529,10 @@ public sealed class PageDriverTests
             <!doctype html><title>Ratio</title>
             <p id="r">unset</p>
             <script>
-              function show() { document.getElementById('r').textContent = 'ratio ' + devicePixelRatio; }
+              function show() {
+                document.getElementById('r').textContent = 'ratio ' + devicePixelRatio + ' '
+                  + matchMedia('(min-resolution: 2dppx)').matches;
+              }
               show();
               setInterval(show, 10);
             </script>
@@ -538,7 +541,7 @@ public sealed class PageDriverTests
         var rescaled = await driver.ResizeAsync(PageFrame.Scaled(new ViewportSize(640, 352), 2, 1280, 704)!, CancellationToken.None);
         var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
 
-        Loaded(rescaled!).Rows.Should().Contain(static r => r.Name == "ratio 2");
+        Loaded(rescaled!).Rows.Should().Contain(static r => r.Name == "ratio 2 true");
         (picture!.Width, picture.Height).Should().Be((1280, 704));
         picture.Rgba.Should().HaveCount(1280 * 704 * 4);
     }

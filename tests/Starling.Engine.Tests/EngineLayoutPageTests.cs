@@ -132,7 +132,9 @@ public class EngineLayoutPageTests
                 "#vw { width: 50vw; height: 10px; }" +
                 "#mq { width: 100px; height: 10px; }" +
                 "@media (min-width: 1000px) { #mq { width: 600px; } }" +
-                "</style></head><body><div id=vw></div><div id=mq></div></body></html>");
+                "#res { width: 100px; height: 10px; }" +
+                "@media (min-resolution: 2dppx) { #res { width: 200px; } }" +
+                "</style></head><body><div id=vw></div><div id=mq></div><div id=res></div></body></html>");
 
             var url = "file://" + fixture.Replace('\\', '/');
             var engine = new StarlingEngine();
@@ -143,15 +145,22 @@ public class EngineLayoutPageTests
             var page = result.Value;
             WidthOf(page.Root, "vw").Should().BeApproximately(400, 1, "50vw of an 800px viewport");
             WidthOf(page.Root, "mq").Should().BeApproximately(100, 1, "(min-width: 1000px) must not match at 800px");
+            WidthOf(page.Root, "res").Should().BeApproximately(100, 1, "(min-resolution: 2dppx) must not match at scale 1");
 
             // Reflow to a wider viewport without re-fetching.
-            var wide = engine.RelayoutPage(page, new RenderOptions(new ViewportSize(1200, 900), FontSize: 16f));
+            var wide = engine.RelayoutPage(page, new RenderOptions(new ViewportSize(1200, 900), FontSize: 16f) { DeviceScaleFactor = 2 });
             page.Dispose();
 
             wide.Viewport.Width.Should().Be(1200);
             WidthOf(wide.Root, "vw").Should().BeApproximately(600, 1, "50vw of a 1200px viewport");
             WidthOf(wide.Root, "mq").Should().BeApproximately(600, 1, "(min-width: 1000px) now matches at 1200px");
+            WidthOf(wide.Root, "res").Should().BeApproximately(200, 1, "(min-resolution: 2dppx) now matches at scale 2");
+
+            var unscaled = engine.RelayoutPage(wide, new RenderOptions(new ViewportSize(1200, 900), FontSize: 16f));
             wide.Dispose();
+
+            WidthOf(unscaled.Root, "res").Should().BeApproximately(100, 1, "a scale change alone re-cascades");
+            unscaled.Dispose();
         }
         finally
         {

@@ -79,7 +79,7 @@ public sealed class Painter
         Func<Element, StyleSheet?>? externalStylesheet = null,
         FontFaceRegistry? webFonts = null,
         ColorScheme colorScheme = ColorScheme.Light)
-        => RenderDocument(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs: null, colorScheme);
+        => RenderDocument(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs: null, colorScheme, resolution: 1);
 
     /// <summary>
     /// Render at a specific frame timestamp — drives CSS animations and
@@ -88,7 +88,8 @@ public sealed class Painter
     /// underlying <see cref="StyleEngine.AnimationEngine"/> and
     /// <see cref="StyleEngine.TransitionEngine"/> to <paramref name="nowMs"/>
     /// before calling this — the painter does not own the engines and so
-    /// cannot advance them itself.
+    /// cannot advance them itself. <c>resolution</c> is the device scale in dppx, which the
+    /// <c>resolution</c> media feature reports; overloads without it use 1dppx.
     /// </summary>
     public RenderedBitmap RenderDocument(
         Document document,
@@ -98,12 +99,13 @@ public sealed class Painter
         Func<Element, StyleSheet?>? externalStylesheet,
         FontFaceRegistry? webFonts,
         double? nowMs,
-        ColorScheme colorScheme = ColorScheme.Light,
+        ColorScheme colorScheme,
+        double resolution,
         LayoutRect? clipViewport = null)
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        var root = LayoutDocument(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs, colorScheme);
+        var root = LayoutDocument(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs, colorScheme, resolution);
 
         PaintList displayList;
         using (StarlingTelemetry.Span("paint", "display_list"))
@@ -251,7 +253,7 @@ public sealed class Painter
         Func<Element, StyleSheet?>? externalStylesheet = null,
         FontFaceRegistry? webFonts = null,
         ColorScheme colorScheme = ColorScheme.Light)
-        => LayoutDocument(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs: null, colorScheme);
+        => LayoutDocument(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs: null, colorScheme, resolution: 1);
 
     /// <summary>Layout at a frame timestamp — see the matching RenderDocument
     /// overload for semantics.</summary>
@@ -263,9 +265,10 @@ public sealed class Painter
         Func<Element, StyleSheet?>? externalStylesheet,
         FontFaceRegistry? webFonts,
         double? nowMs,
-        ColorScheme colorScheme = ColorScheme.Light)
+        ColorScheme colorScheme,
+        double resolution)
     {
-        var (root, _) = LayoutDocumentWithStyle(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs, colorScheme);
+        var (root, _) = LayoutDocumentWithStyle(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs, colorScheme, resolution);
         return root;
     }
 
@@ -285,7 +288,7 @@ public sealed class Painter
         ColorScheme colorScheme = ColorScheme.Light,
         CancellationToken ct = default,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
-        => LayoutDocumentWithStyle(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs: null, colorScheme, ct, scrollState);
+        => LayoutDocumentWithStyle(document, viewport, defaultFontSize, images, externalStylesheet, webFonts, nowMs: null, colorScheme, resolution: 1, ct, scrollState);
 
     /// <summary>Layout overload that threads a frame timestamp through the
     /// cascade. See the matching RenderDocument overload for semantics. The
@@ -299,7 +302,8 @@ public sealed class Painter
         Func<Element, StyleSheet?>? externalStylesheet,
         FontFaceRegistry? webFonts,
         double? nowMs,
-        ColorScheme colorScheme = ColorScheme.Light,
+        ColorScheme colorScheme,
+        double resolution,
         CancellationToken ct = default,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
     {
@@ -308,7 +312,7 @@ public sealed class Painter
         StyleEngine style;
         using (StarlingTelemetry.Span("paint", "style_cascade"))
         {
-            style = CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme);
+            style = CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme, resolution);
         }
 
         // The layout measurer is disposed when this pass ends, but the style
@@ -355,6 +359,7 @@ public sealed class Painter
         Func<Element, StyleSheet?>? externalStylesheet,
         FontFaceRegistry? webFonts,
         ColorScheme colorScheme,
+        double resolution,
         Starling.Layout.Scroll.ScrollStateStore? scrollState,
         CancellationToken ct)
     {
@@ -367,9 +372,9 @@ public sealed class Painter
         {
             // A new engine for an unchanged document would add the sheets
             // the session's engine holds.
-            style = session is not null && HoldsDocumentSheets(session.Style, document, viewport, defaultFontSize, externalStylesheet, colorScheme, fontMetrics)
+            style = session is not null && HoldsDocumentSheets(session.Style, document, viewport, defaultFontSize, externalStylesheet, colorScheme, resolution, fontMetrics)
                 ? session.Style
-                : CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme);
+                : CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme, resolution);
         }
 
         style.FontMetrics = fontMetrics;
@@ -396,7 +401,7 @@ public sealed class Painter
     /// <paramref name="nowMs"/>. Used by the frame loop so the
     /// <see cref="StyleEngine.AnimationEngine"/> / <see cref="StyleEngine.TransitionEngine"/>
     /// state seeded on a retained engine survives across paints (the
-    /// fresh-engine path of <see cref="RenderDocument(Document, LayoutSize, float?, IImageResolver?, Func{Element, StyleSheet?}?, FontFaceRegistry?, double?, ColorScheme, LayoutRect?)"/>
+    /// fresh-engine path of <see cref="RenderDocument(Document, LayoutSize, float?, IImageResolver?, Func{Element, StyleSheet?}?, FontFaceRegistry?, double?, ColorScheme, double, LayoutRect?)"/>
     /// would reseed every call, restarting animations on each frame).
     /// Callers tick the engines before invoking this.
     /// </summary>
@@ -553,12 +558,13 @@ public sealed class Painter
         LayoutSize viewport,
         float? defaultFontSize,
         Func<Element, StyleSheet?>? externalStylesheet,
-        ColorScheme colorScheme = ColorScheme.Light)
+        ColorScheme colorScheme,
+        double resolution)
     {
         ArgumentNullException.ThrowIfNull(document);
         using (StarlingTelemetry.Span("paint", "style_cascade.standalone"))
         {
-            return CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme);
+            return CreateStyleEngine(document, viewport, defaultFontSize, externalStylesheet, _loggerFactory, colorScheme, resolution);
         }
     }
 
@@ -569,6 +575,7 @@ public sealed class Painter
         float? defaultFontSize,
         Func<Element, StyleSheet?>? externalStylesheet,
         ColorScheme colorScheme,
+        double resolution,
         Starling.Css.Values.IFontMetricsProvider fontMetrics)
     {
         List<StyleSheet> documentSheets = [];
@@ -589,12 +596,13 @@ public sealed class Painter
                 shadowSheets.Add((sheet, scope));
             }
         });
-        return style.HasSheets(NewMediaContext(viewport, colorScheme), fontMetrics, documentSheets, shadowSheets);
+        return style.HasSheets(NewMediaContext(viewport, colorScheme, resolution), fontMetrics, documentSheets, shadowSheets);
     }
 
-    private static MediaContext NewMediaContext(LayoutSize viewport, ColorScheme colorScheme) => MediaContext.Default with
+    private static MediaContext NewMediaContext(LayoutSize viewport, ColorScheme colorScheme, double resolution) => MediaContext.Default with
     {
         ColorScheme = colorScheme,
+        Resolution = resolution,
         ViewportWidthPx = viewport.Width,
         ViewportHeightPx = viewport.Height,
     };
@@ -614,20 +622,22 @@ public sealed class Painter
         float? defaultFontSize,
         Func<Element, StyleSheet?>? externalStylesheet,
         ILoggerFactory loggerFactory,
-        ColorScheme colorScheme)
+        ColorScheme colorScheme,
+        double resolution)
     {
         // Reuse the document's persistent timeline so animation/transition state
         // outlives this (per-layout) StyleEngine.
         var style = new StyleEngine(
             includeUserAgentStyleSheet: true, loggerFactory: loggerFactory, timeline: GetAnimationTimeline(document));
         // Expose the UA's preferred color scheme through @media
-        // (prefers-color-scheme: …) and the real viewport size through both
+        // (prefers-color-scheme: …), the device scale through @media
+        // (resolution: …), and the real viewport size through both
         // @media width/height/orientation queries and the vw/vh/sv*/lv*/dv*
         // length units. Without the viewport here the cascade falls back to
         // MediaContext.Default (1024×768) and every page lays out for a fixed
         // screen regardless of the actual window size. Evaluated on every
         // Compute call.
-        style.MediaContext = NewMediaContext(viewport, colorScheme);
+        style.MediaContext = NewMediaContext(viewport, colorScheme, resolution);
 
         if (defaultFontSize is > 0)
         {

@@ -240,11 +240,7 @@ public sealed partial class PageSession : IAsyncDisposable
     private void Relayout()
     {
         var old = RequirePage();
-        old.Style.MediaContext = old.Style.MediaContext with
-        {
-            ViewportWidthPx = _options.Viewport.Width,
-            ViewportHeightPx = _options.Viewport.Height,
-        };
+        old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
         old.Style.InteractionContext = new SelectorMatchContext
         {
             HoveredElement = old.Style.InteractionContext?.HoveredElement,
@@ -252,7 +248,7 @@ public sealed partial class PageSession : IAsyncDisposable
         };
         _engine.PrepareAnimationFrame(old, _frameTimeMs);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
-        var root = BuildLayout(old, viewport);
+        var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);
         AdoptScriptLayout();
         old.Dispose();
@@ -267,19 +263,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _hoverPaintStyles.Clear();
         // Capture this document, not the session's next page: unload handlers
         // may still read geometry after navigation replaces the current page.
-        page.Scripting?.LayoutHost?.AdoptLayout(page.Root, page.Style, _ =>
-        {
-            _engine.RefreshStyleSheets(page);
-            return (BuildLayout(page, page.Viewport), page.Style);
-        });
-    }
-
-    private Starling.Layout.Box.BlockBox BuildLayout(LaidOutPage page, Starling.Layout.Size viewport)
-    {
-        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
-        var layout = new Starling.Layout.LayoutEngine(page.Style, measurer, page.Images, _diagnostics)
-        { ScrollState = page.ScrollState };
-        return layout.LayoutDocument(page.Document, viewport, _frameTimeMs);
+        _engine.AdoptScriptLayout(page, () => _frameTimeMs);
     }
 
     private IEnumerable<Element> Query(string selector)

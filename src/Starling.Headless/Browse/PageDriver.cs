@@ -295,7 +295,6 @@ internal sealed class PageDriver : IDisposable
         open.Page.Dispose();
         _open = null;
         successor.Scripting?.Resize(frame.Viewport.Width, frame.Viewport.Height);
-        successor.Scripting?.SetDevicePixelRatio(frame.Scale);
         var settled = await SettleAsync(successor, successor.Document.LayoutInvalidationVersion, open.Hovered, false, SettleFrames, ct)
             .ConfigureAwait(false);
         return Loaded(settled);
