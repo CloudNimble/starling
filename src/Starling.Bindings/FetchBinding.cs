@@ -127,10 +127,10 @@ public static class FetchBinding
             UnsafeRequest = true,
         };
 
-        var cts = new CancellationTokenSource();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(WebSocketBinding.Lifetime(runtime));
         var settled = false;
         FetchBodies.NetworkBody? responseBody = null;
-        signal.Add(reason =>
+        var abortAlgorithm = signal.Add(reason =>
         {
             cts.Cancel();
             requestBody?.Cancel(reason);
@@ -175,6 +175,7 @@ public static class FetchBinding
                         realm.ConsoleSink(ConsoleLevel.Error, $"Fetch API cannot load {request.Url}. {result.Error.Message}");
                     }
 
+                    abortAlgorithm?.Remove();
                     StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch"));
                     return;
                 }
@@ -191,11 +192,12 @@ public static class FetchBinding
                 };
                 if (network.Body is { } body)
                 {
-                    responseBody = FetchBodies.FromNetwork(runtime, network, body);
+                    responseBody = FetchBodies.FromNetwork(runtime, network, body, () => abortAlgorithm?.Remove());
                     FetchBodies.Set(response, responseBody.Body);
                 }
                 else
                 {
+                    abortAlgorithm?.Remove();
                     _ = network.DisposeAsync().AsTask();
                 }
 

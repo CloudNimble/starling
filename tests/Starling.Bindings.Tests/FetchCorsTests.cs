@@ -323,6 +323,84 @@ public sealed class FetchCorsTests
         page.Log.Should().Equal("AbortError");
     }
 
+    [SpecFact]
+    [Spec(Fetch, "https://fetch.spec.whatwg.org/#abort-fetch", "Abort fetch")]
+    public async Task Aborting_errors_both_branches_of_a_cloned_body()
+    {
+        var release = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            ctx.Response.SendChunked = true;
+            await ctx.Response.OutputStream.WriteAsync("first"u8.ToArray());
+            await ctx.Response.OutputStream.FlushAsync();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        });
+        using var page = new LoopbackPage(server.BaseUrl + "/");
+        page.Run("""
+            var c = new AbortController();
+            fetch('/slow', { signal: c.signal }).then(function (r) {
+                var copy = r.clone();
+                c.abort('stop');
+                r.text().then(function () { log('original read'); }, function (e) { log('original:' + e); });
+                copy.text().then(function () { log('copy read'); }, function (e) { log('copy:' + e); });
+            });
+            """);
+
+        await page.PumpUntilLogged(2);
+        release.SetResult();
+
+        page.Log.Should().BeEquivalentTo("original:stop", "copy:stop");
+    }
+
+    [TestMethod]
+    public async Task Unread_response_bodies_do_not_stall_later_fetches()
+    {
+        await using var server = await LocalServer.Start(ctx => Write(ctx, new string('x', 200_000)));
+        using var page = new LoopbackPage(server.BaseUrl + "/");
+        page.Run("""
+            var left = 20;
+            function next() {
+                if (left-- > 0) { fetch('/unread').then(next); return; }
+                fetch('/read').then(function (r) { return r.text(); }).then(function (t) { log(t.length); });
+            }
+            next();
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("200000");
+    }
+
+    [TestMethod]
+    public async Task Disposing_the_page_closes_an_unread_response_body()
+    {
+        var closed = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            ctx.Response.SendChunked = true;
+            try
+            {
+                for (var i = 0; i < 400; i++)
+                {
+                    await ctx.Response.OutputStream.WriteAsync(new byte[16 * 1024]);
+                    await ctx.Response.OutputStream.FlushAsync();
+                    await Task.Delay(25);
+                }
+            }
+            catch (Exception ex) when (ex is System.Net.HttpListenerException or IOException or ObjectDisposedException)
+            {
+                closed.TrySetResult();
+            }
+        });
+        var page = new LoopbackPage(server.BaseUrl + "/");
+        page.Run("fetch('/endless').then(function () { log('headers'); });");
+        await page.PumpUntilLogged(1);
+
+        page.Dispose();
+
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
     private static void Write(System.Net.HttpListenerContext ctx, string body)
     {
         var bytes = System.Text.Encoding.UTF8.GetBytes(body);

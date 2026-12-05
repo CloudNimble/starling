@@ -209,6 +209,40 @@ public sealed class FetchApiTests
     }
 
     [SpecFact]
+    [Spec(Fetch, RequestUrl, RequestSection)]
+    public async Task A_long_chain_of_new_requests_reads_without_recursion()
+    {
+        using var page = new LoopbackPage("http://127.0.0.1:1/");
+        page.Run("""
+            var stream = new ReadableStream({ start: function (c) { c.enqueue(new Uint8Array([111, 107])); c.close(); } });
+            var r = new Request('/', { method: 'POST', body: stream, duplex: 'half' });
+            for (var i = 0; i < 100000; i++) { r = new Request(r); }
+            r.text().then(function (t) { log(t); }, function (e) { log(e.name); });
+            """);
+
+        await page.PumpUntilLogged(1, timeoutMs: 60_000);
+
+        page.Log.Should().Equal("ok");
+    }
+
+    [SpecFact]
+    [Spec(Fetch, ResponseUrl, ResponseSection)]
+    public async Task A_long_chain_of_clones_of_a_byte_body_reads_without_recursion()
+    {
+        using var page = new LoopbackPage("http://127.0.0.1:1/");
+        page.Run("""
+            var r = new Response('ok');
+            var first = r.body;
+            for (var i = 0; i < 100000; i++) { r = r.clone(); }
+            r.text().then(function (t) { log(t); }, function (e) { log(e.name); });
+            """);
+
+        await page.PumpUntilLogged(1, timeoutMs: 60_000);
+
+        page.Log.Should().Equal("ok");
+    }
+
+    [SpecFact]
     [Spec(Fetch, ResponseUrl, ResponseSection)]
     public async Task A_clone_reads_the_same_bytes_as_the_original()
     {

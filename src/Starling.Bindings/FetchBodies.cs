@@ -16,6 +16,10 @@ internal sealed class FetchBody
 {
     private ReadableStream? _stream;
 
+    // The reader a proxy body pulls from, and whether a later proxy took it over.
+    private ReadableStreamDefaultReader? _upstream;
+    private bool _upstreamUsed;
+
     private FetchBody(ReadOnlyMemory<byte>? source, ReadableStream? stream)
     {
         Source = source;
@@ -39,11 +43,12 @@ internal sealed class FetchBody
     /// <summary>"Unusable": disturbed or locked.</summary>
     public bool Unusable => _stream is { } stream && (stream.Disturbed || stream.Locked);
 
-    /// <summary>"Clone a body": tees the stream. This body keeps one branch
-    /// and the clone gets the other.</summary>
+    /// <summary>"Clone a body". A body from bytes gives the clone its own
+    /// stream of the same bytes. Otherwise the stream is teed: this body keeps
+    /// one branch and the clone gets the other.</summary>
     public FetchBody Clone(JsRealm realm)
     {
-        if (_stream is null)
+        if (_stream is null || Source is not null)
         {
             return new FetchBody(Source, null);
         }
@@ -55,7 +60,7 @@ internal sealed class FetchBody
 
     /// <summary>Moves the body to a new <c>Request</c>, as <c>new Request(input)</c>
     /// does: this body's stream becomes locked and disturbed, and the new body
-    /// reads from it.</summary>
+    /// reads what it would have read.</summary>
     public FetchBody Transfer(JsRealm realm)
     {
         var stream = Stream(realm);
@@ -64,6 +69,15 @@ internal sealed class FetchBody
         if (Source is { } source)
         {
             return FromBytes(source);
+        }
+
+        // An unread proxy has nothing queued, so the new proxy reads from the
+        // same upstream reader. A chain of new Request(r) calls stays one proxy
+        // deep instead of nesting one read per call.
+        if (_upstream is { } upstream && !_upstreamUsed)
+        {
+            _upstreamUsed = true;
+            reader = upstream;
         }
 
         ReadableStream? proxy = null;
@@ -88,25 +102,8 @@ internal sealed class FetchBody
                     StreamPromises.Resolve(realm, pulled, JsValue.Undefined);
                 }));
             return pulled;
-        }, reason => ReadableStreamOps.ReadableStreamReaderGenericCancel(reader, reason));
-        return FromStream(proxy);
-    }
-
-    /// <summary>Errors the stream when it is still readable, as aborting a fetch does.</summary>
-    public void Error(JsValue reason)
-    {
-        if (_stream is { State: ReadableStreamState.Readable } stream)
-        {
-            switch (stream.Controller)
-            {
-                case ReadableByteStreamController bytes:
-                    ReadableStreamOps.ReadableByteStreamControllerError(bytes, reason);
-                    break;
-                case ReadableStreamDefaultController values:
-                    ReadableStreamOps.ReadableStreamDefaultControllerError(values, reason);
-                    break;
-            }
-        }
+        }, reason => ReadableStreamOps.ReadableStreamReaderGenericCancel(reader, reason), highWaterMark: 0);
+        return new FetchBody(null, proxy) { _upstream = reader };
     }
 
     /// <summary>Cancels the stream when it is still readable, as aborting a
@@ -228,10 +225,15 @@ internal static class FetchBodies
 
     /// <summary>A byte stream fed by a response body arriving on the network.
     /// Each pull reads once from the network off the script thread and
-    /// enqueues what arrived, so nothing is read ahead of script.</summary>
-    public static NetworkBody FromNetwork(JsRuntime runtime, NetworkResponse response, Stream body) => new(runtime, response, body);
+    /// enqueues what arrived, so nothing is read ahead of script.
+    /// <paramref name="finished"/> runs on the script thread once the body ends,
+    /// errors or is canceled.</summary>
+    public static NetworkBody FromNetwork(JsRuntime runtime, NetworkResponse response, Stream body, Action finished) =>
+        new(runtime, response, body, finished);
 
-    /// <summary>A body whose stream reads from the network.</summary>
+    /// <summary>A body whose stream reads from the network. The connection
+    /// closes when the body ends, errors, is canceled or aborted, or the page
+    /// shuts down.</summary>
     internal sealed class NetworkBody
     {
         private const int ChunkSize = 64 * 1024;
@@ -239,32 +241,44 @@ internal static class FetchBodies
         private readonly JsRuntime _runtime;
         private readonly NetworkResponse _response;
         private readonly Stream _source;
+        private readonly Action _finished;
+        private readonly ReadableStream _stream;
         private readonly CancellationTokenSource _cancel = new();
+        private readonly CancellationTokenRegistration _shutdown;
         private readonly byte[] _buffer = new byte[ChunkSize];
         private int _released;
+        private bool _finishedRan;
 
-        internal NetworkBody(JsRuntime runtime, NetworkResponse response, Stream source)
+        internal NetworkBody(JsRuntime runtime, NetworkResponse response, Stream source, Action finished)
         {
             _runtime = runtime;
             _response = response;
             _source = source;
+            _finished = finished;
             var realm = runtime.Realm;
             ReadableStream? stream = null;
             stream = ReadableStreamOps.CreateReadableByteStream(realm, static () => JsValue.Undefined, () => Pull(stream!), reason =>
             {
-                Release();
+                Finish();
                 return StreamPromises.ResolvedWithUndefined(realm);
             });
+            _stream = stream;
             Body = FetchBody.FromStream(stream);
+            _shutdown = WebSocketBinding.Lifetime(runtime).Register(Release);
         }
 
         public FetchBody Body { get; }
 
-        /// <summary>Errors the stream with <paramref name="reason"/> and closes the connection.</summary>
+        /// <summary>Errors the stream with <paramref name="reason"/> and closes
+        /// the connection. A clone's branches see the error through the tee.</summary>
         public void Abort(JsValue reason)
         {
-            Body.Error(reason);
-            Release();
+            if (_stream.State == ReadableStreamState.Readable)
+            {
+                ReadableStreamOps.ReadableByteStreamControllerError((ReadableByteStreamController)_stream.Controller, reason);
+            }
+
+            Finish();
         }
 
         private JsPromise Pull(ReadableStream stream)
@@ -301,12 +315,12 @@ internal static class FetchBodies
                 if (failure is not null)
                 {
                     ReadableStreamOps.ReadableByteStreamControllerError(controller, realm.NewTypeError("The connection closed before the body ended."));
-                    Release();
+                    Finish();
                 }
                 else if (read == 0)
                 {
                     FetchBody.Close(controller);
-                    Release();
+                    Finish();
                 }
                 else
                 {
@@ -317,6 +331,17 @@ internal static class FetchBodies
             StreamPromises.Resolve(realm, promise, JsValue.Undefined);
         }
 
+        // Script thread only.
+        private void Finish()
+        {
+            Release();
+            if (!_finishedRan)
+            {
+                _finishedRan = true;
+                _finished();
+            }
+        }
+
         private void Release()
         {
             if (Interlocked.Exchange(ref _released, 1) != 0)
@@ -324,6 +349,7 @@ internal static class FetchBodies
                 return;
             }
 
+            _shutdown.Unregister();
             _cancel.Cancel();
             _ = _response.DisposeAsync().AsTask();
         }
