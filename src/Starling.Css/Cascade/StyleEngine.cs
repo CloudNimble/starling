@@ -660,7 +660,9 @@ public sealed class StyleEngine
         // CSS Counter Styles 3 §3: later @counter-style definitions of a name
         // win. Collect across all sheets in add order so the resolver's
         // last-wins map matches the cascade.
-        => new(_sheets.SelectMany(CounterStyleParser.ParseAll));
+        => new(_sheets.SelectMany(sheet => EffectiveAtRules.Of(sheet, _mediaContext))
+            .Select(static rule => CounterStyleParser.TryParse(rule, out var style) ? style : null)
+            .OfType<CounterStyleRule>());
 
     private Dictionary<string, PropertiesValues.RegisteredProperty> BuildRegisteredProperties()
     {
@@ -669,9 +671,13 @@ public sealed class StyleEngine
         var map = new Dictionary<string, PropertiesValues.RegisteredProperty>();
         foreach (var sheet in _sheets)
         {
-            foreach (var registered in PropertiesValues.PropertyDefinitionParser.ParseAll(sheet))
+            foreach (var rule in EffectiveAtRules.Of(sheet, _mediaContext))
             {
-                map[registered.Name] = registered;
+                if (rule.Name.Equals("property", StringComparison.Ordinal)
+                    && PropertiesValues.PropertyDefinitionParser.TryParse(rule, out var registered) && registered is not null)
+                {
+                    map[registered.Name] = registered;
+                }
             }
         }
 
@@ -680,9 +686,12 @@ public sealed class StyleEngine
 
     private void RegisterKeyframesFromSheet(StyleSheet sheet)
     {
-        foreach (var rule in KeyframesParser.ParseAll(sheet))
+        foreach (var rule in EffectiveAtRules.Of(sheet, _mediaContext))
         {
-            AnimationEngine.RegisterKeyframes(rule);
+            if (KeyframesParser.TryParse(rule, out var keyframes) && keyframes is not null)
+            {
+                AnimationEngine.RegisterKeyframes(keyframes);
+            }
         }
     }
 

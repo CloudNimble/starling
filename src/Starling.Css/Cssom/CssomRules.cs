@@ -415,7 +415,7 @@ public sealed class CssomImportRule : CssomRule
     }
 
     private static AtRule Block(string text, List<CssRule> rules) =>
-        (AtRule)CssParser.ParseStyleSheet(text).Rules[0] with { Rules = rules };
+        (AtRule)CssParser.ParseStyleSheet(text).Rules[0] with { Rules = rules, FromImport = true };
 
     internal override string Serialize()
     {

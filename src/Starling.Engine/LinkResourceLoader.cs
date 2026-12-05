@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Css.Cssom;
 using Starling.Dom;
 using Starling.Dom.Events;
@@ -29,6 +30,12 @@ internal sealed class LinkResourceLoader
     /// script thread after <see cref="Fetch"/> finishes and returns true for
     /// <c>load</c>, false for <c>error</c>.</summary>
     private sealed record Request(Element Link, Task Fetch, Func<bool> Complete);
+
+    /// <summary>The imports a sheet gained after it loaded, from an inserted
+    /// <c>&lt;style&gt;</c>, new text or <c>insertRule</c>.</summary>
+    private sealed record ImportLoad(CssomStyleSheet Sheet, Task<LoadedImports> Fetch);
+
+    private sealed record LoadedLinkSheet(FetchedSheet Fetched, LoadedImports Imports);
 
     // Fetch destinations the `as` attribute maps to a state. A value outside
     // this set maps to no state, which modulepreload treats as "script".
@@ -63,6 +70,12 @@ internal sealed class LinkResourceLoader
     // The current request of each link. A request it replaced completes
     // without an effect or an event (HTML §4.6.8 "process the linked resource" step 2).
     private readonly Dictionary<Element, Request> _current = new(ReferenceEqualityComparer.Instance);
+    // Guarded by _pending.
+    private readonly List<ImportLoad> _imports = [];
+    // The import rules already loaded or loading. Touched on the script thread only.
+    private readonly ConditionalWeakTable<CssomImportRule, object> _requestedImports = new();
+    private Document? _document;
+    private long _scannedVersion = -1;
 
     public LinkResourceLoader(
         StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, StarlingUrl baseUrl, FetchClient client, IScriptSession session,
@@ -81,6 +94,7 @@ internal sealed class LinkResourceLoader
     /// <summary>Queues the links the parser inserted, so they fire their events.</summary>
     public void QueueParserLinks(Document document)
     {
+        _document = document;
         foreach (var link in document.GetElementsByTagName("link"))
         {
             Process(link);
@@ -107,16 +121,20 @@ internal sealed class LinkResourceLoader
     /// order. Returns false when nothing was queued.</summary>
     public async Task<bool> DrainAsync()
     {
+        StartImports();
         Request[] batch;
+        ImportLoad[] imports;
         lock (_pending)
         {
-            if (_pending.Count == 0)
+            if (_pending.Count == 0 && _imports.Count == 0)
             {
                 return false;
             }
 
             batch = [.. _pending];
             _pending.Clear();
+            imports = [.. _imports];
+            _imports.Clear();
         }
 
         foreach (var request in batch)
@@ -124,6 +142,13 @@ internal sealed class LinkResourceLoader
             await request.Fetch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             _ct.ThrowIfCancellationRequested();
             Complete(request);
+        }
+
+        foreach (var import in imports)
+        {
+            await ((Task)import.Fetch).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            _ct.ThrowIfCancellationRequested();
+            CompleteImport(import);
         }
 
         return true;
@@ -137,6 +162,7 @@ internal sealed class LinkResourceLoader
         {
             _pending.Clear();
             _current.Clear();
+            _imports.Clear();
         }
     }
 
@@ -146,7 +172,7 @@ internal sealed class LinkResourceLoader
         Task[] fetches;
         lock (_pending)
         {
-            fetches = [.. _pending.Select(static r => r.Fetch)];
+            fetches = [.. _pending.Select(static r => r.Fetch), .. _imports.Select(static i => i.Fetch)];
         }
 
         return fetches.Length == 0 ? Task.CompletedTask : Task.WhenAll(fetches).ContinueWith(
@@ -157,9 +183,24 @@ internal sealed class LinkResourceLoader
     /// waiting. Returns true when one completed.</summary>
     public bool CompleteFinished()
     {
+        StartImports();
         List<Request>? done = null;
+        List<ImportLoad>? imported = null;
         lock (_pending)
         {
+            for (var i = 0; i < _imports.Count;)
+            {
+                if (_imports[i].Fetch.IsCompleted)
+                {
+                    (imported ??= []).Add(_imports[i]);
+                    _imports.RemoveAt(i);
+                }
+                else
+                {
+                    i++;
+                }
+            }
+
             for (var i = 0; i < _pending.Count;)
             {
                 if (_pending[i].Fetch.IsCompleted)
@@ -174,9 +215,14 @@ internal sealed class LinkResourceLoader
             }
         }
 
+        foreach (var import in imported ?? [])
+        {
+            CompleteImport(import);
+        }
+
         if (done is null)
         {
-            return false;
+            return imported is not null;
         }
 
         foreach (var request in done)
@@ -206,12 +252,21 @@ internal sealed class LinkResourceLoader
     {
         if (link.IsConnected && _stylesheets.TryGetSheetUrl(link, _baseUrl) is { } sheetUrl)
         {
-            var sheetFetch = _stylesheets.FetchSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link), _ct);
+            // HTML §4.6.7.17: the link's load waits for its critical
+            // subresources, the imported sheets. A failed import does not fail
+            // the link, as CSSOM gives it no effect on the importing sheet.
+            var sheetFetch = LoadLinkSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link));
             return new Request(link, sheetFetch, () =>
             {
-                var sheet = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
-                DocumentStyleSheets.SetLinkSheet(link, sheet?.Sheet, sheetUrl.ToString(), sheet?.CorsSameOrigin ?? true);
-                return sheet is not null;
+                var loaded = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
+                DocumentStyleSheets.SetLinkSheet(link, loaded?.Fetched.Sheet, sheetUrl.ToString(), loaded?.Fetched.CorsSameOrigin ?? true);
+                if (loaded is not null && link.Sheet is { } sheet)
+                {
+                    CssImportLoader.Attach(sheet, loaded.Imports);
+                    MarkImportsRequested(sheet);
+                }
+
+                return loaded is not null;
             });
         }
 
@@ -282,6 +337,85 @@ internal sealed class LinkResourceLoader
 
         var fetched = await SubresourceFetch.FetchAsync(() => _http, url, _client, cors, "*/*", _ct).ConfigureAwait(false);
         return fetched.IsOk;
+    }
+
+    private async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl sheetUrl, CorsSettings mode)
+    {
+        var fetched = await _stylesheets.FetchSheetAsync(sheetUrl, mode, _ct).ConfigureAwait(false);
+        if (fetched is null)
+        {
+            return null;
+        }
+
+        var imports = await _stylesheets.Imports.LoadAsync(fetched.Sheet, sheetUrl, _ct).ConfigureAwait(false);
+        return new LoadedLinkSheet(fetched, imports);
+    }
+
+    // Starts the imports of sheets that gained import rules since they loaded:
+    // an inserted or changed <style>, or insertRule. Runs on the script thread.
+    private void StartImports()
+    {
+        if (_document is not { } document || document.MutationVersion == _scannedVersion)
+        {
+            return;
+        }
+
+        _scannedVersion = document.MutationVersion;
+        foreach (var (sheet, rule) in CssImportLoader.ImportRules(document.StyleSheets).ToList())
+        {
+            if (rule.StyleSheet is not null || _requestedImports.TryGetValue(rule, out _) || Chain(sheet) is not { } chain)
+            {
+                continue;
+            }
+
+            _requestedImports.Add(rule, rule);
+            var load = new ImportLoad(sheet, _stylesheets.Imports.LoadRuleAsync(rule, chain, _ct));
+            lock (_pending)
+            {
+                _imports.Add(load);
+            }
+        }
+    }
+
+    // The URLs of the sheet and its ancestors, outermost first. An inline
+    // sheet has the document's base URL.
+    private List<StarlingUrl>? Chain(CssomStyleSheet sheet)
+    {
+        var chain = new List<StarlingUrl>();
+        for (CssomStyleSheet? current = sheet; current is not null; current = current.ParentStyleSheet)
+        {
+            if (current.Href is null)
+            {
+                chain.Add(_baseUrl);
+            }
+            else if (UrlParser.Parse(current.Href) is { IsOk: true } href)
+            {
+                chain.Add(href.Value);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        chain.Reverse();
+        return chain;
+    }
+
+    private void MarkImportsRequested(CssomStyleSheet sheet)
+    {
+        foreach (var (_, rule) in CssImportLoader.ImportRules([sheet]))
+        {
+            _requestedImports.AddOrUpdate(rule, rule);
+        }
+    }
+
+    private static void CompleteImport(ImportLoad import)
+    {
+        if (import.Fetch.IsCompletedSuccessfully)
+        {
+            CssImportLoader.Attach(import.Sheet, import.Fetch.Result);
+        }
     }
 
     private void Complete(Request request)

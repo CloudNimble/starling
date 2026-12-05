@@ -42,7 +42,7 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
     /// <summary>The most imported sheets one document fetches.</summary>
     public const int MaxSheets = 256;
 
-    private int _started;
+    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
 
     /// <summary>Fetches every import of <paramref name="sheet"/>, which was
     /// loaded from <paramref name="sheetUrl"/>, and their imports in turn.
@@ -55,14 +55,19 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
         return LoadAsync(sheet, sheetUrl, [sheetUrl.ToString()], depth: 1, ct);
     }
 
-    /// <summary>Loads the import <paramref name="rule"/> that script inserted
-    /// into a sheet from <paramref name="sheetUrl"/>.</summary>
-    public async Task<LoadedImports> LoadRuleAsync(AtRule rule, StarlingUrl sheetUrl, CancellationToken ct)
+    /// <summary>Loads one import <paramref name="rule"/> of a sheet whose URL
+    /// and those of its ancestor sheets are <paramref name="chain"/>, the
+    /// sheet's own URL last.</summary>
+    public async Task<LoadedImports> LoadRuleAsync(CssomImportRule rule, IReadOnlyList<StarlingUrl> chain, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(rule);
-        ArgumentNullException.ThrowIfNull(sheetUrl);
-        var loaded = await LoadOneAsync(rule, sheetUrl, [sheetUrl.ToString()], depth: 1, ct).ConfigureAwait(false);
-        return loaded is null ? LoadedImports.None : new LoadedImports(new Dictionary<AtRule, LoadedImport> { [rule] = loaded });
+        ArgumentNullException.ThrowIfNull(chain);
+        ArgumentOutOfRangeException.ThrowIfZero(chain.Count);
+        var source = rule.Source;
+        var loaded = await LoadOneAsync(source, chain[^1], [.. chain.Select(static u => u.ToString())], chain.Count, ct).ConfigureAwait(false);
+        return loaded is null
+            ? LoadedImports.None
+            : new LoadedImports(new Dictionary<AtRule, LoadedImport>(ReferenceEqualityComparer.Instance) { [source] = loaded });
     }
 
     /// <summary>The <c>@import</c> rules that CSS Cascade 5 §6.4 lets take
@@ -92,6 +97,26 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
         }
     }
 
+    /// <summary>Every import rule of <paramref name="sheets"/> and of the
+    /// sheets they imported, with the sheet that holds it.</summary>
+    public static IEnumerable<(CssomStyleSheet Sheet, CssomImportRule Rule)> ImportRules(IEnumerable<CssomStyleSheet> sheets)
+    {
+        ArgumentNullException.ThrowIfNull(sheets);
+        var pending = new Stack<CssomStyleSheet>(sheets);
+        while (pending.Count > 0)
+        {
+            var sheet = pending.Pop();
+            foreach (var rule in sheet.Rules.Rules.OfType<CssomImportRule>().ToList())
+            {
+                yield return (sheet, rule);
+                if (rule.StyleSheet is { } imported)
+                {
+                    pending.Push(imported);
+                }
+            }
+        }
+    }
+
     /// <summary>Gives each import rule of <paramref name="sheet"/> that loaded
     /// its imported sheet, and those sheets their imports. Run it on the
     /// sheet owner's thread.</summary>
@@ -115,6 +140,15 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
                 pending.Push((child, import.Imports));
                 rule.Attach(child);
             }
+        }
+    }
+
+    // A URL already admitted does not count again.
+    private bool Admit(string key)
+    {
+        lock (_seen)
+        {
+            return _seen.Contains(key) || (_seen.Count < MaxSheets && _seen.Add(key));
         }
     }
 
@@ -155,7 +189,7 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
 
         var url = resolved.Value;
         var key = url.ToString();
-        if (ancestors.Contains(key, StringComparer.Ordinal) || Interlocked.Increment(ref _started) > MaxSheets)
+        if (ancestors.Contains(key, StringComparer.Ordinal) || !Admit(key))
         {
             return null;
         }

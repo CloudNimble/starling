@@ -16,6 +16,7 @@ public sealed class ResourceCancellationTests
         ["image"] = ("/held.svg", "var i = new Image(); i.src = '/held.svg';"),
         ["stylesheet"] = ("/held.css", "var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/held.css'; document.head.appendChild(l);"),
         ["font"] = ("/held.woff2", "new FontFace('Held', 'url(/held.woff2)').load().catch(function () {});"),
+        ["import"] = ("/held-import.css", "var s = document.createElement('style'); s.textContent = '@import url(/held-import.css);'; document.head.appendChild(s);"),
     };
 
     private static async Task<(ImageRouteServer Server, PageSession Session, string Path)> StartHeldFetchAsync(string kind)
@@ -38,6 +39,7 @@ public sealed class ResourceCancellationTests
     [DataRow("image")]
     [DataRow("stylesheet")]
     [DataRow("font")]
+    [DataRow("import")]
     public async Task Navigating_away_aborts_a_fetch_in_flight(string kind)
     {
         var (server, session, path) = await StartHeldFetchAsync(kind);
@@ -58,6 +60,7 @@ public sealed class ResourceCancellationTests
     [DataRow("image")]
     [DataRow("stylesheet")]
     [DataRow("font")]
+    [DataRow("import")]
     public async Task Disposing_the_session_aborts_a_fetch_in_flight(string kind)
     {
         var (server, session, path) = await StartHeldFetchAsync(kind);
@@ -73,6 +76,7 @@ public sealed class ResourceCancellationTests
     [Spec("html", Unload, "7.5")]
     [DataRow("image")]
     [DataRow("stylesheet")]
+    [DataRow("import")]
     public async Task Waiting_for_a_held_fetch_ends_when_the_token_is_cancelled(string kind)
     {
         var (server, session, path) = await StartHeldFetchAsync(kind);
