@@ -16,11 +16,11 @@ public sealed class StarlingHtmlBackend : IHtmlParserBackend
 
     /// <inheritdoc/>
     public Document Parse(string html, bool scriptingEnabled)
-        => HtmlTreeBuilder.Parse(html, scriptingEnabled);
+        => HtmlTreeBuilder.Parse(html, scriptingEnabled, allowDeclarativeShadowRoots: false);
 
     /// <inheritdoc/>
     public DocumentFragment ParseFragment(string markup, Element context, Document ownerDocument)
-        => HtmlTreeBuilder.ParseFragment(markup, context, ownerDocument);
+        => HtmlTreeBuilder.ParseFragment(markup, context, ownerDocument, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
 
     /// <inheritdoc/>
     public Document ParseWithDeclarativeShadowRoots(string html)

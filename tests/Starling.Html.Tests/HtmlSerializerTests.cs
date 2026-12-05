@@ -15,7 +15,7 @@ public sealed class HtmlSerializerTests
     {
         var doc = new Document();
         var context = doc.CreateElement("div");
-        var fragment = HtmlTreeBuilder.ParseFragment("<p>hi <b>there</b></p>", context, doc);
+        var fragment = HtmlTreeBuilder.ParseFragment("<p>hi <b>there</b></p>", context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
 
         fragment.Should().BeOfType<DocumentFragment>();
         var p = fragment.FirstChild as Element;
@@ -28,7 +28,7 @@ public sealed class HtmlSerializerTests
     {
         var doc = new Document();
         var context = doc.CreateElement("div");
-        var fragment = HtmlTreeBuilder.ParseFragment("<p>a<span>b</span></p>", context, doc);
+        var fragment = HtmlTreeBuilder.ParseFragment("<p>a<span>b</span></p>", context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
         context.AppendChild(fragment);
 
         HtmlSerializer.SerializeChildren(context).Should().Be("<p>a<span>b</span></p>");
@@ -125,14 +125,14 @@ public sealed class HtmlSerializerTests
         var doc = new Document();
         var context = doc.CreateElement("body");
 
-        var allowed = (Element)HtmlTreeBuilder.ParseFragment(markup, context, doc, allowDeclarativeShadowRoots: true).FirstChild!;
+        var allowed = (Element)HtmlTreeBuilder.ParseFragment(markup, context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: true).FirstChild!;
         allowed.ShadowRoot!.Serializable.Should().BeTrue();
         HtmlSerializer.SerializeChildren(allowed.ShadowRoot).Should().Be("<i>s</i>");
         HtmlSerializer.SerializeChildren(allowed).Should().Be("l");
         HtmlSerializer.SerializeChildren(allowed, new ShadowRootSelection(true, new HashSet<ShadowRoot>()))
             .Should().Be("<template shadowrootmode=\"open\" shadowrootserializable=\"\"><i>s</i></template>l");
 
-        var plain = (Element)HtmlTreeBuilder.ParseFragment(markup, context, doc).FirstChild!;
+        var plain = (Element)HtmlTreeBuilder.ParseFragment(markup, context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: false).FirstChild!;
         plain.ShadowRoot.Should().BeNull();
         HtmlSerializer.SerializeChildren(plain).Should().Be("<template shadowrootmode=\"open\" shadowrootserializable=\"\"><i>s</i></template>l");
     }

@@ -185,7 +185,7 @@ public sealed partial class HtmlTreeBuilder
         return null;
     }
 
-    public static Document Parse(string html, bool scriptingEnabled = false, bool allowDeclarativeShadowRoots = false)
+    public static Document Parse(string html, bool scriptingEnabled, bool allowDeclarativeShadowRoots)
     {
         ArgumentNullException.ThrowIfNull(html);
         var errorCounter = new CountingParseErrorSink();
@@ -211,7 +211,7 @@ public sealed partial class HtmlTreeBuilder
     /// resulting nodes as a detached <see cref="DocumentFragment"/>.
     /// </summary>
     public static DocumentFragment ParseFragment(string markup, Element contextElement,
-        Document ownerDocument, bool scriptingEnabled = false, bool allowDeclarativeShadowRoots = false)
+        Document ownerDocument, bool scriptingEnabled, bool allowDeclarativeShadowRoots)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(contextElement);
