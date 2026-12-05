@@ -142,6 +142,51 @@ public sealed class DomPropertyReadHazardTests
     }
 
     [TestMethod]
+    public void Named_element_appears_on_the_document_at_a_site_that_read_undefined()
+    {
+        Eval("""
+            function readFoo(o) { return o.foo; }
+            var child = Object.create(document);
+            var seen = '';
+            for (var i = 0; i < 100; i++) { seen = String(readFoo(document)) + '|' + String(readFoo(child)); }
+            var img = document.createElement('img');
+            img.setAttribute('name', 'foo');
+            document.body.appendChild(img);
+            seen += '|' + (readFoo(document) === img) + '|' + (readFoo(child) === img);
+            document.foo = 'expando';
+            result = seen + '|' + readFoo(document) + '|' + readFoo(child);
+        """).Should().Be("undefined|undefined|true|true|expando|expando");
+    }
+
+    [TestMethod]
+    public void Document_method_read_at_a_warm_site_ignores_a_named_element_of_the_same_name()
+    {
+        Eval("""
+            function readCreate(d) { return d.createElement; }
+            var create = Document.prototype.createElement, same = true;
+            for (var i = 0; i < 100; i++) { same = same && readCreate(document) === create; }
+            var img = document.createElement('img');
+            img.setAttribute('name', 'createElement');
+            document.body.appendChild(img);
+            result = same + '|' + (readCreate(document) === create);
+        """).Should().Be("true|true");
+    }
+
+    [TestMethod]
+    public void Storage_key_appears_at_a_site_that_read_undefined_and_never_hides_a_method()
+    {
+        Eval("""
+            function readKey(s) { return s.token; }
+            function readGetItem(s) { return s.getItem; }
+            var getItem = Storage.prototype.getItem, seen = '';
+            for (var i = 0; i < 100; i++) { seen = String(readKey(localStorage)) + '|' + (readGetItem(localStorage) === getItem); }
+            localStorage.setItem('token', 'abc');
+            localStorage.setItem('getItem', 'key');
+            result = seen + '|' + readKey(localStorage) + '|' + (readGetItem(localStorage) === getItem);
+        """).Should().Be("undefined|true|abc|true");
+    }
+
+    [TestMethod]
     public void Collection_index_shadows_an_inherited_index_property_read_at_a_warm_site()
     {
         Eval("""
