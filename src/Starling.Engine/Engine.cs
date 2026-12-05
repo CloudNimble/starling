@@ -12,6 +12,7 @@ using Starling.Css;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Net;
 using Starling.Paint;
 using Starling.Url;
@@ -38,6 +39,7 @@ public sealed partial class StarlingEngine
     private readonly Func<StarlingHttpClient> _httpFactory;
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
+    private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
     private readonly SessionClipboard _clipboard = new();
 
     private WindowState OpenDocument(RenderOptions options, string documentUrl)
@@ -52,7 +54,7 @@ public sealed partial class StarlingEngine
             // Do not expose the previous response's state after a redirect.
             history.Redirect(documentUrl);
         }
-        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, _clipboard);
+        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, _indexedDb, _clipboard);
     }
 
     // Per-box-tree marker: declarative @keyframes animations are primed

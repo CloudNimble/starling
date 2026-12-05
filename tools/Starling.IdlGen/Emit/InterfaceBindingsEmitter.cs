@@ -147,6 +147,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         var prototypeBody = new List<string>();
         var unforgeableBody = new List<string>();
         var operations = new HashSet<(string Name, bool Static)>();
+        var attributes = new HashSet<(string Name, bool Static)>();
         foreach (var member in iface.Members)
         {
             // Web IDL §3.7.6: a [LegacyUnforgeable] member is an own property of each instance.
@@ -154,6 +155,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             switch (member)
             {
                 case IdlConstant or IdlConstructor:
+                    break;
+                // Two fragments can define the same attribute, such as a CSSOM View
+                // partial restating MouseEvent.clientX. The first definition wins.
+                case IdlAttribute attribute when !attributes.Add((attribute.Name, attribute.Static)):
                     break;
                 case IdlAttribute attribute:
                     EmitAttribute(body, bound, attribute);
@@ -164,9 +169,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                         body.Add($"            {Wrap(attribute.Type, Receiver(bound.Implementation, bound.Name, "toString") + "." + MemberName(bound.Name, attribute.Name))});");
                     }
                     break;
-                // The legacy property contract of the exotic binds an anonymous indexed getter.
-                case IdlOperation { Name: null, Special: IdlSpecialKind.Getter }
-                    when group.Exotics?.Any(e => e.Interface == bound.Name && e.IndexedGetter is not null) == true:
+                case IdlOperation { Name: null, Special: IdlSpecialKind.Getter } when group.Exotics?.Any(e => e.Interface == bound.Name && e.IndexedGetter is not null) == true:
+                    // The exotic wrapper supplies the indexed properties.
                     break;
                 case IdlOperation { Name: { } name } operation:
                     if (operations.Add((name, operation.Static)))
@@ -209,7 +213,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         Line($"    private static void Install{bound.Name}(JsRealm realm)");
         Line("    {");
         string assign = prototypeBody.Count > 0 ? "var prototype = " : "";
-        var constructors = iface.Members.OfType<IdlConstructor>().ToList();
+        // A level 2 fragment can restate the level 1 constructor; identical
+        // signatures are one constructor.
+        var constructors = iface.Members.OfType<IdlConstructor>()
+            .DistinctBy(c => string.Join(",", c.Arguments.Select(a => $"{a.Type.Name}{(a.Optional ? "?" : "")}")))
+            .ToList();
         if (constructors.Count == 0)
         {
             Line($"        {assign}IdlInterfaces.Define<{bound.Implementation}>(realm, \"{bound.Name}\", {parent});");
@@ -380,6 +388,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
 
         Record(bound.Name, attribute.Name, BindingKind.Typed);
+        if (attribute.Readonly && attribute.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards") is { } forwards)
+        {
+            // Web IDL §3.7.6: assignment sets the named attribute of the attribute's value.
+            body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            body.Add($"            {getter}, (thisValue, value) => IdlInterfaces.PutForwards(realm, {getter}, \"{forwards.Identifier}\", value));");
+            return;
+        }
+
         if (attribute.Readonly)
         {
             string define = attribute.ExtendedAttributes.Any(a => a.Name == "Replaceable") ? "ReplaceableGetter" : "Getter";
@@ -783,6 +799,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "long" => $"AbstractOperations.ToInt32(realm, {value})",
             "unsigned short" when type.ExtendedAttributes.Any(a => a.Name == "Clamp") => $"IdlMarshal.ToClampedUnsignedShort(realm, {value})",
             "unsigned short" => $"IdlMarshal.ToUnsignedShort(realm, {value})",
+            "unsigned long" when type.ExtendedAttributes.Any(a => a.Name == "EnforceRange") => $"IdlMarshal.ToUnsignedLongEnforceRange(realm, {value})",
             "unsigned long" => $"IdlMarshal.ToUnsignedLong(realm, {value})",
             "double" => $"IdlMarshal.ToDouble(realm, {value})",
             "unrestricted double" => $"AbstractOperations.ToNumber(realm, {value})",
@@ -865,7 +882,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "Uint8Array" => $"JsValue.Object(Starling.Js.Intrinsics.TypedArrayCtors.CreateUint8Array(realm, {expression}))",
             "ArrayBuffer" => $"JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, {expression}.Span))",
             "boolean" => $"JsValue.Boolean({expression})",
-            "short" or "unsigned short" or "long" or "long long" or "unsigned long long" or "double" or "unrestricted double" => $"JsValue.Number({expression})",
+            "short" or "unsigned short" or "long" or "long long" or "unsigned long long" or "float" or "unrestricted float" or "double" or "unrestricted double" => $"JsValue.Number({expression})",
             "HTMLCollection" => $"IdlMarshal.WrapHtmlCollection(realm, () => {expression})",
             "NodeList" => $"IdlMarshal.WrapNodeArray(realm, {expression})",
             // The implementation holds the 32 bits of an unsigned long in an int.
@@ -971,7 +988,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private static int Required(IReadOnlyList<IdlArgument> arguments) => arguments.TakeWhile(a => !a.Optional && !a.Variadic).Count();
 
-    private static string Pascal(string name) => char.ToUpperInvariant(name[0]) + name[1..];
+    // A dashed attribute such as `font-family` maps to the member of its
+    // camel-cased twin, `FontFamily`.
+    private static string Pascal(string name) =>
+        string.Concat(name.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
 
     private void Line(string text = "") => _sb.Append(text).Append('\n');
 }

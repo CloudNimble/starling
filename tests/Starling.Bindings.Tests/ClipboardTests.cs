@@ -140,6 +140,6 @@ public sealed class ClipboardTests
 
     private static void Gesture(SessionPage page)
     {
-        page.Session.DispatchEvent(page.Root, new MouseEvent("mousedown"));
+        page.Session.DispatchEvent(page.Document.DocumentElement!, new MouseEvent("mousedown"));
     }
 }

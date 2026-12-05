@@ -83,6 +83,10 @@ public abstract class EventTarget
         return EventDispatcher.Dispatch(this, @event);
     }
 
+    /// <summary>DOM §2.7 "get the parent" for a target that is not a node.
+    /// Null ends the event path.</summary>
+    protected internal virtual EventTarget? GetTheParent() => null;
+
     internal IReadOnlyList<ListenerEntry> ListenersSnapshot()
         => _listeners is null ? Array.Empty<ListenerEntry>() : _listeners.ToArray();
 

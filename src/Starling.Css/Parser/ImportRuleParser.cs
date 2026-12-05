@@ -8,7 +8,11 @@ public sealed record ImportRule(
     string Url,
     string? LayerName,
     IReadOnlyList<CssComponentValue>? SupportsCondition,
-    MediaQueryList MediaQueryList);
+    MediaQueryList MediaQueryList)
+{
+    /// <summary>The media query list as written, empty when there is none.</summary>
+    public required IReadOnlyList<CssComponentValue> MediaQueryText { get; init; }
+}
 
 public static class ImportRuleParser
 {
@@ -85,7 +89,7 @@ public static class ImportRuleParser
             ? MediaQueryList.All
             : MediaQueryParser.ParseList(remainder);
 
-        importRule = new ImportRule(url, layerName, supports, mqList);
+        importRule = new ImportRule(url, layerName, supports, mqList) { MediaQueryText = remainder };
         return true;
     }
 

@@ -28,8 +28,8 @@ public abstract class CssStyleDeclaration
 
     public abstract string RemoveProperty(string property);
 
-    /// <summary>The style rule that owns the block; null for inline and computed style.</summary>
-    public virtual CssomStyleRule? ParentRule => null;
+    /// <summary>The rule that owns the block; null for inline and computed style.</summary>
+    public virtual CssomRule? ParentRule => null;
 }
 
 /// <summary>A declaration block with an attribute per supported property

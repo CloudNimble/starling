@@ -42,8 +42,10 @@ public static class NodeBindings
         InstallDocument(realm);
 
         TraversalBindings.Install(realm);
+        XPathBindings.Install(realm);
         DomTreeBindings.Install(realm);
         HtmlDomBindings.Install(realm);
+        PointerCaptureBindings.Install(realm);
     }
 
     /// <summary>The effects of a write to a reflected attribute other than the
