@@ -1,276 +1,247 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Diagnostics;
-using System.Text;
 using Starling.Css.Parser;
 using Starling.Dom;
 
 namespace Starling.Css.Cssom;
 
-/// <summary>
-/// A CSSOM rule list (CSSOM §6.3 CSSRuleList) owned by a style sheet or a
-/// grouping rule. Style rules and grouping rules have live CSSOM views; other
-/// rules are opaque entries so indices stay stable.
-/// </summary>
-public sealed class CssomRuleList
+/// <summary>Where a rule list sits, which decides how inserted text parses
+/// and which rules it may hold.</summary>
+internal enum CssomRuleContext
 {
-    private readonly List<Entry> _entries = [];
-    private readonly Action _changed;
+    Unknown = 0,
+    StyleSheet,
+    GroupingRule,
 
-    internal CssomRuleList(Action changed)
-    {
-        _changed = changed;
-        StyleRules = new StyleRuleView(_entries);
-    }
+    /// <summary>Inside a style rule, directly or through group rules (CSS Nesting 1).</summary>
+    StyleRule,
 
-    public int Count => _entries.Count;
-
-    /// <summary>A live view of the style rules, with null entries for every other rule.</summary>
-    public IReadOnlyList<CssomStyleRule?> StyleRules { get; }
-
-    /// <summary>The grouping rule at <paramref name="index"/>, or null when the
-    /// rule there is not a grouping rule.</summary>
-    public CssomGroupingRule? GroupingRuleAt(int index) => (_entries[index] as Entry.Grouping)?.Rule;
-
-    /// <summary>The CSSRule <c>type</c> of the rule at <paramref name="index"/>.</summary>
-    public ushort TypeAt(int index) => _entries[index] switch
-    {
-        Entry.Style => 1,
-        Entry.Grouping grouping => grouping.Rule.Type,
-        Entry.Opaque { Source: AtRule at } => at.Name.ToLowerInvariant() switch
-        {
-            "charset" => 2,
-            "import" => 3,
-            "page" => 6,
-            "keyframes" or "-webkit-keyframes" => 7,
-            "namespace" => 10,
-            "counter-style" => 11,
-            "font-feature-values" => 14,
-            _ => 5, // Opaque unknown rules use the font-face placeholder.
-        },
-        _ => 0,
-    };
-
-    /// <summary>The rules as the cascade reads them, with every CSSOM edit applied.</summary>
-    internal IEnumerable<CssRule> CascadeRules => _entries.Select(entry => entry switch
-    {
-        Entry.Style style => style.Rule.CascadeRule,
-        Entry.Grouping grouping => grouping.Rule.CascadeRule,
-        Entry.Opaque opaque => opaque.Source,
-        _ => throw new UnreachableException(),
-    });
-
-    internal void Insert(int index, CssRule rule)
-    {
-        Entry entry = rule switch
-        {
-            StyleRule style => new Entry.Style(new CssomStyleRule(style) { Changed = _changed }),
-            AtRule at when CssomGroupingRule.IsGroupingRule(at) => new Entry.Grouping(new CssomGroupingRule(at) { Changed = _changed }),
-            _ => new Entry.Opaque(rule),
-        };
-        _entries.Insert(index, entry);
-    }
-
-    internal void RemoveAt(int index) => _entries.RemoveAt(index);
-
-    internal void Clear() => _entries.Clear();
-
-    internal string CssTextAt(int index) => _entries[index] switch
-    {
-        Entry.Style style => style.Rule.CssText,
-        Entry.Grouping grouping => grouping.Rule.CssText,
-        _ => string.Empty,
-    };
-
-    /// <summary>CSSOM §6.3 parse a CSS rule: exactly one rule, and a style
-    /// rule needs a block and a valid selector list. Throws SyntaxError.</summary>
-    internal static CssRule ParseRule(string rule)
-    {
-        var parsed = CssParser.ParseStyleSheet(rule ?? string.Empty).Rules;
-        if (parsed is not [var single]
-            || (single is StyleRule style && (!HasBlock(rule!) || CssomStyleRule.TryParseSelectors(style.Prelude) is null)))
-        {
-            throw DomException.Create("SyntaxError", $"'{rule}' is not a valid rule.");
-        }
-
-        return single;
-    }
-
-    // CSS Syntax §5.4.3: a qualified rule that ends before its block is a parse
-    // error, but the parser keeps it.
-    private static bool HasBlock(string rule) =>
-        Tokenizer.CssTokenizer.Tokenize(rule).Any(t => t.Type == Tokenizer.CssTokenType.LeftBrace);
-
-    // The private constructor closes the set of entry cases.
-    private abstract record Entry
-    {
-        private Entry()
-        {
-        }
-
-        public sealed record Style(CssomStyleRule Rule) : Entry;
-
-        public sealed record Grouping(CssomGroupingRule Rule) : Entry;
-
-        public sealed record Opaque(CssRule Source) : Entry;
-    }
-
-    private sealed class StyleRuleView(List<Entry> entries) : IReadOnlyList<CssomStyleRule?>
-    {
-        public int Count => entries.Count;
-
-        public CssomStyleRule? this[int index] => (entries[index] as Entry.Style)?.Rule;
-
-        public IEnumerator<CssomStyleRule?> GetEnumerator()
-        {
-            foreach (var entry in entries)
-            {
-                yield return (entry as Entry.Style)?.Rule;
-            }
-        }
-
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
-    }
+    /// <summary>Inside <c>@page</c>, which holds only margin rules. Starling
+    /// exposes no margin rule, so script cannot insert one.</summary>
+    PageRule,
 }
 
 /// <summary>
-/// A live CSSOM grouping rule (CSSOM §6.4.4 CSSGroupingRule) for
-/// <c>@media</c> and <c>@supports</c> (CSS Conditional 3 CSSConditionRule).
-/// Child edits reach the cascade through the owning sheet.
+/// A live CSSOM rule list (CSSOM §6.3 CSSRuleList) owned by a style sheet or a
+/// rule. It also keeps the at-rules that Starling parses but exposes no CSSOM
+/// interface for, such as <c>@font-feature-values</c>: they stay in the cascade, in source
+/// order, but script does not see them.
 /// </summary>
-public sealed class CssomGroupingRule
+public sealed class CssomRuleList
 {
-    private readonly AtRule _source;
-    private AtRule? _cascade;
+    private readonly List<CssomRule> _rules = [];
+    private readonly Action _changed;
 
-    internal CssomGroupingRule(AtRule source)
+    // The number of unexposed rules. While it is 0, an index needs no mapping.
+    private int _hidden;
+
+    internal CssomRuleList(CssomStyleSheet sheet, Action changed)
     {
-        _source = source;
-        CssRules = new CssomRuleList(OnChildrenChanged);
-        foreach (var child in source.Rules)
+        OwnerSheet = sheet;
+        _changed = changed;
+    }
+
+    internal CssomRuleList(CssomRule rule, Action changed)
+    {
+        OwnerRule = rule;
+        _changed = changed;
+    }
+
+    internal CssomStyleSheet? OwnerSheet { get; }
+
+    internal CssomRule? OwnerRule { get; }
+
+    public int Length => _rules.Count - _hidden;
+
+    /// <summary>The rule at <paramref name="index"/>, or null past the end.</summary>
+    public CssomRule? Item(int index)
+    {
+        var position = Position(index);
+        return position < _rules.Count ? _rules[position] : null;
+    }
+
+    /// <summary>The rules that script sees, in order.</summary>
+    public IEnumerable<CssomRule> Rules => _rules.Where(r => r.IsExposed);
+
+    /// <summary>The rules as the cascade reads them, with every CSSOM edit applied.</summary>
+    internal IEnumerable<CssRule> CascadeRules => _rules.Select(r => r.CascadeRule);
+
+    /// <summary>Appends a parsed rule while the owner is built. Raises no change.</summary>
+    internal void Add(CssRule source, CssomRuleContext context)
+    {
+        var rule = CssomRule.Create(source, context);
+        // Appending to a style sheet can only misplace @import and @namespace,
+        // so other rules skip the check that walks the list.
+        if (rule.IsExposed && (context != CssomRuleContext.StyleSheet || rule is CssomImportRule or CssomNamespaceRule)
+            && !(context == CssomRuleContext.StyleSheet ? CanInsert(rule, [.. Rules], Length, context) : CanInsert(rule, [], 0, context)))
         {
-            CssRules.Insert(CssRules.Count, child);
+            // A rule that is invalid in this position is dropped.
+            rule = new CssomUnexposedRule(source);
+        }
+
+        rule.Owner = this;
+        _rules.Add(rule);
+        if (!rule.IsExposed)
+        {
+            _hidden++;
         }
     }
 
-    /// <summary>Runs after an edit changes the rule. The owner sets it.</summary>
-    internal Action? Changed { get; set; }
-
-    internal static bool IsGroupingRule(AtRule rule) =>
-        rule.Name.Equals("media", StringComparison.OrdinalIgnoreCase)
-        || rule.Name.Equals("supports", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>The rule in cascade form, with every CSSOM edit applied.</summary>
-    internal AtRule CascadeRule => _cascade ??= _source with { Rules = [.. CssRules.CascadeRules] };
-
-    public CssomRuleList CssRules { get; }
-
-    public ushort Type => _source.Name.Equals("media", StringComparison.OrdinalIgnoreCase) ? (ushort)4 : (ushort)12;
-
-    /// <summary>CSS Conditional 3 §7.1 <c>conditionText</c>: the prelude
-    /// with its white space collapsed.</summary>
-    public string ConditionText => PreludeText(_source.Prelude);
-
-    public string CssText
+    internal void Clear()
     {
-        get
+        foreach (var rule in _rules)
         {
-            var sb = new StringBuilder("@").Append(_source.Name.ToLowerInvariant()).Append(' ').Append(ConditionText).Append(" {");
-            for (var i = 0; i < CssRules.Count; i++)
-            {
-                if (CssRules.CssTextAt(i) is { Length: > 0 } text)
-                {
-                    sb.Append(' ').Append(text);
-                }
-            }
-
-            return sb.Append(" }").ToString();
+            rule.Owner = null;
         }
+
+        _rules.Clear();
+        _hidden = 0;
     }
 
-    /// <summary>CSSOM §6.4.4 <c>insertRule</c>: throws SyntaxError for an
-    /// invalid rule, HierarchyRequestError for <c>@import</c> and
-    /// <c>@namespace</c>, and IndexSizeError past the end. Returns the index.</summary>
-    public int InsertRule(string rule, int index)
+    internal void NotifyChanged() => _changed();
+
+    /// <summary>CSSOM §6.3 "insert a CSS rule" for a rule list that is not a
+    /// style sheet's: throws IndexSizeError past the end, SyntaxError for text
+    /// that is not one rule, and HierarchyRequestError for a rule that cannot
+    /// sit here. Returns <paramref name="index"/>.</summary>
+    internal int InsertRule(string text, int index, CssomRuleContext context)
     {
-        var parsed = CssomRuleList.ParseRule(rule);
-        if ((uint)index > (uint)CssRules.Count)
+        CheckIndex(index);
+        return Insert(CssomRule.Parse(text, context), index, context);
+    }
+
+    /// <summary>Inserts a parsed rule at <paramref name="index"/> after the
+    /// CSS placement checks.</summary>
+    internal int Insert(CssomRule rule, int index, CssomRuleContext context)
+    {
+        CheckIndex(index);
+        var exposed = Rules.ToList();
+        if (!CanInsert(rule, exposed, index, context))
         {
-            throw DomException.Create("IndexSizeError", $"The index {(uint)index} is past the end of the rule list.");
+            throw DomException.Create("HierarchyRequestError", $"The rule cannot be inserted at index {index}.");
         }
 
-        if (parsed is AtRule at
-            && (at.Name.Equals("import", StringComparison.OrdinalIgnoreCase) || at.Name.Equals("namespace", StringComparison.OrdinalIgnoreCase)))
+        if (rule is CssomNamespaceRule && exposed.Any(r => r is not (CssomImportRule or CssomNamespaceRule)))
         {
-            throw DomException.Create("HierarchyRequestError", $"'@{at.Name}' cannot be inside a grouping rule.");
+            throw DomException.Create("InvalidStateError", "@namespace can only be inserted before every rule other than @import.");
         }
 
-        CssRules.Insert(index, parsed);
-        OnChildrenChanged();
+        rule.Owner = this;
+        _rules.Insert(Position(index), rule);
+        _changed();
         return index;
     }
 
-    /// <summary>CSSOM §6.4.4 <c>deleteRule</c>: throws IndexSizeError when no
-    /// rule has <paramref name="index"/>.</summary>
-    public void DeleteRule(int index)
+    /// <summary>CSSOM §6.3 "remove a CSS rule": throws IndexSizeError when no
+    /// rule has <paramref name="index"/>, and InvalidStateError for an
+    /// <c>@namespace</c> rule while other rules follow it.</summary>
+    internal void RemoveAt(int index)
     {
-        if ((uint)index >= (uint)CssRules.Count)
+        if ((uint)index >= (uint)Length)
         {
             throw DomException.Create("IndexSizeError", $"No rule has the index {(uint)index}.");
         }
 
-        CssRules.RemoveAt(index);
-        OnChildrenChanged();
-    }
-
-    private void OnChildrenChanged()
-    {
-        _cascade = null;
-        Changed?.Invoke();
-    }
-
-    private static string PreludeText(IReadOnlyList<CssComponentValue> prelude)
-    {
-        var sb = new StringBuilder();
-        AppendText(sb, prelude);
-        return string.Join(' ', sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
-    }
-
-    private static void AppendText(StringBuilder sb, IReadOnlyList<CssComponentValue> values)
-    {
-        foreach (var value in values)
+        var position = Position(index);
+        var old = _rules[position];
+        if (old is CssomNamespaceRule && Rules.Any(r => r is not (CssomImportRule or CssomNamespaceRule)))
         {
-            switch (value)
-            {
-                case CssTokenValue { Token: var token }:
-                    sb.Append(token.Type switch
-                    {
-                        Tokenizer.CssTokenType.Whitespace => " ",
-                        Tokenizer.CssTokenType.Colon => ":",
-                        Tokenizer.CssTokenType.Comma => ",",
-                        Tokenizer.CssTokenType.Delim => token.Delimiter.ToString(),
-                        Tokenizer.CssTokenType.Number => CssValueSerializer.SerializeNumber(token.Number),
-                        Tokenizer.CssTokenType.Percentage => CssValueSerializer.SerializeNumber(token.Number) + "%",
-                        Tokenizer.CssTokenType.Dimension => CssValueSerializer.SerializeNumber(token.Number) + token.Unit,
-                        _ => token.Value,
-                    });
-                    break;
-                case CssFunction function:
-                    sb.Append(function.Name).Append('(');
-                    AppendText(sb, function.Values);
-                    sb.Append(')');
-                    break;
-                case CssSimpleBlock block:
-                    var (open, close) = block.StartToken switch
-                    {
-                        Tokenizer.CssTokenType.LeftSquare => ('[', ']'),
-                        Tokenizer.CssTokenType.LeftBrace => ('{', '}'),
-                        _ => ('(', ')'),
-                    };
-                    sb.Append(open);
-                    AppendText(sb, block.Values);
-                    sb.Append(close);
-                    break;
-            }
+            throw DomException.Create("InvalidStateError", "@namespace cannot be removed while other rules follow it.");
         }
+
+        _rules.RemoveAt(position);
+        old.Owner = null;
+        _changed();
+    }
+
+    /// <summary>Removes <paramref name="rule"/>, which belongs to this list.</summary>
+    internal void Remove(CssomRule rule)
+    {
+        if (_rules.Remove(rule))
+        {
+            rule.Owner = null;
+            _changed();
+        }
+    }
+
+    /// <summary>Appends <paramref name="rule"/> without placement checks.</summary>
+    internal void Append(CssomRule rule)
+    {
+        rule.Owner = this;
+        _rules.Add(rule);
+        _changed();
+    }
+
+    private void CheckIndex(int index)
+    {
+        if ((uint)index > (uint)Length)
+        {
+            throw DomException.Create("IndexSizeError", $"The index {(uint)index} is past the end of the rule list.");
+        }
+    }
+
+    // The position in _rules of the exposed rule at `index`, or of the end.
+    private int Position(int index)
+    {
+        if (index < 0)
+        {
+            return _rules.Count;
+        }
+
+        if (_hidden == 0)
+        {
+            return Math.Min(index, _rules.Count);
+        }
+
+        var seen = 0;
+        for (var i = 0; i < _rules.Count; i++)
+        {
+            if (!_rules[i].IsExposed)
+            {
+                continue;
+            }
+
+            if (seen == index)
+            {
+                return i;
+            }
+
+            seen++;
+        }
+
+        return _rules.Count;
+    }
+
+    // CSS Syntax 3 §8.1, CSS Namespaces 3 §2 and CSS Cascade 5 §6.4.2:
+    // @import and @namespace come first, after only @layer statements; nested
+    // rule lists hold only style rules, nested declarations and group rules.
+    private static bool CanInsert(CssomRule rule, List<CssomRule> exposed, int index, CssomRuleContext context)
+    {
+        if (context == CssomRuleContext.PageRule)
+        {
+            return false;
+        }
+
+        if (context != CssomRuleContext.StyleSheet)
+        {
+            if (rule is CssomImportRule or CssomNamespaceRule)
+            {
+                return false;
+            }
+
+            return context != CssomRuleContext.StyleRule || rule is CssomStyleRule or CssomNestedDeclarations
+                or CssomConditionRule or CssomLayerBlockRule or CssomLayerStatementRule or CssomStartingStyleRule;
+        }
+
+        var before = exposed.Take(index).ToList();
+        var after = exposed.Skip(index).ToList();
+        return rule switch
+        {
+            CssomImportRule => before.All(r => r is CssomImportRule or CssomLayerStatementRule),
+            CssomNamespaceRule => before.All(r => r is CssomImportRule or CssomNamespaceRule or CssomLayerStatementRule)
+                && !after.Any(r => r is CssomImportRule),
+            CssomLayerStatementRule => !after.Any(r => r is CssomNamespaceRule)
+                && (!after.Any(r => r is CssomImportRule) || before.All(r => r is CssomImportRule or CssomLayerStatementRule)),
+            _ => !after.Any(r => r is CssomImportRule or CssomNamespaceRule),
+        };
     }
 }

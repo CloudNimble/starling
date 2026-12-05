@@ -688,10 +688,10 @@ public sealed class Painter
             if (element.LocalName == "style")
             {
                 // The CSSOM sheet is cached per element and source text, and
-                // its cascade form carries every CSSOM edit.
+                // its cascade form carries every CSSOM edit and its media list.
                 if (element.Sheet is { } sheet)
                 {
-                    add(WithMediaAttribute(sheet.CascadeSheet, element), scope);
+                    add(sheet.CascadeSheet, scope);
                 }
             }
             else if (element.LocalName == "link" && externalStylesheet is not null)
@@ -699,7 +699,8 @@ public sealed class Painter
                 var sheet = externalStylesheet(element);
                 if (sheet is not null)
                 {
-                    add(WithMediaAttribute(sheet, element), scope);
+                    // A CSSOM sheet carries its own media list.
+                    add(element.Sheet is null ? WithMediaAttribute(sheet, element) : sheet, scope);
                 }
             }
 
