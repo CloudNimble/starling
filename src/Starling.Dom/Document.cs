@@ -153,6 +153,10 @@ public sealed class Document : Node
 
     internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
 
+    // Checkedness, selectedness and the indeterminate flag feed :checked, :indeterminate and
+    // :default. The log has no case for them, so the write forces a full restyle.
+    internal void NoteFormStateChange(Element element) => NoteStyleChange(element, change: null);
+
     internal void NoteChildInserted(Node parent, Node child)
         => NoteStyleChange(parent, MovesSlot(parent, child) ? null : new ChildInsertedChange(parent, child));
 

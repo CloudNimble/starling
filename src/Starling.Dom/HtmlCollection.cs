@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace Starling.Dom;
 
-public sealed class HtmlCollection(Func<IReadOnlyList<Element>> source)
+public class HtmlCollection(Func<IReadOnlyList<Element>> source)
 {
     public IReadOnlyList<Element> Items => source();
     public int Length => Items.Count;
