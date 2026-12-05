@@ -321,4 +321,42 @@ public sealed class LocalFileSubresourceTests
         (await SettleAsync(session)).Should().Be("img:load sheet:load");
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().Be("rgb(0, 0, 255)");
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#cors-settings-attributes", "2.5.4")]
+    public async Task Same_origin_sheets_and_scripts_with_crossorigin_apply_and_run()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/a.css", () => ImageRouteServer.Response(200, "text/css", "#box { background-color: rgb(0, 0, 255) }"u8.ToArray()));
+        server.Raw("/b.css", () => ImageRouteServer.Response(200, "text/css", "#late { background-color: rgb(0, 128, 0) }"u8.ToArray()));
+        server.Raw("/a.js", () => ImageRouteServer.Response(200, "text/javascript", "window.ran = (window.ran || '') + 'classic ';"u8.ToArray()));
+        server.Raw("/m.mjs", () => ImageRouteServer.Response(200, "text/javascript", "window.ran = (window.ran || '') + 'module ';"u8.ToArray()));
+        server.Raw("/b.js", () => ImageRouteServer.Response(200, "text/javascript", "window.ran = (window.ran || '') + 'inserted ';"u8.ToArray()));
+        server.Page("/page", """
+            <link rel=stylesheet crossorigin href="/a.css">
+            <script crossorigin src="/a.js"></script>
+            <script type=module crossorigin=use-credentials src="/m.mjs"></script>
+            <div id=box></div><div id=late></div><p id=out>waiting</p>
+            <script>
+              window.onload = function () {
+                var l = document.createElement('link');
+                l.rel = 'stylesheet';
+                l.crossOrigin = 'anonymous';
+                l.href = '/b.css';
+                document.head.appendChild(l);
+                var s = document.createElement('script');
+                s.crossOrigin = 'anonymous';
+                s.src = '/b.js';
+                s.onload = function () { document.getElementById('out').textContent = window.ran; };
+                document.head.appendChild(s);
+              };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await SettleAsync(session)).Should().Be("classic module inserted ");
+        (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().Be("rgb(0, 0, 255)");
+        (await session.GetComputedStyleAsync("#late", PropertyId.BackgroundColor)).Should().Be("rgb(0, 128, 0)");
+    }
 }

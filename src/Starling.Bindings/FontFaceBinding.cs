@@ -109,8 +109,7 @@ internal static class FontFaceBinding
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed
             ? parsed.Value
             : WebSocketBinding.BaseUrl(realm, page.Document);
-        var documentUrl = WindowBinding.UrlFor(realm, page.Document);
-        var allowFiles = documentUrl.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
+        var allowFiles = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true, Value.IsFile: true };
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
