@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 226 of 492
-# members: 2190 of 4214
+# objects: 229 of 492
+# members: 2216 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -462,6 +462,8 @@ Document.prototype.createDocumentFragment
 Document.prototype.createElement
 Document.prototype.createElementNS
 Document.prototype.createEvent
+Document.prototype.createExpression
+Document.prototype.createNSResolver
 Document.prototype.createNodeIterator
 Document.prototype.createProcessingInstruction
 Document.prototype.createRange
@@ -476,6 +478,7 @@ Document.prototype.documentURI
 Document.prototype.domain
 Document.prototype.elementFromPoint
 Document.prototype.embeds
+Document.prototype.evaluate
 Document.prototype.fgColor
 Document.prototype.firstElementChild
 Document.prototype.fonts
@@ -2402,6 +2405,32 @@ XMLHttpRequest.prototype.status
 XMLHttpRequest.prototype.statusText
 XMLSerializer
 XMLSerializer.prototype.serializeToString
+XPathEvaluator
+XPathEvaluator.prototype.createExpression
+XPathEvaluator.prototype.createNSResolver
+XPathEvaluator.prototype.evaluate
+XPathExpression
+XPathExpression.prototype.evaluate
+XPathResult
+XPathResult.ANY_TYPE
+XPathResult.ANY_UNORDERED_NODE_TYPE
+XPathResult.BOOLEAN_TYPE
+XPathResult.FIRST_ORDERED_NODE_TYPE
+XPathResult.NUMBER_TYPE
+XPathResult.ORDERED_NODE_ITERATOR_TYPE
+XPathResult.ORDERED_NODE_SNAPSHOT_TYPE
+XPathResult.STRING_TYPE
+XPathResult.UNORDERED_NODE_ITERATOR_TYPE
+XPathResult.UNORDERED_NODE_SNAPSHOT_TYPE
+XPathResult.prototype.booleanValue
+XPathResult.prototype.invalidIteratorState
+XPathResult.prototype.iterateNext
+XPathResult.prototype.numberValue
+XPathResult.prototype.resultType
+XPathResult.prototype.singleNodeValue
+XPathResult.prototype.snapshotItem
+XPathResult.prototype.snapshotLength
+XPathResult.prototype.stringValue
 console
 console.assert
 console.clear
