@@ -57,7 +57,6 @@ public static class FetchBinding
         HeadersBindings.Install(realm);
         realm.HeadersConstructor = realm.GlobalObject.Get("Headers").AsObject;
         realm.HeadersPrototype = realm.HeadersConstructor.Get("prototype").AsObject;
-        InstallAbort(realm);
         WebFetchBindings.Install(realm);
         realm.RequestConstructor = realm.GlobalObject.Get("Request").AsObject;
         realm.RequestPrototype = realm.RequestConstructor.Get("prototype").AsObject;
@@ -73,146 +72,6 @@ public static class FetchBinding
     {
         ArgumentNullException.ThrowIfNull(runtime);
         return PendingFetches.TryGetValue(runtime, out var counter) && counter.Count > 0;
-    }
-
-    // =====================================================================
-    // AbortController / AbortSignal
-    // =====================================================================
-
-    private static void InstallAbort(JsRealm realm)
-    {
-        // AbortSignal.prototype inherits EventTarget so addEventListener('abort', fn) works.
-        var signalProto = new JsObject(realm.EventTargetPrototype ?? realm.ObjectPrototype);
-        realm.AbortSignalPrototype = signalProto;
-
-        EventTargetBinding.DefineAccessor(realm, signalProto, "aborted",
-            (thisV, _) => JsValue.Boolean(AbortSignalObject.Require(realm, thisV).Aborted));
-        EventTargetBinding.DefineAccessor(realm, signalProto, "reason",
-            (thisV, _) => AbortSignalObject.Require(realm, thisV).Reason);
-
-        var signalCtor = new JsNativeFunction(realm, "AbortSignal", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("AbortSignal cannot be constructed directly")),
-            isConstructor: true);
-        signalCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(signalProto), false, false, false));
-        signalProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(signalCtor), true, false, true));
-        realm.AbortSignalConstructor = signalCtor;
-        realm.GlobalObject.DefineOwnProperty("AbortSignal",
-            PropertyDescriptor.Data(JsValue.Object(signalCtor), true, false, true));
-
-        // Mint a fresh AbortSignal wired into the EventTarget machinery so
-        // addEventListener('abort', …) reaches the listener registry.
-        AbortSignalObject NewSignal()
-        {
-            var s = new AbortSignalObject(signalProto);
-            EventTargetBinding.BindWrapper(s, s.HostTarget);
-            return s;
-        }
-
-        void AddStatic(string name, int length, Func<JsValue[], JsValue> impl)
-            => signalCtor.DefineOwnProperty(name, PropertyDescriptor.Data(
-                JsValue.Object(new JsNativeFunction(realm, name, length, (_, a) => impl(a))),
-                writable: true, enumerable: false, configurable: true));
-
-        // AbortSignal.abort(reason?) — an already-aborted signal.
-        AddStatic("abort", 0, args =>
-        {
-            var s = NewSignal();
-            var reason = args.Length > 0 ? args[0] : JsValue.Undefined;
-            s.DoAbort(realm, MakeAbortError(realm, reason));
-            return JsValue.Object(s);
-        });
-
-        // AbortSignal.timeout(ms) — aborts with a TimeoutError after ms, scheduled
-        // on the realm's event loop (via setTimeout), so a detached frame's signal
-        // never fires.
-        AddStatic("timeout", 1, args =>
-        {
-            var s = NewSignal();
-            var ms = args.Length > 0 ? JsValue.ToNumber(args[0]) : 0;
-            if (double.IsNaN(ms) || ms < 0)
-            {
-                ms = 0;
-            }
-
-            var setTimeout = realm.GlobalObject.Get("setTimeout");
-            if (setTimeout.IsObject)
-            {
-                var cb = new JsNativeFunction(realm, "", 0, (_, _) =>
-                {
-                    s.DoAbort(realm, DomExceptionBinding.Make(realm, "TimeoutError", "The operation timed out."));
-                    return JsValue.Undefined;
-                });
-                AbstractOperations.Call(realm.ActiveVm, setTimeout, JsValue.Undefined,
-                    new[] { JsValue.Object(cb), JsValue.Number(ms) });
-            }
-            return JsValue.Object(s);
-        });
-
-        // AbortSignal.any(iterable) — aborts when any source signal aborts.
-        AddStatic("any", 1, args =>
-        {
-            var result = NewSignal();
-            if (args.Length > 0 && args[0].IsObject)
-            {
-                foreach (var item in IterateSignals(realm, args[0]))
-                {
-                    if (item.Aborted) { result.DoAbort(realm, item.Reason); break; }
-                    var captured = item;
-                    captured.OnAbort(_ => result.DoAbort(realm, captured.Reason));
-                }
-            }
-            return JsValue.Object(result);
-        });
-
-        // throwIfAborted() — throw the abort reason if already aborted.
-        EventTargetBinding.DefineMethod(realm, signalProto, "throwIfAborted", (thisV, _) =>
-        {
-            var s = AbortSignalObject.Require(realm, thisV);
-            if (s.Aborted)
-            {
-                throw new JsThrow(s.Reason);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-
-        // AbortController.prototype
-        var ctlProto = new JsObject(realm.ObjectPrototype);
-        realm.AbortControllerPrototype = ctlProto;
-
-        EventTargetBinding.DefineAccessor(realm, ctlProto, "signal",
-            (thisV, _) => JsValue.Object(AbortControllerObject.Require(realm, thisV).Signal));
-
-        EventTargetBinding.DefineMethod(realm, ctlProto, "abort", (thisV, args) =>
-        {
-            var ctl = AbortControllerObject.Require(realm, thisV);
-            var reason = args.Length > 0 && !args[0].IsUndefined
-                ? args[0]
-                : MakeAbortError(realm, JsValue.Undefined);
-            ctl.Abort(realm, reason);
-            return JsValue.Undefined;
-        }, length: 0);
-
-        var ctlCtor = new JsNativeFunction(realm, "AbortController", 0, (newTarget, _) =>
-        {
-            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "AbortController", ctlProto);
-            var signal = new AbortSignalObject(signalProto);
-            // Wire it into the EventTarget machinery: AbortSignal inherits
-            // from EventTarget, so it needs a host EventTarget bound to it
-            // so addEventListener('abort', fn) reaches the listener registry.
-            EventTargetBinding.BindWrapper(signal, signal.HostTarget);
-            var ctl = new AbortControllerObject(prototype, signal);
-            return JsValue.Object(ctl);
-        }, isConstructor: true);
-        ctlCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(ctlProto), false, false, false));
-        ctlProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctlCtor), true, false, true));
-        realm.AbortControllerConstructor = ctlCtor;
-        realm.GlobalObject.DefineOwnProperty("AbortController",
-            PropertyDescriptor.Data(JsValue.Object(ctlCtor), true, false, true));
     }
 
     private static void InstallFetch(JsRuntime runtime, StarlingHttpClient client, Document document)
@@ -271,7 +130,7 @@ public static class FetchBinding
                             new[] { MakeAbortError(realm, sig.Reason) })));
                     return;
                 }
-                sig.OnAbort(_ => { try { cts.Cancel(); } catch (Exception ex) { FetchBindingLog.AbortSignalCancelFailed(Log, ex); } });
+                sig.Add(_ => { try { cts.Cancel(); } catch (Exception ex) { FetchBindingLog.AbortSignalCancelFailed(Log, ex); } });
             }
 
             // Dispatch on the thread pool; settle via microtask queue.
@@ -516,32 +375,6 @@ public static class FetchBinding
         => MakePromise(realm, (_, reject) =>
             AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { reason }));
 
-    // Yield AbortSignal objects from an array-like value (AbortSignal.any).
-    private static IEnumerable<AbortSignalObject> IterateSignals(JsRealm realm, JsValue iterable)
-    {
-        if (!iterable.IsObject)
-        {
-            yield break;
-        }
-
-        var obj = iterable.AsObject;
-        var lenVal = obj.Get("length");
-        if (!lenVal.IsNumber)
-        {
-            yield break;
-        }
-
-        var len = (int)JsValue.ToNumber(lenVal);
-        for (var i = 0; i < len; i++)
-        {
-            if (obj.Get(i.ToString(System.Globalization.CultureInfo.InvariantCulture)) is { IsObject: true } v
-                && v.AsObject is AbortSignalObject s)
-            {
-                yield return s;
-            }
-        }
-    }
-
     internal static JsValue MakeAbortError(JsRealm realm, JsValue reason)
     {
         if (!reason.IsUndefined)
@@ -587,81 +420,8 @@ public static class FetchBinding
 // Backing types
 // =========================================================================
 
-internal sealed class AbortSignalObject : JsObject
-{
-    private static readonly ILogger s_log = NullLoggerFactory.Instance.CreateLogger(typeof(AbortSignalObject));
-
-    public bool Aborted { get; private set; }
-    public JsValue Reason { get; private set; } = JsValue.Undefined;
-    public InMemoryEventTarget HostTarget { get; } = new();
-    private readonly List<Action<JsValue>> _abortCallbacks = new();
-
-    public AbortSignalObject(JsObject? proto) : base(proto) { }
-
-    public void OnAbort(Action<JsValue> cb)
-    {
-        lock (_abortCallbacks)
-        {
-            if (Aborted) { cb(Reason); return; }
-            _abortCallbacks.Add(cb);
-        }
-    }
-
-    public void DoAbort(JsRealm realm, JsValue reason)
-    {
-        Action<JsValue>[] toFire;
-        lock (_abortCallbacks)
-        {
-            if (Aborted)
-            {
-                return;
-            }
-
-            Aborted = true;
-            Reason = reason;
-            toFire = _abortCallbacks.ToArray();
-            _abortCallbacks.Clear();
-        }
-        // Fire the 'abort' event on the signal.
-        var ev = new Starling.Dom.Events.Event("abort");
-        HostTarget.DispatchEvent(ev);
-        foreach (var cb in toFire) { try { cb(reason); } catch (Exception ex) { FetchBindingLog.AbortCallbackFailed(s_log, ex); } }
-    }
-
-    public static AbortSignalObject Require(JsRealm realm, JsValue thisV)
-    {
-        if (thisV.IsObject && thisV.AsObject is AbortSignalObject s)
-        {
-            return s;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not an AbortSignal"));
-    }
-}
-
-internal sealed class AbortControllerObject : JsObject
-{
-    public AbortSignalObject Signal { get; }
-    public AbortControllerObject(JsObject? proto, AbortSignalObject signal) : base(proto) { Signal = signal; }
-
-    public void Abort(JsRealm realm, JsValue reason) => Signal.DoAbort(realm, reason);
-
-    public static AbortControllerObject Require(JsRealm realm, JsValue thisV)
-    {
-        if (thisV.IsObject && thisV.AsObject is AbortControllerObject c)
-        {
-            return c;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not an AbortController"));
-    }
-}
-
 internal static partial class FetchBindingLog
 {
     [LoggerMessage(Level = LogLevel.Debug, Message = "abort-signal CancellationTokenSource.Cancel() failed (best-effort)")]
     public static partial void AbortSignalCancelFailed(ILogger logger, Exception ex);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "abort callback threw (fan-out, swallowed)")]
-    public static partial void AbortCallbackFailed(ILogger logger, Exception ex);
 }
