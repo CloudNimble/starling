@@ -1,0 +1,61 @@
+{
+  "name": "TypedOm",
+  "namespaces": ["Starling.Css.TypedOm", "Starling.Css.Geometry"],
+  "interfaces": [
+    { "name": "CSSStyleValue", "implementation": "CssStyleValue" },
+    { "name": "StylePropertyMapReadOnly", "implementation": "StylePropertyMapReadOnly" },
+    { "name": "StylePropertyMap", "implementation": "StylePropertyMap" },
+    { "name": "CSSUnparsedValue", "implementation": "CssUnparsedValue" },
+    { "name": "CSSVariableReferenceValue", "implementation": "CssVariableReferenceValue" },
+    { "name": "CSSKeywordValue", "implementation": "CssKeywordValue" },
+    { "name": "CSSNumericValue", "implementation": "CssNumericValue" },
+    { "name": "CSSUnitValue", "implementation": "CssUnitValue" },
+    { "name": "CSSMathValue", "implementation": "CssMathValue" },
+    { "name": "CSSMathSum", "implementation": "CssMathSum" },
+    { "name": "CSSMathProduct", "implementation": "CssMathProduct" },
+    { "name": "CSSMathNegate", "implementation": "CssMathNegate" },
+    { "name": "CSSMathInvert", "implementation": "CssMathInvert" },
+    { "name": "CSSMathMin", "implementation": "CssMathMin" },
+    { "name": "CSSMathMax", "implementation": "CssMathMax" },
+    { "name": "CSSMathClamp", "implementation": "CssMathClamp" },
+    { "name": "CSSNumericArray", "implementation": "CssNumericArray" },
+    { "name": "CSSTransformValue", "implementation": "CssTransformValue" },
+    { "name": "CSSTransformComponent", "implementation": "CssTransformComponent" },
+    { "name": "CSSTranslate", "implementation": "CssTranslate" },
+    { "name": "CSSRotate", "implementation": "CssRotate" },
+    { "name": "CSSScale", "implementation": "CssScale" },
+    { "name": "CSSSkew", "implementation": "CssSkew" },
+    { "name": "CSSSkewX", "implementation": "CssSkewX" },
+    { "name": "CSSSkewY", "implementation": "CssSkewY" },
+    { "name": "CSSPerspective", "implementation": "CssPerspective" },
+    { "name": "CSSMatrixComponent", "implementation": "CssMatrixComponent" },
+    { "name": "CSSImageValue", "implementation": "CssImageValue" }
+  ],
+  "exotics": [
+    { "interface": "CSSNumericArray", "implementation": "CssNumericArray", "indexedGetter": "Item" },
+    { "interface": "CSSUnparsedValue", "implementation": "CssUnparsedValue", "indexedGetter": "Item", "indexedSetter": "SetItem" },
+    { "interface": "CSSTransformValue", "implementation": "CssTransformValue", "indexedGetter": "Item", "indexedSetter": "SetItem" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "implementedAs": {
+    "CSSMathValue.operator": "Operator"
+  },
+  "escapeHatches": [
+    "CSSStyleValue.static.parse", "CSSStyleValue.static.parseAll",
+    "StylePropertyMapReadOnly.iterable", "StylePropertyMapReadOnly.get", "StylePropertyMapReadOnly.getAll",
+    "StylePropertyMap.set", "StylePropertyMap.append",
+    "CSSUnparsedValue.constructor", "CSSUnparsedValue.iterable", "CSSUnparsedValue.indexedGetter", "CSSUnparsedValue.indexedSetter",
+    "CSSNumericValue.add", "CSSNumericValue.sub", "CSSNumericValue.mul", "CSSNumericValue.div", "CSSNumericValue.min", "CSSNumericValue.max",
+    "CSSNumericValue.equals", "CSSNumericValue.toSum", "CSSNumericValue.type", "CSSNumericValue.static.parse",
+    "CSSMathSum.constructor", "CSSMathProduct.constructor", "CSSMathNegate.constructor", "CSSMathInvert.constructor",
+    "CSSMathMin.constructor", "CSSMathMax.constructor", "CSSMathClamp.constructor",
+    "CSSNumericArray.iterable",
+    "CSSTransformValue.constructor", "CSSTransformValue.iterable",
+    "CSSRotate.constructor", "CSSRotate.x", "CSSRotate.y", "CSSRotate.z",
+    "CSSScale.constructor", "CSSScale.x", "CSSScale.y", "CSSScale.z",
+    "CSSPerspective.constructor", "CSSPerspective.length",
+    "CSSMatrixComponent.constructor"
+  ],
+  "notImplemented": []
+}

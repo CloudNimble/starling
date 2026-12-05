@@ -69,6 +69,10 @@ public interface ILayoutHost
     /// <see cref="GetComputedProperty"/> formats it. Default: empty.</summary>
     string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName) => string.Empty;
 
+    /// <summary>The names of the custom properties with a computed value on
+    /// <paramref name="element"/>, in no particular order. Default: empty.</summary>
+    IReadOnlyCollection<string> GetComputedCustomPropertyNames(Element element) => [];
+
     /// <summary>Scroll metrics for <paramref name="element"/>'s scroll
     /// container, read from the engine session's scroll store:
     /// offsets clamped to the legal range,

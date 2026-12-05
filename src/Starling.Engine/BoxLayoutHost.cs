@@ -719,6 +719,25 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
     }
 
+    public IReadOnlyCollection<string> GetComputedCustomPropertyNames(Element element)
+    {
+        EnsureCascadeFresh("computedStyleMap");
+        if (_style is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return [.. _style.Compute(element, context: null, _cascadeCache)?.CustomProperties.Keys ?? []];
+        }
+        catch
+        {
+            // Detached elements can make the cascade throw; GetComputedProperty falls back the same way.
+            return [];
+        }
+    }
+
     // The style of the nearest ancestor that generates a box: a
     // display: contents ancestor's children belong to its parent's box.
     private ComputedStyle? ParentBoxStyle(Element element)

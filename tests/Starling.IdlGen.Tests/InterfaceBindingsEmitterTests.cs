@@ -276,7 +276,7 @@ public class InterfaceBindingsEmitterTests
         var config = new InterfaceBindingsConfig(Shared, [group]);
         string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
 
-        code.Should().Contain("SetIndex = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<ItemImpl>(realm, value, \"Item\"), index),");
+        code.Should().Contain("SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => self.ReplaceItem(IdlMarshal.ToInterface<ItemImpl>(realm, value, \"Item\"), index)),");
         code.Should().Contain(".Value = IdlMarshal.ToFloat(realm, value)");
         code.Should().Contain(".Raw = (float)AbstractOperations.ToNumber(realm, value)");
         members.Where(m => m.Interface == "Link").Should().ContainSingle().Which.Member.Should().Be("href");
@@ -310,6 +310,59 @@ public class InterfaceBindingsEmitterTests
         prototype.Should().Contain("\"note\"").And.Contain("IdlInterfaces.RegisterUnforgeable<PlaceImpl>(realm, instance => InstallPlaceUnforgeable(realm, instance));")
             .And.NotContain("\"href\"").And.NotContain("\"toString\"");
         instance.Should().Contain("\"href\"").And.Contain("\"toString\"").And.NotContain("\"note\"");
+    }
+
+    [TestMethod]
+    public void An_anonymous_indexed_setter_binds_a_writable_index_contract()
+    {
+        const string idl = """
+            interface Item {};
+            interface Items {
+              readonly attribute unsigned long length;
+              getter Item (unsigned long index);
+              setter undefined (unsigned long index, Item value);
+            };
+            interface Parts {
+              readonly attribute unsigned long length;
+              getter (DOMString or Item) (unsigned long index);
+              setter undefined (unsigned long index, (DOMString or Item) value);
+            };
+            """;
+        var group = Labels with
+        {
+            Interfaces = [new("Item", "ItemImpl"), new("Items", "ItemsImpl"), new("Parts", "PartsImpl")],
+            Exotics =
+            [
+                new("Items", "ItemsImpl") { IndexedGetter = "Get", IndexedSetter = "Put" },
+                new("Parts", "PartsImpl") { IndexedGetter = "Get", IndexedSetter = "Put" },
+            ],
+            EscapeHatches = ["Parts.indexedGetter", "Parts.indexedSetter"],
+        };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        code.Should().Contain("internal static readonly IdlLegacyObject<ItemsImpl>.Indexed ItemsProperties = new(");
+        code.Should().Contain("SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => self.Put(IdlMarshal.ToInterface<ItemImpl>(realm, value, \"Item\"), index)),");
+        code.Should().Contain("? PartsIndexedGetter(realm, self, index) : JsValue.Null");
+        code.Should().Contain("private static partial void PartsIndexedSetter(JsRealm realm, PartsImpl self, JsValue value, int index);");
+        members.Should().Contain(new BoundMember("Parts", "indexedSetter", BindingKind.EscapeHatch));
+
+        var unlisted = () => new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), new(Shared, [group with { EscapeHatches = [] }]), group with { EscapeHatches = [] }).Emit(out _);
+        unlisted.Should().Throw<InvalidOperationException>().WithMessage("*Parts.indexed*");
+    }
+
+    [TestMethod]
+    public void Overloaded_constructors_need_an_escape_hatch()
+    {
+        const string idl = "interface Turn { constructor(DOMString a); constructor(DOMString a, DOMString b, DOMString c); };";
+        var group = Labels with { Interfaces = [new("Turn", "TurnImpl")], EscapeHatches = ["Turn.constructor"] };
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), new(Shared, [group]), group).Emit(out _);
+
+        code.Should().Contain("IdlInterfaces.DefineConstructible<TurnImpl>(realm, \"Turn\", null, 1, args => ConstructTurn(realm, args));");
+
+        var plain = group with { EscapeHatches = [] };
+        var act = () => new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), new(Shared, [plain]), plain).Emit(out _);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*overloaded constructors*");
     }
 
     [TestMethod]
