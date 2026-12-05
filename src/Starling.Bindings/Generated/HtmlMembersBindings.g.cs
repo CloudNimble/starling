@@ -73,21 +73,21 @@ internal static partial class HtmlMembersBindings
             self.DeleteTableFoot();
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "tBodies", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "tBodies", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableElement", "tBodies");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.TableBodies);
-        });
+        }));
         IdlInterfaces.Operation(realm, prototype, "createTBody", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableElement", "createTBody");
             return IdlMarshal.Wrap<Element>(realm, self.CreateTableBody());
         });
-        IdlInterfaces.Getter(realm, prototype, "rows", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "rows", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableElement", "rows");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.TableRows);
-        });
+        }));
         IdlInterfaces.Operation(realm, prototype, "insertRow", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableElement", "insertRow");
@@ -108,11 +108,11 @@ internal static partial class HtmlMembersBindings
     private static void InstallHTMLTableSectionElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLTableSectionElement");
-        IdlInterfaces.Getter(realm, prototype, "rows", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "rows", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableSectionElement", "rows");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.SectionRows);
-        });
+        }));
         IdlInterfaces.Operation(realm, prototype, "insertRow", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableSectionElement", "insertRow");
@@ -137,11 +137,11 @@ internal static partial class HtmlMembersBindings
             JsValue.Number(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableRowElement", "rowIndex").RowIndex));
         IdlInterfaces.Getter(realm, prototype, "sectionRowIndex", thisValue =>
             JsValue.Number(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableRowElement", "sectionRowIndex").SectionRowIndex));
-        IdlInterfaces.Getter(realm, prototype, "cells", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "cells", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableRowElement", "cells");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.RowCells);
-        });
+        }));
         IdlInterfaces.Operation(realm, prototype, "insertCell", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableRowElement", "insertCell");
@@ -218,11 +218,11 @@ internal static partial class HtmlMembersBindings
     private static void InstallHTMLMapElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLMapElement");
-        IdlInterfaces.Getter(realm, prototype, "areas", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "areas", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMapElement", "areas");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.MapAreas);
-        });
+        }));
     }
 
     private static void InstallShadowRoot(JsRealm realm)
@@ -230,8 +230,8 @@ internal static partial class HtmlMembersBindings
         var prototype = IdlInterfaces.ExistingPrototype(realm, "ShadowRoot");
         IdlInterfaces.Getter(realm, prototype, "activeElement", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "activeElement").ActiveElement));
-        IdlInterfaces.Getter(realm, prototype, "styleSheets", thisValue =>
-            ShadowRootStyleSheets(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "styleSheets"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "styleSheets", IdlInterfaces.SameObject(thisValue =>
+            ShadowRootStyleSheets(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "styleSheets"), thisValue.AsObject)));
     }
 
     private static AssignedNodesOptions ToAssignedNodesOptions(JsRealm realm, JsValue value)

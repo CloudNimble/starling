@@ -5,11 +5,41 @@ using Starling.Css.Properties;
 using Starling.Css.Selectors;
 using Starling.Css.Values;
 using Starling.Dom;
+using Starling.Spec;
 namespace Starling.Css.Tests;
 
 [TestClass]
 public sealed class StyleEngineTests
 {
+    [SpecFact]
+    [Spec("css-backgrounds", "https://drafts.csswg.org/css-backgrounds/#border-width", "3.3")]
+    public void A_line_width_computes_to_zero_when_its_style_draws_no_line()
+    {
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        var child = doc.CreateElement("p");
+        div.AppendChild(child);
+        doc.AppendChild(div);
+        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("""
+            div {
+                border-width: 5px; border-style: none hidden solid none;
+                outline: 7px none; column-rule: 9px hidden;
+            }
+            p { border-top: inherit; border-top-style: solid; }
+            """));
+
+        var style = engine.Compute(div);
+
+        style.GetPropertyValue("border-top-width").Should().Be("0px");
+        style.GetPropertyValue("border-right-width").Should().Be("0px");
+        style.GetPropertyValue("border-bottom-width").Should().Be("5px");
+        style.GetPropertyValue("border-left-width").Should().Be("0px");
+        style.GetPropertyValue("outline-width").Should().Be("0px");
+        style.GetPropertyValue("column-rule-width").Should().Be("0px");
+        engine.Compute(child).GetPropertyValue("border-top-width").Should().Be("0px");
+    }
+
     [TestMethod]
     public void Computes_cascaded_values_by_origin_specificity_and_order()
     {

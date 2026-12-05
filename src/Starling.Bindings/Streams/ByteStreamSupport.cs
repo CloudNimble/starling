@@ -58,24 +58,6 @@ internal static class ByteStreamSupport
         throw StreamSupport.TypeError(realm, "The provided value is not of type 'ArrayBufferView'.");
     }
 
-    /// <summary>Web IDL <c>[EnforceRange] unsigned long long</c>.</summary>
-    public static ulong EnforceRangeUnsignedLongLong(JsRealm realm, JsValue value)
-    {
-        double number = AbstractOperations.ToNumber(realm, value);
-        if (!double.IsFinite(number))
-        {
-            throw StreamSupport.TypeError(realm, "The value is not a finite number.");
-        }
-
-        number = Math.Truncate(number);
-        if (number < 0 || number > 9007199254740991)
-        {
-            throw StreamSupport.TypeError(realm, "The value is outside the range of unsigned long long.");
-        }
-
-        return (ulong)number;
-    }
-
     /// <summary>The element size of a view: 1 for a DataView.</summary>
     public static int ElementSize(JsObject view) => view is JsTypedArray typed ? typed.BytesPerElement : 1;
 

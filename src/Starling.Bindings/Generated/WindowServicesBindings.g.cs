@@ -41,10 +41,10 @@ internal static partial class WindowServicesBindings
     private static void InstallNavigator(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<WindowNavigator>(realm, "Navigator", null);
-        IdlInterfaces.Getter(realm, prototype, "clipboard", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "clipboard").Clipboard));
-        IdlInterfaces.Getter(realm, prototype, "userActivation", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userActivation").UserActivation));
+        IdlInterfaces.Getter(realm, prototype, "clipboard", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "clipboard").Clipboard)));
+        IdlInterfaces.Getter(realm, prototype, "userActivation", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userActivation").UserActivation)));
         IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "maxTouchPoints").MaxTouchPoints));
         IdlInterfaces.Getter(realm, prototype, "appCodeName", thisValue =>
@@ -73,10 +73,10 @@ internal static partial class WindowServicesBindings
             JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "onLine").OnLine));
         IdlInterfaces.Getter(realm, prototype, "cookieEnabled", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "cookieEnabled").CookieEnabled));
-        IdlInterfaces.Getter(realm, prototype, "plugins", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "plugins").Plugins));
-        IdlInterfaces.Getter(realm, prototype, "mimeTypes", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "mimeTypes").MimeTypes));
+        IdlInterfaces.Getter(realm, prototype, "plugins", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "plugins").Plugins)));
+        IdlInterfaces.Getter(realm, prototype, "mimeTypes", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "mimeTypes").MimeTypes)));
         IdlInterfaces.Operation(realm, prototype, "javaEnabled", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "javaEnabled");
@@ -86,8 +86,8 @@ internal static partial class WindowServicesBindings
             JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "pdfViewerEnabled").PdfViewerEnabled));
         IdlInterfaces.Getter(realm, prototype, "hardwareConcurrency", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "hardwareConcurrency").HardwareConcurrency));
-        IdlInterfaces.Getter(realm, prototype, "storage", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "storage").Storage));
+        IdlInterfaces.Getter(realm, prototype, "storage", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "storage").Storage)));
         IdlInterfaces.Getter(realm, prototype, "locks", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "locks").Locks));
     }
@@ -353,10 +353,10 @@ internal static partial class WindowServicesBindings
             JsValue.Number(implementation.ScrollX));
         IdlInterfaces.ReplaceableGetter(realm, prototype, "pageYOffset", thisValue =>
             JsValue.Number(implementation.ScrollY));
-        IdlInterfaces.ReplaceableGetter(realm, prototype, "screen", thisValue =>
-            IdlInterfaces.Wrap(realm, implementation.Screen));
-        IdlInterfaces.ReplaceableGetter(realm, prototype, "visualViewport", thisValue =>
-            IdlInterfaces.Wrap(realm, implementation.VisualViewport));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "screen", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Screen)));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "visualViewport", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.VisualViewport)));
         IdlInterfaces.Operation(realm, prototype, "matchMedia", 1, (thisValue, args) =>
         {
             var self = implementation;
@@ -472,8 +472,8 @@ internal static partial class WindowServicesBindings
             self.ReleaseEvents();
             return JsValue.Undefined;
         });
-        IdlInterfaces.ReplaceableGetter(realm, prototype, "external", thisValue =>
-            IdlInterfaces.Wrap(realm, implementation.External));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "external", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.External)));
         IdlInterfaces.Operation(realm, prototype, "alert", 0, (thisValue, args) =>
         {
             var self = implementation;

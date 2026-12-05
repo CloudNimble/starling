@@ -94,19 +94,19 @@ internal static partial class SvgBindings
     private static void InstallSVGGraphicsElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgGraphicsElement>(realm, "SVGGraphicsElement", "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "transform", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "transform").Transform));
-        IdlInterfaces.Getter(realm, prototype, "requiredExtensions", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "requiredExtensions").RequiredExtensions));
-        IdlInterfaces.Getter(realm, prototype, "systemLanguage", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "systemLanguage").SystemLanguage));
+        IdlInterfaces.Getter(realm, prototype, "transform", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "transform").Transform)));
+        IdlInterfaces.Getter(realm, prototype, "requiredExtensions", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "requiredExtensions").RequiredExtensions)));
+        IdlInterfaces.Getter(realm, prototype, "systemLanguage", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGraphicsElement>(realm, thisValue, "SVGGraphicsElement", "systemLanguage").SystemLanguage)));
     }
 
     private static void InstallSVGGeometryElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgGeometryElement>(realm, "SVGGeometryElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "pathLength", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGeometryElement>(realm, thisValue, "SVGGeometryElement", "pathLength").PathLength));
+        IdlInterfaces.Getter(realm, prototype, "pathLength", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGeometryElement>(realm, thisValue, "SVGGeometryElement", "pathLength").PathLength)));
     }
 
     private static void InstallSVGNumber(JsRealm realm)
@@ -395,19 +395,19 @@ internal static partial class SvgBindings
     private static void InstallSVGAnimatedLength(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAnimatedLength>(realm, "SVGAnimatedLength", null);
-        IdlInterfaces.Getter(realm, prototype, "baseVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLength>(realm, thisValue, "SVGAnimatedLength", "baseVal").BaseVal));
-        IdlInterfaces.Getter(realm, prototype, "animVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLength>(realm, thisValue, "SVGAnimatedLength", "animVal").AnimVal));
+        IdlInterfaces.Getter(realm, prototype, "baseVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLength>(realm, thisValue, "SVGAnimatedLength", "baseVal").BaseVal)));
+        IdlInterfaces.Getter(realm, prototype, "animVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLength>(realm, thisValue, "SVGAnimatedLength", "animVal").AnimVal)));
     }
 
     private static void InstallSVGAnimatedAngle(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAnimatedAngle>(realm, "SVGAnimatedAngle", null);
-        IdlInterfaces.Getter(realm, prototype, "baseVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedAngle>(realm, thisValue, "SVGAnimatedAngle", "baseVal").BaseVal));
-        IdlInterfaces.Getter(realm, prototype, "animVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedAngle>(realm, thisValue, "SVGAnimatedAngle", "animVal").AnimVal));
+        IdlInterfaces.Getter(realm, prototype, "baseVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedAngle>(realm, thisValue, "SVGAnimatedAngle", "baseVal").BaseVal)));
+        IdlInterfaces.Getter(realm, prototype, "animVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedAngle>(realm, thisValue, "SVGAnimatedAngle", "animVal").AnimVal)));
     }
 
     private static void InstallSVGAnimatedString(JsRealm realm)
@@ -423,28 +423,28 @@ internal static partial class SvgBindings
     private static void InstallSVGAnimatedRect(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAnimatedRect>(realm, "SVGAnimatedRect", null);
-        IdlInterfaces.Getter(realm, prototype, "baseVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedRect>(realm, thisValue, "SVGAnimatedRect", "baseVal").BaseVal));
-        IdlInterfaces.Getter(realm, prototype, "animVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedRect>(realm, thisValue, "SVGAnimatedRect", "animVal").AnimVal));
+        IdlInterfaces.Getter(realm, prototype, "baseVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedRect>(realm, thisValue, "SVGAnimatedRect", "baseVal").BaseVal)));
+        IdlInterfaces.Getter(realm, prototype, "animVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedRect>(realm, thisValue, "SVGAnimatedRect", "animVal").AnimVal)));
     }
 
     private static void InstallSVGAnimatedNumberList(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAnimatedNumberList>(realm, "SVGAnimatedNumberList", null);
-        IdlInterfaces.Getter(realm, prototype, "baseVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedNumberList>(realm, thisValue, "SVGAnimatedNumberList", "baseVal").BaseVal));
-        IdlInterfaces.Getter(realm, prototype, "animVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedNumberList>(realm, thisValue, "SVGAnimatedNumberList", "animVal").AnimVal));
+        IdlInterfaces.Getter(realm, prototype, "baseVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedNumberList>(realm, thisValue, "SVGAnimatedNumberList", "baseVal").BaseVal)));
+        IdlInterfaces.Getter(realm, prototype, "animVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedNumberList>(realm, thisValue, "SVGAnimatedNumberList", "animVal").AnimVal)));
     }
 
     private static void InstallSVGAnimatedLengthList(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAnimatedLengthList>(realm, "SVGAnimatedLengthList", null);
-        IdlInterfaces.Getter(realm, prototype, "baseVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLengthList>(realm, thisValue, "SVGAnimatedLengthList", "baseVal").BaseVal));
-        IdlInterfaces.Getter(realm, prototype, "animVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLengthList>(realm, thisValue, "SVGAnimatedLengthList", "animVal").AnimVal));
+        IdlInterfaces.Getter(realm, prototype, "baseVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLengthList>(realm, thisValue, "SVGAnimatedLengthList", "baseVal").BaseVal)));
+        IdlInterfaces.Getter(realm, prototype, "animVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedLengthList>(realm, thisValue, "SVGAnimatedLengthList", "animVal").AnimVal)));
     }
 
     private static void InstallSVGUnitTypes(JsRealm realm)
@@ -455,14 +455,14 @@ internal static partial class SvgBindings
     private static void InstallSVGSVGElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgSvgElement>(realm, "SVGSVGElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "x").X));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "y").Y));
-        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "width").Width));
-        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "height").Height));
+        IdlInterfaces.Getter(realm, prototype, "x", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "x").X)));
+        IdlInterfaces.Getter(realm, prototype, "y", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "y").Y)));
+        IdlInterfaces.Getter(realm, prototype, "width", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "width").Width)));
+        IdlInterfaces.Getter(realm, prototype, "height", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "height").Height)));
         IdlInterfaces.Operation(realm, prototype, "deselectAll", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "deselectAll");
@@ -543,10 +543,10 @@ internal static partial class SvgBindings
             self.ForceRedraw();
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "viewBox", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "viewBox").ViewBox));
-        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "preserveAspectRatio").PreserveAspectRatio));
+        IdlInterfaces.Getter(realm, prototype, "viewBox", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "viewBox").ViewBox)));
+        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSvgElement>(realm, thisValue, "SVGSVGElement", "preserveAspectRatio").PreserveAspectRatio)));
     }
 
     private static void InstallSVGGElement(JsRealm realm)
@@ -577,25 +577,25 @@ internal static partial class SvgBindings
     private static void InstallSVGSymbolElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgSymbolElement>(realm, "SVGSymbolElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "viewBox", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSymbolElement>(realm, thisValue, "SVGSymbolElement", "viewBox").ViewBox));
-        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSymbolElement>(realm, thisValue, "SVGSymbolElement", "preserveAspectRatio").PreserveAspectRatio));
+        IdlInterfaces.Getter(realm, prototype, "viewBox", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSymbolElement>(realm, thisValue, "SVGSymbolElement", "viewBox").ViewBox)));
+        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgSymbolElement>(realm, thisValue, "SVGSymbolElement", "preserveAspectRatio").PreserveAspectRatio)));
     }
 
     private static void InstallSVGUseElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgUseElement>(realm, "SVGUseElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "x").X));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "y").Y));
-        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "width").Width));
-        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "height").Height));
-        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "x", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "x").X)));
+        IdlInterfaces.Getter(realm, prototype, "y", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "y").Y)));
+        IdlInterfaces.Getter(realm, prototype, "width", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "width").Width)));
+        IdlInterfaces.Getter(realm, prototype, "height", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "height").Height)));
+        IdlInterfaces.Getter(realm, prototype, "href", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgUseElement>(realm, thisValue, "SVGUseElement", "href").Href)));
     }
 
     private static void InstallSVGSwitchElement(JsRealm realm)
@@ -613,8 +613,8 @@ internal static partial class SvgBindings
         var prototype = IdlInterfaces.Define<SvgTransform>(realm, "SVGTransform", null);
         IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<SvgTransform>(realm, thisValue, "SVGTransform", "type").Type));
-        IdlInterfaces.Getter(realm, prototype, "matrix", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTransform>(realm, thisValue, "SVGTransform", "matrix").Matrix));
+        IdlInterfaces.Getter(realm, prototype, "matrix", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTransform>(realm, thisValue, "SVGTransform", "matrix").Matrix)));
         IdlInterfaces.Getter(realm, prototype, "angle", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<SvgTransform>(realm, thisValue, "SVGTransform", "angle").Angle));
         IdlInterfaces.Operation(realm, prototype, "setMatrix", 0, (thisValue, args) =>
@@ -741,10 +741,10 @@ internal static partial class SvgBindings
     private static void InstallSVGAnimatedTransformList(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAnimatedTransformList>(realm, "SVGAnimatedTransformList", null);
-        IdlInterfaces.Getter(realm, prototype, "baseVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedTransformList>(realm, thisValue, "SVGAnimatedTransformList", "baseVal").BaseVal));
-        IdlInterfaces.Getter(realm, prototype, "animVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedTransformList>(realm, thisValue, "SVGAnimatedTransformList", "animVal").AnimVal));
+        IdlInterfaces.Getter(realm, prototype, "baseVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedTransformList>(realm, thisValue, "SVGAnimatedTransformList", "baseVal").BaseVal)));
+        IdlInterfaces.Getter(realm, prototype, "animVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedTransformList>(realm, thisValue, "SVGAnimatedTransformList", "animVal").AnimVal)));
     }
 
     private static void InstallSVGPreserveAspectRatio(JsRealm realm)
@@ -759,10 +759,10 @@ internal static partial class SvgBindings
     private static void InstallSVGAnimatedPreserveAspectRatio(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAnimatedPreserveAspectRatio>(realm, "SVGAnimatedPreserveAspectRatio", null);
-        IdlInterfaces.Getter(realm, prototype, "baseVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedPreserveAspectRatio>(realm, thisValue, "SVGAnimatedPreserveAspectRatio", "baseVal").BaseVal));
-        IdlInterfaces.Getter(realm, prototype, "animVal", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedPreserveAspectRatio>(realm, thisValue, "SVGAnimatedPreserveAspectRatio", "animVal").AnimVal));
+        IdlInterfaces.Getter(realm, prototype, "baseVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedPreserveAspectRatio>(realm, thisValue, "SVGAnimatedPreserveAspectRatio", "baseVal").BaseVal)));
+        IdlInterfaces.Getter(realm, prototype, "animVal", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAnimatedPreserveAspectRatio>(realm, thisValue, "SVGAnimatedPreserveAspectRatio", "animVal").AnimVal)));
     }
 
     private static void InstallSVGPathElement(JsRealm realm)
@@ -773,55 +773,55 @@ internal static partial class SvgBindings
     private static void InstallSVGRectElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgRectElement>(realm, "SVGRectElement", "SVGGeometryElement");
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "x").X));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "y").Y));
-        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "width").Width));
-        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "height").Height));
-        IdlInterfaces.Getter(realm, prototype, "rx", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "rx").Rx));
-        IdlInterfaces.Getter(realm, prototype, "ry", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "ry").Ry));
+        IdlInterfaces.Getter(realm, prototype, "x", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "x").X)));
+        IdlInterfaces.Getter(realm, prototype, "y", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "y").Y)));
+        IdlInterfaces.Getter(realm, prototype, "width", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "width").Width)));
+        IdlInterfaces.Getter(realm, prototype, "height", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "height").Height)));
+        IdlInterfaces.Getter(realm, prototype, "rx", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "rx").Rx)));
+        IdlInterfaces.Getter(realm, prototype, "ry", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRectElement>(realm, thisValue, "SVGRectElement", "ry").Ry)));
     }
 
     private static void InstallSVGCircleElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgCircleElement>(realm, "SVGCircleElement", "SVGGeometryElement");
-        IdlInterfaces.Getter(realm, prototype, "cx", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgCircleElement>(realm, thisValue, "SVGCircleElement", "cx").Cx));
-        IdlInterfaces.Getter(realm, prototype, "cy", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgCircleElement>(realm, thisValue, "SVGCircleElement", "cy").Cy));
-        IdlInterfaces.Getter(realm, prototype, "r", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgCircleElement>(realm, thisValue, "SVGCircleElement", "r").R));
+        IdlInterfaces.Getter(realm, prototype, "cx", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgCircleElement>(realm, thisValue, "SVGCircleElement", "cx").Cx)));
+        IdlInterfaces.Getter(realm, prototype, "cy", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgCircleElement>(realm, thisValue, "SVGCircleElement", "cy").Cy)));
+        IdlInterfaces.Getter(realm, prototype, "r", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgCircleElement>(realm, thisValue, "SVGCircleElement", "r").R)));
     }
 
     private static void InstallSVGEllipseElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgEllipseElement>(realm, "SVGEllipseElement", "SVGGeometryElement");
-        IdlInterfaces.Getter(realm, prototype, "cx", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "cx").Cx));
-        IdlInterfaces.Getter(realm, prototype, "cy", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "cy").Cy));
-        IdlInterfaces.Getter(realm, prototype, "rx", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "rx").Rx));
-        IdlInterfaces.Getter(realm, prototype, "ry", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "ry").Ry));
+        IdlInterfaces.Getter(realm, prototype, "cx", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "cx").Cx)));
+        IdlInterfaces.Getter(realm, prototype, "cy", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "cy").Cy)));
+        IdlInterfaces.Getter(realm, prototype, "rx", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "rx").Rx)));
+        IdlInterfaces.Getter(realm, prototype, "ry", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgEllipseElement>(realm, thisValue, "SVGEllipseElement", "ry").Ry)));
     }
 
     private static void InstallSVGLineElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgLineElement>(realm, "SVGLineElement", "SVGGeometryElement");
-        IdlInterfaces.Getter(realm, prototype, "x1", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "x1").X1));
-        IdlInterfaces.Getter(realm, prototype, "y1", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "y1").Y1));
-        IdlInterfaces.Getter(realm, prototype, "x2", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "x2").X2));
-        IdlInterfaces.Getter(realm, prototype, "y2", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "y2").Y2));
+        IdlInterfaces.Getter(realm, prototype, "x1", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "x1").X1)));
+        IdlInterfaces.Getter(realm, prototype, "y1", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "y1").Y1)));
+        IdlInterfaces.Getter(realm, prototype, "x2", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "x2").X2)));
+        IdlInterfaces.Getter(realm, prototype, "y2", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLineElement>(realm, thisValue, "SVGLineElement", "y2").Y2)));
     }
 
     private static void InstallSVGPointList(JsRealm realm)
@@ -887,43 +887,43 @@ internal static partial class SvgBindings
     private static void InstallSVGPolylineElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgPolylineElement>(realm, "SVGPolylineElement", "SVGGeometryElement");
-        IdlInterfaces.Getter(realm, prototype, "points", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolylineElement>(realm, thisValue, "SVGPolylineElement", "points").Points));
-        IdlInterfaces.Getter(realm, prototype, "animatedPoints", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolylineElement>(realm, thisValue, "SVGPolylineElement", "animatedPoints").AnimatedPoints));
+        IdlInterfaces.Getter(realm, prototype, "points", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolylineElement>(realm, thisValue, "SVGPolylineElement", "points").Points)));
+        IdlInterfaces.Getter(realm, prototype, "animatedPoints", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolylineElement>(realm, thisValue, "SVGPolylineElement", "animatedPoints").AnimatedPoints)));
     }
 
     private static void InstallSVGPolygonElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgPolygonElement>(realm, "SVGPolygonElement", "SVGGeometryElement");
-        IdlInterfaces.Getter(realm, prototype, "points", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolygonElement>(realm, thisValue, "SVGPolygonElement", "points").Points));
-        IdlInterfaces.Getter(realm, prototype, "animatedPoints", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolygonElement>(realm, thisValue, "SVGPolygonElement", "animatedPoints").AnimatedPoints));
+        IdlInterfaces.Getter(realm, prototype, "points", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolygonElement>(realm, thisValue, "SVGPolygonElement", "points").Points)));
+        IdlInterfaces.Getter(realm, prototype, "animatedPoints", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPolygonElement>(realm, thisValue, "SVGPolygonElement", "animatedPoints").AnimatedPoints)));
     }
 
     private static void InstallSVGTextContentElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgTextContentElement>(realm, "SVGTextContentElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "textLength", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextContentElement>(realm, thisValue, "SVGTextContentElement", "textLength").TextLength));
-        IdlInterfaces.Getter(realm, prototype, "lengthAdjust", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextContentElement>(realm, thisValue, "SVGTextContentElement", "lengthAdjust").LengthAdjust));
+        IdlInterfaces.Getter(realm, prototype, "textLength", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextContentElement>(realm, thisValue, "SVGTextContentElement", "textLength").TextLength)));
+        IdlInterfaces.Getter(realm, prototype, "lengthAdjust", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextContentElement>(realm, thisValue, "SVGTextContentElement", "lengthAdjust").LengthAdjust)));
     }
 
     private static void InstallSVGTextPositioningElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgTextPositioningElement>(realm, "SVGTextPositioningElement", "SVGTextContentElement");
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "x").X));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "y").Y));
-        IdlInterfaces.Getter(realm, prototype, "dx", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "dx").Dx));
-        IdlInterfaces.Getter(realm, prototype, "dy", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "dy").Dy));
-        IdlInterfaces.Getter(realm, prototype, "rotate", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "rotate").Rotate));
+        IdlInterfaces.Getter(realm, prototype, "x", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "x").X)));
+        IdlInterfaces.Getter(realm, prototype, "y", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "y").Y)));
+        IdlInterfaces.Getter(realm, prototype, "dx", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "dx").Dx)));
+        IdlInterfaces.Getter(realm, prototype, "dy", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "dy").Dy)));
+        IdlInterfaces.Getter(realm, prototype, "rotate", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPositioningElement>(realm, thisValue, "SVGTextPositioningElement", "rotate").Rotate)));
     }
 
     private static void InstallSVGTextElement(JsRealm realm)
@@ -939,63 +939,63 @@ internal static partial class SvgBindings
     private static void InstallSVGTextPathElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgTextPathElement>(realm, "SVGTextPathElement", "SVGTextContentElement");
-        IdlInterfaces.Getter(realm, prototype, "startOffset", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "startOffset").StartOffset));
-        IdlInterfaces.Getter(realm, prototype, "method", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "method").Method));
-        IdlInterfaces.Getter(realm, prototype, "spacing", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "spacing").Spacing));
-        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "startOffset", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "startOffset").StartOffset)));
+        IdlInterfaces.Getter(realm, prototype, "method", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "method").Method)));
+        IdlInterfaces.Getter(realm, prototype, "spacing", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "spacing").Spacing)));
+        IdlInterfaces.Getter(realm, prototype, "href", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgTextPathElement>(realm, thisValue, "SVGTextPathElement", "href").Href)));
     }
 
     private static void InstallSVGImageElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgImageElement>(realm, "SVGImageElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "x").X));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "y").Y));
-        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "width").Width));
-        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "height").Height));
-        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "preserveAspectRatio").PreserveAspectRatio));
-        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "x", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "x").X)));
+        IdlInterfaces.Getter(realm, prototype, "y", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "y").Y)));
+        IdlInterfaces.Getter(realm, prototype, "width", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "width").Width)));
+        IdlInterfaces.Getter(realm, prototype, "height", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "height").Height)));
+        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "preserveAspectRatio").PreserveAspectRatio)));
+        IdlInterfaces.Getter(realm, prototype, "href", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgImageElement>(realm, thisValue, "SVGImageElement", "href").Href)));
     }
 
     private static void InstallSVGForeignObjectElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgForeignObjectElement>(realm, "SVGForeignObjectElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "x").X));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "y").Y));
-        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "width").Width));
-        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "height").Height));
+        IdlInterfaces.Getter(realm, prototype, "x", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "x").X)));
+        IdlInterfaces.Getter(realm, prototype, "y", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "y").Y)));
+        IdlInterfaces.Getter(realm, prototype, "width", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "width").Width)));
+        IdlInterfaces.Getter(realm, prototype, "height", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgForeignObjectElement>(realm, thisValue, "SVGForeignObjectElement", "height").Height)));
     }
 
     private static void InstallSVGMarkerElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgMarkerElement>(realm, "SVGMarkerElement", "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "refX", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "refX").RefX));
-        IdlInterfaces.Getter(realm, prototype, "refY", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "refY").RefY));
-        IdlInterfaces.Getter(realm, prototype, "markerUnits", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "markerUnits").MarkerUnits));
-        IdlInterfaces.Getter(realm, prototype, "markerWidth", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "markerWidth").MarkerWidth));
-        IdlInterfaces.Getter(realm, prototype, "markerHeight", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "markerHeight").MarkerHeight));
-        IdlInterfaces.Getter(realm, prototype, "orientType", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "orientType").OrientType));
-        IdlInterfaces.Getter(realm, prototype, "orientAngle", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "orientAngle").OrientAngle));
+        IdlInterfaces.Getter(realm, prototype, "refX", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "refX").RefX)));
+        IdlInterfaces.Getter(realm, prototype, "refY", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "refY").RefY)));
+        IdlInterfaces.Getter(realm, prototype, "markerUnits", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "markerUnits").MarkerUnits)));
+        IdlInterfaces.Getter(realm, prototype, "markerWidth", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "markerWidth").MarkerWidth)));
+        IdlInterfaces.Getter(realm, prototype, "markerHeight", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "markerHeight").MarkerHeight)));
+        IdlInterfaces.Getter(realm, prototype, "orientType", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "orientType").OrientType)));
+        IdlInterfaces.Getter(realm, prototype, "orientAngle", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "orientAngle").OrientAngle)));
         IdlInterfaces.Accessor(realm, prototype, "orient", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "orient").Orient), (thisValue, value) => IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "orient").Orient = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "setOrientToAuto", 0, (thisValue, args) =>
@@ -1012,110 +1012,110 @@ internal static partial class SvgBindings
             self.SetOrientToAngle(arg0);
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "viewBox", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "viewBox").ViewBox));
-        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "preserveAspectRatio").PreserveAspectRatio));
+        IdlInterfaces.Getter(realm, prototype, "viewBox", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "viewBox").ViewBox)));
+        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgMarkerElement>(realm, thisValue, "SVGMarkerElement", "preserveAspectRatio").PreserveAspectRatio)));
     }
 
     private static void InstallSVGGradientElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgGradientElement>(realm, "SVGGradientElement", "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "gradientUnits", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "gradientUnits").GradientUnits));
-        IdlInterfaces.Getter(realm, prototype, "gradientTransform", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "gradientTransform").GradientTransform));
-        IdlInterfaces.Getter(realm, prototype, "spreadMethod", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "spreadMethod").SpreadMethod));
-        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "gradientUnits", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "gradientUnits").GradientUnits)));
+        IdlInterfaces.Getter(realm, prototype, "gradientTransform", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "gradientTransform").GradientTransform)));
+        IdlInterfaces.Getter(realm, prototype, "spreadMethod", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "spreadMethod").SpreadMethod)));
+        IdlInterfaces.Getter(realm, prototype, "href", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgGradientElement>(realm, thisValue, "SVGGradientElement", "href").Href)));
     }
 
     private static void InstallSVGLinearGradientElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgLinearGradientElement>(realm, "SVGLinearGradientElement", "SVGGradientElement");
-        IdlInterfaces.Getter(realm, prototype, "x1", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "x1").X1));
-        IdlInterfaces.Getter(realm, prototype, "y1", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "y1").Y1));
-        IdlInterfaces.Getter(realm, prototype, "x2", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "x2").X2));
-        IdlInterfaces.Getter(realm, prototype, "y2", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "y2").Y2));
+        IdlInterfaces.Getter(realm, prototype, "x1", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "x1").X1)));
+        IdlInterfaces.Getter(realm, prototype, "y1", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "y1").Y1)));
+        IdlInterfaces.Getter(realm, prototype, "x2", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "x2").X2)));
+        IdlInterfaces.Getter(realm, prototype, "y2", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgLinearGradientElement>(realm, thisValue, "SVGLinearGradientElement", "y2").Y2)));
     }
 
     private static void InstallSVGRadialGradientElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgRadialGradientElement>(realm, "SVGRadialGradientElement", "SVGGradientElement");
-        IdlInterfaces.Getter(realm, prototype, "cx", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "cx").Cx));
-        IdlInterfaces.Getter(realm, prototype, "cy", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "cy").Cy));
-        IdlInterfaces.Getter(realm, prototype, "r", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "r").R));
-        IdlInterfaces.Getter(realm, prototype, "fx", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "fx").Fx));
-        IdlInterfaces.Getter(realm, prototype, "fy", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "fy").Fy));
-        IdlInterfaces.Getter(realm, prototype, "fr", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "fr").Fr));
+        IdlInterfaces.Getter(realm, prototype, "cx", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "cx").Cx)));
+        IdlInterfaces.Getter(realm, prototype, "cy", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "cy").Cy)));
+        IdlInterfaces.Getter(realm, prototype, "r", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "r").R)));
+        IdlInterfaces.Getter(realm, prototype, "fx", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "fx").Fx)));
+        IdlInterfaces.Getter(realm, prototype, "fy", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "fy").Fy)));
+        IdlInterfaces.Getter(realm, prototype, "fr", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgRadialGradientElement>(realm, thisValue, "SVGRadialGradientElement", "fr").Fr)));
     }
 
     private static void InstallSVGStopElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgStopElement>(realm, "SVGStopElement", "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "offset", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgStopElement>(realm, thisValue, "SVGStopElement", "offset").Offset));
+        IdlInterfaces.Getter(realm, prototype, "offset", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgStopElement>(realm, thisValue, "SVGStopElement", "offset").Offset)));
     }
 
     private static void InstallSVGPatternElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgPatternElement>(realm, "SVGPatternElement", "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "patternUnits", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "patternUnits").PatternUnits));
-        IdlInterfaces.Getter(realm, prototype, "patternContentUnits", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "patternContentUnits").PatternContentUnits));
-        IdlInterfaces.Getter(realm, prototype, "patternTransform", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "patternTransform").PatternTransform));
-        IdlInterfaces.Getter(realm, prototype, "x", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "x").X));
-        IdlInterfaces.Getter(realm, prototype, "y", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "y").Y));
-        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "width").Width));
-        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "height").Height));
-        IdlInterfaces.Getter(realm, prototype, "viewBox", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "viewBox").ViewBox));
-        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "preserveAspectRatio").PreserveAspectRatio));
-        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "patternUnits", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "patternUnits").PatternUnits)));
+        IdlInterfaces.Getter(realm, prototype, "patternContentUnits", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "patternContentUnits").PatternContentUnits)));
+        IdlInterfaces.Getter(realm, prototype, "patternTransform", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "patternTransform").PatternTransform)));
+        IdlInterfaces.Getter(realm, prototype, "x", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "x").X)));
+        IdlInterfaces.Getter(realm, prototype, "y", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "y").Y)));
+        IdlInterfaces.Getter(realm, prototype, "width", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "width").Width)));
+        IdlInterfaces.Getter(realm, prototype, "height", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "height").Height)));
+        IdlInterfaces.Getter(realm, prototype, "viewBox", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "viewBox").ViewBox)));
+        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "preserveAspectRatio").PreserveAspectRatio)));
+        IdlInterfaces.Getter(realm, prototype, "href", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgPatternElement>(realm, thisValue, "SVGPatternElement", "href").Href)));
     }
 
     private static void InstallSVGScriptElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgScriptElement>(realm, "SVGScriptElement", "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgScriptElement>(realm, thisValue, "SVGScriptElement", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "href", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgScriptElement>(realm, thisValue, "SVGScriptElement", "href").Href)));
     }
 
     private static void InstallSVGAElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgAElement>(realm, "SVGAElement", "SVGGraphicsElement");
-        IdlInterfaces.Getter(realm, prototype, "target", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAElement>(realm, thisValue, "SVGAElement", "target").Target));
-        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAElement>(realm, thisValue, "SVGAElement", "href").Href));
+        IdlInterfaces.Getter(realm, prototype, "target", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAElement>(realm, thisValue, "SVGAElement", "target").Target)));
+        IdlInterfaces.Getter(realm, prototype, "href", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgAElement>(realm, thisValue, "SVGAElement", "href").Href)));
     }
 
     private static void InstallSVGViewElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<SvgViewElement>(realm, "SVGViewElement", "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "viewBox", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgViewElement>(realm, thisValue, "SVGViewElement", "viewBox").ViewBox));
-        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgViewElement>(realm, thisValue, "SVGViewElement", "preserveAspectRatio").PreserveAspectRatio));
+        IdlInterfaces.Getter(realm, prototype, "viewBox", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgViewElement>(realm, thisValue, "SVGViewElement", "viewBox").ViewBox)));
+        IdlInterfaces.Getter(realm, prototype, "preserveAspectRatio", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<SvgViewElement>(realm, thisValue, "SVGViewElement", "preserveAspectRatio").PreserveAspectRatio)));
     }
 
     private static void InstallSVGClipPathElement(JsRealm realm)
@@ -1147,8 +1147,8 @@ internal static partial class SvgBindings
     private static void InstallSVGElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "SVGElement");
-        IdlInterfaces.Getter(realm, prototype, "className", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "className").ClassName));
+        IdlInterfaces.Getter(realm, prototype, "className", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "className").ClassName)));
         IdlInterfaces.Getter(realm, prototype, "ownerSVGElement", thisValue =>
             IdlMarshal.Wrap<SvgSvgElement>(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "ownerSVGElement").OwnerSVGElement));
         IdlInterfaces.Getter(realm, prototype, "viewportElement", thisValue =>

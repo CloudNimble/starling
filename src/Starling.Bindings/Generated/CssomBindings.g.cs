@@ -106,8 +106,8 @@ internal static partial class CssomBindings
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "parentStyleSheet").ParentStyleSheet));
         IdlInterfaces.Getter(realm, prototype, "title", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "title").Title));
-        IdlInterfaces.Accessor(realm, prototype, "media", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "media").Media), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "media").Media), "mediaText", value));
+        IdlInterfaces.Accessor(realm, prototype, "media", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "media").Media)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "media").Media), "mediaText", value));
         IdlInterfaces.Accessor(realm, prototype, "disabled", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "disabled").Disabled), (thisValue, value) => IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "disabled").Disabled = JsValue.ToBoolean(value));
     }
@@ -117,8 +117,8 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.DefineConstructible<CssomStyleSheet>(realm, "CSSStyleSheet", "StyleSheet", 0, args => ConstructCSSStyleSheet(realm, args));
         IdlInterfaces.Getter(realm, prototype, "ownerRule", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "ownerRule").OwnerRule));
-        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "cssRules").CssRules));
+        IdlInterfaces.Getter(realm, prototype, "cssRules", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "cssRules").CssRules)));
         IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "insertRule");
@@ -151,8 +151,8 @@ internal static partial class CssomBindings
             self.ReplaceSync(arg0);
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "rules", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "rules").CssRules));
+        IdlInterfaces.Getter(realm, prototype, "rules", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "rules").CssRules)));
         IdlInterfaces.Operation(realm, prototype, "addRule", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "addRule");
@@ -220,8 +220,8 @@ internal static partial class CssomBindings
     private static void InstallCSSGroupingRule(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomGroupingRule>(realm, "CSSGroupingRule", "CSSRule");
-        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomGroupingRule>(realm, thisValue, "CSSGroupingRule", "cssRules").CssRules));
+        IdlInterfaces.Getter(realm, prototype, "cssRules", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomGroupingRule>(realm, thisValue, "CSSGroupingRule", "cssRules").CssRules)));
         IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CssomGroupingRule>(realm, thisValue, "CSSGroupingRule", "insertRule");
@@ -246,10 +246,10 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.Define<CssomStyleRule>(realm, "CSSStyleRule", "CSSGroupingRule");
         IdlInterfaces.Accessor(realm, prototype, "selectorText", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "selectorText").SelectorText), (thisValue, value) => IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "selectorText").SelectorText = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style), "cssText", value));
-        IdlInterfaces.Getter(realm, prototype, "styleMap", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "styleMap").StyleMap));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style), "cssText", value));
+        IdlInterfaces.Getter(realm, prototype, "styleMap", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "styleMap").StyleMap)));
     }
 
     private static void InstallCSSConditionRule(JsRealm realm)
@@ -262,8 +262,8 @@ internal static partial class CssomBindings
     private static void InstallCSSMediaRule(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomMediaRule>(realm, "CSSMediaRule", "CSSConditionRule");
-        IdlInterfaces.Accessor(realm, prototype, "media", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media), "mediaText", value));
+        IdlInterfaces.Accessor(realm, prototype, "media", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media), "mediaText", value));
     }
 
     private static void InstallCSSSupportsRule(JsRealm realm)
@@ -306,10 +306,10 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.Define<CssomImportRule>(realm, "CSSImportRule", "CSSRule");
         IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "href").Href));
-        IdlInterfaces.Accessor(realm, prototype, "media", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "media").Media), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "media").Media), "mediaText", value));
-        IdlInterfaces.Getter(realm, prototype, "styleSheet", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "styleSheet").StyleSheet));
+        IdlInterfaces.Accessor(realm, prototype, "media", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "media").Media)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "media").Media), "mediaText", value));
+        IdlInterfaces.Getter(realm, prototype, "styleSheet", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "styleSheet").StyleSheet)));
         IdlInterfaces.Getter(realm, prototype, "layerName", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "layerName").LayerName));
         IdlInterfaces.Getter(realm, prototype, "supportsText", thisValue =>
@@ -330,8 +330,8 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.Define<CssomPageRule>(realm, "CSSPageRule", "CSSGroupingRule");
         IdlInterfaces.Accessor(realm, prototype, "selectorText", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "selectorText").SelectorText), (thisValue, value) => IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "selectorText").SelectorText = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "style").Style), "cssText", value));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "style").Style), "cssText", value));
     }
 
     private static void InstallCSSKeyframesRule(JsRealm realm)
@@ -374,15 +374,15 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.Define<CssomKeyframeRule>(realm, "CSSKeyframeRule", "CSSRule");
         IdlInterfaces.Accessor(realm, prototype, "keyText", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "keyText").KeyText), (thisValue, value) => IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "keyText").KeyText = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "style").Style), "cssText", value));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "style").Style), "cssText", value));
     }
 
     private static void InstallCSSFontFaceRule(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomFontFaceRule>(realm, "CSSFontFaceRule", "CSSRule");
-        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), "cssText", value));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), "cssText", value));
     }
 
     private static void InstallCSSCounterStyleRule(JsRealm realm)
@@ -428,8 +428,8 @@ internal static partial class CssomBindings
     private static void InstallCSSNestedDeclarations(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<CssomNestedDeclarations>(realm, "CSSNestedDeclarations", "CSSRule");
-        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomNestedDeclarations>(realm, thisValue, "CSSNestedDeclarations", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomNestedDeclarations>(realm, thisValue, "CSSNestedDeclarations", "style").Style), "cssText", value));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomNestedDeclarations>(realm, thisValue, "CSSNestedDeclarations", "style").Style)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomNestedDeclarations>(realm, thisValue, "CSSNestedDeclarations", "style").Style), "cssText", value));
     }
 
     private static void InstallCSSStyleDeclaration(JsRealm realm)

@@ -374,4 +374,57 @@ public sealed class AttrNodeTests
         attr.TextContent.Should().Be("content");
         attr.Value.Should().Be("content");
     }
+
+    // ---- compareDocumentPosition ---------------------------------------------
+
+    private const ushort Disconnected = 1, Preceding = 2, Following = 4, Contains = 8, ContainedBy = 16, ImplementationSpecific = 32;
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-node-comparedocumentposition", "4.4")]
+    public void CompareDocumentPosition_places_an_attribute_after_its_element()
+    {
+        var doc = new Document();
+        var html = doc.AppendChild(doc.CreateElement("html"));
+        var element = (Element)html.AppendChild(doc.CreateElement("p"));
+        var later = html.AppendChild(doc.CreateElement("i"));
+        element.SetAttribute("a", "1");
+        var attr = element.GetAttributeNode("a")!;
+
+        element.CompareDocumentPosition(attr).Should().Be(ContainedBy | Following);
+        attr.CompareDocumentPosition(element).Should().Be(Contains | Preceding);
+        html.CompareDocumentPosition(attr).Should().Be(ContainedBy | Following);
+        attr.CompareDocumentPosition(html).Should().Be(Contains | Preceding);
+        attr.CompareDocumentPosition(later).Should().Be(Following);
+        later.CompareDocumentPosition(attr).Should().Be(Preceding);
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-node-comparedocumentposition", "4.4")]
+    public void CompareDocumentPosition_orders_attributes_of_one_element_by_their_list()
+    {
+        var doc = new Document();
+        var element = (Element)doc.AppendChild(doc.CreateElement("p"));
+        element.SetAttribute("a", "1");
+        element.SetAttribute("b", "2");
+        var first = element.GetAttributeNode("a")!;
+        var second = element.GetAttributeNode("b")!;
+
+        first.CompareDocumentPosition(second).Should().Be(ImplementationSpecific | Following);
+        second.CompareDocumentPosition(first).Should().Be(ImplementationSpecific | Preceding);
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-node-comparedocumentposition", "4.4")]
+    public void CompareDocumentPosition_finds_an_attribute_without_an_element_disconnected()
+    {
+        var doc = new Document();
+        var element = doc.AppendChild(doc.CreateElement("p"));
+        var attr = doc.CreateAttribute("a");
+
+        var position = element.CompareDocumentPosition(attr);
+        (position & (Disconnected | ImplementationSpecific)).Should().Be(Disconnected | ImplementationSpecific);
+        (position & (Preceding | Following)).Should().BeOneOf(Preceding, Following);
+        var reverse = attr.CompareDocumentPosition(element);
+        (reverse & (Preceding | Following)).Should().Be((ushort)((Preceding | Following) & ~(position & (Preceding | Following))));
+    }
 }

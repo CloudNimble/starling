@@ -37,24 +37,24 @@ internal static partial class FullscreenBindings
     private static void InstallDocument(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
-        IdlInterfaces.Getter(realm, prototype, "fullscreenEnabled", thisValue =>
-            DocumentFullscreenEnabled(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreenEnabled"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "fullscreen", thisValue =>
-            DocumentFullscreen(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreen"), thisValue.AsObject));
+        IdlInterfaces.Accessor(realm, prototype, "fullscreenEnabled", thisValue =>
+            DocumentFullscreenEnabled(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreenEnabled"), thisValue.AsObject), (thisValue, value) => _ = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreenEnabled"));
+        IdlInterfaces.Accessor(realm, prototype, "fullscreen", thisValue =>
+            DocumentFullscreen(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreen"), thisValue.AsObject), (thisValue, value) => _ = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreen"));
         IdlInterfaces.RejectingOperation(realm, prototype, "exitFullscreen", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "exitFullscreen");
             return DocumentExitFullscreen(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Getter(realm, prototype, "fullscreenElement", thisValue =>
-            DocumentFullscreenElement(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreenElement"), thisValue.AsObject));
+        IdlInterfaces.Accessor(realm, prototype, "fullscreenElement", thisValue =>
+            DocumentFullscreenElement(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreenElement"), thisValue.AsObject), (thisValue, value) => _ = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreenElement"));
     }
 
     private static void InstallShadowRoot(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "ShadowRoot");
-        IdlInterfaces.Getter(realm, prototype, "fullscreenElement", thisValue =>
-            ShadowRootFullscreenElement(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "fullscreenElement"), thisValue.AsObject));
+        IdlInterfaces.Accessor(realm, prototype, "fullscreenElement", thisValue =>
+            ShadowRootFullscreenElement(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "fullscreenElement"), thisValue.AsObject), (thisValue, value) => _ = IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "fullscreenElement"));
     }
 
     private static partial JsValue ElementRequestFullscreen(JsRealm realm, Element self, JsValue[] args);

@@ -108,14 +108,24 @@ public static class InlineStyleProperties
 
             pairs[NormalizeName(decl[..colon])] = decl[(colon + 1)..].Trim();
         }
+        // CSSOM setProperty and removeProperty update the style attribute only
+        // when a declaration changed, so an unchanged one queues no record.
         if (string.IsNullOrEmpty(value))
         {
-            pairs.Remove(name);
+            if (!pairs.Remove(name))
+            {
+                return;
+            }
+        }
+        else if (pairs.TryGetValue(name, out var existing) && existing == value)
+        {
+            return;
         }
         else
         {
             pairs[name] = value;
         }
+
         if (pairs.Count == 0)
         {
             element.RemoveAttribute("style");
