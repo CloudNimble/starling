@@ -879,22 +879,9 @@ public sealed partial class JsCompiler
                 continue;
             }
 
-            EmitModuleFunctionValue(fd);
+            EmitFunctionDeclarationValue(fd);
             StoreModuleBinding(fd.Name.Name);
         }
-    }
-
-    private void EmitModuleFunctionValue(FunctionDeclaration fd)
-    {
-        _b.SourcePosition = fd.Start;
-        var sub = new JsCompiler(parent: this);
-        sub._b.IsStrict = fd.Strict;
-        sub.RunCaptureAnalysisForFunction(fd.Params, fd.Body.Body);
-        sub.EmitFunctionBody(fd);
-        var chunk = sub._b.Build(fd.Name.Name);
-        EmitFunctionConstructor(fd.Name.Name, chunk,
-            CountSimpleParams(fd.Params), sub._upvalues,
-            ResolveFunctionKind(fd.Async, fd.Generator), fd.SourceText);
     }
 
     /// <summary>Emit a write of the top-of-stack value into a module top-level

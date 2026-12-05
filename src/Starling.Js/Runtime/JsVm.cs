@@ -575,7 +575,7 @@ public sealed partial class JsVm
         // function leaves `this` as the passed value (undefined/null). Arrows
         // capture `this` lexically and ignore this argument; class constructors
         // only run via [[Construct]] with a real `this`, so neither is affected.
-        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.Body.IsStrict
+        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.IsStrict
             && !thisValue.IsObject)
         {
             // Nullish binds the global; any other primitive is boxed in the
@@ -1950,18 +1950,18 @@ public sealed partial class JsVm
                             fn.PrivateNameMap = CurrentPrivateNameMap(frame);
                             // §14.11 / §10.2.1 — capture the active with-objects so the
                             // function body resolves free identifiers against them.
-                            if (template.Body.CapturesWith && frame.WithStack is { Count: > 0 })
+                            if (template.CapturesWith && frame.WithStack is { Count: > 0 })
                             {
                                 fn.CapturedWith = frame.WithStack.ToArray();
                             }
                             // wp:M3-64 — §14.2 / §13.2.5: an arrow inherits the enclosing
                             // method's [[HomeObject]] lexically so `super.x` inside it
                             // resolves against the enclosing method's home object.
-                            if (template.Body.IsArrow && frame.CurrentFunction?.HomeObject is { } h1)
+                            if (template.IsArrow && frame.CurrentFunction?.HomeObject is { } h1)
                             {
                                 fn.HomeObject = h1;
                             }
-                            if (template.Body.IsArrow)
+                            if (template.IsArrow)
                             {
                                 StampArrowLexicalContext(fn, frame);
                             }
@@ -1971,7 +1971,7 @@ public sealed partial class JsVm
                             // "inside-initializer" status lexically, so a deferred direct
                             // eval in its body still hits the ContainsArguments early error
                             // when the arrow is later invoked.
-                            if (template.Body.IsArrow && frame.InitDepth > 0)
+                            if (template.IsArrow && frame.InitDepth > 0)
                             {
                                 fn.InInitializer = true;
                             }
@@ -2014,24 +2014,24 @@ public sealed partial class JsVm
                             // §14.11 / §10.2.1 — capture the active with-objects (see
                             // LoadFunction) so the closure body resolves free identifiers
                             // against the enclosing object Environment Records.
-                            if (template.Body.CapturesWith && frame.WithStack is { Count: > 0 })
+                            if (template.CapturesWith && frame.WithStack is { Count: > 0 })
                             {
                                 closure.CapturedWith = frame.WithStack.ToArray();
                             }
                             // wp:M3-64 — an arrow closure inherits the enclosing method's
                             // [[HomeObject]] lexically for `super.x` (see LoadFunction).
-                            if (template.Body.IsArrow && frame.CurrentFunction?.HomeObject is { } h2)
+                            if (template.IsArrow && frame.CurrentFunction?.HomeObject is { } h2)
                             {
                                 closure.HomeObject = h2;
                             }
-                            if (template.Body.IsArrow)
+                            if (template.IsArrow)
                             {
                                 StampArrowLexicalContext(closure, frame);
                             }
                             // wp:M3-81 — an arrow closure created inside an initializer
                             // region inherits the inside-initializer status (see
                             // LoadFunction) for the eval ContainsArguments early error.
-                            if (template.Body.IsArrow && frame.InitDepth > 0)
+                            if (template.IsArrow && frame.InitDepth > 0)
                             {
                                 closure.InInitializer = true;
                             }
@@ -5357,7 +5357,7 @@ public sealed partial class JsVm
         }
         // §10.2.1.2 OrdinaryCallBindThis — same sloppy-this coercion as
         // CallFunctionLocal: nullish binds the global, other primitives box.
-        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.Body.IsStrict
+        if (fn.ConstructorKind == ClassConstructorKind.None && !fn.IsStrict
             && !thisValue.IsObject)
         {
             thisValue = thisValue.IsNullish
@@ -5391,7 +5391,7 @@ public sealed partial class JsVm
         pushed = null!;
         // An arrow or a method has no [[Construct]]; the barrier path's
         // Construct throws the TypeError.
-        if (!IsTrampolinable(ctor, out var fn) || fn.Body.IsArrow || fn.IsMethodDefinition)
+        if (!IsTrampolinable(ctor, out var fn) || fn.IsArrow || fn.IsMethodDefinition)
         {
             return false;
         }

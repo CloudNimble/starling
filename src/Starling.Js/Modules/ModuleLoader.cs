@@ -375,7 +375,7 @@ public sealed partial class ModuleLoader
         // implicit [+Await] context at top level, and the Module-specific early
         // errors (duplicate exports, escaped reserved words in import/export,
         // unresolvable exports, top-level new.target/super, …) run here.
-        var program = new JsParser(source).ParseModule();
+        var program = ParsedSourceCache.Shared.ParseModule(source);
         var compiled = JsCompiler.CompileModule(program, url);
 
         var record = new ModuleRecord(

@@ -15,7 +15,11 @@ dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 `PaintBench` measures display-list build, not raster. `IncrementalFlexRootBench`
 fails in setup when a deep text change makes half or more of the full build's
 text measurements. The JS suite compares
-cold runs with prepared scripts, and times parse alone and parse plus compile. Its vendored workloads have
+cold runs with prepared scripts and with reloads, and times parse alone and
+parse plus compile. A reload takes the syntax tree of a source that was loaded
+before, then compiles and runs it.
+Parse plus compile leaves out the function bodies that compile at their first
+call. A cold run includes the bodies that the script calls. Its vendored workloads have
 [source notes](Starling.JsEngineBench/Scripts/README.md). `ModuleCompileBench`
 parses and compiles generated modules at two sizes. Linear front-end work takes
 about four times as long at the larger size. `PrototypeChainReadBench` times

@@ -23,6 +23,28 @@ Conformance is measured with the official Test262 suite. [The Test262 runner](..
 
 Other recent library additions are present: `Array.fromAsync`, the iterator helpers with `Iterator.concat` and `Iterator.zip`, `Math.sumPrecise`, `JSON.rawJSON`, `Error.isError`, `Promise.try`, `Map` and `WeakMap` `getOrInsert`, and `ArrayBuffer` `transfer`, `resize` and `sliceToImmutable`.
 
+## Function compilation
+
+The compiler emits a script or module without compiling most nested function bodies. A function body compiles to bytecode at the function's first call. A function that never runs is never compiled.
+
+- **Early errors stay early.** Compiling a script or module reports every early error in it, including one inside a function that never runs. The parser reports most of them. A scan of each nested function covers the errors that only the compiler detects, such as a `break` with no target.
+- **Some functions compile with their enclosing code.** These are a function whose source is 16,384 characters or longer, a function that the scan cannot clear, a class constructor, a class field initializer and a class static block.
+- **A function that has not run keeps its syntax tree.** It holds its own syntax tree node and a record of the enclosing bindings it captures. The first call replaces both with bytecode. The enclosing code keeps no syntax tree once it has compiled, but the [parsed-source cache](#parsed-source-cache) can.
+- **A first call needs native stack.** A first call that arrives with too little native stack left throws a `RangeError`, as a call that is nested too deeply does.
+- **One body compiles once.** When two threads make the first call of the same code together, one compiles and the other waits.
+
+## Parsed-source cache
+
+Page sessions and the module loader parse through `ParsedSourceCache.Shared`. Loading a source text that is still in the cache skips the parse. Each load still compiles and runs its own bytecode.
+
+- **Key:** the whole source text and the goal, script or module. The URL and the source name are not part of the key, because a syntax tree holds neither.
+- **Scope:** one cache for the process. A syntax tree is immutable and holds no realm object, so pages and threads share it safely.
+- **Bound:** 1,048,576 source characters in total. The trees unused for longest leave first. A source shorter than 1,024 characters, or longer than the bound, is parsed on every load.
+- **Not cached:** bytecode, direct and indirect `eval` code, `Function` constructor bodies, and sources that fail to parse.
+- **Memory:** a cached tree stays alive until it is evicted, including the nodes of functions that have already compiled. The tree of the minified `linq-js.js` benchmark script takes 31 to 34 bytes for each source character.
+
+Bytecode is not shared between loads. A `Chunk` holds inline caches that point at one realm's objects and are written without synchronization, and its constant pool holds function templates that are JavaScript objects.
+
 ## RegExp backends
 
 `Starling.RegExp` compiles a pattern to a Pike virtual machine, which defines the JavaScript semantics. By default the engine runs a pattern on `System.Text.RegularExpressions` when it can translate the pattern with the same semantics, and runs it on the Pike virtual machine when it cannot. Set `STARLING_REGEX_ENGINE=starling` to run every pattern on the Pike virtual machine.

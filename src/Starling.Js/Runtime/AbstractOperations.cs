@@ -539,7 +539,7 @@ public static class AbstractOperations
             // §27.5/§27.6/§27.7 — generator and async functions have no
             // [[Construct]]; `new` on them is a TypeError. §15.3.4 — neither
             // does an arrow function.
-            JsFunction fn => fn.Kind == JsFunctionKind.Normal && !fn.IsMethodDefinition && !fn.Body.IsArrow,
+            JsFunction fn => fn.Kind == JsFunctionKind.Normal && !fn.IsMethodDefinition && !fn.IsArrow,
             JsNativeFunction nat => nat.IsConstructor,
             JsBoundFunction bf => IsConstructor(JsValue.Object(bf.Target)),
             JsProxy proxy => proxy.TargetIsConstructor,
