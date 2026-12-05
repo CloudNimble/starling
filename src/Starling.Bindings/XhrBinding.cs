@@ -339,7 +339,8 @@ internal static partial class WebXhrBindings
                 }
 
                 // Only abort and the timeout cancel the token, and abort returned above.
-                if (cts.IsCancellationRequested)
+                // A timeout after the whole body arrived does not fail the request.
+                if (result.IsErr && cts.IsCancellationRequested)
                 {
                     x.Cts = null;
                     RequestError(realm, x, "timeout");
