@@ -66,6 +66,7 @@ internal static class StructuredClone
                 JsDataView { IsOutOfBounds: false } d => new Value.DataView((Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebFile f } => new Value.File(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebBlob b } => new Value.Blob(b.Bytes.ToArray(), b.Type),
+                IdlInterfaces.PlatformObject { Implementation: Net.Crypto.WebCryptoKey k } => new Value.CryptoKey(k),
                 _ when obj.GetType() == typeof(JsObject) && !obj.IsErrorExotic && !obj.IsArgumentsExotic
                     && obj.Prototype != realm.DomExceptionPrototype
                     && EventTargetBinding.ResolveHost(value) is null && !EventTargetBinding.TryGetHostEvent(value, out _) => new Value.Object(),
@@ -137,6 +138,7 @@ internal static class StructuredClone
                 Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, false),
                 Value.Blob b => IdlInterfaces.Wrap(realm, new Net.WebBlob(b.Bytes.ToArray(), b.Type)).AsObject,
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
+                Value.CryptoKey k => IdlInterfaces.Wrap(realm, k.Key.Copy()).AsObject,
                 _ => throw new InvalidOperationException(),
             };
             seen.Add(value, obj);

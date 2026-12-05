@@ -335,6 +335,27 @@ public sealed class SubtleCryptoBindingTests
         log.Should().Equal("86", "error:DataError:true", "sign,32", """{"alg":"HS256","ext":true,"k":"SmVmZQ","key_ops":["sign"],"kty":"oct"}""");
     }
 
+    [TestMethod]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#cryptokey-interface-clone", "13.4")]
+    public void Structured_clone_copies_a_usable_crypto_key()
+    {
+        var log = Run("""
+            crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-1' }, false, ['sign'])
+                .then(function (key) {
+                    var copy = structuredClone(key);
+                    log(copy !== key && copy instanceof CryptoKey);
+                    log(copy.type + ',' + copy.extractable + ',' + copy.usages.join() + ',' + copy.algorithm.length);
+                    return Promise.all([
+                        crypto.subtle.sign('HMAC', key, bytes('x')),
+                        crypto.subtle.sign('HMAC', copy, bytes('x')),
+                    ]);
+                })
+                .then(function (s) { log(hex(s[0]) === hex(s[1])); }, fail);
+            """);
+
+        log.Should().Equal("true", "secret,false,sign,512", "true");
+    }
+
     private static string[] Run(string source)
     {
         using var page = new SessionPage();
