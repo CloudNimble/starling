@@ -93,7 +93,7 @@ internal sealed class CrossOriginWindow : JsObject
             throw Denied(name);
         }
 
-        Location().Set("href", value);
+        Location().SetHref(value);
     }
 
     public override void Set(JsSymbol symbol, JsValue value) => throw Denied(symbol.ToString());
@@ -106,10 +106,21 @@ internal sealed class CrossOriginWindow : JsObject
 
     public override bool HasOwn(JsSymbol symbol) => Has(symbol);
 
-    public override PropertyDescriptor? GetOwnPropertyDescriptor(string name) =>
-        Value(name) is { } value
+    // The VM reads and writes properties through these descriptors, so
+    // location's setter must be a real accessor for assignment to navigate.
+    public override PropertyDescriptor? GetOwnPropertyDescriptor(string name) => name switch
+    {
+        "location" => PropertyDescriptor.Accessor(
+            Method("get location", 0, _ => JsValue.Object(Location())),
+            Method("set location", 1, args =>
+            {
+                Location().SetHref(args.Length > 0 ? args[0] : JsValue.Undefined);
+                return JsValue.Undefined;
+            })),
+        _ => Value(name) is { } value
             ? PropertyDescriptor.Data(value, writable: false, enumerable: false, configurable: true)
-            : throw Denied(name);
+            : throw Denied(name),
+    };
 
     public override PropertyDescriptor? GetOwnPropertyDescriptor(JsSymbol symbol) =>
         IsFallback(symbol)
@@ -185,6 +196,8 @@ internal sealed class CrossOriginLocation : JsObject
     private readonly JsRealm _accessor;
     private readonly JsRealm _target;
     private JsNativeFunction? _replace;
+    private JsNativeFunction? _getHref;
+    private JsNativeFunction? _setHref;
 
     public CrossOriginLocation(JsRealm accessor, JsRealm target)
         : base(null)
@@ -206,7 +219,7 @@ internal sealed class CrossOriginLocation : JsObject
     {
         "replace" => JsValue.Object(_replace ??= new JsNativeFunction(_accessor, "replace", 1, (_, args) =>
         {
-            Navigate("replace", args.Length > 0 ? args[0] : JsValue.Undefined);
+            Navigate(true, args.Length > 0 ? args[0] : JsValue.Undefined);
             return JsValue.Undefined;
         })),
         "then" => JsValue.Undefined,
@@ -222,8 +235,10 @@ internal sealed class CrossOriginLocation : JsObject
             throw Denied(name);
         }
 
-        Navigate("href", value);
+        SetHref(value);
     }
+
+    internal void SetHref(JsValue value) => Navigate(false, value);
 
     public override void Set(JsSymbol symbol, JsValue value) => throw Denied(symbol.ToString());
 
@@ -238,6 +253,13 @@ internal sealed class CrossOriginLocation : JsObject
     public override PropertyDescriptor? GetOwnPropertyDescriptor(string name) => name switch
     {
         "replace" or "then" => PropertyDescriptor.Data(Get(name), writable: false, enumerable: false, configurable: true),
+        "href" => PropertyDescriptor.Accessor(
+            _getHref ??= new JsNativeFunction(_accessor, "get href", 0, (_, _) => throw Denied("href")),
+            _setHref ??= new JsNativeFunction(_accessor, "set href", 1, (_, args) =>
+            {
+                SetHref(args.Length > 0 ? args[0] : JsValue.Undefined);
+                return JsValue.Undefined;
+            })),
         _ => throw Denied(name),
     };
 
@@ -260,39 +282,21 @@ internal sealed class CrossOriginLocation : JsObject
 
     public override IEnumerable<string> EnumerableKeys() => [];
 
-    // Navigates the target window through its own Location. A javascript: URL
-    // would run script in the target, so HTML runs it only for a same-origin
-    // initiator. An error from the target is rethrown from the caller's realm,
-    // as the target's error objects would lead back to the target's global.
-    private void Navigate(string member, JsValue value)
+    // HTML "Location-object navigate" on the target's navigable. The URL resolves
+    // against the entry document, which is the caller's, and the target's
+    // navigation rules decide the rest, including the same-origin check for a
+    // javascript: URL.
+    private void Navigate(bool replace, JsValue value)
     {
         var text = IdlMarshal.ToUsvString(_accessor, value);
-        if (Url.UrlParser.Parse(text) is { IsOk: true } parsed && parsed.Value.Scheme == "javascript")
-        {
-            return;
-        }
-
-        var location = TargetLocation();
-        var function = member == "href"
-            ? location.GetOwnPropertyDescriptor("href")?.Setter is { } setter ? JsValue.Object(setter) : JsValue.Undefined
-            : location.Get(member);
-        if (!AbstractOperations.IsCallable(function))
-        {
-            return;
-        }
-
-        try
-        {
-            AbstractOperations.Call(_accessor.ActiveVm, function, JsValue.Object(location), [JsValue.String(text)]);
-        }
-        catch (JsThrow)
+        var entry = WindowBinding.AssociatedDocument(_accessor);
+        if (Url.UrlParser.Parse(text, WebSocketBinding.BaseUrl(_accessor, entry)) is not { IsOk: true } parsed)
         {
             throw DomExceptionBinding.Throw(_accessor, "SyntaxError", $"'{text}' is not a valid URL.");
         }
-    }
 
-    private JsObject TargetLocation() =>
-        WindowBinding.LocationObjectFor(_target, WindowBinding.AssociatedDocument(_target));
+        WindowBinding.LocationNavigate(_target, WindowBinding.AssociatedDocument(_target), parsed.Value.ToString(), replace);
+    }
 
     private JsThrow Denied(string name) =>
         DomExceptionBinding.Throw(_accessor, "SecurityError", $"Blocked a frame from accessing '{name}' on a cross-origin location.");

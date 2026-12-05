@@ -75,6 +75,7 @@ public static class WindowBinding
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
+        HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         var initialUrl = address.InitialUrl;
         if (options.LayoutHost is { } layoutHost)
         {
@@ -259,6 +260,7 @@ public static class WindowBinding
         GeometryBindings.InstallWindow(realm);
         SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
+        DomParsingBindings.InstallParseHtmlUnsafe(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
 
@@ -374,16 +376,16 @@ public static class WindowBinding
 
         var location = new Hosting.WindowLocation(
             () => UrlFor(realm, doc),
-            (url, replace) =>
-            {
-                if (!NavigateLocation(doc, url, replace))
-                {
-                    realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
-                }
-            },
+            (url, replace) => LocationNavigate(realm, doc, url, replace),
             () =>
             {
-                if (NavigationBindings.For(doc) is not { } navigation || navigation.Reload(UserInvolvement.None, null, null))
+                var outcome = NavigationOutcome.CrossDocument;
+                if (NavigationBindings.For(doc) is { } navigation)
+                {
+                    navigation.Run(() => outcome = navigation.Reload(UserInvolvement.None, null, null));
+                }
+
+                if (outcome == NavigationOutcome.CrossDocument)
                 {
                     realm.ConsoleSink(ConsoleLevel.Warn, "location.reload() ignored: reloading is not wired.");
                 }
@@ -448,18 +450,15 @@ public static class WindowBinding
         => (RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc))
             || IFrameBinding.WindowForDocument(realm, doc) is not null;
 
-    // HTML "Location-object navigate". Returns false when the navigation needs another document.
-    private static bool NavigateLocation(Document doc, string target, bool replace)
+    /// <summary>HTML "Location-object navigate" for <paramref name="doc"/>, whose window is
+    /// <paramref name="realm"/>. <paramref name="url"/> is absolute.</summary>
+    internal static void LocationNavigate(JsRealm realm, Document doc, string url, bool replace)
     {
-        if (NavigationBindings.For(doc) is not { } navigation)
+        if (NavigationBindings.For(doc) is not { } navigation
+            || navigation.NavigateLocation(url, replace) != NavigationOutcome.Handled)
         {
-            return false;
+            realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
         }
-
-        var outcome = NavigationOutcome.Handled;
-        navigation.Run(() => outcome = navigation.Navigate(target,
-            replace ? NavigationHistoryBehavior.Replace : NavigationHistoryBehavior.Auto, UserInvolvement.None, null, null, null, null));
-        return outcome == NavigationOutcome.Handled;
     }
 
     internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
@@ -663,8 +662,18 @@ public static class WindowBinding
     public static void FireLoad(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, new Event("load"));
-        FirePageTransition(runtime.Realm, "pageshow");
+        var realm = runtime.Realm;
+        if (NavigationBindings.For(AssociatedDocument(realm)) is { } navigation)
+        {
+            navigation.RunLoadEvent(() => FireWindowEvent(realm, new Event("load")));
+            navigation.StartDeclarativeRefresh();
+        }
+        else
+        {
+            FireWindowEvent(realm, new Event("load"));
+        }
+
+        FirePageTransition(realm, "pageshow");
     }
 
     public static void FireBeforeUnload(JsRuntime runtime)

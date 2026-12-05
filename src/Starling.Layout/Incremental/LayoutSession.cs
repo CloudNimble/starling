@@ -360,6 +360,14 @@ public sealed class LayoutSession
 
                     break;
 
+                case StatePseudoClassChange pseudo:
+                    if (!AddReachRoot(roots, pseudo.Element, _style.StatePseudoClassChangeReach(pseudo.PseudoClass)))
+                    {
+                        return false;
+                    }
+
+                    break;
+
                 case ChildInsertedChange inserted:
                     if (!AddChildListRoot(roots, keptRoots, inserted.Parent, inserted.Child, changedChildren))
                     {

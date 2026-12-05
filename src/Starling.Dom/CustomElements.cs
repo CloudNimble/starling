@@ -47,6 +47,27 @@ internal interface ICustomElementHost
     /// <summary>A clone was created without running its constructor; queue its
     /// upgrade when a definition exists.</summary>
     void Cloned(Element clone);
+
+    /// <summary>DOM "move" step 22: a custom element moved within its tree.</summary>
+    void Moved(Element element);
+
+    /// <summary>Runs <paramref name="action"/> on a new element queue, so the
+    /// reactions it causes run before it returns, even inside an outer
+    /// [CEReactions] scope.</summary>
+    void RunIsolated(Action action);
+
+    /// <summary>True when the definition that applies to the element disables
+    /// shadow roots.</summary>
+    bool DisablesShadow(Element element);
+
+    /// <summary>Queues formAssociatedCallback with the new form owner.</summary>
+    void FormAssociated(Element element, Element? form);
+
+    /// <summary>Queues formDisabledCallback with the new disabled state.</summary>
+    void FormDisabled(Element element, bool disabled);
+
+    /// <summary>Queues formResetCallback.</summary>
+    void FormReset(Element element);
 }
 
 /// <summary>A [CEReactions] scope on the custom element host of a node's

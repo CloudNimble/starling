@@ -32,8 +32,15 @@ public sealed class PreprocessedStream
     // so we buffer it across Feed() calls.
     private bool _pendingCr;
 
-    private readonly List<int> _buffer = [];
+    private readonly GapBuffer _buffer = new();
     private int _pos;
+
+    // HTML §13.2.4 "insertion point": dynamic markup insertion inserts input
+    // here, and the tokenizer reads no further than here while it is defined.
+    // Null means undefined. Saved points belong to enclosing script runs and
+    // shift when input is inserted before them.
+    private int? _insertionPoint;
+    private readonly Stack<int?> _savedInsertionPoints = new();
 
     /// <summary>
     /// Push more code points into the stream. Each character is treated as a
@@ -94,7 +101,7 @@ public sealed class PreprocessedStream
     /// </summary>
     public int Read()
     {
-        if (_pos >= _buffer.Count)
+        if (_pos >= Limit)
         {
             return -1;
         }
@@ -107,7 +114,7 @@ public sealed class PreprocessedStream
     /// </summary>
     public int Peek()
     {
-        if (_pos >= _buffer.Count)
+        if (_pos >= Limit)
         {
             return -1;
         }
@@ -122,7 +129,7 @@ public sealed class PreprocessedStream
     public int PeekAt(int offset)
     {
         var idx = _pos + offset;
-        if (idx < 0 || idx >= _buffer.Count)
+        if (idx < 0 || idx >= Limit)
         {
             return -1;
         }
@@ -134,14 +141,155 @@ public sealed class PreprocessedStream
     public void Advance(int n)
     {
         _pos += n;
-        if (_pos > _buffer.Count)
+        if (_pos > Limit)
         {
-            _pos = _buffer.Count;
+            _pos = Limit;
         }
     }
 
     /// <summary>
-    /// Number of code points still buffered.
+    /// Number of code points still buffered before the insertion point, or
+    /// before the end of the buffer when the insertion point is undefined.
     /// </summary>
-    public int Remaining => _buffer.Count - _pos;
+    public int Remaining => Limit - _pos;
+
+    /// <summary>True when input lies past a defined insertion point, so
+    /// running out of <see cref="Remaining"/> input is not the end of the
+    /// stream.</summary>
+    public bool HasInputPastInsertionPoint => Limit < _buffer.Count;
+
+    /// <summary>True while the insertion point is defined.</summary>
+    public bool HasInsertionPoint => _insertionPoint is not null;
+
+    private int Limit => _insertionPoint ?? _buffer.Count;
+
+    /// <summary>
+    /// Sets the insertion point just before the next input character and
+    /// saves the previous one for <see cref="RestoreInsertionPoint"/>
+    /// (HTML §13.2.6.4.8, a parser-executed script).
+    /// </summary>
+    public void SaveAndSetInsertionPointAtCursor()
+    {
+        _savedInsertionPoints.Push(_insertionPoint);
+        _insertionPoint = _pos;
+    }
+
+    /// <summary>Restores the insertion point that
+    /// <see cref="SaveAndSetInsertionPointAtCursor"/> saved.</summary>
+    public void RestoreInsertionPoint() => _insertionPoint = _savedInsertionPoints.Pop();
+
+    /// <summary>Makes the insertion point undefined, as after the parser
+    /// finishes a script and continues with the rest of its input.</summary>
+    public void ClearInsertionPoint() => _insertionPoint = null;
+
+    /// <summary>
+    /// Inserts <paramref name="chars"/> just before the insertion point and
+    /// moves the insertion point past them (HTML §8.4.3 "document write
+    /// steps" step 10). Newlines are normalized within the inserted text.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The insertion point is
+    /// undefined.</exception>
+    public void InsertAtInsertionPoint(ReadOnlySpan<char> chars)
+    {
+        if (_insertionPoint is not { } at)
+        {
+            throw new InvalidOperationException("The insertion point is undefined.");
+        }
+
+        var normalized = new List<int>(chars.Length);
+        for (var i = 0; i < chars.Length; i++)
+        {
+            var ch = chars[i];
+            if (ch == '\r')
+            {
+                normalized.Add('\n');
+                if (i + 1 < chars.Length && chars[i + 1] == '\n')
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            normalized.Add(ch);
+        }
+
+        _buffer.Insert(at, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(normalized));
+        _insertionPoint = at + normalized.Count;
+        if (_savedInsertionPoints.Count > 0)
+        {
+            var saved = _savedInsertionPoints.ToArray();
+            _savedInsertionPoints.Clear();
+            for (var i = saved.Length - 1; i >= 0; i--)
+            {
+                _savedInsertionPoints.Push(saved[i] is { } point && point >= at ? point + normalized.Count : saved[i]);
+            }
+        }
+    }
+
+    // Input inserted at the insertion point lands in a gap kept there, so a
+    // write costs its own length, not the length of the input after it.
+    private sealed class GapBuffer
+    {
+        private int[] _items = new int[256];
+        private int _gapStart;
+        private int _gapEnd = 256;
+
+        public int Count => _items.Length - (_gapEnd - _gapStart);
+
+        public int this[int index] => index < _gapStart ? _items[index] : _items[index + _gapEnd - _gapStart];
+
+        public void Add(int item)
+        {
+            MoveGapTo(Count);
+            if (_gapStart == _gapEnd)
+            {
+                Grow(1);
+            }
+
+            _items[_gapStart++] = item;
+        }
+
+        public void Insert(int index, ReadOnlySpan<int> items)
+        {
+            MoveGapTo(index);
+            if (_gapEnd - _gapStart < items.Length)
+            {
+                Grow(items.Length);
+            }
+
+            items.CopyTo(_items.AsSpan(_gapStart));
+            _gapStart += items.Length;
+        }
+
+        private void MoveGapTo(int index)
+        {
+            if (index < _gapStart)
+            {
+                var moved = _gapStart - index;
+                Array.Copy(_items, index, _items, _gapEnd - moved, moved);
+                _gapStart = index;
+                _gapEnd -= moved;
+            }
+            else if (index > _gapStart)
+            {
+                var moved = index - _gapStart;
+                Array.Copy(_items, _gapEnd, _items, _gapStart, moved);
+                _gapStart = index;
+                _gapEnd += moved;
+            }
+        }
+
+        private void Grow(int needed)
+        {
+            var count = Count;
+            var capacity = Math.Max(_items.Length * 2, count + needed);
+            var items = new int[capacity];
+            var tail = _items.Length - _gapEnd;
+            Array.Copy(_items, 0, items, 0, _gapStart);
+            Array.Copy(_items, _gapEnd, items, capacity - tail, tail);
+            _items = items;
+            _gapEnd = capacity - tail;
+        }
+    }
 }

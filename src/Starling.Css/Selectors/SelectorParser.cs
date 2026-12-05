@@ -17,13 +17,13 @@ public sealed class SelectorParser
         "placeholder-shown", "read-only", "read-write", "indeterminate", "default", "defined", "host",
         "any-link", "link", "visited", "local-link", "valid", "invalid", "user-valid", "user-invalid",
         "in-range", "out-of-range", "blank", "autofill", "fullscreen", "modal", "picture-in-picture",
-        "playing", "paused", "muted", "volume-locked", "current", "past", "future", "heading",
+        "playing", "paused", "muted", "volume-locked", "current", "past", "future", "heading", "popover-open",
     ], StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> KnownFunctionalPseudoClasses = FrozenSet.ToFrozenSet(
     [
         "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type", "is", "where", "matches",
-        "not", "has", "lang", "dir", "heading", "host", "host-context", "current",
+        "not", "has", "lang", "dir", "heading", "host", "host-context", "current", "state",
     ], StringComparer.Ordinal);
 
     private readonly IReadOnlyList<CssComponentValue> _values;
@@ -452,6 +452,7 @@ public sealed class SelectorParser
                 "nth-child" or "nth-last-child" => ParseNthArgument(values, strict: false),
                 "nth-of-type" or "nth-last-of-type" => ParseNthArgument(values, strict: false).Pattern,
                 "heading" => ParseHeadingArgument(values),
+                "state" => SingleIdent(values),
                 _ => ComponentValuesText(values),
             };
         }
@@ -476,9 +477,33 @@ public sealed class SelectorParser
                 return ParseHeadingArgument(values) is { IsValid: true } heading
                     ? heading
                     : throw new FormatException("':heading()' takes a list of integers.");
+            case "state":
+                return SingleIdent(values) ?? throw new FormatException("':state()' takes one identifier.");
             default:
                 return ComponentValuesText(values);
         }
+    }
+
+    // CSS Custom State §2: the argument of :state() is one <ident>, compared case-sensitively.
+    private static string? SingleIdent(IReadOnlyList<CssComponentValue> values)
+    {
+        string? ident = null;
+        foreach (var value in values)
+        {
+            if (value is CssTokenValue { Token.Type: CssTokenType.Whitespace })
+            {
+                continue;
+            }
+
+            if (ident is not null || value is not CssTokenValue { Token: { Type: CssTokenType.Ident } token })
+            {
+                return null;
+            }
+
+            ident = token.Value;
+        }
+
+        return ident;
     }
 
     private static NthArgument RequireValidNth(string name, NthArgument argument, bool allowOf)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using Starling.Net;
@@ -82,7 +83,47 @@ internal static partial class WebDataBindings
         return JsValue.Object(Streams.ByteStreamSupport.CreateUint8Array(realm, buffer, 0, self.Size));
     }
 
-    private static partial Func<WebFormData> ConstructFormData(JsRealm realm, JsValue[] args) => static () => new WebFormData();
+    // XHR §5.1 new FormData(form, submitter): the form's entry list.
+    private static partial Func<WebFormData> ConstructFormData(JsRealm realm, JsValue[] args)
+    {
+        var formValue = IdlMarshal.Argument(args, 0);
+        if (formValue.IsUndefined)
+        {
+            return static () => new WebFormData();
+        }
+
+        var form = DomWrappers.UnwrapElement(formValue) is { LocalName: "form", Namespace: Element.HtmlNamespace } f
+            ? f
+            : throw new JsThrow(realm.NewTypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'."));
+        var submitterValue = IdlMarshal.Argument(args, 1);
+        Element? submitter = null;
+        if (!submitterValue.IsNullish)
+        {
+            submitter = DomWrappers.UnwrapElement(submitterValue) is { Namespace: Element.HtmlNamespace } s
+                ? s
+                : throw new JsThrow(realm.NewTypeError("Failed to construct 'FormData': parameter 2 is not of type 'HTMLElement'."));
+        }
+
+        return () =>
+        {
+            if (submitter is not null)
+            {
+                if (!HtmlFormControls.IsSubmitButton(submitter))
+                {
+                    throw new WebIdlTypeError("Failed to construct 'FormData': the submitter is not a submit button.");
+                }
+
+                if (!ReferenceEquals(HtmlFormControls.FormOwner(submitter), form))
+                {
+                    throw DomException.Create("NotFoundError", "Failed to construct 'FormData': the submitter is not owned by the form.");
+                }
+            }
+
+            var formData = new WebFormData();
+            ElementInternalsBindings.AppendEntries(formData, HtmlFormControls.ConstructFormDataEntries(form, submitter));
+            return formData;
+        };
+    }
 
     private static partial JsValue FormDataGet(JsRealm realm, WebFormData self, JsObject wrapper, string name) => Value(realm, self.Get(name));
 

@@ -144,11 +144,7 @@ public sealed class Html5LibTreeConstructionTests
             var (ns, localName) = ParseFragmentContext(ctxRaw);
             var ownerDoc = new Document();
             var ctx = Element.CreateNamespaced(ns, localName);
-            // HtmlTreeBuilder.ParseFragment doesn't take a scriptingEnabled flag
-            // yet; once it does, thread `scripting` through here. For now the
-            // default false matches the html5lib harness.
-            _ = scripting;
-            var fragment = HtmlTreeBuilder.ParseFragment(c.Data, ctx, ownerDoc);
+            var fragment = HtmlTreeBuilder.ParseFragment(c.Data, ctx, ownerDoc, scripting, allowDeclarativeShadowRoots: false);
             return Html5LibTreeSerializer.SerializeFragment(fragment);
         }
         else

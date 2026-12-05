@@ -1,9 +1,9 @@
 {
   "name": "MutationObservation",
   "callbacks": ["MutationCallback"],
-  "interfaces": [{ "name": "MutationObserver", "implementation": "MutationObserver" }],
+  "interfaces": [{ "name": "MutationObserver", "implementation": "MutationObserver" }, { "name": "MutationRecord", "implementation": "MutationRecord" }],
   "extensions": [],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["MutationObserver.constructor", "MutationObserver.observe", "MutationObserver.takeRecords"],
+  "escapeHatches": ["MutationObserver.constructor", "MutationObserver.observe", "MutationObserver.takeRecords", "MutationRecord.type", "MutationRecord.addedNodes", "MutationRecord.removedNodes", "MutationRecord.previousSibling", "MutationRecord.nextSibling", "MutationRecord.attributeName", "MutationRecord.attributeNamespace", "MutationRecord.oldValue"],
   "notImplemented": []
 }

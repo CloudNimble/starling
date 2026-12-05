@@ -625,7 +625,8 @@ public sealed class PageSessionFrameTests
             first.GetPixel(10, 10).Should().Be(expected);
         }
 
-        foreach (var time in new long[] { 20, 40, 60, 80 })
+        // One frame per 16 ms, so the 16 ms timer fires once per frame.
+        foreach (var time in new long[] { 16, 32, 48, 64 })
         {
             await session.AdvanceAsync(time);
             expected = expected == Blue ? Red : Blue;

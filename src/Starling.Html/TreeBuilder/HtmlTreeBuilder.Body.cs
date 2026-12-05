@@ -563,8 +563,14 @@ public sealed partial class HtmlTreeBuilder
                 return;
             case EndTagToken:
                 FlushText();
+                var popped = _openElements.Current;
                 _openElements.Pop();
                 _mode = _originalMode;
+                if (_dynamic is not null && popped is { Namespace: HtmlNs, LocalName: "script" })
+                {
+                    _scriptReady = popped;
+                }
+
                 return;
         }
     }

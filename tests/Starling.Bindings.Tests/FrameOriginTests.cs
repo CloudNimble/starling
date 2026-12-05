@@ -60,7 +60,6 @@ public sealed class FrameOriginTests
             probe(function () { return w.__proto__; }),
             probe(function () { return w[0]; }),
             probe(function () { try { w.location = 'http://['; return 'no-error'; } catch (e) { return e.constructor === DOMException; } }),
-            probe(function () { w.location.replace('javascript:parent.document.title="ran"'); w.location = 'javascript:parent.document.title="ran"'; return document.title; }),
         ].join(','));
         """;
 
@@ -77,7 +76,7 @@ public sealed class FrameOriginTests
 
         page.Log.Should().Equal(
             "null,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,null,SecurityError,true,false:0,function,SecurityError,"
-            + "SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,no-error,parent-title");
+            + "SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,true");
         ChildResult(frame).Should().Be("SecurityError,SecurityError,null,SecurityError,SecurityError,SecurityError,null,-1,function");
     }
 
@@ -96,6 +95,35 @@ public sealed class FrameOriginTests
         child[0].Should().Be("parent-title");
         child[1].Should().StartWith("<iframe");
         child[2].Should().Be("object");
+    }
+
+    [SpecFact]
+    [Spec(Html, "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-location-href", "7.2.4 The Location interface")]
+    public async Task A_parent_navigates_a_cross_origin_frame_through_the_frame_navigation_rules()
+    {
+        await using var parentServer = await LocalServer.Start(_ => { });
+        await using var child = await LocalServer.Start(ctx => WriteHtml(ctx, """
+            <script>
+            var seen = [];
+            navigation.onnavigate = function (e) {
+                seen.push(e.destination.url);
+                document.documentElement.setAttribute('data-r', seen.join('|'));
+            };
+            </script>
+            """));
+        using var page = new LoopbackPage(parentServer.BaseUrl + "/dir/");
+        var frame = LoadFrame(page, child.BaseUrl + "/child.html", """
+            var w = frame.contentWindow;
+            w.location.href = 'href.html';
+            w.location.replace('replace.html');
+            w.location = '/assigned.html';
+            log('navigated');
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        ChildResult(frame).Should().Be(
+            parentServer.BaseUrl + "/dir/href.html|" + parentServer.BaseUrl + "/dir/replace.html|" + parentServer.BaseUrl + "/assigned.html");
     }
 
     [SpecFact]

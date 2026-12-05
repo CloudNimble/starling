@@ -313,7 +313,8 @@ public sealed class HistoryTests
             window.addEventListener('hashchange', function () { hashes = hashes + 1; });
             location.hash = 'section';
             result = location.href + '|' + history.length + '|' + hashes;
-        """).AsString.Should().Be("https://example.com/page#section|2|1");
+        """).AsString.Should().Be("https://example.com/page#section|2|0");
+        Eval(runtime, "result = hashes;").AsNumber.Should().Be(1);
     }
 
     [TestMethod]

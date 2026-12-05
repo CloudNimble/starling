@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Runtime;
+using Starling.Loop;
 using Starling.Net;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
@@ -39,6 +41,14 @@ namespace Starling.Bindings;
 /// </remarks>
 public static class XhrBinding
 {
+    private static readonly ConditionalWeakTable<JsRealm, WebEventLoop> Loops = [];
+
+    /// <summary>Counts <c>timeout</c> on the realm's event loop clock. A realm
+    /// without a loop counts it in real time.</summary>
+    internal static void UseLoop(JsRealm realm, WebEventLoop loop) => Loops.AddOrUpdate(realm, loop);
+
+    internal static WebEventLoop? LoopFor(JsRealm realm) => Loops.TryGetValue(realm, out var loop) ? loop : null;
+
     public static void Install(JsRuntime runtime, StarlingHttpClient client, Document document)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -90,12 +100,24 @@ internal sealed class XhrObject(JsObject prototype, XhrRequest request, JsRuntim
     /// <summary>[XHR] the upload listener flag of the current send.</summary>
     public bool UploadListening { get; set; }
 
-    /// <summary>When the current send started, for the timeout.</summary>
+    /// <summary>When the current send started, in milliseconds of the clock
+    /// that counts the timeout.</summary>
     public long SendStarted { get; set; }
+
+    /// <summary>Clears the loop timer of the current timeout, if any.</summary>
+    public Action? ClearTimeoutTimer { get; set; }
+
+    public void StopTimeout()
+    {
+        var clear = ClearTimeoutTimer;
+        ClearTimeoutTimer = null;
+        clear?.Invoke();
+    }
 
     /// <summary>Terminates the fetch in progress, if any.</summary>
     public void Cancel()
     {
+        StopTimeout();
         var cts = Cts;
         Cts = null;
         cts?.Cancel();
@@ -225,18 +247,40 @@ internal static partial class WebXhrBindings
         }
     }
 
+    private static long ClockMilliseconds(XhrObject x) =>
+        XhrBinding.LoopFor(x.Runtime.Realm)?.NowMilliseconds ?? Environment.TickCount64;
+
     private static void ScheduleTimeout(XhrObject x, CancellationTokenSource cts)
     {
+        x.StopTimeout();
         var timeout = unchecked((uint)x.Request.Timeout);
-        if (timeout == 0)
+        var remaining = Math.Max(0, timeout - (ClockMilliseconds(x) - x.SendStarted));
+        if (XhrBinding.LoopFor(x.Runtime.Realm) is not { } loop)
         {
-            cts.CancelAfter(Timeout.InfiniteTimeSpan);
+            cts.CancelAfter(timeout == 0 ? Timeout.InfiniteTimeSpan : TimeSpan.FromMilliseconds(remaining));
             return;
         }
 
-        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(x.SendStarted);
-        var remaining = TimeSpan.FromMilliseconds(timeout) - elapsed;
-        cts.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+        if (timeout == 0)
+        {
+            return;
+        }
+
+        var id = loop.SetTimeout(() => x.Runtime.WithActiveVm(() => TimedOut(x, cts)), (int)Math.Min(remaining, int.MaxValue));
+        x.ClearTimeoutTimer = () => loop.ClearTimeout(id);
+    }
+
+    private static void TimedOut(XhrObject x, CancellationTokenSource cts)
+    {
+        x.ClearTimeoutTimer = null;
+        if (!ReferenceEquals(x.Cts, cts))
+        {
+            return;
+        }
+
+        x.Cts = null;
+        cts.Cancel();
+        RequestError(x.Runtime.Realm, x, "timeout");
     }
 
     private static partial JsValue GetXMLHttpRequestResponseType(JsRealm realm, XhrRequest self, JsObject wrapper) => JsValue.String(self.ResponseType);
@@ -288,7 +332,7 @@ internal static partial class WebXhrBindings
 
         var cts = new CancellationTokenSource();
         x.Cts = cts;
-        x.SendStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        x.SendStarted = ClockMilliseconds(x);
         ScheduleTimeout(x, cts);
         FireProgress(x.HostTarget, "loadstart", 0, 0);
         if (!request.UploadComplete && x.UploadListening)
@@ -340,6 +384,7 @@ internal static partial class WebXhrBindings
 
                 // Only abort and the timeout cancel the token, and abort returned above.
                 // A timeout after the whole body arrived does not fail the request.
+                x.StopTimeout();
                 if (result.IsErr && cts.IsCancellationRequested)
                 {
                     x.Cts = null;

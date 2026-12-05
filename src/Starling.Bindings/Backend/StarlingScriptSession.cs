@@ -98,6 +98,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // engine never sees an engine-specific type.
         _runtime.Realm.ConsoleSink = (level, message) => _consoleSink(MapLevel(level), message);
 
+        // A page whose promise chain never ends must still return control to
+        // the host. The jobs past the limit run at the next checkpoint.
+        _runtime.Realm.Microtasks.CheckpointJobLimit = MicrotaskCheckpointJobLimit;
+
         _traverseHistory = WindowBinding.Install(_runtime, _document, options.WindowState, new WindowInstallOptions(
             InnerWidth: options.ViewportWidth,
             InnerHeight: options.ViewportHeight,
@@ -115,7 +119,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         });
 
         // setTimeout / setInterval / rAF / idle callbacks ride the same simulated
-        // WebEventLoop clock; PumpOnce advances it.
+        // WebEventLoop clock; PumpOnce and PumpFrame advance it.
         TimersBinding.Install(_runtime, _loop);
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
@@ -123,6 +127,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         WorkerBinding.Install(_runtime, options.Http, _document);
         _indexedDb = IndexedDbBinding.Install(_runtime, options.WindowState);
         IdleCallbackBindings.Install(_runtime, _loop);
+        FullscreenBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
         // runner shares the session's fetch delegate; it is registered before
@@ -135,13 +140,82 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
+        _abortToken = options.AbortToken;
+        Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
     }
+
+    private readonly CancellationToken _abortToken;
+
+    /// <summary>Runs the scripts that document.write markup inserts (HTML
+    /// §13.2.6.4.8) on this session's realm.</summary>
+    private Html.DynamicMarkupScriptHost CreateDynamicMarkupHost() => new()
+    {
+        RunInlineScript = script =>
+        {
+            if (!IsClassicJavascriptType(script))
+            {
+                return;
+            }
+
+            try
+            {
+                CustomElementsBinding.RunIsolated(_runtime.Realm,
+                    () => RunClassicScript(script.TextContent, "<written inline>", script));
+            }
+            catch (ScriptThrow ex)
+            {
+                StarlingTelemetry.Counter("engine.script.failed", 1);
+                StarlingScriptSessionLog.InjectedScriptError(_log, ex, "<written inline>");
+            }
+        },
+        RunBlockingExternalScript = script =>
+        {
+            if (IsClassicJavascriptType(script))
+            {
+                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
+            }
+        },
+        QueueExternalScript = script =>
+        {
+            if (IsClassicJavascriptType(script))
+            {
+                _dynamicRunner.EnqueueParserInserted(script);
+            }
+        },
+        EraseEventListenersAndHandlers = targets =>
+        {
+            foreach (var target in targets)
+            {
+                EventHandlers.Erase(target);
+            }
+
+            if (EventTargetBinding.ResolveHost(JsValue.Object(_runtime.Realm.GlobalObject)) is { } window)
+            {
+                EventHandlers.Erase(window);
+            }
+        },
+        // A document without a navigation context is not fully active.
+        UpdateUrlAndHistory = () => NavigationBindings.For(_document)?.UpdateUrlAndHistoryForOpen(),
+        ScriptCreatedParserFinished = () =>
+        {
+            // HTML §13.2.7 "the end": DOMContentLoaded and load are tasks.
+            _runtime.WithActiveVm(() => _document.UpdateReadiness(DocumentReadyState.Interactive));
+            _loop.SetTimeout(() => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime)), 0);
+            _loop.SetTimeout(() => _runtime.WithActiveVm(() =>
+            {
+                _document.UpdateReadiness(DocumentReadyState.Complete);
+                WindowBinding.FireLoad(_runtime);
+            }), 0);
+        },
+    };
 
     public Action<ConsoleLevel, string> ConsoleSink
     {
         get => _consoleSink;
         set => _consoleSink = value ?? throw new ArgumentNullException(nameof(value));
     }
+
+    private const int MicrotaskCheckpointJobLimit = 100_000;
 
     private static int s_scriptDumpSeq;
 
@@ -258,6 +332,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _document.CurrentScript = null;
         _runtime.WithActiveVm(() =>
         {
+            using var module = Html.DynamicMarkupInsertion.For(_document).EnterExternalScript();
             try
             {
                 if (isInline)
@@ -342,6 +417,26 @@ internal sealed class StarlingScriptSession : IScriptSession
         return traversed;
     }
 
+    public bool TryNavigateToFragment(string url)
+    {
+        if (NavigationBindings.For(_document) is not { } navigation)
+        {
+            return false;
+        }
+
+        var navigated = false;
+        _runtime.WithActiveVm(() => navigated = navigation.NavigateToFragmentFromBrowser(url));
+        return navigated;
+    }
+
+    public void AbortOngoingNavigation()
+    {
+        if (NavigationBindings.For(_document) is { } navigation)
+        {
+            _runtime.WithActiveVm(navigation.AbortNavigationThatLoadedNothing);
+        }
+    }
+
     public void DrainMicrotasks() => _runtime.WithActiveVm(() => { });
 
     public bool PumpOnce()
@@ -355,6 +450,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         // Returns true while any front still has pending work, false when fully
         // idle. The engine's outer loop owns the wall-clock / idle budgets.
         const int SimulatedStepMs = 50;
+
+        if (_disposed)
+        {
+            return false;
+        }
 
         if (_runtime.Realm.Microtasks.PendingCount > 0)
         {
@@ -686,6 +786,18 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var before = _document.MutationVersion;
+
+        // Microtasks left by a checkpoint that hit its job limit run before
+        // any task. While they keep the limit busy, no frame runs.
+        if (_runtime.Realm.Microtasks.PendingCount > 0)
+        {
+            _runtime.WithActiveVm(static () => { });
+            if (_runtime.Realm.Microtasks.PendingCount > 0)
+            {
+                return _document.MutationVersion != before;
+            }
+        }
+
         // Clamp the per-tick clock advance. When the UI thread stalls (a heavy
         // relayout on a script-busy page), the next tick would otherwise
         // teleport the simulated clock by the whole stall — long watchdog
@@ -747,6 +859,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _disposed = true;
+
+        // HTML "unloading document cleanup steps": a discarded document's
+        // timers, frame callbacks and idle callbacks never run.
+        _loop.Discard();
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
         WindowBinding.ReleaseLocks(_runtime);
@@ -757,6 +873,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         ScriptSrcHook.Register(_runtime.Realm, null);
         _indexedDb.Discard();
         _document.CustomElementHost = null;
+        Html.DynamicMarkupInsertion.For(_document).ScriptHost = null;
     }
 
     /// <summary>Render a thrown JS value for diagnostics, pulling

@@ -25,4 +25,14 @@ public interface IHtmlParserBackend
     /// returning a <see cref="DocumentFragment"/> owned by
     /// <paramref name="ownerDocument"/>.</summary>
     DocumentFragment ParseFragment(string markup, Element context, Document ownerDocument);
+
+    /// <summary>Parses a scriptless document whose "allow declarative shadow
+    /// roots" is true (HTML §8.5.2 <c>parseHTMLUnsafe</c>). A backend without
+    /// declarative shadow roots parses their templates as ordinary ones.</summary>
+    Document ParseWithDeclarativeShadowRoots(string html);
+
+    /// <summary>The fragment parsing algorithm with "allow declarative shadow
+    /// roots" set (HTML §8.5.2 <c>setHTMLUnsafe</c>). A backend without
+    /// declarative shadow roots parses their templates as ordinary ones.</summary>
+    DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup, Element context, Document ownerDocument);
 }

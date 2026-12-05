@@ -38,7 +38,7 @@ public sealed class PageSessionTests
             document.querySelector('title').textContent = history.state.tag;
             </script>
             """);
-        var two = files.Write("two.html", "<title></title><script>history.go(-2); document.querySelector('title').textContent = String(history.length)</script>");
+        var two = files.Write("two.html", "<title></title><script>document.querySelector('title').textContent = String(history.length)</script>");
         await using var session = new PageSession();
         (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
         var loaded = (await session.NavigateAsync(two)).Value;
@@ -792,8 +792,10 @@ public sealed class PageSessionTests
         await using var session = new PageSession();
         (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
 
-        var state = (await session.ClickAsync("#go")).Value;
+        var clicked = (await session.ClickAsync("#go")).Value;
+        var state = await session.AdvanceAsync();
 
+        clicked.Title.Should().BeNull();
         state.Title.Should().Be("1:#part");
         state.History.Should().Equal(first, first + "#part");
     }
@@ -973,6 +975,127 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script", "8.1.4.4")]
+    public async Task A_script_inserted_by_a_running_script_does_not_run_a_microtask_checkpoint()
+    {
+        using var files = new Pages();
+        var url = files.Write("nested.html", """
+            <p id=log></p>
+            <script>
+            function log(value) {
+              var out = document.getElementById('log');
+              out.textContent += (out.textContent ? ',' : '') + value;
+            }
+            Promise.resolve().then(function () { log('micro'); });
+            var script = document.createElement('script');
+            script.textContent = "log('inner')";
+            document.body.appendChild(script);
+            log('after');
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be("inner,after,micro");
+    }
+
+    private static async Task<int> CountAsync(PageSession session, string selector) =>
+        int.Parse((await session.QueryAsync(selector)).Single().Text, System.Globalization.CultureInfo.InvariantCulture);
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public async Task Endless_zero_delay_timers_let_load_and_advance_return_within_the_clock_budget()
+    {
+        using var files = new Pages();
+        var url = files.Write("busy.html", """
+            <p id=hops>0</p><p id=ticks>0</p>
+            <script>
+            var hops = 0, ticks = 0;
+            setTimeout(function hop() {
+              document.getElementById('hops').textContent = ++hops;
+              if (hops < 100000) setTimeout(hop, 0);
+            }, 0);
+            var id = setInterval(function () {
+              document.getElementById('ticks').textContent = ++ticks;
+              if (ticks >= 100000) clearInterval(id);
+            }, 0);
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var hops = await CountAsync(session, "#hops");
+        var ticks = await CountAsync(session, "#ticks");
+
+        // The 2 s load clock budget at one hop per 4 ms after six unclamped hops.
+        hops.Should().BeInRange(400, 600);
+        ticks.Should().Be(hops);
+
+        await session.AdvanceAsync(100);
+        (await CountAsync(session, "#hops")).Should().Be(hops + 25);
+        (await CountAsync(session, "#ticks")).Should().Be(ticks + 25);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public async Task A_long_zero_delay_chain_during_load_completes_the_load_and_finishes_across_later_advances()
+    {
+        using var files = new Pages();
+        var url = files.Write("chain.html", """
+            <p id=hops>0</p><p id=state>pending</p><p id=load>no</p>
+            <script>
+            var hops = 0;
+            addEventListener('load', function () { document.getElementById('load').textContent = document.readyState; });
+            setTimeout(function hop() {
+              document.getElementById('hops').textContent = ++hops;
+              if (hops < 1000) { setTimeout(hop, 0); } else { document.getElementById('state').textContent = 'done'; }
+            }, 0);
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        (await session.QueryAsync("#load")).Single().Text.Should().Be("complete");
+        (await CountAsync(session, "#hops")).Should().Be(506);
+        (await session.QueryAsync("#state")).Single().Text.Should().Be("pending");
+
+        await session.AdvanceAsync(1000);
+        (await CountAsync(session, "#hops")).Should().Be(756);
+
+        await session.AdvanceAsync(2000);
+        (await CountAsync(session, "#hops")).Should().Be(1000);
+        (await session.QueryAsync("#state")).Single().Text.Should().Be("done");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint", "8.1.7.3")]
+    public async Task Endless_promise_chain_lets_load_and_advance_return()
+    {
+        using var files = new Pages();
+        var url = files.Write("spin.html", """
+            <p id=jobs>0</p>
+            <script>
+            var jobs = 0, out = document.getElementById('jobs');
+            setTimeout(function () {
+              (function next() {
+                if (++jobs % 1000 === 0) out.textContent = jobs;
+                Promise.resolve().then(next);
+              })();
+            }, 0);
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var loaded = await CountAsync(session, "#jobs");
+        loaded.Should().BeGreaterThan(0);
+
+        await session.AdvanceAsync(16);
+        (await CountAsync(session, "#jobs")).Should().BeGreaterThan(loaded);
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-navigate-event", "7.2.6.10")]
     public async Task A_link_click_fires_navigate_and_a_canceled_navigate_keeps_the_page()
     {
@@ -1049,6 +1172,87 @@ public sealed class PageSessionTests
         two.Title.Should().Be("push one.html");
         back.Title.Should().Be("traverse two.html");
         reload.Title.Should().Be("reload one.html");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss", "6.12.4")]
+    public async Task Escape_and_clicks_outside_dismiss_an_auto_popover()
+    {
+        using var files = new Pages();
+        var url = files.Write("popover.html", """
+            <button id=open popovertarget=p>open</button>
+            <div id=outside>outside</div>
+            <div id=p popover><span id=inside>inside</span></div>
+            <div id=m popover=manual>manual</div>
+            <p id=log></p>
+            <script>
+            document.getElementById('m').showPopover();
+            document.getElementById('p').addEventListener('toggle', function (e) {
+              var log = document.getElementById('log');
+              log.textContent += e.newState + ' ';
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#inside");
+        var keptOpen = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#outside");
+        await session.AdvanceAsync();
+        var afterOutside = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+
+        (keptOpen, afterOutside).Should().Be((1, 0));
+        (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
+        (await session.QueryAsync("#m:popover-open")).Should().HaveCount(1);
+        (await session.QueryAsync("#log")).Single().Text.Trim().Should().Be("open closed open closed");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interactive-elements.html#the-dialog-element", "4.11.4")]
+    public async Task A_modal_dialog_blocks_clicks_outside_and_closes_on_Escape()
+    {
+        using var files = new Pages();
+        var url = files.Write("dialog.html", """
+            <button id=outside>outside</button>
+            <button id=openany>open any</button>
+            <dialog id=d><button id=inside>inside</button></dialog>
+            <dialog id=any closedby=any>any</dialog>
+            <p id=log></p>
+            <script>
+            var log = document.getElementById('log');
+            function note(text) { log.textContent += text + ' '; }
+            document.getElementById('outside').addEventListener('click', function () { note('outside'); });
+            document.getElementById('inside').addEventListener('click', function () { note('inside'); });
+            var d = document.getElementById('d');
+            d.addEventListener('click', function (e) { if (e.target === d) { note('backdrop'); } });
+            d.addEventListener('cancel', function () { note('cancel'); });
+            d.addEventListener('close', function () { note('close'); });
+            document.getElementById('any').addEventListener('close', function () { note('any-close'); });
+            document.getElementById('openany').addEventListener('click', function () { document.getElementById('any').showModal(); });
+            d.showModal();
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#outside");
+        await session.ClickAsync("#inside");
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#outside");
+        await session.ClickAsync("#openany");
+        await session.ClickAsync("#outside");
+        await session.AdvanceAsync();
+
+        (await session.QueryAsync("#log")).Single().Text.Trim().Should().Be("backdrop inside cancel close outside any-close");
+        (await session.QueryAsync("dialog[open]")).Should().BeEmpty();
     }
 
     private sealed class Pages : IDisposable

@@ -248,7 +248,8 @@ public sealed class WindowHostTests
             var first = location.href;
             location.hash = '#one';
             result = [first, location.href, events, history.length].join(' ');
-            """).AsString.Should().Be("https://example.com/page#one https://example.com/page#one 1 2");
+            """).AsString.Should().Be("https://example.com/page#one https://example.com/page#one 0 2");
+        env.Eval("result = events;").AsNumber.Should().Be(1);
     }
 
     [SpecFact]
