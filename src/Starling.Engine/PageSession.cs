@@ -96,12 +96,20 @@ public sealed partial class PageSession : IAsyncDisposable
             _frameTimeMs = time;
             var page = RequirePage();
             page.Scripting?.PumpFrame(_frameTimeMs);
-            var scroll = page.ScrollState.Root;
+            var scrollState = page.ScrollState;
+            var scroll = scrollState.Root;
             page.Scripting?.UpdateIntersectionObservations(scroll.OffsetX, scroll.OffsetY,
                 page.Viewport.Width, page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
             _engine.PrepareAnimationFrame(page, _frameTimeMs);
-            if (CurrentFrameInputs() != _laidOutInputs)
+            if (CurrentLayoutInputs(page) != _laidOutInputs)
+            {
+                Relayout();
+            }
+
+            // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
+            if (_lastPointerHit is { } hit && hit.ScrollVersion != scrollState.OffsetVersion
+                && UpdateHoverTarget(hit.X, hit.Y))
             {
                 Relayout();
             }
@@ -177,6 +185,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _clock.Restart();
             _frameTimeMs = 0;
             _pointerTarget = null;
+            _lastPointerHit = null;
             _pressTarget = null;
             _engine.PrepareAnimationFrame(_page, 0);
             AdoptScriptLayout();
@@ -229,7 +238,7 @@ public sealed partial class PageSession : IAsyncDisposable
         _page = old.Relayout(root, old.Style, viewport);
         AdoptScriptLayout();
         old.Dispose();
-        _laidOutInputs = CurrentFrameInputs();
+        _laidOutInputs = CurrentLayoutInputs(_page);
     }
 
     private void AdoptScriptLayout()

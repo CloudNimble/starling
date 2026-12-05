@@ -11,7 +11,7 @@ public sealed partial class PageSession
 
     // The inputs of the last layout this session ran. A load's own layout does not count: it samples
     // no animation and applies no focus styles, so the first advance on a new document lays it out again.
-    private FrameInputs? _laidOutInputs;
+    private LayoutInputs? _laidOutInputs;
 
     /// <summary>
     /// Sets device pixels per CSS pixel. Layout and input stay in CSS pixels. Works before the first
@@ -60,30 +60,23 @@ public sealed partial class PageSession
         return new FramePixelSize(width, height);
     }
 
-    // Everything a CPU frame reads besides the layout tree, which Relayout rebuilds from these.
-    // AdvanceAsync lays the page out again only when one of them differs from the last layout.
     private FrameInputs? CurrentFrameInputs()
-    {
-        if (_page is not { } page)
-        {
-            return null;
-        }
+        => _page is { } page
+            ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor)
+            : null;
 
-        return new FrameInputs
+    private LayoutInputs CurrentLayoutInputs(LaidOutPage page)
+        => new()
         {
             Document = page.Document,
             DomVersion = page.Document.RenderInvalidationVersion,
-            Scroll = page.ScrollState,
-            ScrollVersion = page.ScrollState.OffsetVersion,
             Focused = page.Document.FocusedElement,
             Hovered = _pointerTarget,
             Viewport = _options.Viewport,
-            Scale = _options.DeviceScaleFactor,
             FontVersion = page.WebFonts.Version,
             AnimationTimeMs = _engine.HasActiveAnimations(page) ? _frameTimeMs : null,
             ScriptAnimationVersion = page.Style.AnimationEngine.ScriptChangeVersion,
         };
-    }
 
     private static void ValidateFrame(ViewportSize viewport, double scale)
     {
@@ -103,23 +96,19 @@ public sealed partial class PageSession
         }
     }
 
-    private readonly record struct FrameInputs
+    private readonly record struct FrameInputs(LayoutInputs Layout, int ScrollVersion, double DeviceScale);
+
+    private readonly record struct LayoutInputs
     {
         public required Document Document { get; init; }
 
         public required int DomVersion { get; init; }
-
-        public required Starling.Layout.Scroll.ScrollStateStore Scroll { get; init; }
-
-        public required int ScrollVersion { get; init; }
 
         public required Element? Focused { get; init; }
 
         public required Element? Hovered { get; init; }
 
         public required ViewportSize Viewport { get; init; }
-
-        public required double Scale { get; init; }
 
         public required int FontVersion { get; init; }
 

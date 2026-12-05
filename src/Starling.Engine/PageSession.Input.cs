@@ -10,6 +10,7 @@ namespace Starling.Engine;
 public sealed partial class PageSession
 {
     private Element? _pointerTarget;
+    private (double X, double Y, int ScrollVersion)? _lastPointerHit;
     private Element? _pressTarget;
     private ushort _heldButtons;
 
@@ -46,22 +47,8 @@ public sealed partial class PageSession
     public Task<PageState> MoveAsync(double x, double y, CancellationToken ct = default)
         => ReadAsync(() =>
         {
-            var target = Target(Hit(x, y).Box);
-            if (target != _pointerTarget)
-            {
-                if (_pointerTarget is { } previous)
-                {
-                    Dispatch(previous, new MouseEvent("mouseout", new EventInit(Bubbles: true))
-                    { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = target });
-                }
-                if (target is not null)
-                {
-                    Dispatch(target, new MouseEvent("mouseover", new EventInit(Bubbles: true))
-                    { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = _pointerTarget });
-                }
-                _pointerTarget = target;
-            }
-            if (target is not null)
+            UpdateHoverTarget(x, y);
+            if (_pointerTarget is { } target)
             {
                 Dispatch(target, new MouseEvent("mousemove", new EventInit(Bubbles: true))
                 { ClientX = x, ClientY = y, Buttons = _heldButtons });
@@ -69,6 +56,29 @@ public sealed partial class PageSession
             Relayout();
             return State();
         }, ct);
+
+    private bool UpdateHoverTarget(double x, double y)
+    {
+        var target = Target(Hit(x, y).Box);
+        _lastPointerHit = (x, y, RequirePage().ScrollState.OffsetVersion);
+        if (target == _pointerTarget)
+        {
+            return false;
+        }
+
+        if (_pointerTarget is { } previous)
+        {
+            Dispatch(previous, new MouseEvent("mouseout", new EventInit(Bubbles: true))
+            { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = target });
+        }
+        if (target is not null)
+        {
+            Dispatch(target, new MouseEvent("mouseover", new EventInit(Bubbles: true))
+            { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = _pointerTarget });
+        }
+        _pointerTarget = target;
+        return true;
+    }
 
     public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
         => RunAsync(() => ClickElementAsync(Target(Hit(x, y).Box), x, y, ct), ct);

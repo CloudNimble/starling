@@ -136,12 +136,17 @@ public sealed class PageSessionFrameTests
         (await session.NeedsRenderAsync()).Should().BeTrue();
     }
 
-    [TestMethod]
-    public async Task Hover_change_marks_the_frame_dirty_and_moving_within_the_target_does_not()
+    [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    public async Task Hover_follows_the_last_pointer_position_when_the_page_scrolls()
     {
         using var files = new Pages();
         var url = files.Write("hover.html", """
-            <style>body{margin:0}div{width:40px;height:40px;background:#ff0000}div:hover{background:#0000ff}</style><div></div>
+            <style>body{margin:0;height:200px}div{width:40px;height:40px;background:red}div:hover{background:blue}</style>
+            <div id=first></div><div id=second></div>
+            <script>for (const type of ['mouseover','mouseout','mousemove']) {
+              document.addEventListener(type, e => { document.title += e.type + ':' + e.target.id + ';'; });
+            }</script>
             """);
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
         (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
@@ -155,6 +160,79 @@ public sealed class PageSessionFrameTests
         }
         await session.MoveAsync(20, 20);
         (await session.NeedsRenderAsync()).Should().BeFalse();
+
+        await session.ScrollToAsync(0, 24);
+        var state = await session.AdvanceAsync(20);
+        using var scrolled = await session.RenderAsync();
+        scrolled.GetPixel(20, 20).Should().Be(Blue, "the second box moved under the pointer");
+        scrolled.GetPixel(20, 10).Should().Be(Red, "the first box is no longer hovered");
+        state.Title.Should().Be("mouseover:first;mousemove:first;mousemove:first;mouseout:first;mouseover:second;");
+    }
+
+    [SpecFact]
+    [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#stickypos-insets", "3.4")]
+    public async Task Nested_scroll_pins_sticky_content_to_its_scroller_and_fixed_content_to_the_viewport()
+    {
+        using var files = new Pages();
+        var url = files.Write("pinned.html", """
+            <style>body{margin:0;height:200px}#scroller{overflow:auto;width:40px;height:50px}
+            #sticky{position:sticky;top:0;height:10px;background:red}
+            #fixed{position:fixed;top:4px;left:55px;width:10px;height:8px;background:blue}</style>
+            <div style="height:20px"></div><div id=scroller><div><div style="height:16px"></div>
+            <div id=sticky></div><div style="height:100px;background:blue"></div></div></div><div id=fixed></div>
+            <script>document.addEventListener('click', e => { document.title = e.target.id; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        using var initial = await session.RenderAsync();
+        initial.GetPixel(4, 40).Should().Be(Red);
+
+        (await session.ScrollAsync(4, 40, 0, 30)).ScrollY.Should().Be(0);
+        await session.AdvanceAsync(16);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var nested = await session.RenderAsync();
+        nested.GetPixel(4, 24).Should().Be(Red);
+        nested.GetPixel(4, 40).Should().Be(Blue);
+
+        (await session.ScrollToAsync(0, 12)).ScrollY.Should().Be(12);
+        await session.AdvanceAsync(32);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var root = await session.RenderAsync();
+        root.GetPixel(4, 12).Should().Be(Red);
+        root.GetPixel(4, 24).Should().Be(Blue);
+        root.GetPixel(60, 8).Should().Be(Blue);
+        (await session.ClickAsync(4, 12)).Value.Title.Should().Be("sticky");
+        (await session.ClickAsync(60, 8)).Value.Title.Should().Be("fixed");
+    }
+
+    [TestMethod]
+    [DataRow("document.addEventListener('scroll', expand);")]
+    [DataRow("new IntersectionObserver(entries => { if (entries[0].isIntersecting) expand(); }).observe(target);")]
+    public async Task A_scroll_callback_that_changes_geometry_invalidates_the_already_painted_frame(string observe)
+    {
+        using var files = new Pages();
+        var url = files.Write("scroll-callback.html", $$"""
+            <style>body{margin:0;height:220px;background:white}#target{width:10px;height:20px;background:red}
+            #target:hover{background:blue}</style>
+            <div style="height:90px"></div><div id=target></div>
+            <script>var target = document.getElementById('target');
+            function expand(){ target.style.width = '48px'; } {{observe}}</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        await session.MoveAsync(35, 15);
+        await session.ScrollToAsync(0, 80);
+        using var before = await session.RenderAsync();
+        before.GetPixel(5, 15).Should().Be(Red);
+        before.GetPixel(35, 15).Should().NotBe(Red);
+        (await session.NeedsRenderAsync()).Should().BeFalse();
+
+        await session.AdvanceAsync(16);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.GetPixel(35, 15).Should().Be(Blue, "the callback widened the target under the stationary pointer");
     }
 
     [TestMethod]
