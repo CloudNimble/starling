@@ -85,7 +85,7 @@ internal static partial class WebLocksBindings
             return;
         }
 
-        signal?.OnAbort(reason =>
+        signal?.Add(reason =>
         {
             if (self.Abort(request))
             {
