@@ -1424,16 +1424,19 @@ public sealed class EngineJsExecutionTests
 
     private static async Task<RenderOutcome> RenderHtmlAsync(string html, TempDir? dir)
     {
-        // Place the HTML inside the companion dir (when supplied) so relative
-        // <script src> attributes resolve against the sibling .js files.
+        // Place the HTML inside the companion dir (when supplied) and serve the
+        // dir over loopback HTTP, so relative URLs resolve to the sibling files
+        // and script may read them, which a file: page may not.
         var baseDir = dir?.Path ?? Path.GetTempPath();
-        var tempHtml = Path.Combine(baseDir, $"starling-js-{Guid.NewGuid():N}.html");
+        var name = $"starling-js-{Guid.NewGuid():N}.html";
+        var tempHtml = Path.Combine(baseDir, name);
         var tempPng = Path.Combine(Path.GetTempPath(), $"starling-js-{Guid.NewGuid():N}.png");
         await File.WriteAllTextAsync(tempHtml, html, CancellationToken.None);
+        using var server = dir is null ? null : await SnapshotHttpServer.StartAsync(dir.Path);
         try
         {
             var engine = new StarlingEngine();
-            var url = new Uri(tempHtml).AbsoluteUri;
+            var url = server is null ? new Uri(tempHtml).AbsoluteUri : $"http://127.0.0.1:{server.Port}/{name}";
             var result = await engine.RenderAsync(url, DefaultOptions, tempPng,
                 CancellationToken.None);
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
@@ -1460,7 +1463,7 @@ public sealed class EngineJsExecutionTests
 
     /// <summary>A throwaway directory for tests that need companion files
     /// (e.g. external <c>&lt;script src&gt;</c> resources) resolvable via
-    /// <c>file://</c> relative URLs. Deleted on dispose.</summary>
+    /// relative URLs. Deleted on dispose.</summary>
     private sealed class TempDir : IAsyncDisposable
     {
         public string Path { get; }

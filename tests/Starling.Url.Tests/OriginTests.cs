@@ -60,5 +60,44 @@ public sealed class OriginTests
         ((Origin?)null == null).Should().BeTrue();
     }
 
+    [SpecFact]
+    [Spec("secure-contexts", SecureContextsUrl, "3.1 Is origin potentially trustworthy?")]
+    [DataRow("https://a.test/", true)]
+    [DataRow("wss://a.test/", true)]
+    [DataRow("http://a.test/", false)]
+    [DataRow("ws://a.test/", false)]
+    [DataRow("ftp://a.test/", false)]
+    [DataRow("http://127.0.0.1:8088/", true)]
+    [DataRow("http://127.9.8.7/", true)]
+    [DataRow("http://128.0.0.1/", false)]
+    [DataRow("http://localhost/", true)]
+    [DataRow("http://localhost./", true)]
+    [DataRow("http://app.localhost/", true)]
+    [DataRow("http://app.localhost./", true)]
+    [DataRow("http://localhost.example/", false)]
+    [DataRow("http://127.example.com/", false)]
+    [DataRow("data:text/html,x", false)]
+    public void Origins_are_potentially_trustworthy_by_scheme_and_host(string url, bool trustworthy) =>
+        Of(url).IsPotentiallyTrustworthy.Should().Be(trustworthy);
+
+    [SpecFact]
+    [Spec("secure-contexts", SecureContextsUrl, "3.2 Is url potentially trustworthy?")]
+    [DataRow("about:blank", true)]
+    [DataRow("about:srcdoc", true)]
+    [DataRow("about:config", false)]
+    [DataRow("data:text/html,x", true)]
+    [DataRow("file:///tmp/a.html", true)]
+    [DataRow("blob:https://a.test/0b8c", true)]
+    [DataRow("blob:http://a.test/0b8c", false)]
+    [DataRow("blob:http://localhost/0b8c", true)]
+    [DataRow("javascript:void(0)", false)]
+    [DataRow("https://a.test/", true)]
+    [DataRow("http://a.test/", false)]
+    [DataRow("http://127.0.0.1/", true)]
+    public void Urls_are_potentially_trustworthy_by_url_then_by_origin(string url, bool trustworthy) =>
+        UrlParser.Parse(url).Value.IsPotentiallyTrustworthy.Should().Be(trustworthy);
+
+    private const string SecureContextsUrl = "https://w3c.github.io/webappsec-secure-contexts/#is-origin-trustworthy";
+
     private static Origin Of(string url) => Origin.Of(UrlParser.Parse(url).Value);
 }

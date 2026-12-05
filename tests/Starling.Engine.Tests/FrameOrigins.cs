@@ -30,6 +30,10 @@ internal sealed class FrameOrigins : IDisposable
     /// <summary>Paths requested from either server, in order.</summary>
     public ConcurrentQueue<string> Requests { get; } = new();
 
+    /// <summary>The value of the <c>Origin</c> header of each request by path, or
+    /// an empty string when the request had none.</summary>
+    public ConcurrentDictionary<string, string> OriginHeaders { get; } = new();
+
     public static async Task<FrameOrigins> StartAsync()
     {
         var pages = new FrameOrigins[1];
@@ -55,6 +59,7 @@ internal sealed class FrameOrigins : IDisposable
     {
         var path = request.Split("\r\n")[0].Split(' ')[1];
         Requests.Enqueue(path);
+        OriginHeaders[path] = HeaderValue(request, "Origin");
         var query = path.IndexOf('?', StringComparison.Ordinal);
         var key = query < 0 ? path : path[..query];
         if (!pages.TryGetValue(key, out var page))
@@ -67,6 +72,20 @@ internal sealed class FrameOrigins : IDisposable
         var head = Encoding.ASCII.GetBytes(
             $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\n{page.Headers}Content-Length: {body.Length}\r\nConnection: close\r\n\r\n");
         return [.. head, .. body];
+    }
+
+    private static string HeaderValue(string request, string name)
+    {
+        foreach (var line in request.Split("\r\n"))
+        {
+            var colon = line.IndexOf(':', StringComparison.Ordinal);
+            if (colon > 0 && line.AsSpan(0, colon).Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return line[(colon + 1)..].Trim();
+            }
+        }
+
+        return "";
     }
 
     public void Dispose()

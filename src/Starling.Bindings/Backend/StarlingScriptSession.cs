@@ -53,6 +53,10 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly IDisposable _animationClock;
     private readonly ScriptSessionOptions _options;
     private readonly StarlingScriptSession? _parent;
+
+    // HTML "scripting is disabled": the document's flags are fixed when it is created,
+    // and a session serves one document.
+    private readonly bool _scriptingDisabled;
     private readonly List<StarlingScriptSession> _frames = [];
     private readonly Lock _frameLoadLock = new();
     private readonly List<Task> _frameFetches = [];
@@ -87,6 +91,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _options = options;
         _parent = parent;
         _document = options.Document;
+        _scriptingDisabled = DocumentSandboxing.ScriptingDisabled(_document);
         _baseUrl = options.BaseUrl;
         _fetcher = options.Fetcher;
         _loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
@@ -170,13 +175,20 @@ internal sealed class StarlingScriptSession : IScriptSession
             (url, cors, metadata, csp, token) => _fetcher(url, cors, metadata, csp, token),
             () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             RunModuleScriptAsync);
-        ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
+        ScriptSrcHook.Register(_runtime.Realm, script =>
+        {
+            if (!_scriptingDisabled)
+            {
+                _dynamicRunner.OnSrcSet(script);
+            }
+        });
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode,
         // with the nonce of the script element whose graph is being fetched.
         _moduleHost = new StarlingModuleHost(_baseUrl,
-            (url, token) => _fetcher(url, CorsSettings.Anonymous, new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
-                EnvironmentPolicies.Of(_runtime.Realm, _document), token),
+            async (url, token) => (await _fetcher(url, CorsSettings.Anonymous,
+                new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, _graphNonce, Net.Csp.ParserMetadata.NotParserInserted),
+                EnvironmentPolicies.Of(_runtime.Realm, _document), token).ConfigureAwait(false))?.Text,
             options.Http,
             () => EnvironmentPolicies.Of(_runtime.Realm, _document));
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
@@ -206,9 +218,10 @@ internal sealed class StarlingScriptSession : IScriptSession
             Document = context.Document,
             BaseUrl = url,
             LayoutHost = null,
-            WindowState = _options.WindowState.ForFrame(context.DocumentUrl),
+            WindowState = _options.WindowState.ForFrame(context.Context),
             ViewportWidth = width,
             ViewportHeight = height,
+            CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
         }, this);
         _frames.Add(frame);
         // HTML "prepare the script element" for scripts that frame script inserts.
@@ -377,14 +390,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         },
         RunBlockingExternalScript = script =>
         {
-            if (IsClassicJavascriptType(script))
+            if (!_scriptingDisabled && IsClassicJavascriptType(script))
             {
                 CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
             }
         },
         QueueExternalScript = script =>
         {
-            if (IsClassicJavascriptType(script))
+            if (!_scriptingDisabled && IsClassicJavascriptType(script))
             {
                 _dynamicRunner.EnqueueParserInserted(script);
             }
@@ -426,9 +439,15 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     private static int s_scriptDumpSeq;
 
-    public void RunClassicScript(string source, string label, Element? element = null)
+    public void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false)
     {
         ArgumentNullException.ThrowIfNull(source);
+        // HTML "run a classic script": a script does not run while scripting is disabled.
+        if (_scriptingDisabled)
+        {
+            return;
+        }
+
         // Per-script span so `STARLING_DIAG_TRACE=1` reveals which inline tag
         // or external URL is responsible for the run_scripts wall time. The
         // label is the source url (or "<inline>") set by the engine.
@@ -483,7 +502,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             // HTML §8.1.4.4 step 7: report the exception. A canceled error
             // event leaves nothing for the host to log.
-            if (!ErrorReporting.FireError(_runtime.Realm, ex.Value, ex))
+            var canceled = mutedErrors ? ErrorReporting.FireMutedError(_runtime.Realm) : ErrorReporting.FireError(_runtime.Realm, ex.Value, ex);
+            if (!canceled)
             {
                 throw new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
             }
@@ -533,6 +553,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
+        if (_scriptingDisabled)
+        {
+            return;
+        }
 
         // Entry modules with a real URL load from that URL; an inline module
         // (url == baseUrl with source provided) is registered under a synthetic
@@ -944,7 +968,9 @@ internal sealed class StarlingScriptSession : IScriptSession
         // HTML §4.12.1 "prepare the script element" step 1: a started script
         // (parser batch, fragment parser, or an earlier insertion) never runs
         // again.
-        if (script.ScriptAlreadyStarted)
+        // HTML "prepare the script element": a script of a document whose scripting is
+        // disabled is neither fetched nor run.
+        if (script.ScriptAlreadyStarted || _scriptingDisabled)
         {
             return;
         }
@@ -1230,6 +1256,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _loop.Discard();
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
+        CanvasBindings.EndRealm(_runtime.Realm);
         WindowBinding.ReleaseLocks(_runtime);
         IFrameBinding.EndFrames(_document);
         WorkerBinding.Shutdown(_runtime);

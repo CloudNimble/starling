@@ -36,40 +36,47 @@ public sealed record ImageBitmapOptions(ImageOrientation Orientation, ResizeQual
 /// <summary>HTML §8.10 <c>ImageBitmap</c>: pixels that draw without waiting.</summary>
 public sealed class ImageBitmap
 {
-    private CanvasImage? _image;
+    private readonly PixelLease<DecodedImage> _pixels;
+    private readonly bool _originClean;
 
-    private ImageBitmap(CanvasImage image)
+    private ImageBitmap(PixelLease<DecodedImage> pixels, bool originClean)
     {
-        _image = image;
+        _pixels = pixels;
+        _originClean = originClean;
     }
 
     /// <summary>The width in pixels, 0 once closed.</summary>
-    public int Width => _image?.Image.IntrinsicWidth ?? 0;
+    public int Width => _pixels.Pixels?.IntrinsicWidth ?? 0;
 
     /// <summary>The height in pixels, 0 once closed.</summary>
-    public int Height => _image?.Image.IntrinsicHeight ?? 0;
+    public int Height => _pixels.Pixels?.IntrinsicHeight ?? 0;
 
-    /// <summary>A bitmap that owns <paramref name="image"/> as it is.</summary>
-    internal static ImageBitmap Wrap(CanvasImage image) => new(image);
+    /// <summary>A bitmap that owns the leased pixels as they are.</summary>
+    internal static ImageBitmap Wrap(PixelLease<DecodedImage> pixels, bool originClean) => new(pixels, originClean);
 
-    /// <summary>The pixels, or null once closed.</summary>
-    internal CanvasImage? Image => _image;
+    /// <summary>The pixels, or null once closed or once the realm that made
+    /// the bitmap is gone.</summary>
+    internal CanvasImage? Image => _pixels.Pixels is { } image ? new CanvasImage(image, _originClean) : null;
 
-    /// <summary>Releases the pixels. Drawing the bitmap then throws <c>InvalidStateError</c>.</summary>
-    public void Close() => _image = null;
+    /// <summary>HTML §8.10 <c>close()</c>: releases the pixels and their
+    /// charge. Drawing the bitmap then throws <c>InvalidStateError</c>.</summary>
+    public void Close() => _pixels.Release();
+
+    internal static long BytesOf(DecodedImage image) => (long)image.Width * image.Height * 4;
 
     /// <summary>
     /// HTML §8.10 <c>createImageBitmap</c> steps after the source is usable:
     /// crops <paramref name="source"/> to <paramref name="crop"/> (the whole
     /// image when null), resizes and flips it. Pixels of the crop outside the
-    /// image are transparent black. Throws <c>InvalidStateError</c> when the
-    /// output is too large to hold.
+    /// image are transparent black. The bitmap is charged to the host's
+    /// pixels. Throws <c>InvalidStateError</c> when the output is too large to
+    /// hold or the budget has no room for it.
     /// </summary>
-    public static ImageBitmap Create(CanvasImage source, CanvasRect? crop, ImageBitmapOptions options, ICanvasRasterizer rasterizer)
+    public static ImageBitmap Create(CanvasImage source, CanvasRect? crop, ImageBitmapOptions options, CanvasHost host)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(rasterizer);
+        ArgumentNullException.ThrowIfNull(host);
         var image = source.Image;
         var from = crop ?? new CanvasRect(0, 0, image.IntrinsicWidth, image.IntrinsicHeight);
         var fromWidth = Math.Abs(from.Width);
@@ -81,17 +88,23 @@ public sealed class ImageBitmap
             throw DomException.Create("InvalidStateError", "The ImageBitmap is too large to allocate.");
         }
 
-        if (crop is null && options.ResizeWidth is null && options.ResizeHeight is null && options.Orientation == ImageOrientation.FromImage)
-        {
-            return new ImageBitmap(source);
-        }
+        // The source pixels never change, so an uncropped bitmap shares them.
+        // Pixels another holder pays for are not charged again.
+        var lease = crop is null && options.ResizeWidth is null && options.ResizeHeight is null && options.Orientation == ImageOrientation.FromImage
+            ? host.Pixels.TryLease(image, BytesOf(image))
+            : host.Pixels.TryLease((long)width * (long)height * 4, () => Draw(image, from, (int)width, (int)height, options, host.Rasterizer));
+        return lease is null
+            ? throw DomException.Create("InvalidStateError", "The page has no room for the ImageBitmap.")
+            : new ImageBitmap(lease, source.OriginClean);
+    }
 
-        var (outputWidth, outputHeight) = ((int)width, (int)height);
-        var surface = rasterizer.CreateSurface(outputWidth, outputHeight, opaque: false);
-        if (CanvasSources.Clip(image, from, new CanvasRect(0, 0, outputWidth, outputHeight)) is var (clippedFrom, clippedTo))
+    private static DecodedImage Draw(DecodedImage image, CanvasRect from, int width, int height, ImageBitmapOptions options, ICanvasRasterizer rasterizer)
+    {
+        var surface = rasterizer.CreateSurface(width, height, opaque: false);
+        if (CanvasSources.Clip(image, from, new CanvasRect(0, 0, width, height)) is var (clippedFrom, clippedTo))
         {
             var transform = options.Orientation == ImageOrientation.FlipY
-                ? new CanvasMatrix(1, 0, 0, -1, 0, outputHeight)
+                ? new CanvasMatrix(1, 0, 0, -1, 0, height)
                 : CanvasMatrix.Identity;
             surface.DrawImage(image, clippedFrom, clippedTo, new CanvasDrawState(transform, 1, CanvasCompositeOperation.SourceOver)
             {
@@ -99,7 +112,7 @@ public sealed class ImageBitmap
             });
         }
 
-        return new ImageBitmap(new CanvasImage(surface.Snapshot(), source.OriginClean));
+        return surface.Snapshot();
     }
 
     /// <summary>A bitmap of an <c>ImageData</c>'s pixels as they are now.

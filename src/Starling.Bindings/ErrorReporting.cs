@@ -114,6 +114,11 @@ internal static class ErrorReporting
     /// error is being reported is not reported again.</summary>
     public static bool FireError(JsRealm realm, JsValue error, JsThrow? thrown) => Fire(realm, ErrorEventFor(error, thrown));
 
+    /// <summary>"Report an exception" for a script with muted errors: the event
+    /// carries no message, location or error from the script. Returns true when
+    /// a handler canceled it.</summary>
+    public static bool FireMutedError(JsRealm realm) => Fire(realm, ErrorEventFor(new ErrorInfo("Script error.", "", 0, 0), JsValue.Null));
+
     /// <summary>Report an error that the platform raises with no thrown value:
     /// fire <c>error</c> at the global with <paramref name="message"/>, then
     /// write it to the console unless a handler canceled the event.</summary>

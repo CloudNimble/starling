@@ -435,6 +435,10 @@ public sealed class LocalFileSubresourceTests
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
         (await SettleAsync(session)).Should().Be("classic module inserted ");
+        // A sheet added by a load handler loads in the background, so it
+        // applies on a frame after its fetch settles.
+        await session.WaitForResourceFetchesAsync();
+        await session.AdvanceAsync();
         (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().Be("rgb(0, 0, 255)");
         (await session.GetComputedStyleAsync("#late", PropertyId.BackgroundColor)).Should().Be("rgb(0, 128, 0)");
     }

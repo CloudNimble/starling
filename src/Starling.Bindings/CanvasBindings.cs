@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Common.Canvas;
+using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Html.Canvas;
 using Starling.Js.Intrinsics;
@@ -18,7 +19,11 @@ internal static partial class CanvasBindings
     private const double MinLong = int.MinValue;
     private const double MaxLong = int.MaxValue;
 
+    // The image data budget of a realm whose host gives its window no canvases.
+    private const long HostlessPixelBytes = 512L * 1024 * 1024;
+
     private static readonly ConditionalWeakTable<JsRealm, CanvasHost> Hosts = new();
+    private static readonly ConditionalWeakTable<JsRealm, PixelScope> HostlessPixels = new();
     private static readonly ConditionalWeakTable<ImageData, JsTypedArray> DataArrays = new();
 
     /// <summary>Gives the realm's canvases a host. Without one,
@@ -61,6 +66,30 @@ internal static partial class CanvasBindings
             : null;
 
     internal static CanvasHost? HostForRealm(JsRealm realm) => Hosts.TryGetValue(realm, out var host) ? host : null;
+
+    /// <summary>The host for a frame of <paramref name="parent"/>: the parent's,
+    /// with a scope of its own on the same pixel budget.</summary>
+    internal static CanvasHost? HostForFrame(JsRealm parent) =>
+        HostForRealm(parent) is { } host ? host with { Pixels = host.Pixels.CreateChild() } : null;
+
+    /// <summary>Releases the pixels the realm's canvases, bitmaps and patterns
+    /// hold, when its window or frame goes away. Its image data passes to the
+    /// parent realm, which may still reach it.</summary>
+    internal static void EndRealm(JsRealm realm)
+    {
+        if (HostForRealm(realm) is { } host)
+        {
+            host.Pixels.End();
+        }
+
+        if (HostlessPixels.TryGetValue(realm, out var hostless))
+        {
+            hostless.End();
+        }
+    }
+
+    private static PixelScope PixelsForRealm(JsRealm realm) => HostForRealm(realm)?.Pixels
+        ?? HostlessPixels.GetValue(realm, static _ => new PixelScope(new PixelBudget(HostlessPixelBytes)));
 
     private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)
     {
@@ -411,7 +440,7 @@ internal static partial class CanvasBindings
         var sw = AbstractOperations.ToUint32(realm, args[0]);
         var sh = AbstractOperations.ToUint32(realm, args[1]);
         var space = ToImageDataSettings(realm, IdlMarshal.Argument(args, 2));
-        return () => Translating(realm, () => ShareWithScript(realm, ImageData.Create(sw, sh, space ?? PredefinedColorSpace.Srgb)));
+        return () => Translating(realm, () => ShareWithScript(realm, ImageData.Create(sw, sh, space ?? PredefinedColorSpace.Srgb, PixelsForRealm(realm))));
     }
 
     private static partial Func<Path2D> ConstructPath2D(JsRealm realm, JsValue[] args)
@@ -646,7 +675,7 @@ internal static partial class CanvasBindings
         }
 
         var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "InvalidStateError", "This window cannot create bitmaps.");
-        return Translating(realm, () => ImageBitmap.Create(ToBitmapSource(realm, host, source), crop, options, host.Rasterizer));
+        return Translating(realm, () => ImageBitmap.Create(ToBitmapSource(realm, host, source), crop, options, host));
     }
 
     private static CanvasImage ToBitmapSource(JsRealm realm, CanvasHost host, JsValue value)
@@ -806,12 +835,14 @@ internal static partial class CanvasBindings
     };
 
     // HTML §4.12.5.1.17: the pixels of a new ImageData live in the script's
-    // Uint8ClampedArray. This copies them there once.
+    // Uint8ClampedArray. Leased pixels become its buffer as they are.
     private static JsValue WrapImageData(JsRealm realm, ImageData native) => IdlInterfaces.Wrap(realm, ShareWithScript(realm, native));
 
     private static ImageData ShareWithScript(JsRealm realm, ImageData native)
     {
-        var array = TypedArrayCtors.Create(realm, JsTypedArrayKind.Uint8Clamped, native.Pixels);
+        var leased = native.Data as LeasedImageDataPixels
+            ?? throw new InvalidOperationException("Image data made by the engine is leased.");
+        var array = TypedArrayCtors.Create(realm, JsTypedArrayKind.Uint8Clamped, new LeasedStorage(leased.Lease));
         var shared = ImageData.Wrap(new TypedArrayPixels(array), native.Width, native.Height, native.ColorSpace);
         DataArrays.AddOrUpdate(shared, array);
         return shared;
@@ -913,6 +944,17 @@ internal static partial class CanvasBindings
         }
 
         return values;
+    }
+
+    // Leased image data bytes as an ArrayBuffer's. Detaching the buffer, as a
+    // transfer does after copying them, releases the lease.
+    private sealed class LeasedStorage(PixelLease<byte[]> lease) : IJsArrayBufferStorage, IDisposable
+    {
+        public int ByteLength => lease.Pixels?.Length ?? 0;
+
+        public Span<byte> GetSpan() => lease.Pixels;
+
+        public void Dispose() => lease.Release();
     }
 
     // The bytes of a script Uint8ClampedArray. A detached buffer has none.

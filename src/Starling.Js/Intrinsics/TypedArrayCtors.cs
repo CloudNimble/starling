@@ -513,6 +513,16 @@ public static class TypedArrayCtors
         return new JsTypedArray(IntrinsicCtor(realm, kind).Get("prototype").AsObject, kind, buffer, 0, length, lengthTracking: false, realm);
     }
 
+    /// <summary>A new typed array of <paramref name="kind"/> over a new
+    /// ArrayBuffer whose bytes are <paramref name="storage"/>, without copying.</summary>
+    public static JsTypedArray Create(JsRealm realm, JsTypedArrayKind kind, IJsArrayBufferStorage storage)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        var buffer = JsArrayBuffer.Wrap(realm.ArrayBufferPrototype, storage);
+        int length = storage.ByteLength / JsTypedArray.BytesPerElementOf(kind);
+        return new JsTypedArray(IntrinsicCtor(realm, kind).Get("prototype").AsObject, kind, buffer, 0, length, lengthTracking: false, realm);
+    }
+
     /// <summary>§23.2.4.4 ValidateTypedArray with read access.</summary>
     private static JsTypedArray ThisTA(JsRealm realm, JsValue thisV)
     {

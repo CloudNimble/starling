@@ -78,6 +78,10 @@ internal sealed class LinkResourceLoader
     private readonly List<ImportLoad> _imports = [];
     // The import rules already loaded or loading. Touched on the script thread only.
     private readonly ConditionalWeakTable<CssomImportRule, object> _requestedImports = new();
+    // The sheet of each <style> element at the last scan, and the sheets
+    // whose load or error event is still due. Touched on the script thread only.
+    private readonly ConditionalWeakTable<Element, CssomStyleSheet> _styleSheets = new();
+    private readonly List<(Element Style, CssomStyleSheet Sheet)> _styleEvents = [];
     private Document? _document;
     private long _scannedVersion = -1;
 
@@ -132,7 +136,7 @@ internal sealed class LinkResourceLoader
         {
             if (_pending.Count == 0 && _imports.Count == 0)
             {
-                return false;
+                return FireStyleEvents();
             }
 
             batch = [.. _pending];
@@ -155,6 +159,7 @@ internal sealed class LinkResourceLoader
             CompleteImport(import);
         }
 
+        FireStyleEvents();
         return true;
     }
 
@@ -229,17 +234,80 @@ internal sealed class LinkResourceLoader
             CompleteImport(import);
         }
 
-        if (done is null)
-        {
-            return imported is not null;
-        }
-
-        foreach (var request in done)
+        foreach (var request in done ?? [])
         {
             Complete(request);
         }
 
-        return true;
+        var fired = FireStyleEvents();
+        return done is not null || imported is not null || fired;
+    }
+
+    // HTML §4.2.6 "update a style block": each new sheet of a <style> element
+    // fires load once its imports settle, or error when one failed. An
+    // ignored import, such as a cycle, is not a failure.
+    private void ScanStyles(Document document)
+    {
+        foreach (var style in document.GetElementsByTagName("style"))
+        {
+            if (style.Sheet is not { } sheet || (_styleSheets.TryGetValue(style, out var seen) && ReferenceEquals(seen, sheet)))
+            {
+                continue;
+            }
+
+            _styleSheets.AddOrUpdate(style, sheet);
+            _styleEvents.Add((style, sheet));
+        }
+    }
+
+    private bool FireStyleEvents()
+    {
+        if (_styleEvents.Count == 0)
+        {
+            return false;
+        }
+
+        HashSet<CssomStyleSheet> loading;
+        lock (_pending)
+        {
+            loading = new HashSet<CssomStyleSheet>(_imports.Select(static i => Root(i.Sheet)), ReferenceEqualityComparer.Instance);
+        }
+
+        var due = new List<(Element Style, CssomStyleSheet Sheet)>();
+        for (var i = 0; i < _styleEvents.Count;)
+        {
+            var (style, sheet) = _styleEvents[i];
+            var superseded = !style.IsConnected || !ReferenceEquals(style.Sheet, sheet);
+            if (superseded || !loading.Contains(sheet))
+            {
+                _styleEvents.RemoveAt(i);
+                if (!superseded)
+                {
+                    due.Add((style, sheet));
+                }
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        foreach (var (style, sheet) in due)
+        {
+            _session.DispatchEvent(style, new Event(CssImportLoader.HasFailedImport(sheet) ? "error" : "load"));
+        }
+
+        return due.Count > 0;
+
+        static CssomStyleSheet Root(CssomStyleSheet sheet)
+        {
+            while (sheet.ParentStyleSheet is { } parent)
+            {
+                sheet = parent;
+            }
+
+            return sheet;
+        }
     }
 
     private void Process(Element link)
@@ -429,6 +497,7 @@ internal sealed class LinkResourceLoader
 
         _scannedVersion = document.MutationVersion;
         AbortDisconnectedLinks();
+        ScanStyles(document);
         var rules = CssImportLoader.ImportRules(document.StyleSheets).ToList();
         CancelDetachedImports([.. document.StyleSheets, .. rules.Select(static r => r.Sheet)]);
         foreach (var (sheet, rule) in rules)

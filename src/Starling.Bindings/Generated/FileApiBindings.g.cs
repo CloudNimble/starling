@@ -27,8 +27,14 @@ internal static partial class FileApiBindings
         InstallDataTransferItem(realm);
         InstallDragEvent(realm);
         InstallClipboardEvent(realm);
-        InstallClipboardItem(realm);
-        InstallClipboard(realm);
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallClipboardItem(realm);
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallClipboard(realm);
+        }
         InstallHTMLInputElement(realm);
         IdlInterfaces.RegisterWrapper<WebFileList>(realm, (proto, self) => FileListProperties.Wrap(realm, proto, self));
         IdlInterfaces.RegisterWrapper<DataTransferItemList>(realm, (proto, self) => DataTransferItemListProperties.Wrap(realm, proto, self));

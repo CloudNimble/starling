@@ -27,7 +27,7 @@ public sealed class ParserIsValueTests
     {
         var document = FrameDocumentParser.Parse(
             new DecodedHtml("""<html xmlns="http://www.w3.org/1999/xhtml"><body><button is="x-button" id="b">b</button></body></html>""", "UTF-8"),
-            "application/xhtml+xml");
+            "application/xhtml+xml", SandboxingFlagSet.None);
 
         Element(document, "b").IsValue.Should().Be("x-button");
     }

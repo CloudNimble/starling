@@ -395,11 +395,11 @@ public sealed class ImportMapTests
             _http.Dispose();
         }
 
-        private Task<string?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
+        private Task<ScriptSource?> Fetch(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
         {
             var key = url.ToString();
             Fetched.Add(key);
-            return Task.FromResult(Modules.GetValueOrDefault(key));
+            return Task.FromResult(Modules.GetValueOrDefault(key) is { } text ? new ScriptSource(text, false) : null);
         }
     }
 }

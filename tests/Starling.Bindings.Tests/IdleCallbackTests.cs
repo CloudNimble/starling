@@ -199,8 +199,8 @@ public sealed class IdleCallbackTests
 
         var url = global::Starling.Url.UrlParser.Parse("https://example.com/").Value!;
 
-        static Task<string?> Fetch(global::Starling.Url.Url url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
-            => Task.FromResult<string?>(null);
+        static Task<ScriptSource?> Fetch(global::Starling.Url.Url url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
+            => Task.FromResult<ScriptSource?>(null);
 
         var options = new ScriptSessionOptions(
             Document: doc,

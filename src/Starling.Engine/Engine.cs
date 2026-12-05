@@ -259,7 +259,8 @@ public sealed partial class StarlingEngine
         }
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
-        using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0));
+        var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
+        using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0, pagePixels), pagePixels);
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client);
 
@@ -749,7 +750,8 @@ public sealed partial class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0));
+            var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
+            var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0, pagePixels), pagePixels);
             var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
@@ -873,11 +875,13 @@ public sealed partial class StarlingEngine
 
                     // Re-fetch resources a script run injected (new <img> / <link>),
                     // plus CSS background images, before laying out for paint.
-                    async Task FetchInjectedAndBackgroundsAsync()
+                    // A live page's link loader owns its sheets, so it skips the
+                    // sheet fetch, which would wait for sheets added after load.
+                    async Task FetchInjectedAndBackgroundsAsync(bool fetchSheets)
                     {
                         await Task.WhenAll(
                             images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
-                            stylesheets.FetchAllAsync(doc, baseUrl: u, ct)
+                            fetchSheets ? stylesheets.FetchAllAsync(doc, baseUrl: u, ct) : Task.CompletedTask
                         ).ConfigureAwait(false);
                         await images
                             .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)
@@ -981,7 +985,7 @@ public sealed partial class StarlingEngine
                             // Deferred scripts settle here, after first paint.
                             using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
                             {
-                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
+                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
                             }
 
                             // Keep the realm LIVE past load: instead of tearing the
@@ -1018,7 +1022,7 @@ public sealed partial class StarlingEngine
                             // successor. Relayout transfers page1's shared resources
                             // to it and marks page1 inert, so the caller can dispose
                             // page1 safely.
-                            await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
+                            await FetchInjectedAndBackgroundsAsync(fetchSheets: false).ConfigureAwait(false);
                             var (root2, style2) = _painter.LayoutDocumentWithStyle(
                                 doc, viewport, options.FontSize, images, stylesheets.Resolve, webFonts, nowMs: null,
                                 options.PreferredColorScheme, options.DeviceScaleFactor, ct, scrollState);
@@ -1042,7 +1046,7 @@ public sealed partial class StarlingEngine
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
                         await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
-                        await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
+                        await FetchInjectedAndBackgroundsAsync(fetchSheets: true).ConfigureAwait(false);
                     }
                     else
                     {
@@ -1404,7 +1408,7 @@ public sealed partial class StarlingEngine
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
-            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, fonts, ct).ConfigureAwait(false);
+            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, awaitLateSheets: true, fonts, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1603,12 +1607,15 @@ public sealed partial class StarlingEngine
     /// async-work pump (fetch/XHR completions, microtasks, simulated timers/rAF,
     /// and src-triggered dynamic scripts), the <c>load</c> event, and a final
     /// pump. This is where analytics/beacon work and lazily-injected scripts
-    /// settle.
+    /// settle. Sheets that load handlers add are awaited only when
+    /// <paramref name="awaitLateSheets"/> holds, as a one-shot render needs.
+    /// A live page loads them in the background instead.
     /// </summary>
     private async Task RunDeferredScriptsAsync(
         ScriptSession s,
         bool deferAsync,
         bool runParserDeferred,
+        bool awaitLateSheets,
         UsedFontFaceLoads fonts,
         CancellationToken ct)
     {
@@ -1633,7 +1640,7 @@ public sealed partial class StarlingEngine
         // re-pumping after each settles. Sequential bundle loaders chain off
         // `load`, so this loop is what lets bundle #2..N run after #1.
         var clock = new SettleClock(s.Session.ClockMilliseconds);
-        await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
+        await PumpToQuiescenceAsync(s, clock, awaitLinks: true, ct).ConfigureAwait(false);
         var tPump1 = sw.ElapsedMilliseconds;
 
         // load event after subresources have settled, then one more drain pass
@@ -1641,7 +1648,7 @@ public sealed partial class StarlingEngine
         s.Session.SetDocumentReadiness(DocumentReadyState.Complete);
         s.Session.FireLoad();
         var tFireLoad = sw.ElapsedMilliseconds;
-        await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
+        await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
 
         // Faces of @font-face rules that script added load once text uses
         // them; each load lets script settle its promises and may reveal text
@@ -1649,7 +1656,7 @@ public sealed partial class StarlingEngine
         // faces that were still unloaded.
         for (var round = 0; round < MaxFontLoadRounds && await fonts.LoadAsync(ct).ConfigureAwait(false); round++)
         {
-            await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
+            await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
         }
 
         StarlingEngineLog.DeferredSummary(_log, tParserDeferred, tAsync - tParserDeferred,
@@ -1778,12 +1785,12 @@ public sealed partial class StarlingEngine
             if (script.Disposition == ScriptDisposition.None)
             {
                 using var parserScript = markup.EnterPageParserScript(script.Element, external: !script.IsInline);
-                s.Session.RunClassicScript(script.Source, label, script.Element);
+                s.Session.RunClassicScript(script.Source, label, script.Element, script.MutedErrors);
             }
             else
             {
                 using var external = markup.EnterExternalScript();
-                s.Session.RunClassicScript(script.Source, label, script.Element);
+                s.Session.RunClassicScript(script.Source, label, script.Element, script.MutedErrors);
             }
 
             StarlingTelemetry.Counter("engine.script.ok", 1);
@@ -1882,7 +1889,7 @@ public sealed partial class StarlingEngine
     /// report idle. <paramref name="clock"/> bounds how far they move the
     /// simulated clock before the page is handed to the live phase.
     /// </summary>
-    private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, CancellationToken ct)
+    private async Task PumpToQuiescenceAsync(ScriptSession s, SettleClock clock, bool awaitLinks, CancellationToken ct)
     {
         // Hard wall-clock cap for each settle pass. Overridable via
         // STARLING_PUMP_MAX_MS for content-heavy SPAs whose data XHRs need longer than the default.
@@ -1902,8 +1909,9 @@ public sealed partial class StarlingEngine
 
             // Link loads complete before the clock advances, for the reason
             // dynamic scripts do: a chunk loader's watchdog timer must not win
-            // against the network.
-            if (await s.Links.DrainAsync().ConfigureAwait(false))
+            // against the network. Without awaitLinks only the loads that
+            // already finished complete, and the rest stay in the background.
+            if (awaitLinks ? await s.Links.DrainAsync().ConfigureAwait(false) : s.Links.CompleteFinished())
             {
                 continue;
             }

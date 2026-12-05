@@ -99,9 +99,11 @@ public static class WorkerScriptFetch
             return FromBlob(url, blob, clientOrigin, kind);
         }
 
+        // A worker script fetch is same-origin or CORS, and no client origin
+        // matches a file: response, so it fails without touching the file system.
         if (url.IsFile)
         {
-            return clientUrl.IsFile ? await FetchFileAsync(url, kind, ct).ConfigureAwait(false) : Fail($"{url} is a local file and the client is not");
+            return Fail($"{url} is a local file, which no client may fetch as a worker script");
         }
 
         if (!url.IsHttp && !url.IsHttps)
@@ -190,39 +192,7 @@ public static class WorkerScriptFetch
         return Checked(url, blob.Blob.Type, blob.Blob.Bytes.ToArray(), kind, null);
     }
 
-    private static async Task<Result<WorkerScript, string>> FetchFileAsync(StarlingUrl url, WorkerScriptKind kind, CancellationToken ct)
-    {
-        var path = url.ToFileSystemPath();
-        if (!File.Exists(path))
-        {
-            return Fail($"File not found: {path}");
-        }
-
-        if (new FileInfo(path).Length > MaxScriptBytes)
-        {
-            return Fail($"{path} is larger than {MaxScriptBytes} bytes");
-        }
-
-        byte[] bytes;
-        try
-        {
-            bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-        }
-        catch (IOException ex)
-        {
-            return Fail(ex.Message);
-        }
-
-        // A file has no Content-Type. Fetch leaves file: responses to the
-        // implementation, which types a script file by its extension.
-        var extension = Path.GetExtension(path);
-        var type = extension.Equals(".js", StringComparison.OrdinalIgnoreCase) || extension.Equals(".mjs", StringComparison.OrdinalIgnoreCase)
-            ? "text/javascript"
-            : null;
-        return Checked(url, type, bytes, kind, null);
-    }
-
-    // Only an HTTP response has headers, so policies is empty for any other.
+    // Only an HTTP response has headers, so policies is null for any other.
     private static Result<WorkerScript, string> Checked(
         StarlingUrl url, string? contentType, byte[] body, WorkerScriptKind kind, ImmutableArray<ContentSecurityPolicy>? policies)
     {

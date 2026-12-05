@@ -227,6 +227,7 @@ public static class WorkerBinding
         {
             ScriptBlob = parsed.Value.IsBlob ? FileApiBinding.ResolveSameOrigin(realm, parsed.Value) : null,
             CreatorPolicies = EnvironmentPolicies.ForRequest(realm, page.Document),
+            IsSecureContext = EnvironmentOrigins.IsSecureContext(realm),
         };
         return () =>
         {

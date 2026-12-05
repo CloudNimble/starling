@@ -147,7 +147,7 @@ public static partial class IFrameBinding
     /// </summary>
     public static BrowsingContext EnsureContext(Element frame) => Contexts.GetValue(frame, static element =>
     {
-        var context = new BrowsingContext(new FrameContext(element));
+        var context = new BrowsingContext(new FrameContext(element, DocumentSandboxing.CreationFlags(element)));
         if (element.OwnerDocument is { } owner)
         {
             owner.FrameElementRemoved ??= FrameRemoved;
@@ -214,6 +214,7 @@ public static partial class IFrameBinding
     {
         BroadcastChannelBinding.Shutdown(runtime);
         WindowBinding.ReleaseLocks(runtime);
+        CanvasBindings.EndRealm(runtime.Realm);
         Backend.StarlingScriptSession.EndFrameWindow(runtime.Realm);
     }
 
@@ -253,12 +254,12 @@ public static partial class IFrameBinding
         return null;
     }
 
-    private static void AssignDocument(BrowsingContext ctx, Document doc, string url)
+    private static void AssignDocument(BrowsingContext ctx, Document doc, string url, SandboxingFlagSet sandboxingFlags)
     {
         WindowBinding.DeactivateDocument(ctx.Document);
         EndWindows(ctx.Document, ctx);
 
-        ctx.Context.Replace(doc, url);
+        ctx.Context.Replace(doc, url, sandboxingFlags);
         ctx.Runtime = null;
     }
 
@@ -286,7 +287,7 @@ public static partial class IFrameBinding
             return;
         }
 
-        var state = parent.State.ForFrame(ctx.DocumentUrl);
+        var state = parent.State.ForFrame(ctx.Context);
         JsRuntime runtime;
         if (WindowFactories.TryGetValue(parent.Realm, out var create))
         {
@@ -298,7 +299,7 @@ public static partial class IFrameBinding
             WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
                 HttpClient: parent.Http)
             {
-                CanvasHost = CanvasBindings.HostForRealm(parent.Realm),
+                CanvasHost = CanvasBindings.HostForFrame(parent.Realm),
             });
         }
 
@@ -383,12 +384,13 @@ public static partial class IFrameBinding
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayRead(parentEnv.DocumentUrl, resolved))
         {
             // HTML "display an error": the error document completes like any other, so
             // the frame fires load whether or not the path exists.
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-            ShowErrorDocument(EnsureContext(frame));
+            ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
             if (WindowEventLoop.For(parentRealm) is { } errorLoop)
             {
                 errorLoop.Post(() => FireLoad(parentRealm, frame));
@@ -403,7 +405,7 @@ public static partial class IFrameBinding
 
         if (!MayLoad(frame, resolved))
         {
-            ShowRefusal(frame);
+            ShowRefusal(frame, sandboxingFlags);
             return;
         }
 
@@ -449,11 +451,11 @@ public static partial class IFrameBinding
 
                     if (refused)
                     {
-                        ShowErrorDocument(ctx);
+                        ShowErrorDocument(ctx, sandboxingFlags);
                     }
                     else if (body is not null)
                     {
-                        LoadIntoFrame(ctx, parentEnv, resolved, body);
+                        LoadIntoFrame(ctx, parentEnv, resolved, body, sandboxingFlags);
                     }
 
                     FireLoad(parentRealm, frame);
@@ -496,31 +498,31 @@ public static partial class IFrameBinding
     // A load that the page may not make leaves a new frame unloaded on its initial
     // about:blank. A frame that already shows a document shows an error document
     // instead, so the old one is never read as the refused one.
-    private static void ShowRefusal(Element frame)
+    private static void ShowRefusal(Element frame, SandboxingFlagSet sandboxingFlags)
     {
         if (TryGetContext(frame) is { } context && context.DocumentUrl != "about:blank")
         {
-            ShowErrorDocument(context);
+            ShowErrorDocument(context, sandboxingFlags);
         }
     }
 
     // HTML "display an error": an empty document with an opaque origin.
-    private static void ShowErrorDocument(BrowsingContext context)
+    private static void ShowErrorDocument(BrowsingContext context, SandboxingFlagSet sandboxingFlags)
     {
         var document = Html.HtmlParser.Parse("<!DOCTYPE html><html><head></head><body></body></html>", scriptingEnabled: false);
         EnvironmentOrigins.Set(document, Url.Origin.NewOpaque());
         ErrorDocuments.AddOrUpdate(document, ErrorDocumentMark);
-        AssignDocument(context, document, "about:blank");
+        AssignDocument(context, document, "about:blank", sandboxingFlags);
     }
 
     private static Net.Csp.RequestDestination FrameDestination(Element frame) =>
         frame.LocalName == "frame" ? Net.Csp.RequestDestination.Frame : Net.Csp.RequestDestination.IFrame;
 
     private static void LoadIntoFrame(
-        BrowsingContext ctx, ParentEnv parent, string url, FrameResources.FrameDocument body)
+        BrowsingContext ctx, ParentEnv parent, string url, FrameResources.FrameDocument body, SandboxingFlagSet sandboxingFlags)
     {
-        var document = FrameDocumentParser.Parse(body.Document, body.ContentType);
-        AssignDocument(ctx, document, url);
+        var document = FrameDocumentParser.Parse(body.Document, body.ContentType, sandboxingFlags);
+        AssignDocument(ctx, document, url, sandboxingFlags);
         EnvironmentPolicies.OpenForResponse(document, url, body.Policies);
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
@@ -543,7 +545,9 @@ public static partial class IFrameBinding
     /// scripts) doesn't need them.</summary>
     private static void ExecuteFrameScripts(BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session)
     {
-        if (ctx.Runtime is null)
+        // HTML "prepare the script element": a script of a document whose scripting is
+        // disabled is not fetched or run.
+        if (ctx.Runtime is null || DocumentSandboxing.ScriptingDisabled(ctx.Document))
         {
             return;
         }
@@ -653,17 +657,18 @@ public static partial class IFrameBinding
 
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        var sandboxingFlags = DocumentSandboxing.CreationFlags(frame);
         if (!MayRead(parentEnv.DocumentUrl, resolved))
         {
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-            ShowErrorDocument(EnsureContext(frame));
+            ShowErrorDocument(EnsureContext(frame), sandboxingFlags);
             FireLoad(parentRealm, frame);
             return;
         }
 
         if (!MayLoad(frame, resolved))
         {
-            ShowRefusal(frame);
+            ShowRefusal(frame, sandboxingFlags);
             return;
         }
 
@@ -681,12 +686,12 @@ public static partial class IFrameBinding
             session = null;
             if (body is not null && AllowsEmbedding(parentRealm, frame, resolved, body))
             {
-                LoadIntoFrame(ctx, parentEnv, resolved, body);
+                LoadIntoFrame(ctx, parentEnv, resolved, body, sandboxingFlags);
             }
             else
             {
                 IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-                ShowErrorDocument(ctx);
+                ShowErrorDocument(ctx, sandboxingFlags);
             }
         }
         catch (Exception ex)

@@ -139,24 +139,6 @@ internal sealed class StarlingModuleHost : IModuleHost
             return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
         }
 
-        if (url.IsFile)
-        {
-            var path = url.ToFileSystemPath();
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            try
-            {
-                return await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
-            }
-            catch (IOException)
-            {
-                return null;
-            }
-        }
-
         if (url.IsHttp || url.IsHttps || url.IsBlob)
         {
             var response = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);

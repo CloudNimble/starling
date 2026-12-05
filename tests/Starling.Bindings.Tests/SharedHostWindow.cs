@@ -33,7 +33,7 @@ internal sealed class SharedHostWindow : IDisposable
         Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(url).Value,
-            Fetcher: static (_, _, _, _, _) => Task.FromResult<string?>(null),
+            Fetcher: static (_, _, _, _, _) => Task.FromResult<ScriptSource?>(null),
             Http: _http,
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)

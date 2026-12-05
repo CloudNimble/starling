@@ -312,6 +312,42 @@ public class InterfaceBindingsEmitterTests
     }
 
     [TestMethod]
+    public void Secure_context_interfaces_and_members_are_installed_only_in_a_secure_realm()
+    {
+        const string idl = """
+            [Global=Window, Exposed=Window] interface Window { [SecureContext] DOMString secretName(); DOMString openName(); };
+            [Exposed=(Window,Worker)] interface Gauge {
+              readonly attribute long shared;
+              [SecureContext] readonly attribute long secret;
+              [Exposed=Window, SecureContext] undefined pageSecret();
+            };
+            [SecureContext] partial interface Gauge { readonly attribute long fromPartial; };
+            [Exposed=(Window,Worker), SecureContext] interface Vault { readonly attribute long code; };
+            """;
+        var docs = new[] { IdlParser.Parse(idl) };
+        var exposure = MemberExposure.From(Surface.WindowSurface.Build(docs),
+            Surface.WindowSurface.Build(docs, Surface.WindowSurface.DedicatedWorkerGlobals));
+        var group = Labels with
+        {
+            Interfaces = [new("Gauge", "GaugeImpl"), new("Vault", "VaultImpl")],
+            Extensions = [new("Window", ["secretName", "openName"])],
+            EscapeHatches = ["Window.secretName", "Window.openName"],
+        };
+
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge(docs), new(Shared, [group]), group) { Exposure = exposure }.Emit(out _);
+
+        code.Should().Contain("\n        InstallGauge(realm);\n");
+        code.Should().Contain("if (IdlInterfaces.IsSecureContext(realm))\n        {\n            InstallVault(realm);\n        }");
+        code.Should().Contain("\n        IdlInterfaces.Getter(realm, prototype, \"code\"", "a member of a secure-only interface needs no guard of its own");
+        code.Should().Contain("\n        IdlInterfaces.Getter(realm, prototype, \"shared\"");
+        code.Should().Contain("if (IdlInterfaces.IsSecureContext(realm))\n        {\n            IdlInterfaces.Getter(realm, prototype, \"secret\"");
+        code.Should().Contain("if (IdlInterfaces.IsSecureContext(realm))\n        {\n            IdlInterfaces.Getter(realm, prototype, \"fromPartial\"");
+        code.Should().Contain("if (!IdlInterfaces.IsWorker(realm) && IdlInterfaces.IsSecureContext(realm))\n        {\n            IdlInterfaces.Operation(realm, prototype, \"pageSecret\"");
+        code.Should().Contain("if (IdlInterfaces.IsSecureContext(realm))\n        {\n            IdlInterfaces.Operation(realm, prototype, \"secretName\"");
+        code.Should().Contain("\n        IdlInterfaces.Operation(realm, prototype, \"openName\"");
+    }
+
+    [TestMethod]
     public void Optional_and_nullable_floats_convert_to_a_nullable_float()
     {
         const string idl = "interface Dial { undefined turn(optional float by); undefined set(float? to); };";

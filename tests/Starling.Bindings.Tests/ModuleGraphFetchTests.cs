@@ -181,7 +181,7 @@ public sealed class ModuleGraphFetchTests
             _http.Dispose();
         }
 
-        private async Task<string?> FetchAsync(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
+        private async Task<ScriptSource?> FetchAsync(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
         {
             var key = url.ToString();
             var first = false;
@@ -211,7 +211,7 @@ public sealed class ModuleGraphFetchTests
                 await _allStarted.Task.WaitAsync(s_gateTimeout, ct).ConfigureAwait(false);
             }
 
-            return Modules.GetValueOrDefault(key);
+            return Modules.GetValueOrDefault(key) is { } text ? new ScriptSource(text, false) : null;
         }
     }
 }

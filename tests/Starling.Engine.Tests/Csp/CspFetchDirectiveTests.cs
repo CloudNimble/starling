@@ -153,35 +153,6 @@ public sealed class CspFetchDirectiveTests
     }
 
     [SpecFact]
-    [Spec(Spec, FetchUrl, FetchSection)]
-    public async Task A_file_page_meta_policy_blocks_fetch_of_a_local_file()
-    {
-        var dir = Directory.CreateTempSubdirectory("starling-csp-");
-        try
-        {
-            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "data.txt"), "secret");
-            var script = """
-                <script>
-                fetch('data.txt').then(r => r.text()).then(t => document.body.dataset.fetch = t, () => document.body.dataset.fetch = 'blocked');
-                </script>
-                """;
-            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "open.html"), "<!doctype html><head></head><body>" + script);
-            await File.WriteAllTextAsync(Path.Combine(dir.FullName, "strict.html"),
-                "<!doctype html><head><meta http-equiv=Content-Security-Policy content=\"connect-src 'none'\"></head><body>" + script);
-
-            using var open = await LoadAsync(new Uri(Path.Combine(dir.FullName, "open.html")).AbsoluteUri);
-            using var strict = await LoadAsync(new Uri(Path.Combine(dir.FullName, "strict.html")).AbsoluteUri);
-
-            open.Document.Body!.GetAttribute("data-fetch").Should().Be("secret");
-            strict.Document.Body!.GetAttribute("data-fetch").Should().Be("blocked");
-        }
-        finally
-        {
-            dir.Delete(recursive: true);
-        }
-    }
-
-    [SpecFact]
     [Spec(Spec, MetaUrl, MetaSection)]
     public async Task A_meta_policy_script_inserts_into_head_governs_later_loads()
     {

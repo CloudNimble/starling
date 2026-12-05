@@ -215,7 +215,9 @@ public sealed class EngineFontLoadingTests
         var page = Path.Combine(_directory, "page.html");
         var png = Path.Combine(_directory, "page.png");
         await File.WriteAllTextAsync(page, html, CancellationToken.None);
-        var result = await new StarlingEngine().RenderAsync(new Uri(page).AbsoluteUri, DefaultOptions, png, CancellationToken.None);
+        // Script reads the fonts, which a file: page may not, so the directory is served over HTTP.
+        using var server = await SnapshotHttpServer.StartAsync(_directory);
+        var result = await new StarlingEngine().RenderAsync($"http://127.0.0.1:{server.Port}/page.html", DefaultOptions, png, CancellationToken.None);
         result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
         return result.Value;
     }

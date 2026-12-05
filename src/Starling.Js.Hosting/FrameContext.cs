@@ -8,10 +8,13 @@ public sealed class FrameContext
 {
     private static readonly ConditionalWeakTable<Document, FrameContext> Containers = [];
 
-    public FrameContext(Element frame)
+    /// <summary>A frame showing its initial about:blank document, restricted by
+    /// <paramref name="sandboxingFlags"/>.</summary>
+    public FrameContext(Element frame, SandboxingFlagSet sandboxingFlags)
     {
         Frame = frame ?? throw new ArgumentNullException(nameof(frame));
         Document = BuildBlankDocument();
+        Document.ApplySandboxingFlags(sandboxingFlags);
         DocumentUrl = "about:blank";
         Containers.AddOrUpdate(Document, this);
     }
@@ -32,10 +35,13 @@ public sealed class FrameContext
     public static bool IsFrameElement(Element element) => element.LocalName.Equals("iframe", StringComparison.OrdinalIgnoreCase)
         || element.LocalName.Equals("frame", StringComparison.OrdinalIgnoreCase);
 
-    public void Replace(Document document, string url)
+    /// <summary>Shows <paramref name="document"/>, created for <paramref name="url"/>
+    /// and restricted by <paramref name="sandboxingFlags"/>, in the frame.</summary>
+    public void Replace(Document document, string url, SandboxingFlagSet sandboxingFlags)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        document.ApplySandboxingFlags(sandboxingFlags);
         Document = document;
         DocumentUrl = url;
         Containers.AddOrUpdate(document, this);
@@ -54,7 +60,7 @@ public sealed class FrameContext
             container is not null;
             container = Containers.TryGetValue(container, out frame) ? frame.Frame.OwnerDocument : null)
         {
-            origins.Add(DocumentAddress.For(container)?.Origin ?? "null");
+            origins.Add(container.SandboxedOrigin is null ? DocumentAddress.For(container)?.Origin ?? "null" : "null");
         }
 
         return origins;

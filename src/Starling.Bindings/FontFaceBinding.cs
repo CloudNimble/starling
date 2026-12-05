@@ -109,7 +109,6 @@ internal static class FontFaceBinding
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed
             ? parsed.Value
             : WebSocketBinding.BaseUrl(realm, page.Document);
-        var allowFiles = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true, Value.IsFile: true };
         var origin = EnvironmentOrigins.Of(realm, page.Document);
         var csp = EnvironmentPolicies.ForRequest(realm, page.Document);
         var requests = new List<Net.Http.HttpRequest>();
@@ -135,7 +134,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, allowFiles, origin, csp).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, origin, csp).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -158,14 +157,14 @@ internal static class FontFaceBinding
 
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
-    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, Origin origin, Net.Csp.CspList csp)
+    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, Origin origin, Net.Csp.CspList csp)
     {
         var url = request.Url;
         var metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font);
         try
         {
-            // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
-            if ((url.IsData || url.IsFile) && csp.BlocksRequest(metadata, "", url, url, 0))
+            // [Fetch] main fetch checks CSP before it answers a data: URL too.
+            if (url.IsData && csp.BlocksRequest(metadata, "", url, url, 0))
             {
                 return null;
             }
@@ -173,13 +172,6 @@ internal static class FontFaceBinding
             if (url.IsData)
             {
                 return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
-            }
-
-            if (url.IsFile)
-            {
-                // Only a page loaded from a file may read local files.
-                var file = new FileInfo(url.ToFileSystemPath());
-                return allowFiles && file.Exists && file.Length <= MaxFontBytes ? await File.ReadAllBytesAsync(file.FullName).ConfigureAwait(false) : null;
             }
 
             if ((url.IsHttp || url.IsHttps || url.IsBlob) && http is not null)

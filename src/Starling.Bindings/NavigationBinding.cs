@@ -56,7 +56,7 @@ public static class NavigationBinding
         NavigationBindings.Install(realm);
         RegisterEventTarget<WindowNavigation>(realm);
         RegisterEventTarget<NavigationHistoryEntry>(realm);
-        var navigation = new WindowNavigation(state.History, () => WindowBinding.IsActiveDocument(realm, document));
+        var navigation = new WindowNavigation(state.History, document, () => WindowBinding.IsActiveDocument(realm, document));
         NavigationBindings.Attach(new NavigationContext(realm, document, navigation, state));
         NavigationBindings.InstallWindow(realm, realm.GlobalObject, new NavigationWindow(navigation));
         return navigation;
@@ -1473,7 +1473,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     // started the navigation belongs to this document's origin.
     private void NavigateToJavaScriptUrl(string url, Url.Origin initiator)
     {
-        if (initiator != OwnOrigin)
+        if (initiator != OwnOrigin || DocumentSandboxing.ScriptingDisabled(Document))
         {
             return;
         }
