@@ -8,6 +8,7 @@ using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Engine.Accessibility;
 using Starling.Html;
+using Starling.Js.Hosting;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
 using Starling.Paint;
@@ -27,12 +28,14 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly StarlingEngine _engine;
     private readonly Painter _painter;
     private readonly StarlingHttpClient _http;
-    private Js.Hosting.SessionHistory _history = new();
+    private SessionHistory _history = new();
     private readonly Stopwatch _clock = new();
     private RenderOptions _options;
     private LaidOutPage? _page;
-    private Document? _linkDocument;
-    private string? _pendingNavigation;
+    private DocumentNavigationRequest? _scriptNavigation;
+    // The load whose document may ask for a navigation: the one loading, and the one shown once it commits.
+    private object? _loadingDocument;
+    private object? _activeDocument;
     private bool _disposed;
     private long _frameTimeMs;
 
@@ -54,17 +57,21 @@ public sealed partial class PageSession : IAsyncDisposable
         _engine = new StarlingEngine(_diagnostics, _painter, NewClient);
     }
 
+    /// <summary>The page-started navigations to other documents that one session call follows. A page that keeps
+    /// navigating, such as one that reloads itself from an inline script, stops here.</summary>
+    public const int MaxPageNavigationsPerCall = 20;
+
     public Task<Result<PageState, RenderError>> NavigateAsync(string url, CancellationToken ct = default)
-        => RunAsync(() => NavigateToAsync(url, ct), ct);
+        => NavigatingAsync(() => NavigateToAsync(url, ct), ct);
 
     public Task<Result<PageState, RenderError>> BackAsync(CancellationToken ct = default)
-        => RunAsync(() => TraverseAsync(-1, ct), ct);
+        => NavigatingAsync(() => TraverseAsync(-1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ForwardAsync(CancellationToken ct = default)
-        => RunAsync(() => TraverseAsync(1, ct), ct);
+        => NavigatingAsync(() => TraverseAsync(1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ReloadAsync(CancellationToken ct = default)
-        => RunAsync(() => LoadAsync(_history.Fork(), ct), ct);
+        => NavigatingAsync(() => LoadAsync(_history.Fork(), null, ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
@@ -75,7 +82,7 @@ public sealed partial class PageSession : IAsyncDisposable
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">A side is not positive, or the frame would be too large.</exception>
     public Task<PageState> ResizeAsync(ViewportSize viewport, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ValidateFrame(viewport, _options.DeviceScaleFactor);
             _options = _options with { Viewport = viewport };
@@ -90,7 +97,7 @@ public sealed partial class PageSession : IAsyncDisposable
         }, ct);
 
     public Task<PageState> AdvanceAsync(long? elapsedMs = null, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             var time = elapsedMs ?? Math.Max(_frameTimeMs, _clock.ElapsedMilliseconds);
             if (time < _frameTimeMs)
@@ -150,29 +157,112 @@ public sealed partial class PageSession : IAsyncDisposable
             return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
         }
         var pending = _history.Fork();
-        _ = delta < 0 ? pending.Back() : pending.Forward();
-        return LoadAsync(pending, ct);
+        pending.Go(delta);
+        return LoadAsync(pending, null, ct);
     }
 
     private Task<Result<PageState, RenderError>> NavigateToAsync(string url, CancellationToken ct)
     {
+        // HTML "navigate": a URL that differs from the current one only by a non-null fragment stays in the live
+        // document, even from browser UI, and fires navigate there.
+        if (_page?.Scripting is { } scripting && scripting.TryNavigateToFragment(url))
+        {
+            Relayout();
+            return Task.FromResult(Result<PageState, RenderError>.Ok(State()));
+        }
+
         var pending = _history.Fork();
         pending.Navigate(url);
-        return LoadAsync(pending, ct);
+        return LoadAsync(pending, null, ct);
     }
 
-    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, CancellationToken ct)
+    // Load a navigation the page asked for. The page has fired navigate already.
+    private Task<Result<PageState, RenderError>> FollowPageNavigationAsync(DocumentNavigationRequest request, CancellationToken ct)
+    {
+        switch (request)
+        {
+            case DocumentNavigationRequest.Load load:
+                if (RefusedNavigation(load.Url) is { } refusal)
+                {
+                    return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(refusal)));
+                }
+
+                var pending = _history.Fork();
+                _ = load.Replace ? pending.Replace(load.Url) : pending.Navigate(load.Url);
+                var post = load.Post is { } body ? new FormPost(body.Body, body.ContentType) : null;
+                return LoadAsync(pending, post, ct);
+            case DocumentNavigationRequest.Reload:
+                return LoadAsync(_history.Fork(), null, ct);
+            case DocumentNavigationRequest.Traverse traverse:
+                if (_history.EntryAt(traverse.Delta) is null)
+                {
+                    return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError("No history entry in that direction.")));
+                }
+
+                var target = _history.Fork();
+                target.Go(traverse.Delta);
+                return LoadAsync(target, null, ct);
+            default:
+                throw new InvalidOperationException($"Unknown navigation request {request}.");
+        }
+    }
+
+    // The session loads the same schemes for a page as for the host, except that only a file: page may load
+    // a file: URL.
+    private string? RefusedNavigation(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var target))
+        {
+            return $"The page navigated to '{url}', which is not an absolute URL.";
+        }
+
+        var fromFile = Uri.TryCreate(_history.Current, UriKind.Absolute, out var current) && current.IsFile;
+        return target.Scheme switch
+        {
+            "http" or "https" or "about" or "data" or "blob" => null,
+            "file" when fromFile => null,
+            _ => $"The page navigated to a {target.Scheme}: URL, which the session does not load from this page.",
+        };
+    }
+
+    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, FormPost? post, CancellationToken ct)
     {
         var url = pending.Reload();
         LaidOutPage? firstPaint = null;
         LaidOutPage? loaded = null;
+        var outgoing = _page;
+        var outgoingDocument = _activeDocument;
+        var document = new object();
         using var navigation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // HTML "checking if unloading is canceled": beforeunload fires first. There is no prompt to stay.
+        // From then on the outgoing page cannot start another navigation.
+        _activeDocument = null;
+        outgoing?.Scripting?.FireBeforeUnload();
+        _loadingDocument = document;
         try
         {
+            // The new document opens once its response arrives. The outgoing page unloads then, before any
+            // script of the new document runs.
+            var options = _options with
+            {
+                HistoryForDocument = _ =>
+                {
+                    outgoing?.Scripting?.Dispose();
+                    return pending;
+                },
+                NavigationRequested = request =>
+                {
+                    if (ReferenceEquals(document, _loadingDocument) || ReferenceEquals(document, _activeDocument))
+                    {
+                        _scriptNavigation = request;
+                    }
+                },
+            };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = await _engine.LayoutPageAsync(url, _options with { HistoryForDocument = _ => pending }, navigation.Token, _http,
-                page => firstPaint = page).ConfigureAwait(false);
+            var result = post is null
+                ? await _engine.LayoutPageAsync(url, options, navigation.Token, _http, page => firstPaint = page).ConfigureAwait(false)
+                : await _engine.LayoutPostedPageAsync(url, post, options, _http, page => firstPaint = page, navigation.Token).ConfigureAwait(false);
             if (result.IsErr)
             {
                 return Result<PageState, RenderError>.Err(result.Error);
@@ -183,6 +273,8 @@ public sealed partial class PageSession : IAsyncDisposable
             _page = loaded;
             loaded = null;
             _history = pending;
+            _activeDocument = document;
+            outgoingDocument = null;
             _clock.Restart();
             _frameTimeMs = 0;
             _hoverStyleTarget = null;
@@ -199,6 +291,13 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         finally
         {
+            _loadingDocument = null;
+            if (outgoingDocument is not null)
+            {
+                // The load failed and the outgoing page stays. It can navigate again unless it already unloaded.
+                _activeDocument = outgoingDocument;
+            }
+
             if (!ReferenceEquals(firstPaint, _page))
             {
                 firstPaint?.Dispose();
@@ -284,6 +383,49 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private Task<T> ReadAsync<T>(Func<T> work, CancellationToken ct)
         => RunAsync(() => Task.FromResult(work()), ct);
+
+    // A call that can run page script. It then loads the documents the page navigated to.
+    private Task<PageState> StateAsync(Func<PageState> work, CancellationToken ct)
+        => RunAsync(async () =>
+        {
+            var state = work();
+            return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? State() : state;
+        }, ct);
+
+    private Task<Result<PageState, RenderError>> NavigatingAsync(Func<Task<Result<PageState, RenderError>>> work, CancellationToken ct)
+        => RunAsync(async () =>
+        {
+            var result = await work().ConfigureAwait(false);
+            return await FollowPageNavigationsAsync(ct).ConfigureAwait(false) ? Result<PageState, RenderError>.Ok(State()) : result;
+        }, ct);
+
+    // Returns true when the page changed. A failed or refused navigation keeps the page and logs a console warning.
+    private async Task<bool> FollowPageNavigationsAsync(CancellationToken ct)
+    {
+        var changed = false;
+        for (var count = 0; _scriptNavigation is { } request; count++)
+        {
+            _scriptNavigation = null;
+            if (count == MaxPageNavigationsPerCall)
+            {
+                _diagnostics.AddConsole(LogLevel.Warning,
+                    $"The session stopped following page navigations after {MaxPageNavigationsPerCall} in one call.");
+                break;
+            }
+
+            var result = await FollowPageNavigationAsync(request, ct).ConfigureAwait(false);
+            if (result.IsErr)
+            {
+                _diagnostics.AddConsole(LogLevel.Warning, $"Page navigation not loaded: {result.Error.Message}");
+            }
+            else
+            {
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
 
     private async Task<T> RunAsync<T>(Func<Task<T>> work, CancellationToken ct)
     {

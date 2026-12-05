@@ -22,7 +22,7 @@ public sealed partial class PageSession
     private bool _preventMouseEvents;
 
     public Task<PageState> ScrollToAsync(double x, double y, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ValidatePoint(x, y);
             RequirePage().ScrollState.WriteRoot(x, y);
@@ -30,7 +30,7 @@ public sealed partial class PageSession
         }, ct);
 
     public Task<PageState> ScrollAsync(double x, double y, double deltaX, double deltaY, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ValidatePoint(x, y);
             ValidatePoint(deltaX, deltaY);
@@ -44,7 +44,7 @@ public sealed partial class PageSession
         }, ct);
 
     public Task<PageState> FocusAsync(string selector, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             Focus(First(selector));
             Relayout();
@@ -52,7 +52,7 @@ public sealed partial class PageSession
         }, ct);
 
     public Task<PageState> MoveAsync(double x, double y, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ProcessPendingPointerCapture();
             UpdateHoverTarget(x, y);
@@ -200,10 +200,10 @@ public sealed partial class PageSession
         => _hoverPaintStyles.GetValueOrDefault(box is TextBox { Parent: { } parent } ? parent : box);
 
     public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
-        => RunAsync(() => ClickElementAsync(Target(Hit(x, y).Box), x, y, ct), ct);
+        => NavigatingAsync(() => ClickElementAsync(Target(Hit(x, y).Box), x, y, ct), ct);
 
     public Task<Result<PageState, RenderError>> ClickAsync(string selector, CancellationToken ct = default)
-        => RunAsync(() => ClickElementAsync(First(selector), 0, 0, ct), ct);
+        => NavigatingAsync(() => ClickElementAsync(First(selector), 0, 0, ct), ct);
 
     /// <summary>
     /// Presses <paramref name="button"/> at a viewport point and dispatches <c>pointerdown</c> and <c>mousedown</c>,
@@ -212,7 +212,7 @@ public sealed partial class PageSession
     /// </summary>
     public Task<PageState> MouseDownAsync(double x, double y, MouseButton button, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             var pointer = new PointerInput(x, y, button, shift, ctrl, alt, meta);
             var target = Target(Hit(x, y).Box);
@@ -229,7 +229,7 @@ public sealed partial class PageSession
     /// </summary>
     public Task<Result<PageState, RenderError>> MouseUpAsync(double x, double y, MouseButton button, bool shift = false,
         bool ctrl = false, bool alt = false, bool meta = false, CancellationToken ct = default)
-        => RunAsync(() =>
+        => NavigatingAsync(() =>
         {
             var pointer = new PointerInput(x, y, button, shift, ctrl, alt, meta);
             var target = Target(Hit(x, y).Box);
@@ -247,7 +247,7 @@ public sealed partial class PageSession
     /// every character have fired by then.
     /// </exception>
     public Task<PageState> TypeTextAsync(string text, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ArgumentNullException.ThrowIfNull(text);
             var document = RequirePage().Document;
@@ -273,7 +273,7 @@ public sealed partial class PageSession
 
     public Task<PageState> PressKeyAsync(string key, bool shift = false, bool ctrl = false,
         bool alt = false, bool meta = false, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ArgumentException.ThrowIfNullOrEmpty(key);
             var page = RequirePage();
@@ -439,14 +439,7 @@ public sealed partial class PageSession
             }
             else
             {
-                FollowLinksAcrossDocuments(document);
-                _pendingNavigation = null;
                 Dispatch(clickTarget, pointer.Pointer("click", (short)pointer.Button, _heldButtons, BoundaryInit, null));
-                if (_pendingNavigation is { } url)
-                {
-                    _pendingNavigation = null;
-                    return await NavigateToAsync(url, ct).ConfigureAwait(false);
-                }
             }
         }
         Relayout();
@@ -481,34 +474,6 @@ public sealed partial class PageSession
                 View = document.WindowTarget,
             });
         }
-    }
-
-    // Click activation follows links during dispatch. The script session's handler covers same-document fragment
-    // links; this one records any other link so the click can load it once dispatch returns.
-    private void FollowLinksAcrossDocuments(Document document)
-    {
-        if (ReferenceEquals(_linkDocument, document))
-        {
-            return;
-        }
-
-        _linkDocument = document;
-        var scripted = HtmlActivation.GetHyperlinkHandler(document);
-        HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
-        {
-            if (scripted?.Invoke(anchor, href, userInvolved) == true)
-            {
-                return true;
-            }
-
-            if (LinkResolver.Resolve(href, _history.Reload()) is not { } url)
-            {
-                return false;
-            }
-
-            _pendingNavigation = url;
-            return true;
-        });
     }
 
     // [UI Events] buttons numbers the secondary and auxiliary bits the other way round from button.

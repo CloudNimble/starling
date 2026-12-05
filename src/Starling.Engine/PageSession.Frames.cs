@@ -20,7 +20,7 @@ public sealed partial class PageSession
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The scale is not finite and positive, or the frame would be too large.</exception>
     public Task<PageState> SetDeviceScaleAsync(double scale, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ValidateFrame(_options.Viewport, scale);
             _options = _options with { DeviceScaleFactor = scale };

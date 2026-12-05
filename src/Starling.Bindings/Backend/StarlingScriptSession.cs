@@ -311,6 +311,18 @@ internal sealed class StarlingScriptSession : IScriptSession
         return traversed;
     }
 
+    public bool TryNavigateToFragment(string url)
+    {
+        if (NavigationBindings.For(_document) is not { } navigation)
+        {
+            return false;
+        }
+
+        var navigated = false;
+        _runtime.WithActiveVm(() => navigated = navigation.NavigateToFragmentFromBrowser(url));
+        return navigated;
+    }
+
     public void DrainMicrotasks() => _runtime.WithActiveVm(() => { });
 
     public bool PumpOnce()

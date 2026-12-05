@@ -55,7 +55,10 @@ public sealed partial class StarlingEngine
             // Do not expose the previous response's state after a redirect.
             history.Redirect(documentUrl);
         }
-        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, _indexedDb, _clipboard);
+        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, _indexedDb, _clipboard)
+        {
+            RequestNavigation = options.NavigationRequested,
+        };
     }
 
     // Per-box-tree marker: declarative @keyframes animations are primed
@@ -2276,6 +2279,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public const float DefaultFontSize = 16f;
 
     internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
+
+    /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
+    internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 
