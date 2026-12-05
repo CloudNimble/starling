@@ -15,7 +15,7 @@ public sealed class PixelBudget
     private readonly Dictionary<object, Charge> _charges = new(ReferenceEqualityComparer.Instance);
     private Action<long>[] _reclaimers = [];
     private long _usedBytes;
-    private long _requestedSinceCollection = MaxBytesPerForcedCollection;
+    private long _grantedSinceCollection = MaxBytesPerForcedCollection;
 
     /// <summary>A budget of <paramref name="capacityBytes"/>, which must be positive.</summary>
     public PixelBudget(long capacityBytes)
@@ -103,13 +103,14 @@ public sealed class PixelBudget
     }
 
     // Takes the charge, first letting caches free unused pixels and then
-    // collecting leases that nothing references. A collection costs time in
-    // proportion to the heap, so one runs only after enough bytes were
-    // requested since the last: a sixteenth of the budget, at most 16 MiB,
-    // or this request when it is larger. A loop of large buffers that script
-    // drops then does not fail, and a loop of tiny failing requests does not
-    // collect each time. Never called with the lock held, since reclaimers
-    // and finalizers release leases.
+    // collecting leases that nothing references. Only charges granted since
+    // the last collection can have become garbage, and a collection costs
+    // time in proportion to the heap, so one runs only after enough was
+    // granted: a sixteenth of the budget, at most 16 MiB, or this request
+    // when it is larger. A loop of large buffers that script drops then does
+    // not fail, and requests that keep failing, such as each draw on a canvas
+    // that cannot allocate, do not collect again. Never called with the lock
+    // held, since reclaimers and finalizers release leases.
     internal bool TryReserve(long bytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(bytes);
@@ -118,7 +119,6 @@ public sealed class PixelBudget
             return false;
         }
 
-        Interlocked.Add(ref _requestedSinceCollection, bytes);
         if (TryAdd(bytes))
         {
             return true;
@@ -133,12 +133,12 @@ public sealed class PixelBudget
             }
         }
 
-        if (Interlocked.Read(ref _requestedSinceCollection) < Math.Min(MaxBytesPerForcedCollection, Math.Max(bytes, CapacityBytes / 16)))
+        if (Interlocked.Read(ref _grantedSinceCollection) < Math.Min(MaxBytesPerForcedCollection, Math.Max(bytes, CapacityBytes / 16)))
         {
             return false;
         }
 
-        Interlocked.Exchange(ref _requestedSinceCollection, 0);
+        Interlocked.Exchange(ref _grantedSinceCollection, 0);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         return TryAdd(bytes);
@@ -155,6 +155,7 @@ public sealed class PixelBudget
             var seen = Interlocked.CompareExchange(ref _usedBytes, used + bytes, used);
             if (seen == used)
             {
+                Interlocked.Add(ref _grantedSinceCollection, bytes);
                 return true;
             }
 
@@ -342,7 +343,9 @@ public sealed class PixelScope
 /// </summary>
 public abstract class PixelLease
 {
-    private readonly object _key;
+    // The pixels the charge is recorded under. Cleared on release, so a lease
+    // that script keeps does not keep the pixels.
+    private object? _key;
     private PixelBudget? _budget;
 
     private protected PixelLease(PixelBudget budget, PixelScope? scope, long bytes, object key, PixelTeardown teardown)
@@ -356,7 +359,10 @@ public abstract class PixelLease
 
     ~PixelLease()
     {
-        Interlocked.Exchange(ref _budget, null)?.Unhold(_key);
+        if (Interlocked.Exchange(ref _budget, null) is { } budget && _key is { } key)
+        {
+            budget.Unhold(key);
+        }
     }
 
     /// <summary>The bytes the pixels take.</summary>
@@ -375,13 +381,17 @@ public abstract class PixelLease
         if (Interlocked.Exchange(ref _budget, null) is { } budget)
         {
             DropPixels();
-            budget.Unhold(_key);
+            if (Interlocked.Exchange(ref _key, null) is { } key)
+            {
+                budget.Unhold(key);
+            }
+
             GC.SuppressFinalize(this);
         }
     }
 
-    // Ends this lease. The caller lets go of the key once the charge it
-    // passes on is recorded.
+    // Ends this lease. The caller lets go of the key, with TakeKey, once the
+    // charge it passes on is recorded.
     private protected PixelBudget? Detach()
     {
         var budget = Interlocked.Exchange(ref _budget, null);
@@ -394,7 +404,7 @@ public abstract class PixelLease
         return budget;
     }
 
-    private protected object Key => _key;
+    private protected object? TakeKey() => Interlocked.Exchange(ref _key, null);
 
     private protected abstract void DropPixels();
 }
@@ -434,7 +444,11 @@ public sealed class PixelLease<T> : PixelLease
         // The new charge is taken without asking for room, and the old one,
         // which is at least as large, is returned after it.
         budget.Register(pixels, bytes, reserved: 0);
-        budget.Unhold(Key);
+        if (TakeKey() is { } key)
+        {
+            budget.Unhold(key);
+        }
+
         var moved = new PixelLease<TOther>(budget, Scope, bytes, pixels, teardown);
         return Scope is null ? moved : Scope.Track(moved);
     }

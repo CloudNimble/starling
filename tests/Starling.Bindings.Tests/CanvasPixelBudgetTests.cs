@@ -222,6 +222,38 @@ public sealed class CanvasPixelBudgetTests
     }
 
     [TestMethod]
+    public void Transferring_image_data_returns_its_charge_at_once()
+    {
+        var pixels = new PixelBudget(1 << 20);
+        using var page = new SessionPage(pixels, Resolve);
+        page.Run("""
+            var data = new ImageData(16, 16);
+            new Worker('worker.js').postMessage(data.data.buffer, [data.data.buffer]);
+            """);
+
+        page.Errors.Should().BeEmpty();
+        pixels.UsedBytes.Should().Be(0);
+    }
+
+    [TestMethod]
+    public void Draws_on_a_canvas_that_cannot_allocate_do_not_each_force_a_collection()
+    {
+        using var page = Page(16 * 16 * 8 + 64);
+        page.Run(Helpers + "var held = drawn(16, 16), starved = drawn(16, 16).canvas;");
+        var before = GC.CollectionCount(2);
+        page.Run("""
+            var ctx = starved.getContext('2d');
+            for (var i = 0; i < 2000; i++) { ctx.fillRect(0, 0, 16, 16); }
+            log(pixel(held) + '|' + pixel(ctx));
+            """);
+        var collections = GC.CollectionCount(2) - before;
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("255,0,0,255|0,0,0,0");
+        collections.Should().BeLessThan(20);
+    }
+
+    [TestMethod]
     public void Disposing_the_page_returns_its_whole_charge()
     {
         var pixels = new PixelBudget(1 << 20);
