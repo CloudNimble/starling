@@ -41,7 +41,7 @@ public sealed partial class StarlingHttpClient
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return new FetchRun(this, request, keepOpaqueBody: false).RunAsync(ct);
+        return new FetchRun(this, request, keepOpaqueBody: false, navigation: false).RunAsync(ct);
     }
 
     /// <summary>
@@ -60,7 +60,7 @@ public sealed partial class StarlingHttpClient
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var run = new FetchRun(this, request, keepOpaqueBody: true);
+        var run = new FetchRun(this, request, keepOpaqueBody: true, navigation: false);
         var fetched = await run.RunAsync(ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
@@ -68,44 +68,90 @@ public sealed partial class StarlingHttpClient
         }
 
         await using var response = fetched.Value;
-        var body = Array.Empty<byte>();
-        if (response.Body is { } stream)
-        {
-            // The request timeout also bounds the body, so a server that stalls
-            // after its headers cannot hold the fetch open.
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(_options.RequestTimeout);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
-            int read;
-            try
-            {
-                while ((read = await stream.ReadAsync(chunk, deadline.Token).ConfigureAwait(false)) > 0)
-                {
-                    if (buffer.Length + read > maxBodyBytes)
-                    {
-                        return Result<SubresourceResponse, FetchFailure>.Err(
-                            new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBodyBytes} bytes."));
-                    }
-
-                    buffer.Write(chunk, 0, read);
-                }
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                RecordError(NetworkError.RequestTimeout);
-                return Result<SubresourceResponse, FetchFailure>.Err(
-                    new FetchFailure(FetchFailureKind.Transport, $"The response body did not arrive within {_options.RequestTimeout}."));
-            }
-
-            body = buffer.ToArray();
-        }
-
-        return Result<SubresourceResponse, FetchFailure>.Ok(
-            new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body, run.InternalUrl));
+        var body = await BufferBodyAsync(response, maxBodyBytes, ct).ConfigureAwait(false);
+        return body.IsErr
+            ? Result<SubresourceResponse, FetchFailure>.Err(body.Error)
+            : Result<SubresourceResponse, FetchFailure>.Ok(
+                new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body.Value, run.InternalUrl));
     }
 
-    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody)
+    /// <summary>
+    /// Fetches a document for a frame as a navigation request: redirects
+    /// follow with their per-hop rules, every hop must be HTTP(S), and the
+    /// response is basic, so its headers stay readable. The body is buffered.
+    /// </summary>
+    /// <param name="request">A request whose mode is <see cref="RequestMode.Navigate"/>.</param>
+    /// <param name="maxBodyBytes">The largest body to buffer. A longer body is a network error.</param>
+    /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
+    public async Task<Result<DocumentResponse, FetchFailure>> FetchDocumentAsync(
+        NetworkRequest request, int maxBodyBytes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (request.Mode != RequestMode.Navigate)
+        {
+            throw new ArgumentException("A document fetch is a navigation request.", nameof(request));
+        }
+
+        var run = new FetchRun(this, request, keepOpaqueBody: false, navigation: true);
+        var fetched = await run.RunAsync(ct).ConfigureAwait(false);
+        if (fetched.IsErr)
+        {
+            return Result<DocumentResponse, FetchFailure>.Err(fetched.Error);
+        }
+
+        await using var response = fetched.Value;
+        var body = await BufferBodyAsync(response, maxBodyBytes, ct).ConfigureAwait(false);
+        return body.IsErr
+            ? Result<DocumentResponse, FetchFailure>.Err(body.Error)
+            : Result<DocumentResponse, FetchFailure>.Ok(new DocumentResponse(response.Status, response.Headers, body.Value, run.InternalUrl));
+    }
+
+    private async Task<Result<byte[], FetchFailure>> BufferBodyAsync(NetworkResponse response, int maxBodyBytes, CancellationToken ct)
+    {
+        if (response.Body is not { } stream)
+        {
+            return Result<byte[], FetchFailure>.Ok([]);
+        }
+
+        var tooLarge = new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBodyBytes} bytes.");
+        if (long.TryParse(response.Headers.GetFirst("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var declared)
+            && declared > maxBodyBytes)
+        {
+            return Result<byte[], FetchFailure>.Err(tooLarge);
+        }
+
+        // The request timeout also bounds the body, so a server that stalls
+        // after its headers cannot hold the fetch open.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_options.RequestTimeout);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        try
+        {
+            while ((read = await stream.ReadAsync(chunk, deadline.Token).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + read > maxBodyBytes)
+                {
+                    return Result<byte[], FetchFailure>.Err(tooLarge);
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            RecordError(NetworkError.RequestTimeout);
+            return Result<byte[], FetchFailure>.Err(
+                new FetchFailure(FetchFailureKind.Transport, $"The response body did not arrive within {_options.RequestTimeout}."));
+        }
+
+        return Result<byte[], FetchFailure>.Ok(buffer.ToArray());
+    }
+
+    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody, bool navigation)
     {
         private readonly HttpHeaders _headers = request.Headers.Clone();
         private readonly List<StarlingUrl> _urlList = [request.Url];
@@ -218,7 +264,10 @@ public sealed partial class StarlingHttpClient
         {
             if (request.Mode == RequestMode.Navigate)
             {
-                return "A script cannot make a navigation request.";
+                // A navigation keeps basic tainting: the document takes the origin of its own URL.
+                return !navigation ? "A script cannot make a navigation request."
+                    : Current.IsHttp || Current.IsHttps || Current.IsBlob ? null
+                    : $"The scheme '{Current.Scheme}' cannot be navigated to.";
             }
 
             if (Current.IsData)

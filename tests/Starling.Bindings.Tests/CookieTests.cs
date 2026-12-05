@@ -28,8 +28,8 @@ public sealed class CookieTests
     public void Borrowed_cookie_setter_converts_input_and_uses_receiver_document_jar()
     {
         var (runtime, _, _) = BuildEnv("https://first.example/");
-        var (other, _, _) = BuildEnv("https://second.example/");
-        runtime.SetGlobal("otherDocument", other.GetGlobal("document"));
+        var (other, otherDoc, _) = BuildEnv("https://second.example/");
+        runtime.SetGlobal("otherDocument", JsValue.Object(DomWrappers.Wrap(other.Realm, otherDoc)));
         Eval(runtime, """
             var cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
             cookie.set.call(otherDocument, { toString() { return 'k=other; Path=/'; } });

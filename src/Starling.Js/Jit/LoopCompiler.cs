@@ -271,7 +271,8 @@ internal sealed partial class LoopCompiler
             }
 
             var binding = vm.JitReadGlobalBinding(frame, index, out var value);
-            if (binding == CachedGlobalKind.Writable || (binding == CachedGlobalKind.Immutable && !stored.Contains(index)))
+            if (binding == CachedGlobalKind.Writable
+                || (binding is CachedGlobalKind.Immutable or CachedGlobalKind.HeldAccessor && !stored.Contains(index)))
             {
                 _cachedGlobals.Add(index, KindOf(value, _allowInt32));
                 _globalBindings.Add(index, binding);
@@ -288,7 +289,7 @@ internal sealed partial class LoopCompiler
         var writable = 0;
         foreach (var binding in _globalBindings.Values)
         {
-            writable += binding == CachedGlobalKind.Writable ? 1 : 0;
+            writable += binding is CachedGlobalKind.Writable or CachedGlobalKind.HeldAccessor ? 1 : 0;
         }
 
         var helperCalls = 0;
@@ -327,7 +328,7 @@ internal sealed partial class LoopCompiler
 
         foreach (var (index, binding) in _globalBindings)
         {
-            if (binding == CachedGlobalKind.Writable)
+            if (binding is CachedGlobalKind.Writable or CachedGlobalKind.HeldAccessor)
             {
                 _cachedGlobals.Remove(index);
                 _globalBindings.Remove(index);

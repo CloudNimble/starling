@@ -507,7 +507,7 @@ internal sealed class ScriptFetcher : IDisposable
         using var _ = StarlingTelemetry.Span("engine", "fetch_script");
         Activity.Current?.SetTag("url", key);
 
-        var fetched = await SubresourceFetch.FetchAsync(
+        var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => _sharedHttp ??= _httpFactory(), url, _client with { Csp = csp }, cors, "*/*", metadata, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {

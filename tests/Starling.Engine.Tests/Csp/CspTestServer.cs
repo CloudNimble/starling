@@ -29,6 +29,8 @@ internal sealed class CspTestServer : IAsyncDisposable
     public sealed record Route(string ContentType, string Body)
     {
         public IReadOnlyList<(string Name, string Value)> Headers { get; init; } = [];
+
+        public int Status { get; init; } = 200;
     }
 
     public static CspTestServer Start()
@@ -49,6 +51,10 @@ internal sealed class CspTestServer : IAsyncDisposable
     /// <summary>Serves an HTML page with the given response headers.</summary>
     public void Page(string path, string html, params (string Name, string Value)[] headers) =>
         Serve(path, new Route("text/html; charset=utf-8", html) { Headers = headers });
+
+    /// <summary>Answers <paramref name="path"/> with a 302 to <paramref name="location"/>.</summary>
+    public void Redirect(string path, string location, params (string Name, string Value)[] headers) =>
+        Serve(path, new Route("text/html", "") { Status = 302, Headers = [("Location", location), .. headers] });
 
     public int Hits(string path) => _hits.GetValueOrDefault(path);
 
@@ -75,6 +81,7 @@ internal sealed class CspTestServer : IAsyncDisposable
                 ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
                 if (_routes.TryGetValue(path, out var route))
                 {
+                    ctx.Response.StatusCode = route.Status;
                     ctx.Response.ContentType = route.ContentType;
                     foreach (var (name, value) in route.Headers)
                     {

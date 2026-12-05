@@ -1119,6 +1119,10 @@ public sealed class JsNativeFunction : JsObject
     /// it directly via DefineOwnProperty.</summary>
     public int Length { get; }
 
+    /// <summary>The value a call returns without running <see cref="Body"/>, while
+    /// it holds one. Null for a function whose every call runs the body.</summary>
+    public JsGetterValue? Result { get; init; }
+
     /// <summary>Construct with a (thisValue, args) callable.</summary>
     public JsNativeFunction(string name, Func<JsValue, JsValue[], JsValue> body, bool isConstructor = true)
     {

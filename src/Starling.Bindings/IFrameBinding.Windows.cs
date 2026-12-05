@@ -181,19 +181,13 @@ public static partial class IFrameBinding
         return true;
     }
 
-    // Fetch leaves file: to the implementation. As for subresources, only a document
-    // loaded from a file reads files. A URL that does not parse is not a file.
-    private static bool MayRead(string documentUrl, string url) => !IsFile(url) || IsFile(documentUrl);
-
-    private static bool IsFile(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.IsFile;
-
     private static Url.Url? WithoutFragment(string url) =>
         Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value with { Fragment = null } : null;
 
     /// <summary>Whether the document at <paramref name="url"/> may load into
     /// <paramref name="frame"/>: CSP <c>frame-ancestors</c> (§6.4.2.1) when an
     /// enforced policy of the response has it, else <c>X-Frame-Options</c>.</summary>
-    private static bool AllowsEmbedding(JsRealm realm, Element frame, string url, Net.FrameResources.FrameDocument body)
+    private static bool AllowsEmbedding(JsRealm realm, Element frame, string url, Net.DocumentBody body)
     {
         if (body.Policies is { IsEmpty: false } policies && Url.UrlParser.Parse(url) is { IsOk: true } response)
         {

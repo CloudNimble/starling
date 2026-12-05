@@ -312,7 +312,7 @@ internal sealed class FontFaceFetcher : IDisposable
         // A file: page's own files are the exception: a style sheet only renders
         // with them, and script never reads their bytes.
         var mode = absolute.IsFile ? CorsSettings.NoCors : CorsSettings.Anonymous;
-        var fetched = await SubresourceFetch.FetchAsync(
+        var fetched = await GuardedFetch.FetchSubresourceAsync(
             () => _sharedHttp ??= _httpFactory(), absolute, _client, mode, "*/*", metadata, ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {

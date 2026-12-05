@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Net;
 using Starling.Net.Csp;
 using Origin = global::Starling.Url.Origin;
 using StarlingUrl = global::Starling.Url.Url;

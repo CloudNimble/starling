@@ -24,7 +24,10 @@ call. A cold run includes the bodies that the script calls. Its vendored workloa
 [source notes](Starling.JsEngineBench/Scripts/README.md). `ModuleCompileBench`
 parses and compiles generated modules at two sizes. Linear front-end work takes
 about four times as long at the larger size. `PrototypeChainReadBench` times
-property reads that resolve four prototypes above the receiver. The HTML suite
+property reads that resolve four prototypes above the receiver.
+`WindowGlobalReadBench` in `Starling.Bench` times reads on a Window global:
+declared, inherited and named globals, `typeof` of a missing name, and the
+unforgeable `window`, `document`, `location` and `top`. The HTML suite
 compares Starling with AngleSharp on the same inputs.
 
 BenchmarkDotNet writes reports to `BenchmarkDotNet.Artifacts/` in the working

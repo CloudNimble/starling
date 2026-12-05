@@ -469,7 +469,7 @@ internal sealed class LinkResourceLoader
             cors = CorsSettings.Anonymous;
         }
 
-        var fetched = await SubresourceFetch.FetchAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
+        var fetched = await GuardedFetch.FetchSubresourceAsync(() => _http, url, SubresourceFetch.ClientFor(_client, link), cors, "*/*",
             SubresourceFetch.MetadataOf(link, PreloadDestination(destination)), _ct).ConfigureAwait(false);
         return fetched.IsOk;
     }

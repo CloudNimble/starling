@@ -127,7 +127,7 @@ internal static partial class HtmlDomBindings
         WindowBinding.DocumentHasBrowsingContext(realm, self) ? JsValue.Object(WindowBinding.LocationObjectFor(realm, self)) : JsValue.Null;
 
     private static partial JsValue DocumentDefaultView(JsRealm realm, Document self, JsObject wrapper) =>
-        ReferenceEquals(DomWrappers.UnwrapDocument(realm.GlobalObject.Get("document")), self) ? JsValue.Object(realm.GlobalObject)
+        WindowBinding.IsAssociatedDocument(realm, self) ? JsValue.Object(realm.GlobalObject)
             : IFrameBinding.WindowForDocument(realm, self) is { } window ? JsValue.Object(window) : JsValue.Null;
 
     private static partial JsValue DocumentStyleSheets(JsRealm realm, Document self, JsObject wrapper) => CssomBinding.StyleSheetsAccessor(realm, JsValue.Object(wrapper));
