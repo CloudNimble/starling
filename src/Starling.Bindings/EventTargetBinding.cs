@@ -40,8 +40,9 @@ public static class EventTargetBinding
     // the same Event object identity that was passed to dispatchEvent.
     private static readonly ConditionalWeakTable<Event, JsEventWrapper> EventWrappers = new();
 
-    internal static JsEventWrapper Track(JsEventWrapper wrapper)
+    internal static JsEventWrapper Track(JsRealm realm, JsEventWrapper wrapper)
     {
+        IdlInterfaces.ApplyUnforgeable(realm, wrapper.HostEvent, wrapper);
         EventWrappers.AddOrUpdate(wrapper.HostEvent, wrapper);
         return wrapper;
     }
@@ -165,7 +166,7 @@ public static class EventTargetBinding
                     Composed: JsValue.ToBoolean(initObj.Get("composed")));
             }
             var host = new Event(type, init);
-            return JsValue.Object(Track(new JsEventWrapper(IdlInterfaces.NewTargetPrototype(realm, newTarget, "Event", evProto), host)));
+            return JsValue.Object(Track(realm, new JsEventWrapper(IdlInterfaces.NewTargetPrototype(realm, newTarget, "Event", evProto), host)));
         }, isConstructor: true);
         evCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(evProto), writable: false, enumerable: false, configurable: false));
@@ -247,7 +248,7 @@ public static class EventTargetBinding
             var host = new CustomEvent(type, init);
             CacheCustomEventDetail(host, detail);
             var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "CustomEvent", customEvProto);
-            return JsValue.Object(Track(new JsCustomEventWrapper(prototype, host, detail)));
+            return JsValue.Object(Track(realm, new JsCustomEventWrapper(prototype, host, detail)));
         }, isConstructor: true);
         customEvCtor.DefineOwnProperty("prototype",
             PropertyDescriptor.Data(JsValue.Object(customEvProto), writable: false, enumerable: false, configurable: false));
@@ -318,7 +319,7 @@ public static class EventTargetBinding
                 }
             }
             var host = build(IdlMarshal.ToDomString(realm, args[0]), init);
-            return JsValue.Object(Track(new JsEventWrapper(IdlInterfaces.NewTargetPrototype(realm, newTarget, name, proto), host, init)));
+            return JsValue.Object(Track(realm, new JsEventWrapper(IdlInterfaces.NewTargetPrototype(realm, newTarget, name, proto), host, init)));
         }, isConstructor: true);
         ctor.DefineOwnProperty("prototype", PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
         proto.DefineOwnProperty("constructor", PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
@@ -361,7 +362,7 @@ public static class EventTargetBinding
         host.MarkAsUninitialized();
         if (host is CustomEvent custom)
         {
-            return JsValue.Object(Track(new JsCustomEventWrapper(realm.CustomEventPrototype!, custom, JsValue.Null)));
+            return JsValue.Object(Track(realm, new JsCustomEventWrapper(realm.CustomEventPrototype!, custom, JsValue.Null)));
         }
 
         return JsValue.Object(WrapHostEvent(realm, host));
@@ -664,9 +665,9 @@ public static class EventTargetBinding
             // Try to locate the JS detail value that was stored when the event
             // was constructed. We stash it in CustomEventDetailCache.
             var detail = CustomEventDetailCache.TryGetValue(ce, out var box) ? box.Value : JsValue.Null;
-            return Track(new JsCustomEventWrapper(ceProto ?? realm.EventPrototype ?? realm.ObjectPrototype, ce, detail));
+            return Track(realm, new JsCustomEventWrapper(ceProto ?? realm.EventPrototype ?? realm.ObjectPrototype, ce, detail));
         }
-        return Track(new JsEventWrapper(realm.EventPrototype ?? realm.ObjectPrototype, ev));
+        return Track(realm, new JsEventWrapper(realm.EventPrototype ?? realm.ObjectPrototype, ev));
     }
 
     // Cache: CustomEvent → JsValue detail. Populated when JS constructs new CustomEvent(...).

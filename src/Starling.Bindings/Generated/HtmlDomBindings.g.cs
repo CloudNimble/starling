@@ -218,8 +218,6 @@ internal static partial class HtmlDomBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "lastModified").LastModified));
         IdlInterfaces.Accessor(realm, prototype, "dir", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "dir").Dir), (thisValue, value) => IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "dir").Dir = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Accessor(realm, prototype, "location", thisValue =>
-            DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject), (thisValue, value) => IdlInterfaces.PutForwards(realm, DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject), "href", value));
         IdlInterfaces.Getter(realm, prototype, "defaultView", thisValue =>
             DocumentDefaultView(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "defaultView"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "characterSet", thisValue =>
@@ -376,6 +374,13 @@ internal static partial class HtmlDomBindings
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "queryCommandValue", 1);
             return DocumentQueryCommandValue(realm, self, thisValue.AsObject, arg0);
         });
+        IdlInterfaces.RegisterUnforgeable<Document>(realm, instance => InstallDocumentUnforgeable(realm, instance));
+    }
+
+    private static void InstallDocumentUnforgeable(JsRealm realm, JsObject prototype)
+    {
+        IdlInterfaces.Accessor(realm, prototype, "location", thisValue =>
+            DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject), (thisValue, value) => IdlInterfaces.PutForwards(realm, DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject), "href", value));
     }
 
     private static void InstallElement(JsRealm realm)
@@ -1226,8 +1231,6 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentReferrer(JsRealm realm, Document self, JsObject wrapper);
 
-    private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper);
-
     private static partial JsValue DocumentDefaultView(JsRealm realm, Document self, JsObject wrapper);
 
     private static partial JsValue DocumentStyleSheets(JsRealm realm, Document self, JsObject wrapper);
@@ -1261,6 +1264,8 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string @commandId);
 
     private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string @commandId);
+
+    private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper);
 
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 

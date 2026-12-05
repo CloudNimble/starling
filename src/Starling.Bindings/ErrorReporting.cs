@@ -138,7 +138,7 @@ internal static class ErrorReporting
     {
         if (States.TryGetValue(realm, out var state))
         {
-            EventTargetBinding.Track(new JsEventWrapper(state.ErrorEventPrototype, ev));
+            EventTargetBinding.Track(realm, new JsEventWrapper(state.ErrorEventPrototype, ev));
         }
     }
 
@@ -159,7 +159,7 @@ internal static class ErrorReporting
 
         var ev = ErrorEventFor(info, JsValue.Null);
         ev.IsTrusted = true;
-        EventTargetBinding.Track(new JsEventWrapper(state.ErrorEventPrototype, ev));
+        EventTargetBinding.Track(realm, new JsEventWrapper(state.ErrorEventPrototype, ev));
         RunWithVm(realm, () => target.DispatchEvent(ev));
         return ev.DefaultPrevented;
     }
@@ -269,7 +269,7 @@ internal static class ErrorReporting
             return false;
         }
 
-        EventTargetBinding.Track(new JsEventWrapper(prototype, ev));
+        EventTargetBinding.Track(realm, new JsEventWrapper(prototype, ev));
         RunWithVm(realm, () => host.DispatchEvent(ev));
         return ev.DefaultPrevented;
     }

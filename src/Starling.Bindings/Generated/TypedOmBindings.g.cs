@@ -59,20 +59,26 @@ internal static partial class TypedOmBindings
         var prototype = IdlInterfaces.Define<CssStyleValue>(realm, "CSSStyleValue", null);
         IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
             JsValue.String(IdlMarshal.Receiver<CssStyleValue>(realm, thisValue, "CSSStyleValue", "toString").Stringify()));
-        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "CSSStyleValue"), "parse", 2, (thisValue, args) =>
+        if (!IdlInterfaces.IsWorker(realm))
         {
-            IdlMarshal.RequireArguments(realm, args, 2, "CSSStyleValue", "parse");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            var arg1 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 1));
-            return CSSStyleValueStaticParse(realm, arg0, arg1);
-        });
-        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "CSSStyleValue"), "parseAll", 2, (thisValue, args) =>
+            IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "CSSStyleValue"), "parse", 2, (thisValue, args) =>
+            {
+                IdlMarshal.RequireArguments(realm, args, 2, "CSSStyleValue", "parse");
+                var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+                var arg1 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 1));
+                return CSSStyleValueStaticParse(realm, arg0, arg1);
+            });
+        }
+        if (!IdlInterfaces.IsWorker(realm))
         {
-            IdlMarshal.RequireArguments(realm, args, 2, "CSSStyleValue", "parseAll");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            var arg1 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 1));
-            return CSSStyleValueStaticParseAll(realm, arg0, arg1);
-        });
+            IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "CSSStyleValue"), "parseAll", 2, (thisValue, args) =>
+            {
+                IdlMarshal.RequireArguments(realm, args, 2, "CSSStyleValue", "parseAll");
+                var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+                var arg1 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 1));
+                return CSSStyleValueStaticParseAll(realm, arg0, arg1);
+            });
+        }
     }
 
     private static void InstallStylePropertyMapReadOnly(JsRealm realm)
@@ -226,12 +232,15 @@ internal static partial class TypedOmBindings
             var self = IdlMarshal.Receiver<CssNumericValue>(realm, thisValue, "CSSNumericValue", "type");
             return CSSNumericValueType(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "CSSNumericValue"), "parse", 1, (thisValue, args) =>
+        if (!IdlInterfaces.IsWorker(realm))
         {
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSNumericValue", "parse");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return CSSNumericValueStaticParse(realm, arg0);
-        });
+            IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "CSSNumericValue"), "parse", 1, (thisValue, args) =>
+            {
+                IdlMarshal.RequireArguments(realm, args, 1, "CSSNumericValue", "parse");
+                var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+                return CSSNumericValueStaticParse(realm, arg0);
+            });
+        }
     }
 
     private static void InstallCSSUnitValue(JsRealm realm)

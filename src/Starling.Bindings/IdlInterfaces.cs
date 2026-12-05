@@ -244,6 +244,9 @@ internal static class IdlInterfaces
         ArrayValuesIterator(realm, prototype);
     }
 
+    /// <summary>True for the realm of a worker global scope.</summary>
+    public static bool IsWorker(JsRealm realm) => PerformanceBinding.IsWorker(realm);
+
     /// <summary><paramref name="length"/> is the number of required arguments.</summary>
     public static void Operation(JsRealm realm, JsObject target, string name, int length, Func<JsValue, JsValue[], JsValue> body) =>
         EventTargetBinding.DefineMethod(realm, target, name, Translating(realm, body), length);
@@ -297,12 +300,25 @@ internal static class IdlInterfaces
     public static void RegisterUnforgeable<T>(JsRealm realm, Action<JsObject> install) where T : class =>
         State(realm).Unforgeables.TryAdd(typeof(T), install);
 
+    /// <summary>Defines the [LegacyUnforgeable] members of <paramref name="implementation"/>'s
+    /// interface on a new wrapper made outside <see cref="Wrap(JsRealm, object?)"/>.</summary>
+    internal static void ApplyUnforgeable(JsRealm realm, object implementation, JsObject wrapper)
+    {
+        if (Nearest(State(realm).Unforgeables, implementation.GetType()) is { } unforgeable)
+        {
+            DefineUnforgeable(wrapper, unforgeable);
+        }
+    }
+
     private static void DefineUnforgeable(JsObject wrapper, Action<JsObject> install)
     {
-        install(wrapper);
-        foreach (var key in wrapper.OwnPropertyKeys.ToList())
+        // The members go on a holder first: a wrapper with named properties, such as a
+        // document, would otherwise resolve every named property it lists.
+        var holder = new JsObject(null);
+        install(holder);
+        foreach (var key in holder.OwnPropertyKeys.ToList())
         {
-            if (wrapper.GetOwnPropertyDescriptor(key) is not { } descriptor)
+            if (holder.GetOwnPropertyDescriptor(key) is not { } descriptor)
             {
                 continue;
             }
@@ -336,11 +352,7 @@ internal static class IdlInterfaces
         var wrapper = Nearest(state.WrapperFactories, implementation.GetType()) is { } create
             ? create(prototype, implementation)
             : new PlatformObject(realm, prototype, implementation);
-        if (Nearest(state.Unforgeables, implementation.GetType()) is { } unforgeable)
-        {
-            DefineUnforgeable(wrapper, unforgeable);
-        }
-
+        ApplyUnforgeable(realm, implementation, wrapper);
         state.Wrappers.Add(implementation, wrapper);
         return JsValue.Object(wrapper);
     }

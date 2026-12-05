@@ -505,8 +505,6 @@ internal static partial class EventsBindings
             JsValue.Boolean(IdlMarshal.Receiver<Event>(realm, thisValue, "Event", "composed").Composed));
         IdlInterfaces.Getter(realm, prototype, "defaultPrevented", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<Event>(realm, thisValue, "Event", "defaultPrevented").DefaultPrevented));
-        IdlInterfaces.Getter(realm, prototype, "isTrusted", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<Event>(realm, thisValue, "Event", "isTrusted").IsTrusted));
         IdlInterfaces.Operation(realm, prototype, "initEvent", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Event>(realm, thisValue, "Event", "initEvent");
@@ -537,6 +535,13 @@ internal static partial class EventsBindings
             self.StopImmediatePropagation();
             return JsValue.Undefined;
         });
+        IdlInterfaces.RegisterUnforgeable<Event>(realm, instance => InstallEventUnforgeable(realm, instance));
+    }
+
+    private static void InstallEventUnforgeable(JsRealm realm, JsObject prototype)
+    {
+        IdlInterfaces.Getter(realm, prototype, "isTrusted", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<Event>(realm, thisValue, "Event", "isTrusted").IsTrusted));
     }
 
     internal static readonly IdlLegacyObject<TouchList>.Indexed TouchListProperties = new(

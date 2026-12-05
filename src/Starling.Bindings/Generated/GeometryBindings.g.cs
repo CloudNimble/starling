@@ -582,13 +582,16 @@ internal static partial class GeometryBindings
             var self = IdlMarshal.Receiver<DomMatrix>(realm, thisValue, "DOMMatrix", "invertSelf");
             return IdlInterfaces.Wrap(realm, self.InvertSelf());
         });
-        IdlInterfaces.Operation(realm, prototype, "setMatrixValue", 1, (thisValue, args) =>
+        if (!IdlInterfaces.IsWorker(realm))
         {
-            var self = IdlMarshal.Receiver<DomMatrix>(realm, thisValue, "DOMMatrix", "setMatrixValue");
-            IdlMarshal.RequireArguments(realm, args, 1, "DOMMatrix", "setMatrixValue");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return IdlInterfaces.Wrap(realm, self.SetMatrixValue(arg0));
-        });
+            IdlInterfaces.Operation(realm, prototype, "setMatrixValue", 1, (thisValue, args) =>
+            {
+                var self = IdlMarshal.Receiver<DomMatrix>(realm, thisValue, "DOMMatrix", "setMatrixValue");
+                IdlMarshal.RequireArguments(realm, args, 1, "DOMMatrix", "setMatrixValue");
+                var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+                return IdlInterfaces.Wrap(realm, self.SetMatrixValue(arg0));
+            });
+        }
     }
 
     internal static readonly IdlLegacyObject<DomRectList>.Indexed DOMRectListProperties = new(

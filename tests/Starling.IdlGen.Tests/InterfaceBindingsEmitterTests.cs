@@ -284,6 +284,34 @@ public class InterfaceBindingsEmitterTests
     }
 
     [TestMethod]
+    public void Members_follow_the_globals_they_are_exposed_in()
+    {
+        const string idl = """
+            [Exposed=(Window,Worker)] interface Gauge {
+              readonly attribute long shared;
+              [Exposed=Window] readonly attribute long pageOnly;
+              [Exposed=Worker] undefined workerOnly();
+              [Exposed=ServiceWorker] readonly attribute long elsewhere;
+            };
+            """;
+        var docs = new[] { IdlParser.Parse(idl) };
+        var exposure = MemberExposure.From(Surface.WindowSurface.Build(docs),
+            Surface.WindowSurface.Build(docs, Surface.WindowSurface.DedicatedWorkerGlobals));
+        var model = IdlMerger.Merge(docs);
+        var group = Labels with { Interfaces = [new("Gauge", "GaugeImpl")] };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+
+        var emit = () => new InterfaceBindingsEmitter(model, config, group) { Exposure = exposure }.Emit(out _);
+
+        emit.Should().Throw<InvalidOperationException>().WithMessage("Gauge.elsewhere:*");
+        var bound = group with { NotImplemented = ["Gauge.elsewhere"] };
+        string code = new InterfaceBindingsEmitter(model, new(Shared, [bound]), bound) { Exposure = exposure }.Emit(out _);
+        code.Should().Contain("if (!IdlInterfaces.IsWorker(realm))\n        {\n            IdlInterfaces.Getter(realm, prototype, \"pageOnly\"");
+        code.Should().Contain("if (IdlInterfaces.IsWorker(realm))\n        {\n            IdlInterfaces.Operation(realm, prototype, \"workerOnly\"");
+        code.Should().Contain("\n        IdlInterfaces.Getter(realm, prototype, \"shared\"");
+    }
+
+    [TestMethod]
     public void Variadic_strings_are_converted_before_the_typed_call()
     {
         const string idl = "interface Tokens { undefined add(DOMString... tokens); };";

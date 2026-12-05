@@ -85,7 +85,7 @@ public sealed class PutForwardsTests
             document.location = '#frag';
             var hash = location.hash;
             document.location = 'https://example.com/other';
-            var setter = Object.getOwnPropertyDescriptor(Document.prototype, 'location').set;
+            var setter = Object.getOwnPropertyDescriptor(document, 'location').set;
             var detached = document.implementation.createHTMLDocument('');
             var error = 'none';
             try { detached.location = 'https://example.com/ignored'; } catch (e) { error = e.name; }
