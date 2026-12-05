@@ -1400,7 +1400,9 @@ public sealed class DisplayListBuilder
     /// </summary>
     private static void EmitReplacedImage(ImageBox imageBox, double frameX, double frameY, DisplayList list, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride)
     {
-        if (imageBox.Source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
+        // A canvas bitmap changes after layout, so paint reads it from the element.
+        var source = imageBox.Source ?? (imageBox.Element is { } element && CanvasElements.IsCanvas(element) ? CanvasElements.Snapshot(element) : null);
+        if (source is not { } decoded || decoded.Width <= 0 || decoded.Height <= 0)
         {
             return;
         }

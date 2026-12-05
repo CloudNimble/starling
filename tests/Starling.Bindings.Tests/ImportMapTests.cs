@@ -350,6 +350,7 @@ public sealed class ImportMapTests
                 LayoutHost: null,
                 LoggerFactory: NullLoggerFactory.Instance)
             {
+                CanvasHost = null,
                 WindowState = WindowState.Create(s_documentUrl.ToString()),
                 DevicePixelRatio = 1,
             });
