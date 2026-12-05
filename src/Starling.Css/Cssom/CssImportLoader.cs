@@ -18,15 +18,35 @@ public interface IStyleSheetImportFetcher
 /// origin-clean flag.</summary>
 public sealed record ImportedStyleSheet(StarlingUrl Url, StyleSheet Sheet, bool CorsSameOrigin);
 
-/// <summary>The imports of one sheet that loaded, keyed by their rule, each
-/// with the imports of its own sheet.</summary>
-public sealed record LoadedImports(IReadOnlyDictionary<AtRule, LoadedImport> ByRule)
+/// <summary>The settled imports of one sheet, keyed by their rule. An import
+/// that was ignored, as a cycle, past a limit or with a URL that does not
+/// parse, has no entry.</summary>
+public sealed record LoadedImports(IReadOnlyDictionary<AtRule, ImportResult> ByRule)
 {
-    public static LoadedImports None { get; } = new(new Dictionary<AtRule, LoadedImport>());
+    public static LoadedImports None { get; } = new(new Dictionary<AtRule, ImportResult>());
 }
 
-/// <summary>One loaded <c>@import</c>.</summary>
-public sealed record LoadedImport(ImportedStyleSheet Fetched, LoadedImports Imports);
+/// <summary>How one fetched <c>@import</c> ended.</summary>
+public abstract record ImportResult
+{
+    private ImportResult()
+    {
+    }
+
+    /// <summary>The sheet loaded, with the imports of its own.</summary>
+    public sealed record Loaded(ImportedStyleSheet Fetched, LoadedImports Imports) : ImportResult;
+
+    /// <summary>The fetch failed, which fails the importing sheet's critical
+    /// subresources (HTML §4.2.6).</summary>
+    public sealed record Failed : ImportResult
+    {
+        public static Failed Instance { get; } = new();
+
+        private Failed()
+        {
+        }
+    }
+}
 
 /// <summary>
 /// Loads the <c>@import</c> tree of a document's sheets. An import that would
@@ -67,7 +87,7 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
         var loaded = await LoadOneAsync(source, chain[^1], [.. chain.Select(static u => u.ToString())], chain.Count, ct).ConfigureAwait(false);
         return loaded is null
             ? LoadedImports.None
-            : new LoadedImports(new Dictionary<AtRule, LoadedImport>(ReferenceEqualityComparer.Instance) { [source] = loaded });
+            : new LoadedImports(new Dictionary<AtRule, ImportResult>(ReferenceEqualityComparer.Instance) { [source] = loaded });
     }
 
     /// <summary>The <c>@import</c> rules that CSS Cascade 5 §6.4 lets take
@@ -117,9 +137,17 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
         }
     }
 
+    /// <summary>True when an import of <paramref name="sheet"/>, or of a sheet
+    /// it imported, failed to load.</summary>
+    public static bool HasFailedImport(CssomStyleSheet sheet)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        return ImportRules([sheet]).Any(static pair => pair.Rule.LoadFailed);
+    }
+
     /// <summary>Gives each import rule of <paramref name="sheet"/> that loaded
-    /// its imported sheet, and those sheets their imports. Run it on the
-    /// sheet owner's thread.</summary>
+    /// its imported sheet, and those sheets their imports, and marks the
+    /// imports that failed. Run it on the sheet owner's thread.</summary>
     public static void Attach(CssomStyleSheet sheet, LoadedImports imports)
     {
         ArgumentNullException.ThrowIfNull(sheet);
@@ -131,8 +159,14 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
             var (current, loaded) = pending.Pop();
             foreach (var rule in current.Rules.Rules.OfType<CssomImportRule>())
             {
-                if (rule.StyleSheet is not null || !loaded.ByRule.TryGetValue(rule.Source, out var import))
+                if (rule.StyleSheet is not null || !loaded.ByRule.TryGetValue(rule.Source, out var result))
                 {
+                    continue;
+                }
+
+                if (result is not ImportResult.Loaded import)
+                {
+                    rule.MarkFailed();
                     continue;
                 }
 
@@ -165,7 +199,7 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
 
         var loads = rules.Select(rule => LoadOneAsync(rule, sheetUrl, ancestors, depth, ct)).ToList();
         await Task.WhenAll(loads).ConfigureAwait(false);
-        var byRule = new Dictionary<AtRule, LoadedImport>(ReferenceEqualityComparer.Instance);
+        var byRule = new Dictionary<AtRule, ImportResult>(ReferenceEqualityComparer.Instance);
         for (var i = 0; i < rules.Count; i++)
         {
             if (loads[i].Result is { } loaded)
@@ -177,7 +211,8 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
         return new LoadedImports(byRule);
     }
 
-    private async Task<LoadedImport?> LoadOneAsync(AtRule rule, StarlingUrl sheetUrl, IReadOnlyList<string> ancestors, int depth, CancellationToken ct)
+    // Null when the import is ignored.
+    private async Task<ImportResult?> LoadOneAsync(AtRule rule, StarlingUrl sheetUrl, IReadOnlyList<string> ancestors, int depth, CancellationToken ct)
     {
         if (depth > MaxDepth || !ImportRuleParser.TryParse(rule, out var import))
         {
@@ -200,10 +235,10 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
         var fetched = await fetcher.FetchAsync(url, sheetUrl, ct).ConfigureAwait(false);
         if (fetched is null)
         {
-            return null;
+            return ImportResult.Failed.Instance;
         }
 
         var imports = await LoadAsync(fetched.Sheet, fetched.Url, [.. ancestors, key, fetched.Url.ToString()], depth + 1, ct).ConfigureAwait(false);
-        return new LoadedImport(fetched, imports);
+        return new ImportResult.Loaded(fetched, imports);
     }
 }
