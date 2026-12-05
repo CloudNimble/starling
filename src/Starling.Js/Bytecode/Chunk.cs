@@ -193,6 +193,10 @@ public sealed class Chunk
     /// resolves a global name of this chunk.</summary>
     internal Runtime.GlobalBindingCache?[]? GlobalBindingCaches;
 
+    /// <summary>Loop regions and their compiled code. Null until a loop in
+    /// this chunk takes a back-edge with the JIT on.</summary>
+    internal Jit.JitChunkState? JitState;
+
     /// <summary>wp:M3-23 — find the nearest recorded source position at or
     /// before <paramref name="ip"/>. The VM's <c>ip</c> at a throw site has
     /// already advanced past the offending opcode's operand bytes, so the

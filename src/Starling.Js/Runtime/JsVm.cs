@@ -1976,13 +1976,27 @@ public sealed partial class JsVm
                         }
 
                     // ----- Control flow -----
-                    case Opcode.Jump: { var d = ReadI32(code, ref ip); ip += d; break; }
+                    case Opcode.Jump:
+                        {
+                            var d = ReadI32(code, ref ip);
+                            ip += d;
+                            if (d < 0 && JitMode != Jit.JitMode.Off)
+                            {
+                                OnLoopBackEdge(frame, ip - d, ref ip, ref sp, ref maxSp, ref stack);
+                            }
+
+                            break;
+                        }
                     case Opcode.JumpIfTrue:
                         {
                             var d = ReadI32(code, ref ip);
                             if (JsValue.ToBoolean(Pop(stack, ref sp)))
                             {
                                 ip += d;
+                                if (d < 0 && JitMode != Jit.JitMode.Off)
+                                {
+                                    OnLoopBackEdge(frame, ip - d, ref ip, ref sp, ref maxSp, ref stack);
+                                }
                             }
 
                             break;
