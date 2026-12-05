@@ -44,6 +44,8 @@
         "id",
         "className",
         "classList",
+        "slot",
+        "assignedSlot",
         "attributes",
         "children",
         "firstElementChild",
@@ -130,6 +132,7 @@
     {
       "interface": "Text",
       "members": [
+        "assignedSlot",
         "wholeText",
         "splitText"
       ]
@@ -183,7 +186,9 @@
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "Element.setAttribute",
-    "Element.attachShadow"
+    "Element.attachShadow",
+    "Element.assignedSlot",
+    "Text.assignedSlot"
   ],
   "notImplemented": [],
   "implementedAs": {

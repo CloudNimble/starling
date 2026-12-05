@@ -110,6 +110,10 @@ public class Text : CharacterData
 
     public override string NodeName => "#text";
 
+    /// <summary>DOM §4.2.2.3 <c>assignedSlot</c>: the slot this text is
+    /// assigned to, or null when there is none or its shadow root is closed.</summary>
+    public Element? AssignedSlot => Element.FindOpenSlot(this);
+
     public override string ToString() => $"Text({Data.Length} chars)";
 
     /// <summary>

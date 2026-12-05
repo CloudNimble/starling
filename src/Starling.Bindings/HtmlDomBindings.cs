@@ -253,6 +253,36 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLElementOffsetTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetTop);
     private static partial JsValue HTMLElementOffsetWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetWidth);
     private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetHeight);
+    private static partial JsValue ElementClientTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "top"));
+    private static partial JsValue ElementClientLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "left"));
+
+    // CSSOM View §7 clientTop and clientLeft: zero without a box or for an
+    // inline box, else the border width. Scrollbars overlay the padding box,
+    // so none sits between the border and padding edges.
+    private static int ClientEdge(JsRealm realm, Element self, string side)
+    {
+        if (WindowBinding.LayoutHostForRealm(realm) is not { } host
+            || !host.TryGetBoxSizes(self, out _)
+            || host.GetComputedProperty(self, "display") == "inline")
+        {
+            return 0;
+        }
+
+        // CSS Backgrounds §3.3: the computed width is zero when the style is
+        // none or hidden. The resolved width the host reports ignores that.
+        if (host.GetComputedProperty(self, $"border-{side}-style") is "none" or "hidden")
+        {
+            return 0;
+        }
+
+        var width = host.GetComputedProperty(self, $"border-{side}-width");
+        return width.EndsWith("px", StringComparison.Ordinal)
+            && double.TryParse(width.AsSpan(0, width.Length - 2), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px)
+            && double.IsFinite(px)
+            ? (int)Math.Truncate(px)
+            : 0;
+    }
+
     private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientWidth);
     private static partial JsValue ElementClientHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientHeight);
 

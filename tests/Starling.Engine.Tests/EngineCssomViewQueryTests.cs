@@ -42,6 +42,31 @@ public sealed class EngineCssomViewQueryTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-clienttop", "7")]
+    public async Task clientTop_and_clientLeft_report_the_border_widths_of_a_non_inline_box()
+    {
+        var html = @"<!doctype html><html><body style='margin:0'>
+            <p id='out'>?</p>
+            <div id='box' style='border-style:solid;border-width:7px 3px 2px 5px;padding:4px;width:50px'>x</div>
+            <span id='inline' style='border:9px solid'>x</span>
+            <span id='ib' style='display:inline-block;border:6px solid'>x</span>
+            <div id='unstyled'>x</div>
+            <div id='none' style='display:none;border:4px solid'>x</div>
+            <script>
+                function edges(id) { var e = document.getElementById(id); return id + '=' + e.clientTop + ',' + e.clientLeft; }
+                document.getElementById('out').textContent = [
+                    edges('box'), edges('inline'), edges('ib'), edges('unstyled'), edges('none'),
+                    'detached=' + document.createElement('div').clientTop
+                ].join(' ');
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("box=7,5 inline=0,0 ib=6,6 unstyled=0,0 none=0,0 detached=0");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility", "7")]
     public async Task checkVisibility_reports_whether_an_element_has_a_box_and_passes_the_requested_checks()
     {

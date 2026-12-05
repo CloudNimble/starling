@@ -308,6 +308,10 @@ internal static partial class HtmlDomBindings
             var arg0 = ToCheckVisibilityOptions(realm, IdlMarshal.Argument(args, 0));
             return ElementCheckVisibility(realm, self, thisValue.AsObject, arg0);
         });
+        IdlInterfaces.Getter(realm, prototype, "clientTop", thisValue =>
+            ElementClientTop(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "clientTop"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "clientLeft", thisValue =>
+            ElementClientLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "clientLeft"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "clientWidth", thisValue =>
             ElementClientWidth(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "clientWidth"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "clientHeight", thisValue =>
@@ -730,6 +734,10 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementCheckVisibility(JsRealm realm, Element self, JsObject wrapper, CheckVisibilityOptions @options);
+
+    private static partial JsValue ElementClientTop(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue ElementClientLeft(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper);
 

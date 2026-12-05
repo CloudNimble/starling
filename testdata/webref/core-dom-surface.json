@@ -4929,7 +4929,7 @@
       "type": "HTMLSlotElement?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -6395,7 +6395,7 @@
       "type": "DOMString",
       "nullable": false,
       "readonly": false,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
@@ -7309,7 +7309,7 @@
       "type": "HTMLSlotElement?",
       "nullable": true,
       "readonly": true,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "accessor",
         "enumerable": true,
