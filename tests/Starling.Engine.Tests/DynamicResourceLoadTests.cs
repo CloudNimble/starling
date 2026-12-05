@@ -376,4 +376,84 @@ public sealed class DynamicResourceLoadTests
         using var after = await session.RenderAsync();
         Pixel(after, 20, 20).Should().Be("0,0,255");
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#the-style-element", "4.2.6")]
+    public async Task Parsed_style_elements_fire_load_or_error_before_the_window_loads()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        Css(server, "/good.css", "#box { color: rgb(0, 0, 255) }");
+        Css(server, "/cycle.css", "@import 'cycle.css';");
+        Css(server, "/outer-bad.css", "@import 'missing.css';");
+        server.Page("/page", Base + """
+            <script>var log = [];</script>
+            <style onload="log.push('plain:load')" onerror="log.push('plain:error')">#box { color: red }</style>
+            <style onload="log.push('good:load')" onerror="log.push('good:error')">@import url(/good.css);</style>
+            <style onload="log.push('bad:load')" onerror="log.push('bad:error')">@import url(/missing.css);</style>
+            <style onload="log.push('nested:load')" onerror="log.push('nested:error')">@import url(/outer-bad.css);</style>
+            <style onload="log.push('cycle:load')" onerror="log.push('cycle:error')">@import url(/cycle.css);</style>
+            <script>window.onload = function () { log.push('window'); document.getElementById('out').textContent = log.join(' '); };</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should()
+            .Be("plain:load good:load bad:error nested:error cycle:load window");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#update-a-style-block", "4.2.6")]
+    public async Task An_inserted_style_element_fires_load_once_per_update_after_its_imports()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        Css(server, "/held.css", "#box { background: rgb(0, 0, 255) }");
+        Css(server, "/second.css", "#box { background: rgb(0, 128, 0) }");
+        server.Hold("/held.css");
+        server.Page("/page", Base + """
+            <script>
+              var log = [], style, clicks = 0;
+              function show() { document.getElementById('out').textContent = log.join(' '); }
+              document.addEventListener('click', function () {
+                clicks++;
+                if (clicks === 1) {
+                  style = document.createElement('style');
+                  style.onload = function () { log.push('load'); show(); };
+                  style.onerror = function () { log.push('error'); show(); };
+                  style.textContent = '@import url(/held.css);';
+                  document.head.appendChild(style);
+                  log.push('inserted');
+                  show();
+                } else {
+                  style.textContent = '@import url(/second.css);';
+                  log.push('changed');
+                  show();
+                }
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        await server.Requested("/held.css").WaitAsync(TimeSpan.FromSeconds(10));
+        await session.AdvanceAsync();
+        (await TextAsync(session, "#out")).Should().Be("inserted");
+
+        server.Release("/held.css");
+        (await AdvanceUntilAsync(session, "#out", text => text != "inserted")).Should().Be("inserted load");
+        using (var first = await session.RenderAsync())
+        {
+            Pixel(first, 20, 20).Should().Be("0,0,255");
+        }
+
+        await session.ClickAsync("#out");
+        (await AdvanceUntilAsync(session, "#out", text => text != "inserted load changed")).Should().Be("inserted load changed load");
+        await session.WaitForResourceFetchesAsync();
+        await session.AdvanceAsync();
+        await session.AdvanceAsync();
+        (await TextAsync(session, "#out")).Should().Be("inserted load changed load");
+        using var second = await session.RenderAsync();
+        Pixel(second, 20, 20).Should().Be("0,128,0");
+    }
 }
