@@ -11,9 +11,17 @@ public class Element : Node
     private string _customValidationMessage = string.Empty;
     private FormControlState? _formState;
 
+    /// <summary>An element whose local name is <paramref name="tagName"/> in
+    /// lowercase. The SVG namespace is rejected, because its elements need
+    /// their interface type: create them with <see cref="CreateNamespaced"/>.</summary>
     public Element(string tagName, string? @namespace = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tagName);
+        if (@namespace == Svg.SvgElement.SvgNamespace)
+        {
+            throw new ArgumentException("SVG elements need their interface type; use Element.CreateNamespaced.", nameof(@namespace));
+        }
+
         LocalName = tagName.ToLowerInvariant();
         Namespace = @namespace ?? HtmlNamespace;
         TagName = LocalName;

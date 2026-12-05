@@ -101,6 +101,13 @@ public sealed class SvgValueTests
     }
 
     [SpecFact]
+    public void The_tag_name_constructor_cannot_make_an_untyped_svg_element()
+    {
+        var construct = () => new Element("rect", Svg);
+        construct.Should().Throw<ArgumentException>();
+    }
+
+    [SpecFact]
     [Spec("svg2", "https://svgwg.org/svg2-draft/coords.html#PreserveAspectRatioAttribute", "8.8")]
     [DataRow(null, 6, 1)]
     [DataRow("none", 1, 1)]
