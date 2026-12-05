@@ -1016,16 +1016,27 @@ public sealed partial class JsVm
                     frame.Ip = ip;
                     frame.Sp = sp;
                     frame.MaxSp = maxSp;
-                    var parked = RunContinuationPrelude(frame, out var continuationResult);
+                    var outcome = RunContinuationPrelude(frame, out var continuationResult);
                     ip = frame.Ip;
                     sp = frame.Sp;
                     maxSp = frame.MaxSp;
                     // The prelude pushes via PushFrame, which can grow (and
                     // replace) the frame's operand stack — reload the array too.
                     stack = frame.Stack;
-                    if (parked)
+                    if (outcome == ResumeOutcome.Parked)
                     {
                         return continuationResult;
+                    }
+
+                    if (outcome == ResumeOutcome.Return)
+                    {
+                        if (!DivertResumeReturn(frame, continuationResult, ref ip))
+                        {
+                            ReleaseFrame(frame, stack, maxSp);
+                            return continuationResult;
+                        }
+
+                        continue;
                     }
                 }
 
@@ -2503,12 +2514,20 @@ public sealed partial class JsVm
                         }
                     case Opcode.YieldDelegate:
                         {
-                            // Out-of-line for frame size; true means the inner
+                            // Out-of-line for frame size. Parked means the inner
                             // iterator parked this frame — return without
                             // releasing the pooled stack (the snapshot owns it).
-                            if (ExecYieldDelegate(frame, ref stack, ref ip, ref sp, ref maxSp, out var ydParked))
+                            var ydOutcome = ExecYieldDelegate(frame, ref stack, ref ip, ref sp, ref maxSp, out var ydResult);
+                            if (ydOutcome == ResumeOutcome.Parked)
                             {
-                                return ydParked;
+                                return ydResult;
+                            }
+
+                            if (ydOutcome == ResumeOutcome.Return
+                                && !DivertResumeReturn(frame, ydResult, ref ip))
+                            {
+                                ReleaseFrame(frame, stack, maxSp);
+                                return ydResult;
                             }
 
                             break;
@@ -2597,23 +2616,6 @@ public sealed partial class JsVm
                     LoadFrameCache(frame, ref chunk, ref stack, ref locals, ref code, ref constants, ref ip, ref sp, ref maxSp);
                 }
             }
-            catch (JsReturnSentinel rs)
-            {
-                // Generator.return(v) injected at a suspension point —
-                // walk enclosing try/finally frames as a Return completion
-                // (mirrors DivertReturnThroughFinally for the synchronous
-                // Return opcode). If nothing diverts it, exit the body
-                // with rs.Value as the return value. The sentinel only fires
-                // on a frame with a live Suspension, which is always this
-                // dispatch's barrier frame (trampolined callees never suspend).
-                if (!DivertReturnThroughFinally(frame.TryStack, rs.Value, ref ip))
-                {
-                    ReleaseFrame(frame, stack, maxSp);
-                    return rs.Value;
-                }
-
-                LeaveClassDefinitions(frame);
-            }
             if (rethrow is not null)
             {
                 throw rethrow;
@@ -2621,6 +2623,23 @@ public sealed partial class JsVm
         }
     }
 
+
+    /// <summary>Generator <c>.return(v)</c> at a suspension point: run the
+    /// enclosing finalizers as a Return completion, the same way the
+    /// synchronous Return opcode does. False when no finalizer diverts it, so
+    /// the body exits with <paramref name="value"/>. Only a frame with a live
+    /// Suspension resumes, and that is always this dispatch's barrier frame
+    /// (trampolined callees never suspend).</summary>
+    private static bool DivertResumeReturn(CallFrame frame, JsValue value, ref int ip)
+    {
+        if (!DivertReturnThroughFinally(frame.TryStack, value, ref ip))
+        {
+            return false;
+        }
+
+        LeaveClassDefinitions(frame);
+        return true;
+    }
 
     /// <summary>An abrupt completion caught by a try statement in this frame
     /// abandons every class definition still evaluating in it: a try
@@ -4986,7 +5005,7 @@ public sealed partial class JsVm
     /// the pooled operand stack (the suspension snapshot owns it until the
     /// body completes).</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool ExecYieldDelegate(CallFrame frame, ref JsValue[] stack, ref int ip, ref int sp, ref int maxSp, out JsValue result)
+    private ResumeOutcome ExecYieldDelegate(CallFrame frame, ref JsValue[] stack, ref int ip, ref int sp, ref int maxSp, out JsValue result)
     {
         result = JsValue.Undefined;
         var code = frame.Code;
@@ -5021,14 +5040,19 @@ public sealed partial class JsVm
         frame.Sp = sp;
         frame.MaxSp = maxSp;
         var step = RunYieldDelegateContinuation(frame, ydSusp.YieldDelegate);
-        if (step.Suspended)
+        if (step.Outcome == ResumeOutcome.Parked)
         {
             result = JsValue.Undefined;
-            return true;
+            return ResumeOutcome.Parked;
         }
         ydSusp.ClearContinuation();
+        if (step.Outcome == ResumeOutcome.Return)
+        {
+            result = step.Value;
+            return ResumeOutcome.Return;
+        }
         Push(frame, ref stack, ref sp, ref maxSp, step.Value);
-        return false;
+        return ResumeOutcome.Continue;
     }
 
     // ---- wp:M3-84 Stage A — de-closured dispatch-loop helpers --------------------
@@ -5534,11 +5558,12 @@ public sealed partial class JsVm
         }
     }
 
-    private static void ApplyResumeToStack(CallFrame frame)
+    private static ResumeOutcome ApplyResumeToStack(CallFrame frame, out JsValue result)
     {
+        result = JsValue.Undefined;
         if (frame.Suspension is not { } suspension)
         {
-            return;
+            return ResumeOutcome.Continue;
         }
 
         var resume = suspension.ConsumeResume();
@@ -5548,10 +5573,11 @@ public sealed partial class JsVm
             case ResumeCompletionKind.Throw:
                 throw new JsThrow(resume.Value);
             case ResumeCompletionKind.Return:
-                throw new JsReturnSentinel(resume.Value);
+                result = resume.Value;
+                return ResumeOutcome.Return;
             default:
                 PushFrame(frame, resume.Value);
-                break;
+                return ResumeOutcome.Continue;
         }
     }
 
@@ -5592,7 +5618,7 @@ public sealed partial class JsVm
             if (yd.PendingOuterReturn)
             {
                 yd.PendingOuterReturn = false;
-                throw new JsReturnSentinel(value);
+                return YieldDelegateStep.Return(value);
             }
             return YieldDelegateStep.Done(value);
         }
@@ -5630,16 +5656,10 @@ public sealed partial class JsVm
 
                 if (resume.Kind == ResumeCompletionKind.Return)
                 {
-                    throw new JsReturnSentinel(resume.Value);
+                    return YieldDelegateStep.Return(resume.Value);
                 }
 
-                var step = ProcessYieldDelegateInnerResult(frame, yd, resume.Value);
-                if (step.Suspended || step.Completed)
-                {
-                    return step;
-                }
-
-                continue;
+                return ProcessYieldDelegateInnerResult(frame, yd, resume.Value);
             }
 
             if (yd.Phase is YieldDelegatePhase.AwaitOuterReturn or YieldDelegatePhase.AwaitReturnValue)
@@ -5660,7 +5680,7 @@ public sealed partial class JsVm
                         throw new JsThrow(resume.Value);
                     }
 
-                    throw new JsReturnSentinel(resume.Value);
+                    return YieldDelegateStep.Return(resume.Value);
                 }
 
                 // §27.6.3.8 AsyncGeneratorYield — the awaited return value goes
@@ -5761,7 +5781,7 @@ public sealed partial class JsVm
                         return YieldDelegateStep.Parked();
                     }
 
-                    throw new JsReturnSentinel(yd.Received);
+                    return YieldDelegateStep.Return(yd.Received);
                 }
 
                 yd.PendingOuterReturn = true;
@@ -5779,11 +5799,7 @@ public sealed partial class JsVm
                 return SuspendYieldDelegateAwait(frame, yd, innerResult, processingReturn);
             }
 
-            var result = ProcessYieldDelegateInnerResult(frame, yd, innerResult);
-            if (result.Suspended || result.Completed)
-            {
-                return result;
-            }
+            return ProcessYieldDelegateInnerResult(frame, yd, innerResult);
         }
     }
 
@@ -5791,12 +5807,12 @@ public sealed partial class JsVm
     /// flushed to the frame (it pushes resume values or re-parks the frame).
     /// Returns true when the frame parked again and Dispatch must return
     /// <paramref name="result"/>.</summary>
-    private bool RunContinuationPrelude(CallFrame frame, out JsValue result)
+    private ResumeOutcome RunContinuationPrelude(CallFrame frame, out JsValue result)
     {
         result = JsValue.Undefined;
         if (frame.Suspension is not { } suspension)
         {
-            return false;
+            return ResumeOutcome.Continue;
         }
 
         switch (suspension.ResumeAction)
@@ -5804,10 +5820,9 @@ public sealed partial class JsVm
             case ContinuationResumeAction.IgnoreResume:
                 _ = suspension.ConsumeResume();
                 suspension.ClearContinuation();
-                return false;
+                return ResumeOutcome.Continue;
             case ContinuationResumeAction.PushResume:
-                ApplyResumeToStack(frame);
-                return false;
+                return ApplyResumeToStack(frame, out result);
             case ContinuationResumeAction.AsyncGeneratorYieldAwait:
                 {
                     var resume = suspension.ConsumeResume();
@@ -5819,11 +5834,12 @@ public sealed partial class JsVm
 
                     if (resume.Kind == ResumeCompletionKind.Return)
                     {
-                        throw new JsReturnSentinel(resume.Value);
+                        result = resume.Value;
+                        return ResumeOutcome.Return;
                     }
 
                     result = SuspendCurrent(frame, ContinuationResumeAction.AsyncGeneratorYieldResume, resume.Value, kind: 0);
-                    return true;
+                    return ResumeOutcome.Parked;
                 }
             case ContinuationResumeAction.AsyncGeneratorYieldResume:
                 {
@@ -5837,10 +5853,10 @@ public sealed partial class JsVm
                             // §27.6.3.8 AsyncGeneratorYield — a return resumption
                             // awaits its value before the generator returns.
                             result = SuspendCurrent(frame, ContinuationResumeAction.AsyncGeneratorReturnAwait, resume.Value, kind: 1);
-                            return true;
+                            return ResumeOutcome.Parked;
                         default:
                             PushFrame(frame, resume.Value);
-                            return false;
+                            return ResumeOutcome.Continue;
                     }
                 }
             case ContinuationResumeAction.AsyncGeneratorReturnAwait:
@@ -5852,25 +5868,31 @@ public sealed partial class JsVm
                         throw new JsThrow(resume.Value);
                     }
 
-                    throw new JsReturnSentinel(resume.Value);
+                    result = resume.Value;
+                    return ResumeOutcome.Return;
                 }
             case ContinuationResumeAction.YieldDelegate:
                 if (suspension.YieldDelegate is null)
                 {
-                    return false;
+                    return ResumeOutcome.Continue;
                 }
 
                 try
                 {
                     var step = RunYieldDelegateContinuation(frame, suspension.YieldDelegate);
-                    if (step.Suspended)
+                    if (step.Outcome == ResumeOutcome.Parked)
                     {
                         result = JsValue.Undefined;
-                        return true;
+                        return ResumeOutcome.Parked;
                     }
                     suspension.ClearContinuation();
+                    if (step.Outcome == ResumeOutcome.Return)
+                    {
+                        result = step.Value;
+                        return ResumeOutcome.Return;
+                    }
                     PushFrame(frame, step.Value);
-                    return false;
+                    return ResumeOutcome.Continue;
                 }
                 catch
                 {
@@ -5878,7 +5900,7 @@ public sealed partial class JsVm
                     throw;
                 }
             default:
-                return false;
+                return ResumeOutcome.Continue;
         }
     }
 
@@ -7834,17 +7856,6 @@ public sealed class JsThrow : Exception
     }
 }
 
-/// <summary>Internal sentinel raised inside a generator continuation when
-/// the caller invokes <c>.return(v)</c> at a suspension point. Walks any
-/// enclosing try/finally frames via the standard exception-handling path
-/// (treated as a Return completion), and at the top of the generator body
-/// produces a normal completion with <see cref="Value"/> as the return
-/// value. Mirrors the synchronous-return path that
-/// <c>DivertReturnThroughFinally</c> uses for the <c>Return</c> opcode.</summary>
-internal sealed class JsReturnSentinel(JsValue value) : Exception("generator return sentinel")
-{
-    public JsValue Value { get; } = value;
-}
 #pragma warning restore RCS1194
 
 /// <summary>Phase of a §14.15 try-frame in the VM dispatch loop.</summary>

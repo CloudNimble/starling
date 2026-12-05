@@ -138,10 +138,10 @@ public static class GeneratorIntrinsics
             throw new JsThrow(realm.NewTypeError("Generator is already running"));
         }
         // Signal the suspended frame to perform an early Return at the current
-        // suspension point. The Suspend opcode handler raises a
-        // JsReturnSentinel which walks any enclosing try/finally frames
-        // before the body returns sent (or, if a finally overrides the
-        // completion via throw, the frame reports ThrewUncaught).
+        // suspension point. The resume prelude diverts it through any
+        // enclosing try/finally frames before the body returns sent (or, if a
+        // finally overrides the completion via throw, the frame reports
+        // ThrewUncaught).
         try
         {
             gen.Frame.Resume(sent, withReturn: true);

@@ -210,8 +210,21 @@ internal enum YieldDelegatePhase
     AwaitReturnValue,
 }
 
-internal readonly record struct YieldDelegateStep(bool Suspended, bool Completed, JsValue Value)
+/// <summary>How the dispatch loop proceeds after a suspended frame resumes.</summary>
+internal enum ResumeOutcome
 {
-    public static YieldDelegateStep Parked() => new(Suspended: true, Completed: false, JsValue.Undefined);
-    public static YieldDelegateStep Done(JsValue value) => new(Suspended: false, Completed: true, value);
+    /// <summary>Run the body on from the current ip.</summary>
+    Continue,
+    /// <summary>The frame suspended again; Dispatch returns the value.</summary>
+    Parked,
+    /// <summary>A return completion at the suspension point: the value
+    /// leaves the body through any enclosing finalizers.</summary>
+    Return,
+}
+
+internal readonly record struct YieldDelegateStep(ResumeOutcome Outcome, JsValue Value)
+{
+    public static YieldDelegateStep Parked() => new(ResumeOutcome.Parked, JsValue.Undefined);
+    public static YieldDelegateStep Done(JsValue value) => new(ResumeOutcome.Continue, value);
+    public static YieldDelegateStep Return(JsValue value) => new(ResumeOutcome.Return, value);
 }
