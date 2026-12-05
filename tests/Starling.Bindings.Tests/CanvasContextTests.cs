@@ -738,4 +738,65 @@ public sealed class CanvasContextTests
         page.Errors.Should().BeEmpty();
         page.Log.Should().Equal("100000|0|EncodingError|InvalidStateError|true");
     }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#security-with-canvas-elements", "4.12.5.4")]
+    public void Tainted_styles_taint_new_bitmaps_and_only_resizing_cleans_the_canvas()
+    {
+        var pixel = DecodedImage.FromBuffer(1, 1, [0, 255, 0, 255]);
+        using var page = new SessionPage(_ => new CanvasImageState.Available(new CanvasImage(pixel, OriginClean: false)));
+        page.Run("""
+            function read(context) { try { context.getImageData(0, 0, 1, 1); return 'readable'; } catch (e) { return e.name; } }
+            var foreign = new Image(); foreign.src = 'https://other.test/a.png';
+            var out = [];
+
+            function offscreen(after) {
+              var oc = new OffscreenCanvas(2, 2), ctx = oc.getContext('2d');
+              var pattern = ctx.createPattern(foreign, 'repeat');
+              after(oc, ctx, pattern);
+              ctx.fillRect(0, 0, 2, 2);
+              return read(ctx);
+            }
+            out.push(offscreen(function (oc, ctx, pattern) { ctx.fillStyle = pattern; oc.transferToImageBitmap(); }));
+            out.push(offscreen(function (oc, ctx, pattern) { ctx.save(); ctx.fillStyle = pattern; ctx.save(); ctx.fillStyle = 'red'; oc.transferToImageBitmap(); ctx.restore(); }));
+            out.push(offscreen(function (oc, ctx, pattern) { ctx.strokeStyle = pattern; oc.transferToImageBitmap(); ctx.lineWidth = 4; ctx.strokeRect(0, 0, 2, 2); }));
+            out.push(offscreen(function (oc, ctx, pattern) { ctx.fillStyle = pattern; ctx.reset(); }));
+            out.push(offscreen(function (oc, ctx, pattern) { ctx.fillStyle = pattern; oc.width = 3; }));
+            out.push(offscreen(function (oc, ctx, pattern) { ctx.drawImage(foreign, 0, 0); oc.transferToImageBitmap(); }));
+            out.push(offscreen(function (oc, ctx, pattern) { ctx.fillStyle = pattern; oc.transferToImageBitmap(); ctx.fillText('x', 0, 2); }));
+
+            function element(after) {
+              var c = document.createElement('canvas'); c.width = 2; c.height = 2;
+              var ctx = c.getContext('2d');
+              var pattern = ctx.createPattern(foreign, 'repeat');
+              after(c, ctx, pattern);
+              ctx.fillRect(0, 0, 2, 2);
+              return read(ctx);
+            }
+            out.push(element(function (c, ctx, pattern) { ctx.fillStyle = pattern; ctx.reset(); }));
+            out.push(element(function (c, ctx, pattern) { ctx.save(); ctx.fillStyle = pattern; c.width = 3; ctx.restore(); }));
+            out.push(element(function (c, ctx, pattern) { ctx.drawImage(foreign, 0, 0); c.height = 5; }));
+
+            var oc = new OffscreenCanvas(1, 1), octx = oc.getContext('2d');
+            octx.drawImage(foreign, 0, 0);
+            var bitmap = oc.transferToImageBitmap();
+            var copy = document.createElement('canvas').getContext('2d');
+            copy.drawImage(bitmap, 0, 0);
+            out.push(read(copy));
+            var patterned = new OffscreenCanvas(1, 1), pctx = patterned.getContext('2d');
+            pctx.fillStyle = pctx.createPattern(foreign, 'repeat');
+            patterned.transferToImageBitmap();
+            pctx.fillRect(0, 0, 1, 1);
+            var tainted = copy.createPattern(patterned.transferToImageBitmap(), 'repeat');
+            var target = new OffscreenCanvas(1, 1).getContext('2d');
+            target.fillStyle = tainted;
+            out.push(read(target));
+            log(out.join('|'));
+            """);
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal(
+            "SecurityError|SecurityError|SecurityError|SecurityError|readable|readable|SecurityError|"
+            + "SecurityError|readable|readable|SecurityError|SecurityError");
+    }
 }
