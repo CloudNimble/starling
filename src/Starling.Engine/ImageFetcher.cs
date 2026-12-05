@@ -74,9 +74,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     private readonly ConcurrentDictionary<string, byte> _requestedCssUrls = new(StringComparer.Ordinal);
     private long _decodedBytes;
     private volatile bool _disposed;
+    private readonly FetchClient _client;
 
-    public ImageFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, ImageLoadLimits limits)
+    public ImageFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client, ImageLoadLimits limits)
     {
+        _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ImageFetcher>();
         _httpFactory = httpFactory;
@@ -93,8 +95,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// <c>frames</c> rasterizes each <c>&lt;iframe src&gt;</c> child document;
     /// null leaves iframes unresolved.
     /// </summary>
-    public ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, ImageLoadLimits limits, FrameRasterizer? frames = null)
+    public ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client, ImageLoadLimits limits, FrameRasterizer? frames = null)
     {
+        _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ImageFetcher>();
         _sharedHttp = sharedHttp;
@@ -270,7 +273,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, density, DecodeOrNullAsync(absolute, baseUrl, ct)));
+            pending.Add((img, density, DecodeOrNullAsync(absolute, ct)));
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
@@ -291,7 +294,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((video, 1, DecodeOrNullAsync(absolute, baseUrl, ct)));
+            pending.Add((video, 1, DecodeOrNullAsync(absolute, ct)));
         }
 
         var frames = FetchFramesAsync(document, baseUrl, ct);
@@ -469,7 +472,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((raw, DecodeOrNullAsync(absolute, documentBaseUrl, ct)));
+            pending.Add((raw, DecodeOrNullAsync(absolute, ct)));
         }
 
         if (pending.Count == 0)
@@ -552,17 +555,16 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
-    private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, StarlingUrl? documentUrl, CancellationToken ct)
-        => (await FetchAndDecodeAsync(url, documentUrl, ImageCorsMode.NoCors, ct).ConfigureAwait(false))?.Image;
+    private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, CancellationToken ct)
+        => (await FetchAndDecodeAsync(url, ImageCorsMode.NoCors, ct).ConfigureAwait(false))?.Image;
 
     /// <summary>
-    /// Fetches and decodes <paramref name="url"/> for a document at
-    /// <paramref name="documentUrl"/>, through the Fetch Standard's rules for
+    /// Fetches and decodes <paramref name="url"/> for the fetcher's document, through the Fetch Standard's rules for
     /// the request mode <paramref name="cors"/>. A <c>file:</c> URL loads only
     /// for a <c>file:</c> document. Returns null on any failure, including a
     /// response or decoded image past the <see cref="ImageLoadLimits"/>.
     /// </summary>
-    private async Task<FetchedImage?> FetchAndDecodeAsync(StarlingUrl url, StarlingUrl? documentUrl, ImageCorsMode cors, CancellationToken ct)
+    private async Task<FetchedImage?> FetchAndDecodeAsync(StarlingUrl url, ImageCorsMode cors, CancellationToken ct)
     {
         var key = cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
         if (_fetched.TryGetValue(key, out var cached))
@@ -582,7 +584,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return cached;
             }
 
-            if (await ReadAsync(url, documentUrl, cors, ct).ConfigureAwait(false) is not { } body)
+            if (await ReadAsync(url, cors, ct).ConfigureAwait(false) is not { } body)
             {
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
                 return null;
@@ -636,12 +638,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     }
 
     private async Task<(byte[] Bytes, bool CorsSameOrigin)?> ReadAsync(
-        StarlingUrl url, StarlingUrl? documentUrl, ImageCorsMode cors, CancellationToken ct)
+        StarlingUrl url, ImageCorsMode cors, CancellationToken ct)
     {
         if (url.IsFile)
         {
             // A page from the network never reads the local file system.
-            if (documentUrl is { IsFile: false })
+            if (!_client.Url.IsFile)
             {
                 ImageFetcherLog.UnsupportedImageScheme(_log, url.Scheme, url.ToString());
                 return null;
@@ -688,8 +690,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             BlobUrlEntry = null,
             Headers = headers,
             Body = null,
-            Origin = documentUrl is null ? Origin.NewOpaque() : Origin.Of(documentUrl),
-            Referrer = documentUrl is { IsHttp: true } or { IsHttps: true } ? documentUrl : null,
+            Origin = _client.Origin,
+            Referrer = _client.Url is { IsHttp: true } or { IsHttps: true } ? _client.Url : null,
             ReferrerPolicy = ReferrerPolicy.Unset,
             // HTML §2.5.4 "create a potential-CORS request".
             Mode = cors == ImageCorsMode.NoCors ? RequestMode.NoCors : RequestMode.Cors,

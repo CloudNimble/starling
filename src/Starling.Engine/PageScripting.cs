@@ -88,6 +88,15 @@ public sealed class PageScripting : IDisposable
 
     internal void SetDevicePixelRatio(double ratio) => _session.SetDevicePixelRatio(ratio);
 
+    /// <summary>Lets images pick their sources again for a new viewport, scale or media.</summary>
+    internal void EnvironmentChanged(ImageSourceContext context)
+    {
+        if (!_disposed)
+        {
+            _images.EnvironmentChanged(context);
+        }
+    }
+
     /// <summary>
     /// Dispatch <paramref name="evt"/> to <paramref name="target"/> with the
     /// realm's VM active so JS listeners run, then drain the microtasks they

@@ -54,6 +54,9 @@ public sealed class ImageRequest
     public string CurrentUrl { get; internal set; }
 
     public ImageRequestState State { get; internal set; }
+
+    // Started by "react to environment changes": failure keeps the current request.
+    internal bool ForEnvironment { get; init; }
 }
 
 /// <summary>The state of a CORS settings attribute such as <c>crossorigin</c>.</summary>
@@ -127,6 +130,9 @@ public static class HtmlImageElements
         public int Generation { get; set; }
 
         public int RanGeneration { get; set; }
+
+        // The element's last selected source and its pixel density.
+        public ImageSourceSelection? LastSelected { get; set; }
 
         public List<(int Generation, Action<bool> Settle)>? DecodeWaiters { get; set; }
     }
@@ -207,6 +213,7 @@ public static class HtmlImageElements
             return new ImageUpdate.None();
         }
 
+        state.LastSelected = selected;
         var request = new ImageRequest(image, urlString, new ImageRequestState.Unavailable());
         if (state.Current.State is ImageRequestState.Unavailable or ImageRequestState.Broken)
         {
@@ -233,6 +240,21 @@ public static class HtmlImageElements
             return null;
         }
 
+        if (request.ForEnvironment)
+        {
+            // HTML §4.8.4.3.6: a failed fetch leaves the current request as it is.
+            state.Pending = null;
+            if (loaded is null)
+            {
+                return null;
+            }
+
+            state.Current = request;
+            request.State = new ImageRequestState.Available(loaded);
+            SettleWaiters(state, decoded: true, beforeGeneration: int.MaxValue);
+            return "load";
+        }
+
         // A pending request becomes the current one either way: HTML aborts
         // the old current request when the new one fails, too.
         state.Current = request;
@@ -247,6 +269,31 @@ public static class HtmlImageElements
         request.State = new ImageRequestState.Available(loaded);
         SettleWaiters(state, decoded: true, beforeGeneration: int.MaxValue);
         return "load";
+    }
+
+    /// <summary>
+    /// HTML §4.8.4.3.6 "react to environment changes", after the viewport or
+    /// device scale changed: when another source of <c>srcset</c> or
+    /// <c>&lt;picture&gt;</c> now fits, starts a pending request for it. The
+    /// current image stays until that request loads.
+    /// </summary>
+    public static ImageUpdate ReactToEnvironmentChange(Element image, ImageEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(environment);
+        // An image still fetching its current request, or waiting to load lazily, keeps it.
+        if (!IsImage(image) || !UsesSrcsetOrPicture(image) || !States.TryGetValue(image, out var state)
+            || state.Pending is not null || state.Current.State is ImageRequestState.Unavailable || image.OwnerDocument is not { } document || !Schedulers.TryGetValue(document, out _)
+            || environment.SelectSource(image) is not { } selected || selected == state.LastSelected
+            || environment.ResolveUrl(selected.Url) is not { } url)
+        {
+            return new ImageUpdate.None();
+        }
+
+        state.LastSelected = selected;
+        var request = new ImageRequest(image, url.ToString(), new ImageRequestState.Unavailable()) { ForEnvironment = true };
+        state.Pending = request;
+        return new ImageUpdate.Fetch(request, url, CorsMode(image), selected.Density);
     }
 
     /// <summary>True when the request is still the element's current or pending request.</summary>
