@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 161 of 492
-# members: 1763 of 4214
+# objects: 176 of 492
+# members: 1821 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -40,6 +40,9 @@ Blob.prototype.size
 Blob.prototype.slice
 Blob.prototype.text
 Blob.prototype.type
+ByteLengthQueuingStrategy
+ByteLengthQueuingStrategy.prototype.highWaterMark
+ByteLengthQueuingStrategy.prototype.size
 CDATASection
 CSS
 CSS.deg
@@ -98,6 +101,9 @@ CloseEvent.prototype.wasClean
 Comment
 CompositionEvent
 CompositionEvent.prototype.data
+CountQueuingStrategy
+CountQueuingStrategy.prototype.highWaterMark
+CountQueuingStrategy.prototype.size
 CustomElementRegistry
 CustomElementRegistry.prototype.define
 CustomElementRegistry.prototype.get
@@ -1442,6 +1448,39 @@ Range.prototype.setStart
 Range.prototype.setStartAfter
 Range.prototype.setStartBefore
 Range.prototype.surroundContents
+ReadableByteStreamController
+ReadableByteStreamController.prototype.byobRequest
+ReadableByteStreamController.prototype.close
+ReadableByteStreamController.prototype.desiredSize
+ReadableByteStreamController.prototype.enqueue
+ReadableByteStreamController.prototype.error
+ReadableStream
+ReadableStream.from
+ReadableStream.prototype.cancel
+ReadableStream.prototype.getReader
+ReadableStream.prototype.locked
+ReadableStream.prototype.pipeThrough
+ReadableStream.prototype.pipeTo
+ReadableStream.prototype.tee
+ReadableStreamBYOBReader
+ReadableStreamBYOBReader.prototype.cancel
+ReadableStreamBYOBReader.prototype.closed
+ReadableStreamBYOBReader.prototype.read
+ReadableStreamBYOBReader.prototype.releaseLock
+ReadableStreamBYOBRequest
+ReadableStreamBYOBRequest.prototype.respond
+ReadableStreamBYOBRequest.prototype.respondWithNewView
+ReadableStreamBYOBRequest.prototype.view
+ReadableStreamDefaultController
+ReadableStreamDefaultController.prototype.close
+ReadableStreamDefaultController.prototype.desiredSize
+ReadableStreamDefaultController.prototype.enqueue
+ReadableStreamDefaultController.prototype.error
+ReadableStreamDefaultReader
+ReadableStreamDefaultReader.prototype.cancel
+ReadableStreamDefaultReader.prototype.closed
+ReadableStreamDefaultReader.prototype.read
+ReadableStreamDefaultReader.prototype.releaseLock
 Request
 Request.prototype.arrayBuffer
 Request.prototype.blob
@@ -1646,11 +1685,29 @@ TextDecoder.prototype.decode
 TextDecoder.prototype.encoding
 TextDecoder.prototype.fatal
 TextDecoder.prototype.ignoreBOM
+TextDecoderStream
+TextDecoderStream.prototype.encoding
+TextDecoderStream.prototype.fatal
+TextDecoderStream.prototype.ignoreBOM
+TextDecoderStream.prototype.readable
+TextDecoderStream.prototype.writable
 TextEncoder
 TextEncoder.prototype.encode
 TextEncoder.prototype.encodeInto
 TextEncoder.prototype.encoding
+TextEncoderStream
+TextEncoderStream.prototype.encoding
+TextEncoderStream.prototype.readable
+TextEncoderStream.prototype.writable
 TextEvent
+TransformStream
+TransformStream.prototype.readable
+TransformStream.prototype.writable
+TransformStreamDefaultController
+TransformStreamDefaultController.prototype.desiredSize
+TransformStreamDefaultController.prototype.enqueue
+TransformStreamDefaultController.prototype.error
+TransformStreamDefaultController.prototype.terminate
 TransitionEvent
 TransitionEvent.prototype.elapsedTime
 TransitionEvent.prototype.propertyName
@@ -1885,6 +1942,22 @@ Window#setTimeout
 Window#structuredClone
 Window#top
 Window#window
+WritableStream
+WritableStream.prototype.abort
+WritableStream.prototype.close
+WritableStream.prototype.getWriter
+WritableStream.prototype.locked
+WritableStreamDefaultController
+WritableStreamDefaultController.prototype.error
+WritableStreamDefaultController.prototype.signal
+WritableStreamDefaultWriter
+WritableStreamDefaultWriter.prototype.abort
+WritableStreamDefaultWriter.prototype.close
+WritableStreamDefaultWriter.prototype.closed
+WritableStreamDefaultWriter.prototype.desiredSize
+WritableStreamDefaultWriter.prototype.ready
+WritableStreamDefaultWriter.prototype.releaseLock
+WritableStreamDefaultWriter.prototype.write
 XMLDocument
 XMLHttpRequest
 XMLHttpRequest.DONE
