@@ -146,49 +146,6 @@ public static partial class IFrameBinding
         context.Frame.OwnerDocument is { } container ? WindowBinding.ActiveRealm(container) : null;
 }
 
-/// <summary>
-/// HTML §7.2.2.3 named properties object of a Window: the child frames by index and
-/// by name, each as the window that script of this realm may see. The indexed
-/// frames live here rather than on the window itself, so they resolve after the
-/// window's own properties.
-/// </summary>
-internal sealed class WindowPropertiesObject(JsRealm realm, JsObject? prototype) : JsObject(prototype)
-{
-    public override PropertyDescriptor? GetOwnPropertyDescriptor(string name) =>
-        base.GetOwnPropertyDescriptor(name) ?? (Frame(name) is { } frame
-            ? PropertyDescriptor.Data(IFrameBinding.ContentWindow(realm, frame), writable: false, enumerable: false, configurable: true)
-            : null);
-
-    public override JsValue Get(string name) =>
-        !base.HasOwn(name) && Frame(name) is { } frame ? IFrameBinding.ContentWindow(realm, frame) : base.Get(name);
-
-    public override bool HasOwn(string name) => base.HasOwn(name) || Frame(name) is not null;
-
-    private Element? Frame(string name)
-    {
-        if (name.Length == 0 || WindowBinding.AssociatedDocumentOrNull(realm) is not { } document)
-        {
-            return null;
-        }
-
-        var frames = IFrameBinding.ChildFrames(document);
-        if (JsArray.IsArrayIndex(name, out var index))
-        {
-            return index < (uint)frames.Count ? frames[(int)index] : null;
-        }
-
-        foreach (var frame in frames)
-        {
-            if (frame.GetAttribute("name") == name)
-            {
-                return frame;
-            }
-        }
-
-        return null;
-    }
-}
-
 public static partial class IFrameBinding
 {
     /// <summary>HTML "shared attribute processing steps for iframe and frame elements":

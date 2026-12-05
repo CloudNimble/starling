@@ -50,6 +50,9 @@ public static class WindowBinding
     // getBoundingClientRect / offsetWidth / getComputedStyle.
     private static readonly ConditionalWeakTable<JsRealm, ILayoutHost> RealmToLayoutHost = new();
 
+    // Script can unlink the named properties object from Window.prototype, so keep it here.
+    private static readonly ConditionalWeakTable<JsRealm, WindowNamedProperties> NamedPropertiesObjects = new();
+
     private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport);
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
@@ -101,6 +104,7 @@ public static class WindowBinding
         //    `addEventListener('load', fn)` still walks the chain to EventTarget.
         var windowProto = InstallWindowInterface(realm);
         realm.WindowPrototype = windowProto;
+        NamedPropertiesObjects.GetValue(realm, static _ => throw new InvalidOperationException("Window is installed first.")).Document = document;
 
         var global = realm.GlobalObject;
         global.SetPrototypeOf(windowProto);
@@ -447,9 +451,6 @@ public static class WindowBinding
             ? document
             : throw new InvalidOperationException("WindowBinding.Install has not run for this realm.");
 
-    internal static Document? AssociatedDocumentOrNull(JsRealm realm) =>
-        RealmToDocument.TryGetValue(realm, out var document) ? document : null;
-
     internal static bool IsAssociatedDocument(JsRealm realm, Document doc) =>
         RealmToDocument.TryGetValue(realm, out var document) && ReferenceEquals(document, doc);
 
@@ -498,9 +499,9 @@ public static class WindowBinding
         }
 
         var prototype = IdlInterfaces.Define<Hosting.WindowHost>(realm, "Window", "EventTarget");
-        var namedProperties = new WindowPropertiesObject(realm, realm.EventTargetPrototype);
-        namedProperties.DefineOwnProperty(SymbolCtor.ToStringTag,
-            PropertyDescriptor.Data(JsValue.String("WindowProperties"), writable: false, enumerable: false, configurable: true));
+        var namedProperties = new WindowNamedProperties(realm,
+            realm.EventTargetPrototype ?? throw new InvalidOperationException("EventTarget is installed before Window."));
+        NamedPropertiesObjects.AddOrUpdate(realm, namedProperties);
         prototype.SetPrototypeOf(namedProperties);
         return prototype;
     }

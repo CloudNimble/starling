@@ -1737,6 +1737,12 @@ public sealed partial class StarlingEngine
             return;
         }
 
+        if (script.Kind == LoadedScriptKind.Failed)
+        {
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+            return;
+        }
+
         var label = script.IsInline ? "<inline>" : (script.BaseUrl?.ToString() ?? "<unknown>");
         var markup = Html.DynamicMarkupInsertion.For(s.Document);
         try
@@ -1771,6 +1777,13 @@ public sealed partial class StarlingEngine
             StarlingTelemetry.Counter("engine.script.failed", 1);
             StarlingEngineLog.ScriptRunFailure(_jsConsoleLog, label, ex.Message);
         }
+
+        // HTML §4.12.1.1: an external classic script fires load after it runs,
+        // even when it threw.
+        if (!script.IsInline)
+        {
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("load"));
+        }
     }
 
     /// <summary>
@@ -1801,6 +1814,12 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
+            if (script.Kind == LoadedScriptKind.Failed)
+            {
+                s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+                continue;
+            }
+
             var label = script.IsInline ? "<inline module>" : (script.BaseUrl?.ToString() ?? "<unknown>");
             // Inline modules have no URL of their own; pass the document base so
             // the backend registers a synthetic inline entry (its imports resolve
@@ -1808,7 +1827,7 @@ public sealed partial class StarlingEngine
             var moduleUrl = script.IsInline ? s.BaseUrl : script.BaseUrl!;
             try
             {
-                s.Session.RunModuleScriptAsync(moduleUrl, script.Source, ct).GetAwaiter().GetResult();
+                s.Session.RunModuleScriptAsync(moduleUrl, script.Source, script.Element, ct).GetAwaiter().GetResult();
                 StarlingTelemetry.Counter("engine.module.ok", 1);
             }
             catch (ScriptThrow ex)
