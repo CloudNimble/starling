@@ -1029,9 +1029,9 @@ public sealed partial class JsVm
                     }
                 }
 
-            // A resume action is pending only when this barrier frame starts or
-            // resumes, and every caught throw re-enters the try above, so
-            // successive ops loop here without the prelude check.
+                // A resume action is pending only when this barrier frame starts or
+                // resumes, and every caught throw re-enters the try above, so
+                // successive ops loop here without the prelude check.
             NextOp:
                 if ((stepCount++ & AbortCheckMask) == 0)
                 {
