@@ -210,53 +210,84 @@ internal static class MessagingBinding
         // window.postMessage(message, options), within this window only.
         EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "postMessage", (_, args) =>
         {
-            var second = Arg(args, 1);
-            string targetOrigin;
-            JsValue transfer;
-            if (second.IsUndefined || (second.IsObject && !AbstractOperations.IsCallable(second)))
-            {
-                var origin = Member(second, "targetOrigin");
-                targetOrigin = origin.IsUndefined ? "/" : JsValue.ToStringValue(origin);
-                transfer = Member(second, "transfer");
-            }
-            else
-            {
-                targetOrigin = IdlMarshal.ToDomString(realm, second);
-                transfer = Arg(args, 2);
-            }
-
             var own = EnvironmentOrigins.Of(realm, WindowBinding.AssociatedDocument(realm));
-            Url.Origin? required = null;
-            if (targetOrigin == "/")
+            if (Prepare(realm, own, own, args) is { } message)
             {
-                required = own;
-            }
-            else if (targetOrigin != "*")
-            {
-                required = Url.UrlParser.Parse(targetOrigin) is { IsOk: true } parsedTarget
-                    ? Url.Origin.Of(parsedTarget.Value)
-                    : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
+                QueueTask(realm, () => DeliverToWindow(realm, state, message, own, JsValue.Object(realm.GlobalObject)));
             }
 
-            var message = Serialize(realm, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(realm, transfer), source: null);
-            if (required is not null && required != own)
-            {
-                return JsValue.Undefined;
-            }
-
-            QueueTask(realm, () =>
-            {
-                var ports = Adopt(realm, message.Ports);
-                ErrorReporting.DispatchAtGlobal(realm,
-                    new MessageEventHost("message", default, FrozenArray(realm, ports))
-                    {
-                        Data = StructuredClone.Deserialize(realm, message.Data, ports),
-                        Origin = own.Serialize(),
-                        Source = JsValue.Object(realm.GlobalObject),
-                    }, state.MessageEventPrototype);
-            });
             return JsValue.Undefined;
         }, length: 1);
+    }
+
+    /// <summary>HTML §9.3.3 <c>postMessage</c> called by script in <paramref name="caller"/>
+    /// on the window of <paramref name="target"/>, as through a cross-origin window.</summary>
+    internal static void PostToWindow(JsRealm caller, JsRealm target, JsValue[] args)
+    {
+        var sender = WindowProxies.OriginOf(caller);
+        if (Prepare(caller, sender, WindowProxies.OriginOf(target), args) is not { } message
+            || !States.TryGetValue(target, out var state))
+        {
+            return;
+        }
+
+        void Deliver() => DeliverToWindow(target, state, message, sender, JsValue.Object(WindowProxies.For(target, caller)));
+        if (WindowEventLoop.For(target) is { } loop)
+        {
+            loop.Post(Deliver);
+        }
+        else
+        {
+            target.Microtasks.Enqueue(Deliver);
+        }
+    }
+
+    // "window post message steps" 1-6: read the options, serialize the message
+    // in the caller's realm, and drop it when the target window's origin is not
+    // the one the caller asked for. "/" names the caller's own origin.
+    private static SerializedMessage? Prepare(JsRealm caller, Url.Origin sender, Url.Origin targetWindow, JsValue[] args)
+    {
+        var second = Arg(args, 1);
+        string targetOrigin;
+        JsValue transfer;
+        if (second.IsUndefined || (second.IsObject && !AbstractOperations.IsCallable(second)))
+        {
+            var origin = Member(second, "targetOrigin");
+            targetOrigin = origin.IsUndefined ? "/" : JsValue.ToStringValue(origin);
+            transfer = Member(second, "transfer");
+        }
+        else
+        {
+            targetOrigin = IdlMarshal.ToDomString(caller, second);
+            transfer = Arg(args, 2);
+        }
+
+        Url.Origin? required = null;
+        if (targetOrigin == "/")
+        {
+            required = sender;
+        }
+        else if (targetOrigin != "*")
+        {
+            required = Url.UrlParser.Parse(targetOrigin) is { IsOk: true } parsedTarget
+                ? Url.Origin.Of(parsedTarget.Value)
+                : throw DomExceptionBinding.Throw(caller, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
+        }
+
+        var message = Serialize(caller, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(caller, transfer), source: null);
+        return required is not null && required != targetWindow ? null : message;
+    }
+
+    private static void DeliverToWindow(JsRealm realm, RealmState state, SerializedMessage message, Url.Origin sender, JsValue source)
+    {
+        var ports = Adopt(realm, message.Ports);
+        ErrorReporting.DispatchAtGlobal(realm,
+            new MessageEventHost("message", default, FrozenArray(realm, ports))
+            {
+                Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                Origin = sender.Serialize(),
+                Source = source,
+            }, state.MessageEventPrototype);
     }
 
     /// <summary>Give the realm a task queue and define <c>MessageChannel</c>.

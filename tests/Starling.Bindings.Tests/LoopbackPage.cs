@@ -63,6 +63,8 @@ internal sealed class LoopbackPage : IDisposable
 
     public StarlingHttpClient Http { get; }
 
+    public Document Document => _html.OwnerDocument!;
+
     public IScriptSession Session { get; }
 
     public List<string> Errors { get; } = [];

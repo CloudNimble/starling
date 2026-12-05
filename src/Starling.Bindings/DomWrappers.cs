@@ -273,7 +273,9 @@ internal sealed class JsDocumentWrapper : JsObject
             var el = matches[0];
             if (el.LocalName == "iframe" && el.Namespace == Element.HtmlNamespace)
             {
-                return JsValue.Object(IFrameBinding.EnsureContentWindow(_realm, IFrameBinding.EnsureContext(el)));
+                var context = IFrameBinding.EnsureContext(el);
+                IFrameBinding.EnsureContentWindow(_realm, context);
+                return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(_realm, runtime.Realm)) : JsValue.Null;
             }
 
             return JsValue.Object(DomWrappers.Wrap(_realm, el));
