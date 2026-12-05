@@ -21,6 +21,10 @@ public static class EnvironmentPolicies
     internal static CspList Of(JsRealm realm, Document document) =>
         DocumentCsp.For(document) ?? Create(document, WindowBinding.UrlFor(realm, document), () => EnvironmentOrigins.Of(realm, document));
 
+    /// <summary>[Fetch] "fetch" step: a request takes a copy of its client's
+    /// policies when it starts, so a policy added later does not apply to it.</summary>
+    internal static CspList ForRequest(JsRealm realm, Document document) => Of(realm, document).Snapshot();
+
     /// <summary>The policies that govern a request <paramref name="element"/> starts.</summary>
     internal static CspList ForElement(JsRealm realm, Element element) =>
         DocumentCsp.ForElement(element) ?? Of(realm, element.OwnerDocument ?? throw new InvalidOperationException("The element has no document."));

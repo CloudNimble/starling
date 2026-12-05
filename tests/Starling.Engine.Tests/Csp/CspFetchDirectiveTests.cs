@@ -181,6 +181,30 @@ public sealed class CspFetchDirectiveTests
         }
     }
 
+    [SpecFact]
+    [Spec(Spec, MetaUrl, MetaSection)]
+    public async Task A_meta_policy_script_inserts_into_head_governs_later_loads()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        page.Page("/", $$"""
+            <!doctype html><head></head><body><script>
+            fetch('{{other.Origin}}/before').catch(() => 0);
+            var meta = document.createElement('meta');
+            meta.httpEquiv = 'Content-Security-Policy';
+            meta.content = "connect-src 'self'";
+            document.head.appendChild(meta);
+            fetch('{{other.Origin}}/after').catch(() => document.body.dataset.after = 'blocked');
+            </script>
+            """);
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.Hits("/before").Should().Be(1);
+        other.Hits("/after").Should().Be(0);
+        laidOut.Document.Body!.GetAttribute("data-after").Should().Be("blocked");
+    }
+
     private static async Task<LaidOutPage> LoadAsync(string url)
     {
         var result = await new StarlingEngine().LayoutPageAsync(url, Options, CancellationToken.None);

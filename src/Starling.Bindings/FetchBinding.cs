@@ -144,7 +144,7 @@ public static class FetchBinding
             Integrity = request.Integrity,
             UnsafeRequest = true,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
-            Csp = EnvironmentPolicies.Of(realm, document),
+            Csp = EnvironmentPolicies.ForRequest(realm, document),
         };
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(WebSocketBinding.Lifetime(runtime));

@@ -212,7 +212,15 @@ internal sealed class StarlingScriptSession : IScriptSession
         }, this);
         _frames.Add(frame);
         // HTML "prepare the script element" for scripts that frame script inserts.
-        context.Document.NodeConnected = frame.OnScriptElementConnected;
+        context.Document.NodeConnected = node =>
+        {
+            if (node is Element element)
+            {
+                DocumentCsp.MetaInserted(element);
+            }
+
+            frame.OnScriptElementConnected(node);
+        };
         return frame._runtime;
     }
 

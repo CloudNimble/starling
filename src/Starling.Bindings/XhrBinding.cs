@@ -330,7 +330,7 @@ internal static partial class WebXhrBindings
             Integrity = "",
             UnsafeRequest = true,
             Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
-            Csp = EnvironmentPolicies.Of(realm, x.Document),
+            Csp = EnvironmentPolicies.ForRequest(realm, x.Document),
         };
 
         var cts = new CancellationTokenSource();

@@ -1539,6 +1539,11 @@ public sealed partial class StarlingEngine
         var links = session.Links;
         document.NodeConnected = node =>
         {
+            if (node is Element element)
+            {
+                DocumentCsp.MetaInserted(element);
+            }
+
             links.OnConnected(node);
             inner.OnScriptElementConnected(node);
         };
