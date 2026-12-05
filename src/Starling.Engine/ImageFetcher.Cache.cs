@@ -58,8 +58,11 @@ internal sealed partial class ImageFetcher
                 Sweep(bytes);
 
                 // The released images may only be waiting for a collection.
-                GC.Collect();
-                PruneReleased();
+                if (_released.Count > 0)
+                {
+                    GC.Collect();
+                    PruneReleased();
+                }
             }
 
             if (_decodedBytes + bytes > _limits.MaxDecodedBytes)
