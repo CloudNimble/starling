@@ -105,6 +105,7 @@ public sealed class ScriptEventSource
             while (!ct.IsCancellationRequested)
             {
                 Opened? opened;
+                Task<bool> reestablished;
                 using (Interlocked.Exchange(ref firstRequest!, null) ?? host.TrackPending())
                 {
                     var opening = await OpenAsync(host.Client, origin, parser.LastEventId, ct).ConfigureAwait(false);
@@ -117,11 +118,12 @@ public sealed class ScriptEventSource
                     opened = opening as Opened;
                     if (opened is null)
                     {
-                        PostReestablish(host, dispatch);
+                        reestablished = PostReestablish(host, dispatch);
                     }
                     else
                     {
                         PostAnnounce(host, dispatch);
+                        reestablished = Task.FromResult(true);
                     }
                 }
 
@@ -129,10 +131,20 @@ public sealed class ScriptEventSource
                 {
                     await ReadStreamAsync(opened, parser, items, buffer, host, dispatch, ct).ConfigureAwait(false);
                     parser.EndOfStream();
-                    PostReestablish(host, dispatch);
+                    reestablished = PostReestablish(host, dispatch);
                 }
 
+                // "Reestablish the connection": wait the reconnection time and
+                // for the queued error task, which runs after the message tasks
+                // queued before it. Then reconnect from a task that finds the
+                // source still connecting, so a close() from any of those tasks
+                // stops it.
                 await Task.Delay(TimeSpan.FromMilliseconds(_reconnectionMs), ct).ConfigureAwait(false);
+                if (!await reestablished.WaitAsync(ct).ConfigureAwait(false)
+                    || !await PostCheck(host, () => _state == EventSourceReadyState.Connecting).WaitAsync(ct).ConfigureAwait(false))
+                {
+                    return;
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -200,16 +212,39 @@ public sealed class ScriptEventSource
         dispatch(new EventSourceEvent.Opened());
     });
 
-    private void PostReestablish(ScriptTaskHost host, Action<EventSourceEvent> dispatch) => host.PostTask(() =>
+    /// <summary>Queues the task that announces a reconnection. The result is
+    /// false when the task found the source closed.</summary>
+    private Task<bool> PostReestablish(ScriptTaskHost host, Action<EventSourceEvent> dispatch) => PostCheck(host, () =>
     {
         if (_state == EventSourceReadyState.Closed)
         {
-            return;
+            return false;
         }
 
         _state = EventSourceReadyState.Connecting;
         dispatch(new EventSourceEvent.Errored());
+        return true;
     });
+
+    /// <summary>Queues <paramref name="step"/> as a task and completes with its
+    /// result once the task has run.</summary>
+    private static Task<bool> PostCheck(ScriptTaskHost host, Func<bool> step)
+    {
+        var ran = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.PostTask(() =>
+        {
+            try
+            {
+                ran.TrySetResult(step());
+            }
+            catch (Exception ex)
+            {
+                ran.TrySetException(ex);
+                throw;
+            }
+        });
+        return ran.Task;
+    }
 
     private void PostFail(ScriptTaskHost host, Action<EventSourceEvent> dispatch) => host.PostTask(() =>
     {
