@@ -155,7 +155,7 @@ public static class MultipartFormData
             return Result<WebFormData.Entry, string>.Err("A multipart part's Content-Disposition is not form-data.");
         }
 
-        var parameters = semicolon < 0 ? [] : Parameters(disposition.AsSpan(semicolon + 1));
+        var parameters = semicolon < 0 ? [] : Parameters(disposition.AsSpan(semicolon + 1), backslashEscapes: false);
         if (parameters is null)
         {
             return Result<WebFormData.Entry, string>.Err("A multipart part has a malformed Content-Disposition.");
@@ -166,8 +166,10 @@ public static class MultipartFormData
             return Result<WebFormData.Entry, string>.Err("A multipart part has no name.");
         }
 
+        name = UnescapeName(name);
         if (parameters.TryGetValue("filename", out var fileName))
         {
+            fileName = UnescapeName(fileName);
             var file = new WebFile(content.ToArray(), headers.ContentType ?? "text/plain", fileName, lastModified);
             return Result<WebFormData.Entry, string>.Ok(new WebFormData.Entry.Binary(name, file, fileName));
         }
@@ -175,10 +177,16 @@ public static class MultipartFormData
         return Result<WebFormData.Entry, string>.Ok(new WebFormData.Entry.Text(name, Encoding.UTF8.GetString(content)));
     }
 
+    // Reverses the HTML multipart/form-data encoding of names and filenames.
+    private static string UnescapeName(string value) => value
+        .Replace("%0A", "\n", StringComparison.OrdinalIgnoreCase)
+        .Replace("%0D", "\r", StringComparison.OrdinalIgnoreCase)
+        .Replace("%22", "\"", StringComparison.Ordinal);
+
     private static string? BoundaryOf(string contentType)
     {
         var semicolon = contentType.IndexOf(';', StringComparison.Ordinal);
-        if (semicolon < 0 || Parameters(contentType.AsSpan(semicolon + 1)) is not { } parameters
+        if (semicolon < 0 || Parameters(contentType.AsSpan(semicolon + 1), backslashEscapes: true) is not { } parameters
             || !parameters.TryGetValue("boundary", out var boundary))
         {
             return null;
@@ -191,9 +199,13 @@ public static class MultipartFormData
     }
 
     /// <summary>The <c>; name=value</c> parameters of a header, lower-cased by
-    /// name, first occurrence winning. A value is a token or a quoted string
-    /// whose backslash escapes the next character. Null when malformed.</summary>
-    private static Dictionary<string, string>? Parameters(ReadOnlySpan<char> text)
+    /// name, first occurrence winning. A value is a token or a quoted string.
+    /// Null when malformed.</summary>
+    /// <param name="text">The header value after its first semicolon.</param>
+    /// <param name="backslashEscapes">Whether a backslash in a quoted string
+    /// escapes the next character, as in a MIME type. HTML sends
+    /// Content-Disposition names with backslashes as they are.</param>
+    private static Dictionary<string, string>? Parameters(ReadOnlySpan<char> text, bool backslashEscapes)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         var i = 0;
@@ -245,7 +257,7 @@ public static class MultipartFormData
                         break;
                     }
 
-                    if (c == '\\' && i < text.Length)
+                    if (backslashEscapes && c == '\\' && i < text.Length)
                     {
                         c = text[i++];
                     }

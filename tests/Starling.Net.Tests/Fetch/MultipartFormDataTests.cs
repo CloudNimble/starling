@@ -65,14 +65,14 @@ public sealed class MultipartFormDataTests
 
     [SpecFact]
     [Spec(Fetch, BodyUrl, BodySection)]
-    public void Quoted_boundaries_and_quoted_names_are_unescaped()
+    public void Quoted_boundaries_are_unescaped_and_names_reverse_the_html_escapes()
     {
         var form = Parse(
-            "--a b:c\r\nContent-Disposition: form-data; name=\"q\\\"x;y\"; filename=\"%22.txt\"\r\n\r\nv\r\n--a b:c--",
-            "multipart/form-data; charset=utf-8; boundary=\"a b:c\"");
+            "--a:b c\r\nContent-Disposition: form-data; name=\"q%22x;y%0D%0A\"; filename=\"C:\\dir\\%22.txt\"\r\n\r\nv\r\n--a:b c--",
+            "multipart/form-data; charset=utf-8; boundary=\"a\\:b c\"");
 
         var file = (WebFormData.Entry.Binary)form.Entries.Single();
-        (file.Name, file.FileName).Should().Be(("q\"x;y", "%22.txt"));
+        (file.Name, file.FileName).Should().Be(("q\"x;y\r\n", "C:\\dir\\\".txt"));
     }
 
     [SpecFact]
@@ -116,7 +116,7 @@ public sealed class MultipartFormDataTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data", "multipart/form-data encoding algorithm")]
-    public void Serialized_form_data_parses_back_with_escaped_names()
+    public void Serialized_form_data_parses_back_to_the_same_entries()
     {
         var form = new WebFormData();
         form.Append("a\"\r\nb", "line\r\nbreak");
@@ -125,10 +125,10 @@ public sealed class MultipartFormDataTests
         var bytes = form.SerializeMultipart(out var contentType);
         var parsed = MultipartFormData.Parse(bytes, contentType, 0).Value;
 
-        parsed.Entries.Select(e => e.Name).Should().Equal("a%22%0D%0Ab", "f");
+        parsed.Entries.Select(e => e.Name).Should().Equal("a\"\r\nb", "f");
         ((WebFormData.Entry.Text)parsed.Entries[0]).Value.Should().Be("line\r\nbreak");
         var file = (WebFormData.Entry.Binary)parsed.Entries[1];
-        (file.FileName, file.Value.Type, file.Value.Text()).Should().Be(("q%22.csv", "text/csv", "xy"));
+        (file.FileName, file.Value.Type, file.Value.Text()).Should().Be(("q\".csv", "text/csv", "xy"));
     }
 
     [SpecFact]
