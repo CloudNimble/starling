@@ -894,6 +894,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     // No value converts to an interface that Starling does not implement, so a
     // union loses such a member. A union with one member left is that member.
+    // Trusted Types sinks also drop their trusted member: no policy is enforced,
+    // and string conversion runs the trusted value's stringifier.
     private IdlType Reduce(IdlType type)
     {
         if (!type.IsUnion)
@@ -903,10 +905,13 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
         var possible = type.Union
             .Select(model.ResolveTypedef)
-            .Where(m => m.IsUnion ? m.Union.Any(t => Implementation(t.Name) is not null) : !model.Interfaces.ContainsKey(m.Name) || Implementation(m.Name) is not null)
+            .Where(m => m.IsUnion ? m.Union.Any(t => Converts(t.Name)) : !model.Interfaces.ContainsKey(m.Name) || Converts(m.Name))
             .ToList();
         return possible.Count == 1 ? possible[0] with { Nullable = possible[0].Nullable || type.Nullable } : type;
     }
+
+    private bool Converts(string interfaceName) =>
+        interfaceName is not ("TrustedHTML" or "TrustedScript" or "TrustedScriptURL") && Implementation(interfaceName) is not null;
 
     private void EmitDictionary(string name)
     {

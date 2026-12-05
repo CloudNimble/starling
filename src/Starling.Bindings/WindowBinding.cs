@@ -172,6 +172,7 @@ public static class WindowBinding
         WindowServicesBindings.Install(realm);
         WebLocksBindings.Install(realm);
         StorageManagerBindings.Install(realm);
+        TrustedTypesBindings.Install(realm);
         InstallNavigatorExtras(realm, navigator);
         InstallEventTargetWrapper<Hosting.MediaQueryList>(realm);
         InstallEventTargetWrapper<Hosting.VisualViewport>(realm);

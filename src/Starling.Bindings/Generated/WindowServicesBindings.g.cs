@@ -499,6 +499,8 @@ internal static partial class WindowServicesBindings
             self.Print();
             return JsValue.Undefined;
         });
+        IdlInterfaces.Getter(realm, prototype, "trustedTypes", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.TrustedTypes));
     }
 
     internal static readonly IdlLegacyObject<PluginArray>.Indexed PluginArrayProperties = new(
