@@ -59,6 +59,27 @@ public static class FetchHeaderRules
 
     public static bool IsCorsSafelistedMethod(string method) => method is "GET" or "HEAD" or "POST";
 
+    /// <summary>True when <paramref name="text"/> matches the HTTP
+    /// reason-phrase production: tabs, spaces, visible ASCII and obs-text.</summary>
+    public static bool IsReasonPhrase(string text)
+    {
+        foreach (var c in text)
+        {
+            if (c != '\t' && c is < ' ' or '\x7F' or > '\xFF')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>A redirect status: 301, 302, 303, 307 or 308.</summary>
+    public static bool IsRedirectStatus(int status) => status is 301 or 302 or 303 or 307 or 308;
+
+    /// <summary>A null body status: 101, 103, 204, 205 or 304.</summary>
+    public static bool IsNullBodyStatus(int status) => status is 101 or 103 or 204 or 205 or 304;
+
     /// <summary>A forbidden request-header: the client owns it, so script cannot set it.</summary>
     public static bool IsForbiddenRequestHeader(string name, string value)
     {

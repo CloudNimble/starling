@@ -99,7 +99,7 @@ public sealed partial class StarlingHttpClient
                     return Blocked($"The response has no Access-Control-Allow-Origin header that allows origin '{SerializedOrigin}'.");
                 }
 
-                if (response.StatusCode is not (301 or 302 or 303 or 307 or 308)
+                if (!FetchHeaderRules.IsRedirectStatus(response.StatusCode)
                     || response.Headers.GetAll("Location") is not [var location])
                 {
                     return await FinalAsync(response, ResponseTypeFor(_tainting), ct).ConfigureAwait(false);
@@ -414,7 +414,7 @@ public sealed partial class StarlingHttpClient
                 return Blocked("An opaque response cannot be checked against the request's integrity metadata.");
             }
 
-            var nullBody = opaque || _method == "HEAD" || response.StatusCode is 101 or 103 or 204 or 205 or 304;
+            var nullBody = opaque || _method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode);
             Stream? body = nullBody ? null : response.Body;
             IAsyncDisposable? owner = response;
             if (nullBody || request.Integrity.Length > 0)
