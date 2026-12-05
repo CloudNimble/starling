@@ -45,4 +45,17 @@ public sealed class QuotaExceededErrorTests
 
         page.Log.Should().Equal("RangeError|RangeError|RangeError|TypeError|TypeError|TypeError|TypeError|DOMException");
     }
+
+    [SpecFact]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#Crypto-method-getRandomValues", "10.1.1 getRandomValues")]
+    public void Platform_quota_errors_are_QuotaExceededError_instances()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            try { crypto.getRandomValues(new Uint8Array(65537)); }
+            catch (e) { log([e instanceof QuotaExceededError, e instanceof DOMException, e.name, e.code, String(e.quota), String(e.requested)].join('|')); }
+            """);
+
+        page.Log.Should().Equal("true|true|QuotaExceededError|22|null|null");
+    }
 }
