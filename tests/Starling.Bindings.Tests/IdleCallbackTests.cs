@@ -5,6 +5,7 @@ using Starling.Bindings.Backend;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Spec;
+using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Tests;
 
@@ -198,7 +199,7 @@ public sealed class IdleCallbackTests
 
         var url = global::Starling.Url.UrlParser.Parse("https://example.com/").Value!;
 
-        static Task<string?> Fetch(global::Starling.Url.Url url, CancellationToken ct)
+        static Task<string?> Fetch(global::Starling.Url.Url url, CorsSettings cors, CancellationToken ct)
             => Task.FromResult<string?>(null);
 
         var options = new ScriptSessionOptions(

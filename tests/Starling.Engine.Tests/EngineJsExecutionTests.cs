@@ -1535,6 +1535,8 @@ public sealed class EngineJsExecutionTests
                     {
                         var path = ctx.Request.Url?.AbsolutePath ?? "";
                         _hits.AddOrUpdate(path, 1, static (_, n) => n + 1);
+                        // The pages are file: documents, so module fetches here are cross-origin CORS requests.
+                        ctx.Response.AddHeader("Access-Control-Allow-Origin", "*");
                         if (_releases.TryGetValue(path, out var release))
                         {
                             release.TrySetResult();

@@ -12,6 +12,7 @@ using Starling.Loop;
 using StarlingUrl = global::Starling.Url.Url;
 using ConsoleLevel = global::Starling.Js.Hosting.ConsoleLevel;
 using JsConsoleLevel = global::Starling.Js.Runtime.ConsoleLevel;
+using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Backend;
 
@@ -138,10 +139,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime, _baseUrl,
-            (url, token) => _fetcher(url, token));
+            (url, cors, token) => _fetcher(url, cors, token));
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
+        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
+        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, CorsSettings.Anonymous, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
