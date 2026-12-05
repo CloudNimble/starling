@@ -2,7 +2,10 @@ using System.Collections.Frozen;
 using System.Globalization;
 using SixLabors.Fonts;
 using SixLabors.Fonts.WellKnownIds;
+using System.Runtime.CompilerServices;
 using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
+using CssFontFace = Starling.Css.FontLoading.FontFace;
 
 namespace Starling.Paint;
 
@@ -30,6 +33,12 @@ public sealed class FontFaceRegistry : IDisposable
 {
     private readonly Dictionary<string, List<RegisteredFace>> _byFamily =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<CssFontFace, ScriptFace> _scriptFaces = new(ReferenceEqualityComparer.Instance);
+    private readonly ConditionalWeakTable<byte[], StrongBoxedBytes> _decoded = new();
+    private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _requestedLock = new();
+    private FontFaceSet? _tracked;
+    private Func<byte[], bool>? _accepts;
     private bool _disposed;
 
     /// <summary>Bumps on every successful registration. Lets consumers that
@@ -67,13 +76,24 @@ public sealed class FontFaceRegistry : IDisposable
             return false;
         }
 
-        byte[] bytes;
+        if (!TryDecode(fontBytes, out var bytes))
+        {
+            return false;
+        }
+
+        Register(family, new RegisteredFace(bold, italic, unicodeRange, new FetchedFont(bytes), Owner: null));
+        return true;
+    }
+
+    // Registration is the boundary where bad src entries must fail so CSS
+    // Fonts fallback can continue to the next source.
+    private static bool TryDecode(ReadOnlySpan<byte> fontBytes, out byte[] bytes)
+    {
+        bytes = [];
         try
         {
-            // Registration is the boundary where bad src entries must fail so
-            // CSS Fonts fallback can continue to the next source.
-            bytes = Woff2Decoder.IsWoff2(fontBytes) ? Woff2Decoder.Decode(fontBytes) : fontBytes.ToArray();
-            using var stream = new MemoryStream(bytes, writable: false);
+            var decoded = Woff2Decoder.IsWoff2(fontBytes) ? Woff2Decoder.Decode(fontBytes) : fontBytes.ToArray();
+            using var stream = new MemoryStream(decoded, writable: false);
             var loaded = new FontCollection().Add(stream);
 
             // Add reads only the name table. Force the glyph tables to load
@@ -88,15 +108,152 @@ public sealed class FontFaceRegistry : IDisposable
 
                 _ = metrics.UnitsPerEm;
             }
+
+            bytes = decoded;
+            return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return false;
         }
-
-        Register(family, new RegisteredFace(bold, italic, unicodeRange, new FetchedFont(bytes)));
-        return true;
     }
+
+    /// <summary>
+    /// Keeps the faces that script loaded into <paramref name="fonts"/>
+    /// registered while they stay loaded and in the set (CSS Font Loading 3
+    /// §3.4: the faces in the document's font source are the ones font
+    /// matching uses). A face whose data does not decode is not registered.
+    /// </summary>
+    public void Track(FontFaceSet fonts)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(fonts);
+        if (_tracked is not null)
+        {
+            throw new InvalidOperationException("The registry already tracks a font face set.");
+        }
+
+        _tracked = fonts;
+        _accepts = CanDecode;
+        fonts.AcceptsFontData = _accepts;
+        fonts.FacesChanged += OnFacesChanged;
+        SyncScriptFaces(fonts);
+    }
+
+    /// <summary>
+    /// True when <paramref name="data"/> decodes the way registration decodes
+    /// it, so layout and paint can draw with it. Safe to call from any thread.
+    /// </summary>
+    public bool CanDecode(byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return FontData.IsFont(data) && Decoded(data).Bytes is not null;
+    }
+
+    private StrongBoxedBytes Decoded(byte[] data) =>
+        _decoded.GetValue(data, static d => new StrongBoxedBytes(TryDecode(d, out var bytes) ? bytes : null));
+
+    /// <summary>Records font families that text layout asked for. Safe to
+    /// call from any thread.</summary>
+    internal void NoteRequested(IReadOnlyList<string> families)
+    {
+        lock (_requestedLock)
+        {
+            foreach (var family in families)
+            {
+                _requested.Add(FontFamilyKey.Normalize(family));
+            }
+        }
+    }
+
+    /// <summary>True when text layout asked for <paramref name="family"/>
+    /// since this registry was created.</summary>
+    public bool WasRequested(string family)
+    {
+        ArgumentNullException.ThrowIfNull(family);
+        lock (_requestedLock)
+        {
+            return _requested.Contains(FontFamilyKey.Normalize(family));
+        }
+    }
+
+    private void OnFacesChanged(FontFaceSet fonts)
+    {
+        if (!_disposed)
+        {
+            SyncScriptFaces(fonts);
+        }
+    }
+
+    private void SyncScriptFaces(FontFaceSet fonts)
+    {
+        var wanted = new Dictionary<CssFontFace, ScriptFace>(ReferenceEqualityComparer.Instance);
+        foreach (var face in fonts.ScriptLoadedFaces())
+        {
+            var family = FontFamilyKey.Normalize(face.FamilyName);
+            if (family.Length == 0 || face.Data is not { } data)
+            {
+                continue;
+            }
+
+            if (Decoded(data).Bytes is { } fontBytes)
+            {
+                wanted[face] = new ScriptFace(family, new RegisteredFace(face.IsBold, face.IsItalic, face.UnicodeRanges, new FetchedFont(fontBytes), face));
+            }
+        }
+
+        var changed = false;
+        foreach (var (face, registered) in _scriptFaces.ToArray())
+        {
+            if (!wanted.TryGetValue(face, out var next) || !SameRegistration(next, registered))
+            {
+                Unregister(registered);
+                _scriptFaces.Remove(face);
+                changed = true;
+            }
+        }
+
+        foreach (var (face, next) in wanted)
+        {
+            if (!_scriptFaces.ContainsKey(face))
+            {
+                Register(next.Family, next.Face);
+                _scriptFaces[face] = next;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            Version++;
+        }
+    }
+
+    private static bool SameRegistration(ScriptFace a, ScriptFace b) =>
+        a.Family == b.Family
+        && a.Face.Bold == b.Face.Bold
+        && a.Face.Italic == b.Face.Italic
+        && a.Face.Data == b.Face.Data
+        && SameRanges(a.Face.UnicodeRange, b.Face.UnicodeRange);
+
+    private static bool SameRanges(UnicodeRangeSet? a, UnicodeRangeSet? b) =>
+        ReferenceEquals(a, b) || (a is not null && b is not null && a.Ranges.SequenceEqual(b.Ranges));
+
+    private void Unregister(ScriptFace registered)
+    {
+        if (_byFamily.TryGetValue(registered.Family, out var faces))
+        {
+            faces.RemoveAll(f => ReferenceEquals(f.Owner, registered.Face.Owner));
+            if (faces.Count == 0)
+            {
+                _byFamily.Remove(registered.Family);
+            }
+        }
+    }
+
+    private sealed record ScriptFace(string Family, RegisteredFace Face);
+
+    private sealed record StrongBoxedBytes(byte[]? Bytes);
 
     /// <summary>
     /// Registers the installed font face that <c>local(<paramref name="faceName"/>)</c>
@@ -121,7 +278,7 @@ public sealed class FontFaceRegistry : IDisposable
             return false;
         }
 
-        Register(family, new RegisteredFace(bold, italic, unicodeRange, new InstalledFont(path)));
+        Register(family, new RegisteredFace(bold, italic, unicodeRange, new InstalledFont(path), Owner: null));
         return true;
     }
 
@@ -336,7 +493,19 @@ public sealed class FontFaceRegistry : IDisposable
         }
 
         _disposed = true;
+        if (_tracked is not null)
+        {
+            _tracked.FacesChanged -= OnFacesChanged;
+            if (ReferenceEquals(_tracked.AcceptsFontData, _accepts))
+            {
+                _tracked.AcceptsFontData = static data => FontData.IsFont(data);
+            }
+
+            _tracked = null;
+        }
+
         _byFamily.Clear();
+        _scriptFaces.Clear();
     }
 
     private abstract record FaceData;
@@ -347,9 +516,12 @@ public sealed class FontFaceRegistry : IDisposable
     /// <summary>The file of the installed face a <c>local()</c> source matched.</summary>
     private sealed record InstalledFont(string Path) : FaceData;
 
+    /// <summary><paramref name="Owner"/> is the script <c>FontFace</c> the
+    /// face came from, or null for an <c>@font-face</c> rule's face.</summary>
     private readonly record struct RegisteredFace(
         bool Bold,
         bool Italic,
         UnicodeRangeSet? UnicodeRange,
-        FaceData Data);
+        FaceData Data,
+        CssFontFace? Owner);
 }

@@ -262,6 +262,10 @@ public static class UrlParser
             if (c == '#')
             {
                 _pathSegments = SplitPath(_base.Path);
+                _host = _base.Host;
+                _port = _base.Port;
+                _username = _base.Username;
+                _password = _base.Password;
                 _query = _base.Query;
                 _fragment = "";
                 _state = State.Fragment;

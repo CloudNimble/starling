@@ -126,4 +126,8 @@ public abstract class SerializedValue
     }
     public sealed class Map : SerializedValue { public List<(SerializedValue Key, SerializedValue Value)> Entries { get; } = []; }
     public sealed class Set : SerializedValue { public List<SerializedValue> Values { get; } = []; }
+
+    /// <summary>A <c>MessagePort</c> in the message's transfer list, by its
+    /// index there. The receiver supplies the port that replaces it.</summary>
+    public sealed class TransferredPort(int index) : SerializedValue { public int Index { get; } = index; }
 }

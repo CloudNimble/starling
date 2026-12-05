@@ -1,0 +1,1418 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Bindings.Streams;
+using Starling.Dom;
+using Starling.Dom.Events;
+using Starling.Js.Hosting;
+using Starling.Js.Runtime;
+using Starling.Net;
+using Starling.Url;
+
+namespace Starling.Bindings;
+
+/// <summary>The Window member of the navigation API.</summary>
+internal sealed record NavigationWindow(WindowNavigation Navigation);
+
+internal sealed record NavigationUpdateCurrentEntryOptions(JsValue State);
+
+/// <summary>HTML "user navigation involvement".</summary>
+internal enum UserInvolvement
+{
+    None = 0,
+    Activation,
+    BrowserUI,
+}
+
+/// <summary>HTML NavigationHistoryBehavior.</summary>
+internal enum NavigationHistoryBehavior
+{
+    Auto = 0,
+    Push,
+    Replace,
+}
+
+/// <summary>What a navigation request left for the host to do.</summary>
+internal enum NavigationOutcome
+{
+    /// <summary>The document handled the navigation, or the page canceled it.</summary>
+    Handled = 0,
+
+    /// <summary>The navigation needs another document.</summary>
+    CrossDocument,
+}
+
+/// <summary>Installs the navigation API (HTML "The navigation API") on a window realm.</summary>
+public static class NavigationBinding
+{
+    /// <summary>Installs the interfaces and <c>window.navigation</c> for <paramref name="document"/>, whose
+    /// session history entry is the current entry of <paramref name="state"/>'s history.</summary>
+    public static WindowNavigation Install(JsRuntime runtime, Document document, WindowState state)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(state);
+        var realm = runtime.Realm;
+        FetchBinding.InstallAbort(realm);
+        NavigationBindings.Install(realm);
+        RegisterEventTarget<WindowNavigation>(realm);
+        RegisterEventTarget<NavigationHistoryEntry>(realm);
+        var navigation = new WindowNavigation(state.History, () => WindowBinding.IsActiveDocument(realm, document));
+        NavigationBindings.Attach(new NavigationContext(realm, document, navigation, !state.IsNested));
+        NavigationBindings.InstallWindow(realm, realm.GlobalObject, new NavigationWindow(navigation));
+        return navigation;
+    }
+
+    private static void RegisterEventTarget<T>(JsRealm realm)
+        where T : EventTarget =>
+        IdlInterfaces.RegisterWrapper<T>(realm, (prototype, target) =>
+        {
+            var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, target);
+            EventTargetBinding.BindWrapper(wrapper, target);
+            return wrapper;
+        });
+}
+
+internal static partial class NavigationBindings
+{
+    private static readonly ConditionalWeakTable<WindowNavigation, NavigationContext> Contexts = [];
+    private static readonly ConditionalWeakTable<Document, NavigationContext> DocumentContexts = [];
+
+    internal static void Attach(NavigationContext context)
+    {
+        Contexts.AddOrUpdate(context.Navigation, context);
+        DocumentContexts.AddOrUpdate(context.Document, context);
+    }
+
+    internal static NavigationContext? For(Document document) =>
+        DocumentContexts.TryGetValue(document, out var context) ? context : null;
+
+    private static NavigationContext Context(WindowNavigation navigation) =>
+        Contexts.TryGetValue(navigation, out var context)
+            ? context
+            : throw new InvalidOperationException("The navigation API was not installed for this Navigation.");
+
+    private static NavigationContext? ForRealm(JsRealm realm) => For(WindowBinding.AssociatedDocument(realm));
+
+    private static partial JsValue NavigationEntries(JsRealm realm, WindowNavigation self, JsObject wrapper)
+    {
+        var context = Context(self);
+        var items = new List<JsValue>();
+        foreach (var entry in self.Entries())
+        {
+            items.Add(IdlInterfaces.Wrap(context.Realm, entry));
+        }
+
+        return NodeBindings.MakeArray(realm, items);
+    }
+
+    private static partial JsValue NavigationUpdateCurrentEntry(JsRealm realm, WindowNavigation self, JsObject wrapper,
+        NavigationUpdateCurrentEntryOptions options)
+    {
+        var context = Context(self);
+        if (self.CurrentEntry is not { } current)
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The document has no current navigation history entry.");
+        }
+
+        var serialized = StructuredClone.Serialize(realm, options.State);
+        self.History.SetNavigationState(current.SessionEntry.Id, serialized);
+        context.Fire(self, new NavigationCurrentEntryChangeEvent("currententrychange", default, null, current));
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue NavigationNavigate(JsRealm realm, WindowNavigation self, JsValue[] args)
+    {
+        var context = Context(self);
+        var url = IdlMarshal.ToUsvString(realm, args[0]);
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "NavigationNavigateOptions");
+        var info = IdlMarshal.DictionaryMember(realm, options, "info");
+        var history = HistoryBehavior(realm, IdlMarshal.DictionaryMember(realm, options, "history"));
+        var state = IdlMarshal.DictionaryMember(realm, options, "state");
+        return context.Run(() => context.NavigateFromApi(url, history, info, state));
+    }
+
+    private static partial JsValue NavigationReload(JsRealm realm, WindowNavigation self, JsValue[] args)
+    {
+        var context = Context(self);
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "NavigationReloadOptions");
+        var info = IdlMarshal.DictionaryMember(realm, options, "info");
+        var state = IdlMarshal.DictionaryMember(realm, options, "state");
+        return context.Run(() => context.ReloadFromApi(info, state));
+    }
+
+    private static partial JsValue NavigationTraverseTo(JsRealm realm, WindowNavigation self, JsValue[] args)
+    {
+        var context = Context(self);
+        var key = IdlMarshal.ToDomString(realm, args[0]);
+        var info = Info(realm, IdlMarshal.Argument(args, 1));
+        if (self.CurrentEntry is null || self.FindByKey(key) is null)
+        {
+            return context.EarlyError("InvalidStateError", "No navigation history entry has this key.");
+        }
+
+        return context.Run(() => context.Traverse(key, info));
+    }
+
+    private static partial JsValue NavigationBack(JsRealm realm, WindowNavigation self, JsValue[] args) =>
+        Step(realm, self, args, -1);
+
+    private static partial JsValue NavigationForward(JsRealm realm, WindowNavigation self, JsValue[] args) =>
+        Step(realm, self, args, 1);
+
+    private static JsValue Step(JsRealm realm, WindowNavigation self, JsValue[] args, int delta)
+    {
+        var context = Context(self);
+        var info = Info(realm, IdlMarshal.Argument(args, 0));
+        var entries = self.Entries();
+        var index = self.CurrentEntry is { } current ? self.IndexOf(current) : -1;
+        var target = index + delta;
+        if (index < 0 || target < 0 || target >= entries.Count)
+        {
+            return context.EarlyError("InvalidStateError", delta < 0 ? "There is no previous entry." : "There is no next entry.");
+        }
+
+        return context.Run(() => context.Traverse(entries[target].Key, info));
+    }
+
+    private static partial JsValue NavigationHistoryEntryGetState(JsRealm realm, NavigationHistoryEntry self, JsObject wrapper) =>
+        self.State is { } state ? StructuredClone.Deserialize(((IdlInterfaces.PlatformObject)wrapper).Realm, state) : JsValue.Undefined;
+
+    private static readonly ConditionalWeakTable<NavigationTransition, TransitionPromises> Transitions = [];
+
+    internal sealed record TransitionPromises(JsPromise Committed, JsPromise Finished);
+
+    internal static void Track(NavigationTransition transition, TransitionPromises promises) => Transitions.AddOrUpdate(transition, promises);
+
+    internal static TransitionPromises Promises(NavigationTransition transition) =>
+        Transitions.TryGetValue(transition, out var promises) ? promises : throw new InvalidOperationException("The transition has no promises.");
+
+    private static partial JsValue NavigationTransitionCommitted(JsRealm realm, NavigationTransition self, JsObject wrapper) =>
+        JsValue.Object(Promises(self).Committed);
+
+    private static partial JsValue NavigationTransitionFinished(JsRealm realm, NavigationTransition self, JsObject wrapper) =>
+        JsValue.Object(Promises(self).Finished);
+
+    private static readonly ConditionalWeakTable<NavigateEvent, NavigateEventScript> Scripts = [];
+
+    internal static void Track(NavigateEvent navigateEvent, NavigateEventScript script) => Scripts.AddOrUpdate(navigateEvent, script);
+
+    internal static NavigateEventScript Script(NavigateEvent navigateEvent) =>
+        Scripts.TryGetValue(navigateEvent, out var script) ? script : throw new InvalidOperationException("The event has no script state.");
+
+    private static partial JsValue NavigateEventSignal(JsRealm realm, NavigateEvent self, JsObject wrapper) =>
+        JsValue.Object(Script(self).Signal);
+
+    private static partial JsValue NavigateEventInfo(JsRealm realm, NavigateEvent self, JsObject wrapper) => Script(self).Info;
+
+    private static partial JsValue NavigateEventIntercept(JsRealm realm, NavigateEvent self, JsValue[] args)
+    {
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "NavigationInterceptOptions");
+        var focusReset = Enum(realm, IdlMarshal.DictionaryMember(realm, options, "focusReset"), "NavigationFocusReset",
+            static value => value switch
+            {
+                "after-transition" => NavigationFocusReset.AfterTransition,
+                "manual" => NavigationFocusReset.Manual,
+                _ => (NavigationFocusReset?)null,
+            });
+        var handler = Callback(realm, IdlMarshal.DictionaryMember(realm, options, "handler"), "handler");
+        var precommitHandler = Callback(realm, IdlMarshal.DictionaryMember(realm, options, "precommitHandler"), "precommitHandler");
+        var scroll = Enum(realm, IdlMarshal.DictionaryMember(realm, options, "scroll"), "NavigationScrollBehavior",
+            static value => value switch
+            {
+                "after-transition" => NavigationScrollBehavior.AfterTransition,
+                "manual" => NavigationScrollBehavior.Manual,
+                _ => (NavigationScrollBehavior?)null,
+            });
+
+        var script = Script(self);
+        SharedChecks(realm, self, script);
+        if (!self.CanIntercept)
+        {
+            throw DomExceptionBinding.Throw(realm, "SecurityError", "This navigation cannot be intercepted.");
+        }
+
+        if (!self.IsBeingDispatched)
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "intercept() must be called while the navigate event is dispatched.");
+        }
+
+        if (precommitHandler is { } precommit)
+        {
+            if (!self.Cancelable)
+            {
+                throw DomExceptionBinding.Throw(realm, "InvalidStateError", "A navigation that cannot be canceled has no precommit handlers.");
+            }
+
+            script.PrecommitHandlers.Add(precommit);
+        }
+
+        self.InterceptionState = NavigationInterceptionState.Intercepted;
+        if (handler is { } value)
+        {
+            script.Handlers.Add(value);
+        }
+
+        if (focusReset is { } reset)
+        {
+            self.FocusReset = reset;
+        }
+
+        if (scroll is { } behavior)
+        {
+            self.ScrollBehavior = behavior;
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue NavigateEventScroll(JsRealm realm, NavigateEvent self, JsObject wrapper)
+    {
+        var script = Script(self);
+        SharedChecks(realm, self, script);
+        if (self.InterceptionState != NavigationInterceptionState.Committed)
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The navigation has not committed, or it already scrolled.");
+        }
+
+        script.Context!.ProcessScrollBehavior(self);
+        return JsValue.Undefined;
+    }
+
+    private static partial Func<NavigateEvent> ConstructNavigateEvent(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "NavigateEvent", "constructor");
+        var type = IdlMarshal.ToDomString(realm, args[0]);
+        var init = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "NavigateEventInit");
+        var eventInit = ReadEventInit(realm, init);
+        var canIntercept = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, init, "canIntercept"));
+        var destination = IdlMarshal.ToInterface<NavigationDestination>(realm,
+            IdlMarshal.RequiredMember(realm, init, "NavigateEventInit", "destination"), "NavigationDestination");
+        var downloadRequest = IdlMarshal.DictionaryMember(realm, init, "downloadRequest") is { IsNullish: false } download
+            ? IdlMarshal.ToDomString(realm, download)
+            : null;
+        var formData = IdlMarshal.DictionaryMember(realm, init, "formData") is { IsNullish: false } form
+            ? IdlMarshal.ToInterface<WebFormData>(realm, form, "FormData")
+            : null;
+        var hasUAVisualTransition = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, init, "hasUAVisualTransition"));
+        var hashChange = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, init, "hashChange"));
+        var info = IdlMarshal.DictionaryMember(realm, init, "info");
+        var navigationType = Enum(realm, IdlMarshal.DictionaryMember(realm, init, "navigationType"), "NavigationType", NavigationTypeFromString)
+            ?? NavigationType.Push;
+        var signal = IdlMarshal.RequiredMember(realm, init, "NavigateEventInit", "signal") is { IsObject: true } signalValue
+            && signalValue.AsObject is AbortSignalObject abortSignal
+                ? abortSignal
+                : throw new JsThrow(realm.NewTypeError("The 'signal' member of NavigateEventInit is not an AbortSignal."));
+        var sourceElement = IdlMarshal.DictionaryMember(realm, init, "sourceElement") is { IsNullish: false } source
+            ? IdlMarshal.ToInterface<Element>(realm, source, "Element")
+            : null;
+        var userInitiated = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, init, "userInitiated"));
+        var context = ForRealm(realm);
+        return () =>
+        {
+            var navigateEvent = new NavigateEvent(type, eventInit, destination)
+            {
+                NavigationType = navigationType,
+                CanIntercept = canIntercept,
+                UserInitiated = userInitiated,
+                HashChange = hashChange,
+                FormData = formData,
+                DownloadRequest = downloadRequest,
+                HasUAVisualTransition = hasUAVisualTransition,
+                SourceElement = sourceElement,
+            };
+            Track(navigateEvent, new NavigateEventScript(context, info, signal));
+            return navigateEvent;
+        };
+    }
+
+    private static partial JsValue NavigationPrecommitControllerRedirect(JsRealm realm, NavigationPrecommitController self, JsValue[] args)
+    {
+        var url = IdlMarshal.ToUsvString(realm, args[0]);
+        var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "NavigationNavigateOptions");
+        var info = IdlMarshal.DictionaryMember(realm, options, "info");
+        var history = HistoryBehavior(realm, IdlMarshal.DictionaryMember(realm, options, "history"));
+        var state = IdlMarshal.DictionaryMember(realm, options, "state");
+
+        var navigateEvent = self.Event;
+        var script = Script(navigateEvent);
+        SharedChecks(realm, navigateEvent, script);
+        if (navigateEvent.InterceptionState != NavigationInterceptionState.Intercepted)
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The navigation has already committed.");
+        }
+
+        if (navigateEvent.NavigationType is not (NavigationType.Push or NavigationType.Replace))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "Only a push or replace navigation can be redirected.");
+        }
+
+        var context = script.Context!;
+        if (context.Resolve(url) is not { } destination)
+        {
+            throw DomExceptionBinding.Throw(realm, "SyntaxError", $"'{url}' is not a valid URL.");
+        }
+
+        if (!context.History.CanRewriteUrl(destination))
+        {
+            throw DomExceptionBinding.Throw(realm, "SecurityError", "The document's URL cannot be rewritten to this URL.");
+        }
+
+        if (history != NavigationHistoryBehavior.Auto)
+        {
+            navigateEvent.NavigationType = history == NavigationHistoryBehavior.Push ? NavigationType.Push : NavigationType.Replace;
+        }
+
+        SerializedValue? serialized = null;
+        if (!state.IsUndefined)
+        {
+            serialized = StructuredClone.Serialize(realm, state);
+            context.SetOngoingTrackerState(serialized);
+        }
+
+        navigateEvent.Destination.Redirect(destination, serialized);
+        if (!info.IsUndefined)
+        {
+            script.Info = info;
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue NavigationPrecommitControllerAddHandler(JsRealm realm, NavigationPrecommitController self, JsValue[] args)
+    {
+        var handler = Callback(realm, args[0], "handler")
+            ?? throw new JsThrow(realm.NewTypeError("NavigationPrecommitController.addHandler requires a callable."));
+        var navigateEvent = self.Event;
+        var script = Script(navigateEvent);
+        SharedChecks(realm, navigateEvent, script);
+        if (navigateEvent.InterceptionState != NavigationInterceptionState.Intercepted)
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The navigation has already committed.");
+        }
+
+        script.Handlers.Add(handler);
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue NavigationDestinationGetState(JsRealm realm, NavigationDestination self, JsObject wrapper) =>
+        StructuredClone.Deserialize(((IdlInterfaces.PlatformObject)wrapper).Realm, self.State);
+
+    private static partial JsValue NavigationCurrentEntryChangeEventNavigationType(JsRealm realm,
+        NavigationCurrentEntryChangeEvent self, JsObject wrapper) =>
+        self.NavigationType is { } type ? JsValue.String(NavigationTypeName(type)) : JsValue.Null;
+
+    private static partial Func<NavigationCurrentEntryChangeEvent> ConstructNavigationCurrentEntryChangeEvent(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "NavigationCurrentEntryChangeEvent", "constructor");
+        var type = IdlMarshal.ToDomString(realm, args[0]);
+        var init = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "NavigationCurrentEntryChangeEventInit");
+        var eventInit = ReadEventInit(realm, init);
+        var from = IdlMarshal.ToInterface<NavigationHistoryEntry>(realm,
+            IdlMarshal.RequiredMember(realm, init, "NavigationCurrentEntryChangeEventInit", "from"), "NavigationHistoryEntry");
+        var navigationType = IdlMarshal.DictionaryMember(realm, init, "navigationType") is { IsNullish: false } value
+            ? Enum(realm, value, "NavigationType", NavigationTypeFromString)
+            : null;
+        return () => new NavigationCurrentEntryChangeEvent(type, eventInit, navigationType, from);
+    }
+
+    internal static string NavigationTypeName(NavigationType type) => type switch
+    {
+        NavigationType.Push => "push",
+        NavigationType.Replace => "replace",
+        NavigationType.Reload => "reload",
+        NavigationType.Traverse => "traverse",
+        _ => throw new ArgumentOutOfRangeException(nameof(type)),
+    };
+
+    private static NavigationType? NavigationTypeFromString(string value) => value switch
+    {
+        "push" => NavigationType.Push,
+        "replace" => NavigationType.Replace,
+        "reload" => NavigationType.Reload,
+        "traverse" => NavigationType.Traverse,
+        _ => null,
+    };
+
+    // HTML "perform shared checks" for a NavigateEvent.
+    private static void SharedChecks(JsRealm realm, NavigateEvent navigateEvent, NavigateEventScript script)
+    {
+        if (script.Context is not { Navigation.IsFullyActive: true })
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The document is not fully active.");
+        }
+
+        if (!navigateEvent.IsTrusted)
+        {
+            throw DomExceptionBinding.Throw(realm, "SecurityError", "The navigate event is not trusted.");
+        }
+
+        if (navigateEvent.DefaultPrevented)
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "The navigation was canceled.");
+        }
+    }
+
+    private static EventInit ReadEventInit(JsRealm realm, JsObject? init)
+    {
+        var bubbles = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, init, "bubbles"));
+        var cancelable = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, init, "cancelable"));
+        var composed = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, init, "composed"));
+        return new EventInit(bubbles, cancelable, composed);
+    }
+
+    private static JsValue Info(JsRealm realm, JsValue options) =>
+        IdlMarshal.DictionaryMember(realm, IdlMarshal.ToDictionary(realm, options, "NavigationOptions"), "info");
+
+    private static NavigationHistoryBehavior HistoryBehavior(JsRealm realm, JsValue value) =>
+        Enum(realm, value, "NavigationHistoryBehavior", static text => text switch
+        {
+            "auto" => NavigationHistoryBehavior.Auto,
+            "push" => NavigationHistoryBehavior.Push,
+            "replace" => NavigationHistoryBehavior.Replace,
+            _ => (NavigationHistoryBehavior?)null,
+        }) ?? NavigationHistoryBehavior.Auto;
+
+    // Web IDL enumeration conversion: undefined means the member is absent.
+    private static T? Enum<T>(JsRealm realm, JsValue value, string typeName, Func<string, T?> parse)
+        where T : struct
+    {
+        if (value.IsUndefined)
+        {
+            return null;
+        }
+
+        var text = IdlMarshal.ToDomString(realm, value);
+        return parse(text) ?? throw new JsThrow(realm.NewTypeError($"'{text}' is not a valid value for enumeration {typeName}."));
+    }
+
+    // Web IDL callback function conversion: undefined means the member is absent.
+    private static JsValue? Callback(JsRealm realm, JsValue value, string member)
+    {
+        if (value.IsUndefined)
+        {
+            return null;
+        }
+
+        return AbstractOperations.IsCallable(value)
+            ? value
+            : throw new JsThrow(realm.NewTypeError($"The '{member}' member is not callable."));
+    }
+}
+
+/// <summary>The script values of one NavigateEvent. <see cref="Context"/> is null for an event that
+/// page script constructed in a realm without a navigation API.</summary>
+internal sealed class NavigateEventScript(NavigationContext? context, JsValue info, AbortSignalObject signal)
+{
+    public NavigationContext? Context { get; } = context;
+
+    public JsValue Info { get; set; } = info;
+
+    public AbortSignalObject Signal { get; } = signal;
+
+    public List<JsValue> Handlers { get; } = [];
+
+    public List<JsValue> PrecommitHandlers { get; } = [];
+}
+
+/// <summary>HTML "navigation API method tracker".</summary>
+internal sealed class NavigationApiMethodTracker(string? key, JsValue info, SerializedValue? state, JsPromise committed, JsPromise finished)
+{
+    /// <summary>The destination key of a traversal; null for <c>navigate()</c> and <c>reload()</c>.</summary>
+    public string? Key { get; } = key;
+
+    public JsValue Info { get; } = info;
+
+    /// <summary>The state to give the committed entry; null for a traversal, which keeps the entry's state.</summary>
+    public SerializedValue? State { get; set; } = state;
+
+    public NavigationHistoryEntry? CommittedTo { get; set; }
+
+    public JsPromise Committed { get; } = committed;
+
+    public JsPromise Finished { get; } = finished;
+
+    public bool Pending { get; set; }
+}
+
+/// <summary>The navigation API algorithms of one Window, with the promises, events and script values
+/// that belong to its realm.</summary>
+internal sealed class NavigationContext(JsRealm realm, Document document, WindowNavigation navigation, bool topLevel)
+{
+    private readonly Dictionary<string, NavigationApiMethodTracker> _upcomingTraversals = new(StringComparer.Ordinal);
+    private NavigationApiMethodTracker? _ongoingTracker;
+    private Element? _focusAtStart;
+
+    public JsRealm Realm { get; } = realm;
+
+    public Document Document { get; } = document;
+
+    public WindowNavigation Navigation { get; } = navigation;
+
+    public SessionHistory History => Navigation.History;
+
+    public JsValue Run(Func<JsValue> body)
+    {
+        var result = JsValue.Undefined;
+        ErrorReporting.RunWithVm(Realm, () => result = body());
+        return result;
+    }
+
+    public void Run(Action body) => ErrorReporting.RunWithVm(Realm, body);
+
+    public string? Resolve(string url) =>
+        UrlParser.Parse(History.Reload()) is { IsOk: true } current && UrlParser.Parse(url, current.Value) is { IsOk: true } resolved
+            ? resolved.Value.ToString()
+            : null;
+
+    // ---- Entry points ------------------------------------------------------------
+
+    /// <summary>The navigate() method steps.</summary>
+    public JsValue NavigateFromApi(string url, NavigationHistoryBehavior history, JsValue info, JsValue state)
+    {
+        if (Resolve(url) is not { } target)
+        {
+            return EarlyError("SyntaxError", $"'{url}' is not a valid URL.");
+        }
+
+        if (target.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+        {
+            return EarlyError("NotSupportedError", "navigate() does not run javascript: URLs.");
+        }
+
+        if (history == NavigationHistoryBehavior.Push && MustBeReplace(target))
+        {
+            return EarlyError("NotSupportedError", "This navigation must replace the current entry.");
+        }
+
+        SerializedValue serialized;
+        try
+        {
+            serialized = StructuredClone.Serialize(Realm, state);
+        }
+        catch (JsThrow ex)
+        {
+            return EarlyError(ex.Value);
+        }
+
+        if (!Navigation.IsFullyActive)
+        {
+            return EarlyError("InvalidStateError", "The document is not fully active.");
+        }
+
+        var tracker = NavigateReloadTracker(info, serialized);
+        Navigate(target, history, UserInvolvement.None, null, null, serialized, tracker);
+        return Result(tracker);
+    }
+
+    /// <summary>The reload() method steps.</summary>
+    public JsValue ReloadFromApi(JsValue info, JsValue state)
+    {
+        SerializedValue serialized = new SerializedValue.Undefined();
+        if (!state.IsUndefined)
+        {
+            try
+            {
+                serialized = StructuredClone.Serialize(Realm, state);
+            }
+            catch (JsThrow ex)
+            {
+                return EarlyError(ex.Value);
+            }
+        }
+        else if (Navigation.CurrentEntry is { } current)
+        {
+            serialized = current.SessionEntry.NavigationState;
+        }
+
+        if (!Navigation.IsFullyActive)
+        {
+            return EarlyError("InvalidStateError", "The document is not fully active.");
+        }
+
+        var tracker = NavigateReloadTracker(info, serialized);
+        Reload(UserInvolvement.None, serialized, tracker);
+        return Result(tracker);
+    }
+
+    /// <summary>HTML "perform a navigation API traversal". The traversal runs in a later task.</summary>
+    public JsValue Traverse(string key, JsValue info)
+    {
+        if (!Navigation.IsFullyActive)
+        {
+            return EarlyError("InvalidStateError", "The document is not fully active.");
+        }
+
+        var current = Navigation.CurrentEntry!;
+        if (key == current.Key)
+        {
+            var value = IdlInterfaces.Wrap(Realm, current);
+            return Result(StreamPromises.ResolvedWith(Realm, value), StreamPromises.ResolvedWith(Realm, value));
+        }
+
+        if (_upcomingTraversals.TryGetValue(key, out var upcoming))
+        {
+            return Result(upcoming);
+        }
+
+        var tracker = NewTracker(key, info, null);
+        _upcomingTraversals[key] = tracker;
+        QueueTask(() =>
+        {
+            var target = ClosestEntryWithKey(key);
+            if (target is null || target.Id == History.CurrentEntry.Id)
+            {
+                RejectFinished(tracker, DomExceptionBinding.Make(Realm, "InvalidStateError", "The entry is no longer in the history."));
+                return;
+            }
+
+            TraverseBy(History.IndexOf(target) - History.Index, UserInvolvement.None);
+        });
+        return Result(tracker);
+    }
+
+    /// <summary>The navigate algorithm for a navigation that this document starts. A cross-document
+    /// navigation fires <c>navigate</c> first and leaves the load to the host.</summary>
+    public NavigationOutcome Navigate(string url, NavigationHistoryBehavior history, UserInvolvement involvement,
+        Element? sourceElement, IReadOnlyList<FormEntry>? postEntries, SerializedValue? navigationState,
+        NavigationApiMethodTracker? tracker)
+    {
+        var current = History.Reload();
+        var handling = history switch
+        {
+            NavigationHistoryBehavior.Push => NavigationType.Push,
+            NavigationHistoryBehavior.Replace => NavigationType.Replace,
+            _ => url == current ? NavigationType.Replace : NavigationType.Push,
+        };
+        if (MustBeReplace(url))
+        {
+            handling = NavigationType.Replace;
+        }
+
+        if (postEntries is null && UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.Fragment is not null
+            && SameExceptFragment(url, current))
+        {
+            NavigateToFragment(url, handling, involvement, sourceElement, navigationState, tracker);
+            return NavigationOutcome.Handled;
+        }
+
+        if (!IsFetchScheme(url))
+        {
+            return NavigationOutcome.CrossDocument;
+        }
+
+        var proceed = FirePushReplaceReload(handling, url, false, involvement, sourceElement, postEntries,
+            navigationState ?? new SerializedValue.Undefined(), null, tracker);
+        return proceed ? NavigationOutcome.CrossDocument : NavigationOutcome.Handled;
+    }
+
+    /// <summary>HTML "reload". Returns true when the host should load the document again.</summary>
+    public bool Reload(UserInvolvement involvement, SerializedValue? navigationState, NavigationApiMethodTracker? tracker) =>
+        FirePushReplaceReload(NavigationType.Reload, History.Reload(), false, involvement, null, null,
+            navigationState ?? History.CurrentEntry.NavigationState, null, tracker);
+
+    /// <summary>Following a hyperlink. Returns false when the host should load another document.</summary>
+    public bool FollowHyperlink(Element anchor, string href, bool userInvolved)
+    {
+        if (Resolve(href) is not { } url)
+        {
+            return false;
+        }
+
+        var outcome = NavigationOutcome.Handled;
+        Run(() => outcome = Navigate(url, NavigationHistoryBehavior.Auto, userInvolved ? UserInvolvement.Activation : UserInvolvement.None,
+            anchor, null, null, null));
+        return outcome == NavigationOutcome.Handled;
+    }
+
+    /// <summary>The navigation of a form submission. Returns false when the host should load another document.</summary>
+    public bool SubmitForm(Element form, Element submitter, bool userInvolved)
+    {
+        if (FormNavigation.Build(form, submitter, History.Reload()) is not { } target)
+        {
+            return false;
+        }
+
+        var outcome = NavigationOutcome.Handled;
+        Run(() => outcome = Navigate(target.Url, NavigationHistoryBehavior.Auto,
+            userInvolved ? UserInvolvement.Activation : UserInvolvement.None, submitter, target.PostEntries, null, null));
+        return outcome == NavigationOutcome.Handled;
+    }
+
+    /// <summary>HTML "shared history push/replace state steps" after the URL checks.</summary>
+    public void PushOrReplaceState(string url, SerializedValue classicState, bool replace)
+    {
+        var type = replace ? NavigationType.Replace : NavigationType.Push;
+        if (!FirePushReplaceReload(type, url, true, UserInvolvement.None, null, null, new SerializedValue.Null(), classicState, null))
+        {
+            return;
+        }
+
+        UrlAndHistoryUpdate(url, classicState, type);
+    }
+
+    /// <summary>Traverse the history by <paramref name="delta"/>. Returns false when the target entry
+    /// belongs to another document, which only the host can load.</summary>
+    public bool TraverseBy(int delta, UserInvolvement involvement)
+    {
+        if (History.EntryAt(delta) is not { } target)
+        {
+            return false;
+        }
+
+        var sameDocument = target.IsSameDocument(History.CurrentEntry);
+        if (Navigation.IsSameOrigin(target) && !FireTraverse(target, involvement))
+        {
+            return true;
+        }
+
+        if (!sameDocument)
+        {
+            return false;
+        }
+
+        ApplySameDocumentTraversal(target);
+        return true;
+    }
+
+    // ---- Firing the navigate event ------------------------------------------------
+
+    private bool FirePushReplaceReload(NavigationType type, string url, bool sameDocument, UserInvolvement involvement,
+        Element? sourceElement, IReadOnlyList<FormEntry>? postEntries, SerializedValue navigationState,
+        SerializedValue? classicState, NavigationApiMethodTracker? tracker)
+    {
+        AbortOngoingNavigations();
+        if (Navigation.EntriesAndEventsDisabled && tracker is not null)
+        {
+            tracker.Pending = false;
+            tracker = null;
+        }
+
+        if (!Navigation.IsFullyActive)
+        {
+            return false;
+        }
+
+        var destination = new NavigationDestination(url, null, navigationState, sameDocument);
+        return FireNavigate(type, destination, involvement, sourceElement, postEntries, classicState, tracker);
+    }
+
+    private bool FireTraverse(SessionHistoryEntry target, UserInvolvement involvement)
+    {
+        AbortOngoingNavigations();
+        var entry = Navigation.Find(target);
+        var destination = new NavigationDestination(target.Url, entry,
+            entry is null ? new SerializedValue.Null() : target.NavigationState, Navigation.IsSameDocument(target));
+        return FireNavigate(NavigationType.Traverse, destination, involvement, null, null, null, null);
+    }
+
+    // HTML "inner navigate event firing algorithm".
+    private bool FireNavigate(NavigationType type, NavigationDestination destination, UserInvolvement involvement,
+        Element? sourceElement, IReadOnlyList<FormEntry>? postEntries, SerializedValue? classicState,
+        NavigationApiMethodTracker? tracker)
+    {
+        if (Navigation.EntriesAndEventsDisabled)
+        {
+            return true;
+        }
+
+        if (destination.Entry is { } destinationEntry && _upcomingTraversals.Remove(destinationEntry.Key, out var upcoming))
+        {
+            tracker = upcoming;
+        }
+
+        if (tracker is not null)
+        {
+            _ongoingTracker = tracker;
+            tracker.Pending = false;
+        }
+
+        var canIntercept = History.CanRewriteUrl(destination.Url) && (destination.SameDocument || type != NavigationType.Traverse);
+        var traverseCanBeCanceled = topLevel && destination.SameDocument && involvement != UserInvolvement.BrowserUI;
+        var currentUrl = History.Reload();
+        var hashChange = classicState is null && destination.SameDocument && SameExceptFragment(destination.Url, currentUrl)
+            && Fragment(destination.Url) != Fragment(currentUrl);
+        WebFormData? formData = null;
+        if (postEntries is not null)
+        {
+            formData = new WebFormData();
+            foreach (var entry in postEntries)
+            {
+                formData.Append(entry.Name, entry.Value);
+            }
+        }
+
+        var navigateEvent = new NavigateEvent("navigate",
+            new EventInit(Cancelable: type != NavigationType.Traverse || traverseCanBeCanceled), destination)
+        {
+            NavigationType = type,
+            CanIntercept = canIntercept,
+            UserInitiated = involvement != UserInvolvement.None,
+            HashChange = hashChange,
+            FormData = formData,
+            SourceElement = sourceElement is not null && ReferenceEquals(sourceElement.OwnerDocument, Document) ? sourceElement : null,
+            ClassicHistoryState = classicState,
+        };
+        var script = new NavigateEventScript(this, tracker?.Info ?? JsValue.Undefined, NewSignal());
+        NavigationBindings.Track(navigateEvent, script);
+        Navigation.OngoingNavigateEvent = navigateEvent;
+        _focusAtStart = Document.FocusedElement;
+        Fire(Navigation, navigateEvent);
+        if (navigateEvent.DefaultPrevented)
+        {
+            if (!script.Signal.Aborted)
+            {
+                AbortOngoingNavigation();
+            }
+
+            return false;
+        }
+
+        if (navigateEvent.InterceptionState == NavigationInterceptionState.None)
+        {
+            return true;
+        }
+
+        var transition = new NavigationTransition(type, Navigation.CurrentEntry!, destination);
+        var promises = new NavigationBindings.TransitionPromises(StreamPromises.New(Realm), StreamPromises.New(Realm));
+        StreamPromises.MarkAsHandled(promises.Committed);
+        StreamPromises.MarkAsHandled(promises.Finished);
+        NavigationBindings.Track(transition, promises);
+        Navigation.Transition = transition;
+        if (script.PrecommitHandlers.Count == 0)
+        {
+            Commit(navigateEvent, tracker);
+        }
+        else
+        {
+            var controller = IdlInterfaces.Wrap(Realm, new NavigationPrecommitController(navigateEvent));
+            var results = new List<JsPromise>();
+            foreach (var handler in script.PrecommitHandlers)
+            {
+                results.Add(Invoke(handler, [controller]));
+            }
+
+            WaitForAll(results, () => Commit(navigateEvent, tracker), reason => ProcessHandlerFailure(navigateEvent, reason));
+        }
+
+        return false;
+    }
+
+    // HTML "commit a navigate event".
+    private void Commit(NavigateEvent navigateEvent, NavigationApiMethodTracker? tracker)
+    {
+        if (!Navigation.IsFullyActive || NavigationBindings.Script(navigateEvent).Signal.Aborted)
+        {
+            return;
+        }
+
+        navigateEvent.InterceptionState = NavigationInterceptionState.Committed;
+        switch (navigateEvent.NavigationType)
+        {
+            case NavigationType.Push or NavigationType.Replace:
+                UrlAndHistoryUpdate(navigateEvent.Destination.Url, navigateEvent.ClassicHistoryState, navigateEvent.NavigationType);
+                break;
+            case NavigationType.Reload:
+                UpdateEntriesForSameDocument(Navigation.CurrentEntry, NavigationType.Reload);
+                break;
+            case NavigationType.Traverse:
+                ApplySameDocumentTraversal(navigateEvent.Destination.Entry!.SessionEntry);
+                break;
+        }
+
+        if (Navigation.Transition is { } transition)
+        {
+            Resolve(NavigationBindings.Promises(transition).Committed, JsValue.Undefined);
+        }
+    }
+
+    // ---- Committing same-document navigations --------------------------------------
+
+    private void NavigateToFragment(string url, NavigationType handling, UserInvolvement involvement, Element? sourceElement,
+        SerializedValue? navigationState, NavigationApiMethodTracker? tracker)
+    {
+        var state = navigationState ?? History.CurrentEntry.NavigationState;
+        if (!FirePushReplaceReload(handling, url, true, involvement, sourceElement, null, state, null, tracker))
+        {
+            return;
+        }
+
+        var from = Navigation.CurrentEntry;
+        var oldUrl = History.Reload();
+        History.Commit(url, new SerializedValue.Null(), state, handling == NavigationType.Replace);
+        UpdateEntriesForSameDocument(from, handling);
+        HistoryBindings.FirePopState(Realm, History);
+        FireHashChangeIfNeeded(oldUrl, url);
+    }
+
+    // HTML "URL and history update steps".
+    private void UrlAndHistoryUpdate(string url, SerializedValue? classicState, NavigationType handling)
+    {
+        var from = Navigation.CurrentEntry;
+        History.Commit(url, classicState ?? History.CurrentEntry.State, new SerializedValue.Undefined(), handling == NavigationType.Replace);
+        UpdateEntriesForSameDocument(from, handling);
+    }
+
+    private void ApplySameDocumentTraversal(SessionHistoryEntry target)
+    {
+        var from = Navigation.CurrentEntry;
+        var oldUrl = History.Reload();
+        var index = History.IndexOf(target);
+        if (index < 0 || !History.TryTraverseSameDocument(index - History.Index))
+        {
+            return;
+        }
+
+        UpdateEntriesForSameDocument(from, NavigationType.Traverse);
+        HistoryBindings.FirePopState(Realm, History);
+        FireHashChangeIfNeeded(oldUrl, History.Reload());
+    }
+
+    // HTML "update the navigation API entries for a same-document navigation". The caller reads
+    // the old current entry before it changes the history.
+    private void UpdateEntriesForSameDocument(NavigationHistoryEntry? from, NavigationType type)
+    {
+        if (Navigation.EntriesAndEventsDisabled || from is null)
+        {
+            return;
+        }
+
+        var disposed = Navigation.TakeDisposed();
+        if (_ongoingTracker is { } ongoing && Navigation.CurrentEntry is { } current)
+        {
+            NotifyCommitted(ongoing, current);
+        }
+
+        var navigateEvent = Navigation.OngoingNavigateEvent;
+        var tracker = _ongoingTracker;
+        Fire(Navigation, new NavigationCurrentEntryChangeEvent("currententrychange", default, type, from));
+        foreach (var entry in disposed)
+        {
+            Fire(entry, new Event("dispose"));
+        }
+
+        RunInterceptHandlers(navigateEvent, tracker);
+    }
+
+    // HTML "navigate event intercept commit handler steps".
+    private void RunInterceptHandlers(NavigateEvent? navigateEvent, NavigationApiMethodTracker? tracker)
+    {
+        if (navigateEvent is null)
+        {
+            return;
+        }
+
+        var script = NavigationBindings.Script(navigateEvent);
+        var results = new List<JsPromise>();
+        foreach (var handler in script.Handlers)
+        {
+            results.Add(Invoke(handler, []));
+        }
+
+        if (results.Count == 0)
+        {
+            results.Add(StreamPromises.ResolvedWithUndefined(Realm));
+        }
+
+        WaitForAll(results, () =>
+        {
+            if (!Navigation.IsFullyActive || script.Signal.Aborted)
+            {
+                return;
+            }
+
+            Navigation.OngoingNavigateEvent = null;
+            Finish(navigateEvent, true);
+            if (tracker is not null)
+            {
+                ResolveFinished(tracker);
+            }
+
+            Fire(Navigation, new Event("navigatesuccess"));
+            if (Navigation.Transition is { } transition)
+            {
+                Resolve(NavigationBindings.Promises(transition).Finished, JsValue.Undefined);
+            }
+
+            Navigation.Transition = null;
+        }, reason => ProcessHandlerFailure(navigateEvent, reason));
+    }
+
+    // HTML "process navigate event handler failure".
+    private void ProcessHandlerFailure(NavigateEvent navigateEvent, JsValue reason)
+    {
+        if (!Navigation.IsFullyActive || NavigationBindings.Script(navigateEvent).Signal.Aborted)
+        {
+            return;
+        }
+
+        if (navigateEvent.InterceptionState != NavigationInterceptionState.Intercepted)
+        {
+            Finish(navigateEvent, false);
+        }
+
+        AbortNavigateEvent(navigateEvent, reason);
+    }
+
+    // ---- Aborting ---------------------------------------------------------------------
+
+    // HTML "inform the navigation API about aborting navigation". A navigateerror or abort
+    // listener can start another navigation, which this loop aborts in turn. Past the limit the
+    // aborts run no script, so a listener that always navigates again cannot keep the loop going.
+    private void AbortOngoingNavigations()
+    {
+        for (var round = 0; Navigation.OngoingNavigateEvent is not null; round++)
+        {
+            AbortOngoingNavigation(runScript: round < MaxScriptedAbortRounds);
+        }
+    }
+
+    private const int MaxScriptedAbortRounds = 32;
+
+    private void AbortOngoingNavigation() => AbortOngoingNavigation(runScript: true);
+
+    // HTML "abort the ongoing navigation".
+    private void AbortOngoingNavigation(bool runScript)
+    {
+        var navigateEvent = Navigation.OngoingNavigateEvent!;
+        _focusAtStart = null;
+        if (navigateEvent.IsBeingDispatched)
+        {
+            navigateEvent.DefaultPrevented = true;
+        }
+
+        AbortNavigateEvent(navigateEvent, DomExceptionBinding.Make(Realm, "AbortError", "The navigation was aborted."), runScript);
+    }
+
+    private void AbortNavigateEvent(NavigateEvent navigateEvent, JsValue reason) => AbortNavigateEvent(navigateEvent, reason, runScript: true);
+
+    // HTML "abort a NavigateEvent". Without runScript, the signal's abort event and navigateerror
+    // do not fire. Promise reactions still run later as microtasks.
+    private void AbortNavigateEvent(NavigateEvent navigateEvent, JsValue reason, bool runScript)
+    {
+        Navigation.OngoingNavigateEvent = null;
+        if (runScript)
+        {
+            NavigationBindings.Script(navigateEvent).Signal.DoAbort(Realm, reason);
+        }
+
+        if (_ongoingTracker is { } tracker)
+        {
+            RejectFinished(tracker, reason);
+        }
+
+        if (runScript)
+        {
+            var error = new ErrorEventHost("navigateerror", default) { Message = ErrorMessage(reason), Error = reason };
+            ErrorReporting.TrackErrorEvent(Realm, error);
+            Fire(Navigation, error);
+        }
+
+        if (Navigation.Transition is not { } transition)
+        {
+            return;
+        }
+
+        var promises = NavigationBindings.Promises(transition);
+        Reject(promises.Committed, reason);
+        Reject(promises.Finished, reason);
+        Navigation.Transition = null;
+    }
+
+    // The message of an ErrorEvent is implementation-defined. A getter or conversion that throws gives "".
+    private string ErrorMessage(JsValue reason)
+    {
+        try
+        {
+            return reason.IsObject ? IdlMarshal.ToDomString(Realm, reason.AsObject.Get("message")) : IdlMarshal.ToDomString(Realm, reason);
+        }
+        catch (JsThrow)
+        {
+            return "";
+        }
+    }
+
+    // ---- Focus and scroll ---------------------------------------------------------------
+
+    // HTML "finish a NavigateEvent".
+    private void Finish(NavigateEvent navigateEvent, bool didFulfill)
+    {
+        switch (navigateEvent.InterceptionState)
+        {
+            case NavigationInterceptionState.Finished or NavigationInterceptionState.None:
+                return;
+            case NavigationInterceptionState.Intercepted:
+                navigateEvent.InterceptionState = NavigationInterceptionState.Finished;
+                return;
+        }
+
+        ResetFocus(navigateEvent);
+        if (didFulfill && navigateEvent.InterceptionState != NavigationInterceptionState.Scrolled
+            && navigateEvent.ScrollBehavior != NavigationScrollBehavior.Manual)
+        {
+            ProcessScrollBehavior(navigateEvent);
+        }
+
+        navigateEvent.InterceptionState = NavigationInterceptionState.Finished;
+    }
+
+    // HTML "potentially reset the focus". A focus change since the navigate event fired counts as
+    // "focus changed during ongoing navigation".
+    private void ResetFocus(NavigateEvent navigateEvent)
+    {
+        var focusChanged = !ReferenceEquals(Document.FocusedElement, _focusAtStart);
+        _focusAtStart = null;
+        if (focusChanged || navigateEvent.FocusReset == NavigationFocusReset.Manual)
+        {
+            return;
+        }
+
+        Element? autofocus = null;
+        foreach (var element in Document.DescendantElements())
+        {
+            if (element.HasAttribute("autofocus"))
+            {
+                autofocus = element;
+                break;
+            }
+        }
+
+        // Focusing the body element, which is not focusable, focuses the viewport instead.
+        Document.FocusedElement = autofocus;
+    }
+
+    // HTML "process scroll behavior". Starling keeps no scroll position in session history
+    // entries, so a traversal has no position to restore.
+    public void ProcessScrollBehavior(NavigateEvent navigateEvent)
+    {
+        navigateEvent.InterceptionState = NavigationInterceptionState.Scrolled;
+        if (navigateEvent.NavigationType == NavigationType.Traverse)
+        {
+            return;
+        }
+
+        if (IndicatedPart() is { } target)
+        {
+            NodeBindings.ScrollIntoView(Realm, target, []);
+        }
+        else
+        {
+            WindowBinding.LayoutHostForRealm(Realm)?.SetRootScrollOffset(0, 0);
+        }
+    }
+
+    // HTML "find a potential indicated element" for the document's URL.
+    private Element? IndicatedPart()
+    {
+        if (UrlParser.Parse(History.Reload()) is not { IsOk: true } url || string.IsNullOrEmpty(url.Value.Fragment))
+        {
+            return null;
+        }
+
+        var fragment = Uri.UnescapeDataString(url.Value.Fragment);
+        foreach (var element in Document.DescendantElements())
+        {
+            if (element.GetAttribute("id") == fragment
+                || (element.LocalName == "a" && element.GetAttribute("name") == fragment))
+            {
+                return element;
+            }
+        }
+
+        return null;
+    }
+
+    // ---- Trackers -------------------------------------------------------------------------
+
+    private NavigationApiMethodTracker NavigateReloadTracker(JsValue info, SerializedValue state)
+    {
+        var tracker = NewTracker(null, info, state);
+        tracker.Pending = !Navigation.EntriesAndEventsDisabled;
+        return tracker;
+    }
+
+    private NavigationApiMethodTracker NewTracker(string? key, JsValue info, SerializedValue? state)
+    {
+        var finished = StreamPromises.New(Realm);
+        StreamPromises.MarkAsHandled(finished);
+        return new NavigationApiMethodTracker(key, info, state, StreamPromises.New(Realm), finished);
+    }
+
+    public void SetOngoingTrackerState(SerializedValue state)
+    {
+        if (_ongoingTracker is { } tracker)
+        {
+            tracker.State = state;
+        }
+    }
+
+    private void CleanUp(NavigationApiMethodTracker tracker)
+    {
+        if (ReferenceEquals(_ongoingTracker, tracker))
+        {
+            _ongoingTracker = null;
+        }
+        else if (tracker.Key is { } key)
+        {
+            _upcomingTraversals.Remove(key);
+        }
+    }
+
+    private void NotifyCommitted(NavigationApiMethodTracker tracker, NavigationHistoryEntry entry)
+    {
+        tracker.CommittedTo = entry;
+        if (tracker.State is { } state)
+        {
+            History.SetNavigationState(entry.SessionEntry.Id, state);
+        }
+
+        Resolve(tracker.Committed, IdlInterfaces.Wrap(Realm, entry));
+    }
+
+    private void ResolveFinished(NavigationApiMethodTracker tracker)
+    {
+        Resolve(tracker.Finished, IdlInterfaces.Wrap(Realm, tracker.CommittedTo));
+        CleanUp(tracker);
+    }
+
+    private void RejectFinished(NavigationApiMethodTracker tracker, JsValue reason)
+    {
+        Reject(tracker.Committed, reason);
+        Reject(tracker.Finished, reason);
+        CleanUp(tracker);
+    }
+
+    // HTML "navigation API method tracker-derived result".
+    private JsValue Result(NavigationApiMethodTracker tracker) =>
+        tracker.Pending ? EarlyError("AbortError", "The navigation was aborted.") : Result(tracker.Committed, tracker.Finished);
+
+    public JsValue EarlyError(string name, string message) => EarlyError(DomExceptionBinding.Make(Realm, name, message));
+
+    private JsValue EarlyError(JsValue error) =>
+        Result(StreamPromises.RejectedWith(Realm, error), StreamPromises.RejectedWith(Realm, error));
+
+    private JsValue Result(JsPromise committed, JsPromise finished)
+    {
+        var result = new JsObject(Realm.ObjectPrototype);
+        result.DefineOwnProperty("committed", PropertyDescriptor.Data(JsValue.Object(committed), writable: true, enumerable: true, configurable: true));
+        result.DefineOwnProperty("finished", PropertyDescriptor.Data(JsValue.Object(finished), writable: true, enumerable: true, configurable: true));
+        return JsValue.Object(result);
+    }
+
+    // ---- Helpers ----------------------------------------------------------------------
+
+    public void Fire(EventTarget target, Event @event)
+    {
+        IdlInterfaces.Wrap(Realm, target);
+        @event.IsTrusted = true;
+        Run(() => target.DispatchEvent(@event));
+    }
+
+    private void FireHashChangeIfNeeded(string oldUrl, string newUrl)
+    {
+        if (Fragment(oldUrl) != Fragment(newUrl))
+        {
+            WindowBinding.FireWindowEvent(Realm, new HashChangeEvent("hashchange") { OldURL = oldUrl, NewURL = newUrl });
+        }
+    }
+
+    private AbortSignalObject NewSignal()
+    {
+        var signal = new AbortSignalObject(Realm.AbortSignalPrototype);
+        EventTargetBinding.BindWrapper(signal, signal.HostTarget);
+        return signal;
+    }
+
+    // Web IDL "invoke a callback function" whose return type is a promise type.
+    private JsPromise Invoke(JsValue callback, JsValue[] arguments)
+    {
+        try
+        {
+            var returned = AbstractOperations.Call(Realm.ActiveVm, callback, JsValue.Undefined, arguments);
+            return returned.IsObject && returned.AsObject is JsPromise promise && ReferenceEquals(promise.GetPrototypeOf(), Realm.PromisePrototype)
+                ? promise
+                : StreamPromises.ResolvedWith(Realm, returned);
+        }
+        catch (JsThrow ex)
+        {
+            return StreamPromises.RejectedWith(Realm, ex.Value);
+        }
+    }
+
+    // Web IDL "wait for all".
+    private void WaitForAll(List<JsPromise> promises, Action success, Action<JsValue> failure)
+    {
+        var fulfilled = 0;
+        var rejected = false;
+        foreach (var promise in promises)
+        {
+            StreamPromises.Upon(Realm, promise, _ =>
+            {
+                if (++fulfilled == promises.Count)
+                {
+                    Run(success);
+                }
+            }, reason =>
+            {
+                if (!rejected)
+                {
+                    rejected = true;
+                    Run(() => failure(reason));
+                }
+            });
+        }
+    }
+
+    private void Resolve(JsPromise promise, JsValue value)
+    {
+        if (StreamPromises.IsPending(promise))
+        {
+            StreamPromises.Resolve(Realm, promise, value);
+        }
+    }
+
+    private void Reject(JsPromise promise, JsValue reason)
+    {
+        if (StreamPromises.IsPending(promise))
+        {
+            StreamPromises.Reject(Realm, promise, reason);
+        }
+    }
+
+    private void QueueTask(Action task)
+    {
+        if (!MessagingBinding.TryQueueTask(Realm, () => Run(task)))
+        {
+            Realm.Microtasks.Enqueue(() => Run(task));
+        }
+    }
+
+    private SessionHistoryEntry? ClosestEntryWithKey(string key)
+    {
+        SessionHistoryEntry? closest = null;
+        var distance = int.MaxValue;
+        var entries = History.EntryList;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (entries[i].Key == key && Math.Abs(i - History.Index) < distance)
+            {
+                closest = entries[i];
+                distance = Math.Abs(i - History.Index);
+            }
+        }
+
+        return closest;
+    }
+
+    // HTML "navigation must be a replace".
+    private bool MustBeReplace(string url) =>
+        url.StartsWith("about:blank", StringComparison.Ordinal) || History.Reload() == "about:blank";
+
+    private static bool IsFetchScheme(string url) =>
+        UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.Scheme is "about" or "blob" or "data" or "file" or "http" or "https";
+
+    private static bool SameExceptFragment(string first, string second) =>
+        UrlParser.Parse(first) is { IsOk: true } a && UrlParser.Parse(second) is { IsOk: true } b
+            && (a.Value with { Fragment = null }).ToString() == (b.Value with { Fragment = null }).ToString();
+
+    private static string? Fragment(string url) => UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value.Fragment : null;
+}

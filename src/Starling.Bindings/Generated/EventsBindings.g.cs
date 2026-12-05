@@ -422,9 +422,9 @@ internal static partial class EventsBindings
     {
         var prototype = IdlInterfaces.DefineConstructible<AnimationPlaybackEvent>(realm, "AnimationPlaybackEvent", "Event", 1, args => ConstructAnimationPlaybackEvent(realm, args));
         IdlInterfaces.Getter(realm, prototype, "currentTime", thisValue =>
-            (IdlMarshal.Receiver<AnimationPlaybackEvent>(realm, thisValue, "AnimationPlaybackEvent", "currentTime").CurrentTime is { } number ? JsValue.Number(number) : JsValue.Null));
+            AnimationPlaybackEventCurrentTime(realm, IdlMarshal.Receiver<AnimationPlaybackEvent>(realm, thisValue, "AnimationPlaybackEvent", "currentTime"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "timelineTime", thisValue =>
-            (IdlMarshal.Receiver<AnimationPlaybackEvent>(realm, thisValue, "AnimationPlaybackEvent", "timelineTime").TimelineTime is { } number ? JsValue.Number(number) : JsValue.Null));
+            AnimationPlaybackEventTimelineTime(realm, IdlMarshal.Receiver<AnimationPlaybackEvent>(realm, thisValue, "AnimationPlaybackEvent", "timelineTime"), thisValue.AsObject));
     }
 
     private static void InstallContentVisibilityAutoStateChangeEvent(JsRealm realm)
@@ -555,6 +555,10 @@ internal static partial class EventsBindings
     private static partial Func<CommandEvent> ConstructCommandEvent(JsRealm realm, JsValue[] args);
 
     private static partial Func<ProgressEvent> ConstructProgressEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue AnimationPlaybackEventCurrentTime(JsRealm realm, AnimationPlaybackEvent self, JsObject wrapper);
+
+    private static partial JsValue AnimationPlaybackEventTimelineTime(JsRealm realm, AnimationPlaybackEvent self, JsObject wrapper);
 
     private static partial Func<AnimationPlaybackEvent> ConstructAnimationPlaybackEvent(JsRealm realm, JsValue[] args);
 

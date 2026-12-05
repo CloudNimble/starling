@@ -11,11 +11,37 @@ public enum ScrollRestoration
     Manual = 1,
 }
 
+/// <summary>HTML session history entry. A new entry gets a fresh navigation API key and ID;
+/// <see cref="SessionHistory.Commit"/> keeps the key when it replaces an entry.</summary>
+public sealed record SessionHistoryEntry
+{
+    public required string Url { get; init; }
+
+    /// <summary>The load that created the entry's document. Entries that share it share one document.</summary>
+    internal object DocumentId { get; init; } = new();
+
+    /// <summary>The classic history API state that <c>history.state</c> reads.</summary>
+    public required SerializedValue State { get; init; }
+
+    /// <summary>The state that <c>NavigationHistoryEntry.getState()</c> reads.</summary>
+    public SerializedValue NavigationState { get; init; } = new SerializedValue.Undefined();
+
+    public ScrollRestoration ScrollRestoration { get; init; }
+
+    public string Key { get; init; } = Guid.NewGuid().ToString();
+
+    public string Id { get; init; } = Guid.NewGuid().ToString();
+
+    public bool IsSameDocument(SessionHistoryEntry other) => ReferenceEquals(DocumentId, other.DocumentId);
+}
+
+/// <summary>How a document became active: the navigation type and the entry that was active before it.</summary>
+public sealed record SessionActivation(NavigationType NavigationType, SessionHistoryEntry? Previous);
+
 /// <summary>Entries for a single navigable. A fork isolates an uncommitted load from the active document.</summary>
 public sealed class SessionHistory
 {
-    private sealed record Entry(string Url, object DocumentId, SerializedValue State, ScrollRestoration ScrollRestoration);
-    private ImmutableList<Entry> _entries = [];
+    private ImmutableList<SessionHistoryEntry> _entries = [];
 
     public int Index { get; private set; } = -1;
     public int Count => _entries.Count;
@@ -23,6 +49,8 @@ public sealed class SessionHistory
     public bool CanGoForward => Index + 1 < Count;
     public string? Current => Index < 0 ? null : _entries[Index].Url;
     public IReadOnlyList<string> Entries => _entries.ConvertAll(e => e.Url);
+    public IReadOnlyList<SessionHistoryEntry> EntryList => _entries;
+    public SessionHistoryEntry CurrentEntry => Index < 0 ? throw new InvalidOperationException("No current entry.") : _entries[Index];
     public SerializedValue State => _entries[Index].State;
     public ScrollRestoration ScrollRestoration
     {
@@ -30,19 +58,35 @@ public sealed class SessionHistory
         set => _entries = _entries.SetItem(Index, _entries[Index] with { ScrollRestoration = value });
     }
 
-    public SessionHistory Fork() => new() { _entries = _entries, Index = Index };
+    /// <summary>How the current document became active. A fork that no later call moves reloads its current entry.</summary>
+    public SessionActivation? Activation { get; private set; }
+
+    public SessionHistory Fork() => new()
+    {
+        _entries = _entries,
+        Index = Index,
+        Activation = Index < 0 ? null : new SessionActivation(NavigationType.Reload, _entries[Index]),
+    };
 
     public string Navigate(string url)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
-        Append(new Entry(url, new object(), new SerializedValue.Null(), ScrollRestoration.Auto));
+        Activation = new SessionActivation(NavigationType.Push, Index < 0 ? null : _entries[Index]);
+        Append(new SessionHistoryEntry { Url = url, State = new SerializedValue.Null() });
         return url;
     }
 
     public void Redirect(string url)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
-        _entries = _entries.SetItem(Index, new Entry(url, new object(), new SerializedValue.Null(), ScrollRestoration.Auto));
+        _entries = _entries.SetItem(Index, new SessionHistoryEntry
+        {
+            Url = url,
+            DocumentId = new object(),
+            State = new SerializedValue.Null(),
+            Key = _entries[Index].Key,
+            Id = _entries[Index].Id,
+        });
     }
 
     /// <summary>Resolve a reference against the active entry. An empty reference keeps its URL.</summary>
@@ -53,7 +97,8 @@ public sealed class SessionHistory
             && Uri.TryCreate(baseUri, reference, out var target) ? target.AbsoluteUri : current;
     }
 
-    private bool CanRewriteUrl(string url)
+    /// <summary>HTML "can have its URL rewritten" for the active entry's document.</summary>
+    public bool CanRewriteUrl(string url)
     {
         var current = Reload();
         return current == url || (Uri.TryCreate(current, UriKind.Absolute, out var origin)
@@ -69,7 +114,28 @@ public sealed class SessionHistory
         {
             return false;
         }
-        var entry = _entries[Index] with { Url = url, State = state };
+
+        Commit(url, state, new SerializedValue.Undefined(), replace);
+        return true;
+    }
+
+    /// <summary>Add or replace a same-document entry for the active document. A replacement keeps the
+    /// navigation API key of the entry it replaces; every new entry gets a new ID.</summary>
+    public SessionHistoryEntry Commit(string url, SerializedValue state, SerializedValue navigationState, bool replace)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(navigationState);
+        var active = _entries[Index];
+        var entry = new SessionHistoryEntry
+        {
+            Url = url,
+            DocumentId = active.DocumentId,
+            State = state,
+            NavigationState = navigationState,
+            ScrollRestoration = active.ScrollRestoration,
+            Key = replace ? active.Key : Guid.NewGuid().ToString(),
+        };
         if (replace)
         {
             _entries = _entries.SetItem(Index, entry);
@@ -78,10 +144,22 @@ public sealed class SessionHistory
         {
             Append(entry);
         }
-        return true;
+
+        return entry;
     }
 
-    private void Append(Entry entry)
+    /// <summary>Set the navigation API state of the entry with <paramref name="id"/>, if it is still in the list.</summary>
+    public void SetNavigationState(string id, SerializedValue state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var index = _entries.FindIndex(e => e.Id == id);
+        if (index >= 0)
+        {
+            _entries = _entries.SetItem(index, _entries[index] with { NavigationState = state });
+        }
+    }
+
+    private void Append(SessionHistoryEntry entry)
     {
         _entries = _entries.RemoveRange(Index + 1, Count - Index - 1).Add(entry);
         Index++;
@@ -107,8 +185,38 @@ public sealed class SessionHistory
         return true;
     }
 
-    public string Back() => CanGoBack ? _entries[--Index].Url : throw new InvalidOperationException("No previous entry.");
-    public string Forward() => CanGoForward ? _entries[++Index].Url : throw new InvalidOperationException("No next entry.");
+    /// <summary>The position of the entry with <paramref name="entry"/>'s ID, or −1.</summary>
+    public int IndexOf(SessionHistoryEntry entry) => _entries.FindIndex(e => e.Id == entry.Id);
+
+    /// <summary>The entry <paramref name="delta"/> steps from the active one, or null when there is none.</summary>
+    public SessionHistoryEntry? EntryAt(int delta)
+    {
+        var target = (long)Index + delta;
+        return delta == 0 || target < 0 || target >= Count ? null : _entries[(int)target];
+    }
+
+    public string Back()
+    {
+        if (!CanGoBack)
+        {
+            throw new InvalidOperationException("No previous entry.");
+        }
+
+        Activation = new SessionActivation(NavigationType.Traverse, _entries[Index]);
+        return _entries[--Index].Url;
+    }
+
+    public string Forward()
+    {
+        if (!CanGoForward)
+        {
+            throw new InvalidOperationException("No next entry.");
+        }
+
+        Activation = new SessionActivation(NavigationType.Traverse, _entries[Index]);
+        return _entries[++Index].Url;
+    }
+
     public string Reload() => Current ?? throw new InvalidOperationException("No current entry.");
 }
 

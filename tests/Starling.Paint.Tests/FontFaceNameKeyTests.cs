@@ -142,7 +142,7 @@ public sealed class FontFaceNameKeyTests
             "body { font-family: TwitterChirp, -apple-system, sans-serif; }",
             StyleOrigin.Author);
 
-        var rules = new List<FontFaceRule>(FontFaceParser.ParseAll(sheet));
+        var rules = new List<FontFaceRule>(FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default));
         rules.Should().ContainSingle();
         rules[0].FamilyName.Should().Be("TwitterChirp", "the parser strips the quotes");
 
