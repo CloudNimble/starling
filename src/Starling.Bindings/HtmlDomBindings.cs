@@ -295,4 +295,14 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentClear(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
     private static partial JsValue DocumentCaptureEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
     private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+
+    // execCommand §"Methods to query and execute commands": Starling has no
+    // editing, and a command that does nothing must not be supported. Each
+    // method then answers as for an unsupported command.
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string commandId, bool showUI, string value) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandIndeterm(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandState(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.String(string.Empty);
 }

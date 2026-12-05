@@ -65,4 +65,20 @@ public sealed class ObsoleteDocumentMembersBindingTests
             out(Document.prototype.clear.length + ',' + Document.prototype.captureEvents.length);
             """).Should().Equal("0", "undefined,undefined,undefined", "<applet></applet><object></object>", "0,0");
     }
+
+    [SpecFact]
+    [Spec("editing", "https://w3c.github.io/editing/docs/execCommand/#execcommand()", "execCommand")]
+    public void Commands_answer_as_unsupported_and_leave_the_document_unchanged()
+    {
+        Results("""
+            document.body.innerHTML = '<div contenteditable>text</div>';
+            var html = document.body.innerHTML;
+            out(document.execCommand('bold') + ',' + document.execCommand('insertText', false, 'x'));
+            out(document.queryCommandSupported('bold') + ',' + document.queryCommandEnabled('copy'));
+            out(document.queryCommandState('bold') + ',' + document.queryCommandIndeterm('bold') + ',' + JSON.stringify(document.queryCommandValue('fontSize')));
+            out(document.body.innerHTML === html);
+            function err(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            out(err(() => document.execCommand()) + ',' + Document.prototype.execCommand.length);
+            """).Should().Equal("false,false", "false,false", "false,false,\"\"", "true", "TypeError,1");
+    }
 }
