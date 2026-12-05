@@ -426,6 +426,87 @@ public sealed class PageSessionScriptNavigationTests
         state.Title.Should().Be("navigate AbortError back AbortError");
     }
 
+    [TestMethod]
+    [DataRow("99999999999999999999; url=/next")]
+    [DataRow("0; url=javascript:document.title='ran'")]
+    [Spec("html", Html + "semantics.html#shared-declarative-refresh-steps", "4.2.5.3")]
+    public async Task A_meta_refresh_with_a_huge_delay_or_a_javascript_url_does_not_navigate(string content)
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", $"<title>page</title><meta http-equiv=refresh content=\"{content}\">");
+        server.Page("/next", "<title>next</title>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var state = await StepClockAsync(session, 1000, 5000);
+
+        state.Url.Should().Be(page);
+        state.Title.Should().Be("page");
+        server.Hits("/next").Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#checking-if-unloading-is-canceled", "7.4.2.4")]
+    public async Task A_page_whose_navigation_fails_stays_live_and_fires_beforeunload_again()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <title></title>
+            <button id=loop onclick="location.href = '/loop'">Loop</button>
+            <button id=next onclick="location.href = '/next'">Next</button>
+            <script>
+            var ticks = 0;
+            sessionStorage.beforeunload = 0;
+            addEventListener('beforeunload', () => sessionStorage.beforeunload = Number(sessionStorage.beforeunload) + 1);
+            setInterval(() => document.title = String(++ticks), 1000);
+            </script>
+            """);
+        server.Page("/next", "<title></title><script>document.title = sessionStorage.beforeunload</script>");
+        server.Redirect("/loop", "/loop");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync("#loop")).Value.Url.Should().Be(page);
+        var before = (await session.GetStateAsync()).Title;
+        var ticking = await StepClockAsync(session, 1000, 3000);
+        var next = (await session.ClickAsync("#next")).Value;
+
+        int.Parse(ticking.Title!).Should().BeGreaterThan(int.Parse(before!));
+        next.Url.Should().Be(server.Url("/next"));
+        next.Title.Should().Be("2");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "document-lifecycle.html#unload-a-document", "7.5")]
+    public async Task The_outgoing_documents_fetches_and_workers_deliver_nothing_after_it_unloads()
+    {
+        using var server = RoutedHttpServer.Start();
+        var release = server.Hold("/held");
+        server.Page("/held", "late");
+        var old = server.Page("/old", """
+            <title></title>
+            <button id=go onclick="fetch('/held').then(r => r.text()).then(t => sessionStorage.fetched = t); location.href = '/new'">Go</button>
+            <script>
+            var source = 'setInterval(() => postMessage("tick"), 10)';
+            var worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+            worker.onmessage = () => { sessionStorage.worker = 'old'; document.title = 'worker'; };
+            </script>
+            """);
+        server.Page("/new", "<title></title><script>sessionStorage.removeItem('worker')</script>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(old)).IsOk.Should().BeTrue();
+        var working = await StepClockAsync(session, 1000, 2000);
+
+        (await session.ClickAsync("#go")).Value.Url.Should().Be(server.Url("/new"));
+        release.SetResult();
+        await StepClockAsync(session, 3000, 6000);
+        server.Page("/report", "<title></title><script>document.title = [sessionStorage.fetched, sessionStorage.worker].join(',')</script>");
+        var report = (await session.NavigateAsync(server.Url("/report"))).Value;
+
+        working.Title.Should().Be("worker");
+        report.Title.Should().Be(",");
+    }
+
     [SpecFact]
     [Spec("html", Html + "document-lifecycle.html#unload-a-document", "7.5")]
     public async Task The_outgoing_document_runs_no_callbacks_after_it_unloads()

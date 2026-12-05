@@ -9,7 +9,8 @@ namespace Starling.Engine.Tests;
 /// <summary>
 /// A loopback HTTP server with fixed routes. A page route answers with its HTML, a redirect route answers 302,
 /// and <c>/echo</c> answers with a page whose paragraphs hold the method and path, the Content-Type (or "-") and the
-/// body. The server counts the requests for each path, query excluded.
+/// body. A held route answers only once the test releases it. The server counts the requests for each path, query
+/// excluded.
 /// </summary>
 internal sealed class RoutedHttpServer : IDisposable
 {
@@ -18,6 +19,7 @@ internal sealed class RoutedHttpServer : IDisposable
     private readonly ConcurrentDictionary<string, string> _pages = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _redirects = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _holds = new(StringComparer.Ordinal);
 
     private RoutedHttpServer()
     {
@@ -39,6 +41,14 @@ internal sealed class RoutedHttpServer : IDisposable
     }
 
     public void Redirect(string path, string location) => _redirects[path] = location;
+
+    /// <summary>Hold the answers for <paramref name="path"/> until the returned source completes.</summary>
+    public TaskCompletionSource Hold(string path)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _holds[path] = release;
+        return release;
+    }
 
     public int Hits(string path) => _hits.TryGetValue(path, out var hits) ? hits : 0;
 
@@ -111,6 +121,11 @@ internal sealed class RoutedHttpServer : IDisposable
         var target = requestLine[1];
         var path = target.Split('?')[0];
         _hits.AddOrUpdate(path, 1, (_, count) => count + 1);
+        if (_holds.TryGetValue(path, out var hold))
+        {
+            await hold.Task.WaitAsync(_stop.Token);
+        }
+
         string status;
         string extra = "";
         string html;
