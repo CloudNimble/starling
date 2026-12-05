@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Net.Fetch;
+using StarlingUrl = global::Starling.Url.Url;
+
 namespace Starling.Net.Http;
 
+/// <summary>A body that cannot be read as the requested type.</summary>
 public sealed class FetchBodyException : InvalidOperationException
 {
     public FetchBodyException() { }
@@ -8,120 +12,96 @@ public sealed class FetchBodyException : InvalidOperationException
     public FetchBodyException(string message, Exception innerException) : base(message, innerException) { }
 }
 
-public abstract class FetchMessage
+/// <summary>A request's referrer: no referrer, the client, or a URL.</summary>
+public abstract record RequestReferrer
 {
-    public required string Url
+    private RequestReferrer()
     {
-        get; init;
-    }
-    public required HttpHeaders Headers
-    {
-        get; init;
-    }
-    public required ReadOnlyMemory<byte> BodyBytes
-    {
-        get; init;
-    }
-    public bool BodyUsed
-    {
-        get; private set;
     }
 
-    public bool TryConsume()
-    {
-        if (BodyUsed)
-        {
-            return false;
-        }
+    public sealed record NoReferrer : RequestReferrer;
 
-        BodyUsed = true;
-        return true;
-    }
+    /// <summary>The document that makes the request.</summary>
+    public sealed record Client : RequestReferrer;
 
-    public ReadOnlyMemory<byte> ArrayBuffer() => TryConsume() ? BodyBytes : throw new FetchBodyException("Body already consumed");
-    public string Text() => System.Text.Encoding.UTF8.GetString(ArrayBuffer().Span);
-    public WebBlob Blob() => new(ArrayBuffer(), Headers.Get("content-type") ?? "");
-
-    public WebFormData FormData()
-    {
-        string text = Text();
-        string? type = Headers.Get("content-type")?.Split(';', 2)[0].Trim();
-        return string.Equals(type, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)
-            ? WebFormData.Parse(text) : throw new FetchBodyException("Expected a URL-encoded body");
-    }
+    public sealed record Url(StarlingUrl Value) : RequestReferrer;
 }
 
-public sealed class FetchRequest : FetchMessage
+/// <summary>
+/// The request of a script <c>Request</c> object (Fetch Standard §5.4) without
+/// its body and signal, which belong to the script realm.
+/// </summary>
+public sealed class FetchRequest
 {
-    public required string Method
-    {
-        get; init;
-    }
-    public required string Redirect
-    {
-        get; init;
-    }
-    public required string Mode
-    {
-        get; init;
-    }
-    public required string Credentials
-    {
-        get; init;
-    }
+    /// <summary>A normalized method that is not forbidden.</summary>
+    public required string Method { get; init; }
 
-    public static string ResolveUrl(string input, string baseUrl)
-    {
-        var parent = Starling.Url.UrlParser.Parse(baseUrl).Match(url => url, _ => (Starling.Url.Url?)null);
-        var parsed = Starling.Url.UrlParser.Parse(input, parent);
-        return parsed.IsOk ? parsed.Value.ToString() : input;
-    }
+    public required StarlingUrl ParsedUrl { get; init; }
 
-    public HttpRequest? ToWire()
+    /// <summary>The headers, with the guard of the <c>Request</c> object.</summary>
+    public required HttpHeaders Headers { get; init; }
+
+    public required RequestReferrer ReferrerValue { get; init; }
+
+    public required ReferrerPolicy ReferrerPolicy { get; init; }
+
+    public required RequestMode Mode { get; init; }
+
+    public required RequestCredentials Credentials { get; init; }
+
+    public required RequestCache Cache { get; init; }
+
+    public required RequestRedirect Redirect { get; init; }
+
+    /// <summary>Subresource Integrity metadata; empty for none.</summary>
+    public required string Integrity { get; init; }
+
+    public required bool Keepalive { get; init; }
+
+    public string Url => ParsedUrl.ToString();
+
+    /// <summary>The <c>referrer</c> getter: empty for no referrer.</summary>
+    public string Referrer => ReferrerValue switch
     {
-        var parsed = Starling.Url.UrlParser.Parse(Url);
-        return parsed.IsOk ? new HttpRequest(Method, parsed.Value, Headers.Clone(), BodyBytes) : null;
-    }
+        RequestReferrer.NoReferrer => "",
+        RequestReferrer.Url url => url.Value.ToString(),
+        _ => "about:client",
+    };
+
+    /// <summary>Script requests are never navigations.</summary>
+    public bool IsReloadNavigation => false;
+
+    /// <summary>Script requests are never navigations.</summary>
+    public bool IsHistoryNavigation => false;
 }
 
-public sealed class FetchResponse : FetchMessage
+/// <summary>
+/// The response of a script <c>Response</c> object (Fetch Standard §5.5)
+/// without its body, which belongs to the script realm.
+/// </summary>
+public sealed class FetchResponse
 {
-    public required int Status
-    {
-        get; init;
-    }
-    public required string StatusText
-    {
-        get; init;
-    }
-    public required bool Redirected
-    {
-        get; init;
-    }
+    public required ResponseType Type { get; init; }
+
+    public required int Status { get; init; }
+
+    public required string StatusText { get; init; }
+
+    /// <summary>The headers, with the guard of the <c>Response</c> object.</summary>
+    public required HttpHeaders Headers { get; init; }
+
+    /// <summary>Every URL of the response; empty for a constructed response.</summary>
+    public required IReadOnlyList<StarlingUrl> UrlList { get; init; }
+
+    /// <summary>The <c>url</c> getter: the last URL without its fragment.</summary>
+    public string Url => UrlList.Count == 0 ? "" : (UrlList[^1] with { Fragment = null }).ToString();
+
+    public bool Redirected => UrlList.Count > 1;
+
     public bool Ok => Status is >= 200 and <= 299;
-    public string Type => "basic";
 
-    public FetchResponse? TryClone() => BodyUsed ? null : new FetchResponse
-    {
-        Status = Status,
-        StatusText = StatusText,
-        Headers = Headers.Clone(),
-        BodyBytes = BodyBytes,
-        Url = Url,
-        Redirected = Redirected,
-    };
-
-    public static FetchResponse FromWire(HttpResponse wire, string finalUrl) => new()
-    {
-        Status = wire.StatusCode,
-        StatusText = wire.ReasonPhrase ?? "",
-        Headers = wire.Headers,
-        BodyBytes = wire.Body.ToArray(),
-        Url = finalUrl,
-        Redirected = false,
-    };
-
-    public static FetchResponse FromFile(string url, string path, ReadOnlyMemory<byte> bytes)
+    /// <summary>A response for a local file that a file page fetched.</summary>
+    public static FetchResponse FromFile(StarlingUrl url, string path)
     {
         var headers = new HttpHeaders();
         headers.Set("content-type", Path.GetExtension(path).ToLowerInvariant() switch
@@ -133,6 +113,7 @@ public sealed class FetchResponse : FetchMessage
             ".wasm" => "application/wasm",
             _ => "application/octet-stream",
         });
-        return new FetchResponse { Status = 200, StatusText = "OK", Headers = headers, BodyBytes = bytes, Url = url, Redirected = false };
+        headers.Guard = HeadersGuard.Immutable;
+        return new FetchResponse { Type = ResponseType.Basic, Status = 200, StatusText = "OK", Headers = headers, UrlList = [url] };
     }
 }

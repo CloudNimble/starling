@@ -24,20 +24,10 @@ internal static class WritableStreamOps
         PromiseAlgorithm closeAlgorithm, PromiseAlgorithmWithArgument abortAlgorithm, double highWaterMark, SizeAlgorithm sizeAlgorithm)
     {
         var stream = new WritableStream(realm);
-        var controller = new WritableStreamDefaultController(realm, NewAbortSignal(realm));
+        var controller = new WritableStreamDefaultController(realm, AbortSignalObject.Create(realm));
         SetUpWritableStreamDefaultController(stream, controller, startAlgorithm, writeAlgorithm, closeAlgorithm, abortAlgorithm,
             highWaterMark, sizeAlgorithm);
         return stream;
-    }
-
-    /// <summary>The signal of a new AbortController. A session without fetch
-    /// has no AbortSignal interface, so the signal then inherits from
-    /// Object.prototype.</summary>
-    public static AbortSignalObject NewAbortSignal(JsRealm realm)
-    {
-        var signal = new AbortSignalObject(realm.AbortSignalPrototype ?? realm.ObjectPrototype);
-        EventTargetBinding.BindWrapper(signal, signal.HostTarget);
-        return signal;
     }
 
     public static bool IsWritableStreamLocked(WritableStream stream) => stream.Writer is not null;
@@ -50,7 +40,7 @@ internal static class WritableStreamOps
             return StreamPromises.ResolvedWithUndefined(realm);
         }
 
-        stream.Controller.Signal.DoAbort(realm, FetchBinding.MakeAbortError(realm, reason));
+        stream.Controller.Signal.SignalAbort(realm, reason);
         var state = stream.State;
         if (state is WritableStreamState.Closed or WritableStreamState.Errored)
         {
@@ -445,7 +435,7 @@ internal static class WritableStreamOps
         UnderlyingSink underlyingSinkDict, double highWaterMark, SizeAlgorithm sizeAlgorithm)
     {
         var realm = stream.Realm;
-        var controller = new WritableStreamDefaultController(realm, NewAbortSignal(realm));
+        var controller = new WritableStreamDefaultController(realm, AbortSignalObject.Create(realm));
         var wrapper = IdlInterfaces.Wrap(realm, controller);
         StartAlgorithm startAlgorithm = static () => JsValue.Undefined;
         PromiseAlgorithmWithArgument writeAlgorithm = _ => StreamPromises.ResolvedWithUndefined(realm);

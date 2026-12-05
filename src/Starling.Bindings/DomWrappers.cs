@@ -111,7 +111,8 @@ public static class DomWrappers
 
             // A valid custom element name has the HTMLElement interface until
             // it is upgraded; a failed creation is an HTMLUnknownElement.
-            if (element.CustomElementState is not (CustomElementState.Uncustomized or CustomElementState.Failed)
+            if (CustomElementNames.IsValid(element.LocalName)
+                && element.CustomElementState is not (CustomElementState.Uncustomized or CustomElementState.Failed)
                 && realm.HtmlElementPrototype is { } htmlElementPrototype)
             {
                 return htmlElementPrototype;
@@ -228,6 +229,9 @@ internal sealed class JsDocumentWrapper : JsObject
     {
         _doc = doc;
         _realm = realm;
+
+        // A named element never hides an expando or a prototype property.
+        ExposeOnlyUnshadowedNames();
     }
 
     private static bool NameAccessible(Element e) =>

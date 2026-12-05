@@ -303,10 +303,13 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             return (Code, detail + ": the getter needs code", null);
         }
 
-        // ElementInternals includes ARIAMixin, but it has no content attributes.
+        // HTML §4.13.7.7: ElementInternals includes ARIAMixin to store the
+        // element's default ARIA semantics. It has no content attributes.
         if (!isElement)
         {
-            return (Code, detail + ": not on an Element", null);
+            return iface == "ElementInternals" && FromMixin("ARIAMixin", attr) && InternalsAriaCall(attr) is { } storage
+                ? (DeclarativeKind.Reflected, detail + ": ElementInternals ARIA storage", storage)
+                : (Code, detail + ": not on an Element", null);
         }
 
         string? named = ext.TryGetValue("Reflect", out var rx) && rx.Kind == IdlExtAttrKind.Literal ? rx.Identifier
@@ -390,10 +393,14 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             ("HTMLImageElement" or "HTMLInputElement", "width" or "height") => $"m.RenderedDimension(\"{name}\", \"{name}\");",
             // HTML §4.10.5.3.2: size is limited to only positive numbers with the default 20.
             ("HTMLInputElement", "size") => "m.PositiveUnsignedLong(\"size\", \"size\", 20, fallback: false);",
-            ("HTMLIFrameElement", "srcdoc") => "m.Str(\"srcdoc\", \"srcdoc\");",
+            ("HTMLIFrameElement", "srcdoc") => "m.TrustedHtmlStr(\"srcdoc\", \"srcdoc\");",
             ("HTMLInputElement" or "HTMLSelectElement" or "HTMLTextAreaElement", "autocomplete") => "m.Autocomplete(\"autocomplete\", \"autocomplete\");",
             ("HTMLOptionElement", "label") => "m.OptionLabel(\"label\", \"label\");",
             ("HTMLOptionElement", "value") => "m.OptionValue(\"value\", \"value\");",
+            // HTML §6.12.3: popoverTargetElement reflects popovertarget.
+            ("HTMLButtonElement" or "HTMLInputElement", "popoverTargetElement") => "m.ElementRef(\"popoverTargetElement\", \"popovertarget\");",
+            // HTML §4.10.6: commandForElement reflects commandfor.
+            ("HTMLButtonElement", "commandForElement") => "m.ElementRef(\"commandForElement\", \"commandfor\");",
             // HTML §16.3.1: the legacy color members of Document reflect attributes of the body element.
             ("Document", "fgColor") => "m.BodyAttribute(\"fgColor\", \"text\");",
             ("Document", "linkColor") => "m.BodyAttribute(\"linkColor\", \"link\");",
@@ -406,6 +413,18 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
 
     private bool FromMixin(string mixin, IdlAttribute attr) =>
         model.Mixins.TryGetValue(mixin, out var m) && m.Members.Any(x => ReferenceEquals(x, attr));
+
+    private string? InternalsAriaCall(IdlAttribute attr)
+    {
+        var type = model.ResolveTypedef(attr.Type);
+        return (type.Name, type.Nullable) switch
+        {
+            ("DOMString", true) => $"m.InternalsAriaString(\"{attr.Name}\");",
+            ("Element", true) => $"m.InternalsAriaElement(\"{attr.Name}\");",
+            ("FrozenArray", true) when type.TypeArgs is [{ Name: "Element" }] => $"m.InternalsAriaElements(\"{attr.Name}\");",
+            _ => null,
+        };
+    }
 
     // The interfaces that inherit from HTMLElement, parents first, then by name.
     public List<IdlInterface> HtmlInterfaces()

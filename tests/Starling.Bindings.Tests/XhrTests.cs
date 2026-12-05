@@ -56,7 +56,7 @@ public sealed class XhrTests
         await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("responseStatus").IsNumber);
         env.Runtime.GetGlobal("responseStatus").AsNumber.Should().Be(201);
         env.Runtime.GetGlobal("token").AsString.Should().Be("abc");
-        env.Runtime.GetGlobal("all").AsString.Should().Contain("X-Token: abc");
+        env.Runtime.GetGlobal("all").AsString.Should().Contain("x-token: abc\r\n");
     }
 
     [TestMethod]
@@ -251,6 +251,39 @@ public sealed class XhrTests
         hold.TrySetResult();
         FetchTests.Eval(env.Runtime, "globalThis.joined = log.join(' ');");
         env.Runtime.GetGlobal("joined").AsString.Should().Be("timeout=50 timeout:true:4:0 loadend");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("xhr", "https://xhr.spec.whatwg.org/#the-timeout-attribute", "3.5.4")]
+    public async Task Xhr_timeout_counts_on_the_page_clock()
+    {
+        var hold = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            await hold.Task.ConfigureAwait(false);
+            ctx.Response.StatusCode = 200;
+        });
+        var env = FetchTests.NewEnv(server.BaseUrl);
+        var loop = new Starling.Loop.WebEventLoop();
+        TimersBinding.Install(env.Runtime, loop);
+        FetchTests.Eval(env.Runtime, $@"
+            globalThis.log = [];
+            var x = new XMLHttpRequest();
+            x.open('GET', '{server.BaseUrl}/slow');
+            x.timeout = 1000;
+            x.ontimeout = () => log.push('timeout');
+            x.send();
+            setTimeout(() => {{ x.timeout = 600; log.push('shortened'); }}, 500);
+        ");
+
+        loop.AdvanceBy(599);
+        var beforeDue = env.Runtime.GetGlobal("log").AsObject.Get("length").AsNumber;
+        loop.AdvanceBy(1);
+        hold.TrySetResult();
+        FetchTests.Eval(env.Runtime, "globalThis.joined = log.join(' ');");
+
+        beforeDue.Should().Be(1);
+        env.Runtime.GetGlobal("joined").AsString.Should().Be("shortened timeout");
     }
 
     [TestMethod]

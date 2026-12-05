@@ -69,6 +69,25 @@ internal static class EventHandlers
         }
     }
 
+    /// <summary>True when <paramref name="localName"/> is an event handler content
+    /// attribute of elements in <paramref name="elementNamespace"/>.</summary>
+    internal static bool IsContentAttribute(JsRealm realm, string elementNamespace, string localName)
+    {
+        if (!localName.StartsWith("on", StringComparison.Ordinal) || !Names.TryGetValue(realm, out var names))
+        {
+            return false;
+        }
+
+        var known = elementNamespace switch
+        {
+            Element.HtmlNamespace => names.Html,
+            "http://www.w3.org/2000/svg" => names.Svg,
+            "http://www.w3.org/1998/Math/MathML" => names.MathMl,
+            _ => null,
+        };
+        return known?.Contains(localName[2..]) == true;
+    }
+
     private static HashSet<string> HandlerTypes(JsRealm realm, string interfaceName)
     {
         var types = new HashSet<string>(StringComparer.Ordinal);

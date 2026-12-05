@@ -1,19 +1,30 @@
 {
   "name": "PerformanceTimeline",
   "interfaces": [
+    { "name": "Performance", "implementation": "WindowPerformance", "parent": "EventTarget", "allowMissingParent": true },
     { "name": "PerformanceEntry", "implementation": "PerformanceEntry" },
     { "name": "PerformanceMark", "implementation": "PerformanceMark" },
     { "name": "PerformanceMeasure", "implementation": "PerformanceMeasure" },
+    { "name": "PerformanceNavigationTiming", "implementation": "PerformanceNavigationTiming", "parent": "PerformanceEntry" },
+    { "name": "PerformanceTiming", "implementation": "PerformanceTiming" },
+    { "name": "PerformanceNavigation", "implementation": "PerformanceNavigation" },
     { "name": "PerformanceObserverEntryList", "implementation": "PerformanceObserverEntryList" },
     { "name": "PerformanceObserver", "implementation": "PerformanceObserver" }
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
+    "Performance.toJSON", "Performance.getEntries", "Performance.getEntriesByType", "Performance.getEntriesByName",
+    "Performance.mark", "Performance.measure",
     "PerformanceEntry.toJSON",
     "PerformanceMark.constructor", "PerformanceMark.detail", "PerformanceMeasure.detail",
+    "PerformanceNavigationTiming.type", "PerformanceNavigationTiming.toJSON",
+    "PerformanceTiming.toJSON", "PerformanceNavigation.toJSON",
     "PerformanceObserverEntryList.getEntries", "PerformanceObserverEntryList.getEntriesByType", "PerformanceObserverEntryList.getEntriesByName",
     "PerformanceObserver.constructor", "PerformanceObserver.observe", "PerformanceObserver.disconnect", "PerformanceObserver.takeRecords"
   ],
-  "notImplemented": ["PerformanceEntry.id", "PerformanceEntry.navigationId", "PerformanceObserver.supportedEntryTypes"]
+  "notImplemented": [
+    "PerformanceEntry.id", "PerformanceObserver.supportedEntryTypes",
+    "PerformanceNavigationTiming.notRestoredReasons", "PerformanceNavigationTiming.confidence"
+  ]
 }

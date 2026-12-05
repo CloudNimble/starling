@@ -72,6 +72,9 @@ public sealed record ScriptSessionOptions(
     /// callers that do not need interruption (PNG/headless tests, unit
     /// tests).</summary>
     public CancellationToken AbortToken { get; init; }
+
+    /// <summary>Draws the page's canvases. Null makes <c>getContext('2d')</c> return null.</summary>
+    public required CanvasHost? CanvasHost { get; init; }
 }
 
 /// <summary>
@@ -126,6 +129,16 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Traverse and dispatch popstate, or return false if the target is outside this document.</summary>
     bool TryTraverseHistory(int delta);
+
+    /// <summary>Navigate to <paramref name="url"/> from browser UI when it differs from the document's URL only by a
+    /// non-null fragment. Returns false, doing nothing, for any other URL.</summary>
+    bool TryNavigateToFragment(string url) => false;
+
+    /// <summary>HTML "inform the navigation API about aborting navigation", for a navigation the host could not
+    /// load.</summary>
+    void AbortOngoingNavigation()
+    {
+    }
 
     /// <summary>Drain the engine's microtask/promise-job queue to quiescence
     /// against the active VM.</summary>

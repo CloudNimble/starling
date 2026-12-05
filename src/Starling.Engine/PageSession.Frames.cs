@@ -20,7 +20,7 @@ public sealed partial class PageSession
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The scale is not finite and positive, or the frame would be too large.</exception>
     public Task<PageState> SetDeviceScaleAsync(double scale, CancellationToken ct = default)
-        => ReadAsync(() =>
+        => StateAsync(() =>
         {
             ValidateFrame(_options.Viewport, scale);
             _options = _options with { DeviceScaleFactor = scale };
@@ -72,7 +72,8 @@ public sealed partial class PageSession
 
     private FrameInputs? CurrentFrameInputs()
         => _page is { } page
-            ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor)
+            ? new FrameInputs(CurrentLayoutInputs(page), page.ScrollState.OffsetVersion, _options.DeviceScaleFactor,
+                CanvasElements.ContentVersion(page.Document))
             : null;
 
     private LayoutInputs CurrentLayoutInputs(LaidOutPage page)
@@ -106,7 +107,8 @@ public sealed partial class PageSession
         }
     }
 
-    private readonly record struct FrameInputs(LayoutInputs Layout, int ScrollVersion, double DeviceScale);
+    // A canvas drawing changes pixels without changing layout.
+    private readonly record struct FrameInputs(LayoutInputs Layout, int ScrollVersion, double DeviceScale, int CanvasVersion);
 
     private readonly record struct LayoutInputs
     {

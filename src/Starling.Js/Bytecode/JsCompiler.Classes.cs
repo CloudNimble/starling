@@ -600,47 +600,48 @@ public sealed partial class JsCompiler
         return template;
     }
 
-    private (MethodEntry Entry, IReadOnlyList<UpvalueRef> Upvalues) CompileMethodTemplate(
-        MethodDefinition md, int classId)
+    /// <summary>Emit the parameters and body of a class method or accessor
+    /// into this compiler, which compiles nothing else. §15.7 — the caller has
+    /// marked the code strict.</summary>
+    private void EmitMethodBody(MethodDefinition md)
     {
-        var sub = new JsCompiler(parent: this);
-        sub._b.IsStrict = true; // §15.7 — class method/accessor bodies are strict
-        sub._privateScopes.Push(_privateScopes.Peek());
-        sub._classMethodDepth = 1;
         // wp:M3-04c2 — method/accessor bodies use the same mutated-capture →
         // Cell pipeline as plain functions (JsCompiler.EmitFunctionBody).
         // Capture analysis must precede BindFunctionParameters so a captured +
         // mutated method parameter is promoted to a Cell (PromoteParamCell).
-        sub.RunCaptureAnalysisForFunction(md.Params, md.Body.Body);
+        RunCaptureAnalysisForFunction(md.Params, md.Body.Body);
         // wp:M3-81 — a class method/accessor is a non-arrow function; its parameter
         // default region is an initializer context for the eval ContainsArguments rule.
-        sub.BindFunctionParameters(md.Params, markInitializer: true, selfName: null, derivedConstructor: false);
-        sub.SeparateBodyVarsFromParameters(md.Params, md.Body.Body);
-        sub.PreallocateCapturedVarBindings(md.Body.Body);
-        sub.HoistVarDeclarations(md.Body.Body);
-        sub.HoistLexicalDeclarations(md.Body.Body); // TDZ
-        sub.HoistFunctionDeclarations(md.Body.Body);
+        BindFunctionParameters(md.Params, markInitializer: true, selfName: null, derivedConstructor: false);
+        SeparateBodyVarsFromParameters(md.Params, md.Body.Body);
+        PreallocateCapturedVarBindings(md.Body.Body);
+        HoistVarDeclarations(md.Body.Body);
+        HoistLexicalDeclarations(md.Body.Body); // TDZ
+        HoistFunctionDeclarations(md.Body.Body);
         // wp:M3-20 — methods/accessors are non-arrow functions; synthesize an
         // `arguments` object when the body reads it.
-        sub.MaybeBindArguments(md.Params, md.Body.Body);
+        MaybeBindArguments(md.Params, md.Body.Body);
         // §10.2.1.1 — box `this` for a nested arrow that reads it (the common
         // `method(){ ... () => this.#x ... }` private-access case).
-        sub.MaybeBindLexicalThis();
+        MaybeBindLexicalThis();
         // §10.2.1.3 — synchronous parameter-binding prologue boundary for
         // generator / async / async-generator methods; see EmitFunctionBody.
-        sub.EmitPrologueEndIfSuspendable(md.Async, md.Generator);
-        sub._currentIsAsyncGenerator = md.Async && md.Generator;
-        sub._tailCallsAllowed = !md.Async && !md.Generator;
+        EmitPrologueEndIfSuspendable(md.Async, md.Generator);
+        _currentIsAsyncGenerator = md.Async && md.Generator;
+        _tailCallsAllowed = !md.Async && !md.Generator;
         foreach (var s in md.Body.Body)
         {
-            sub.EmitStatement(s);
+            EmitStatement(s);
         }
 
-        sub._b.Emit(Opcode.ReturnUndefined);
+        _b.Emit(Opcode.ReturnUndefined);
         // §16.1.7 — stamp in-scope private names for a direct eval in the body.
-        sub._b.PrivateNameScope = sub.FlattenPrivateScopes();
-        sub._privateScopes.Pop();
+        _b.PrivateNameScope = FlattenPrivateScopes();
+    }
 
+    private (MethodEntry Entry, IReadOnlyList<UpvalueRef> Upvalues) CompileMethodTemplate(
+        MethodDefinition md, int classId)
+    {
         // wp:M3-04f — computed keys have no statically-known name; the
         // coerced key is supplied at BuildClass time. Use "" as the function
         // name (the runtime stamps the real name when it knows the key).
@@ -653,8 +654,9 @@ public sealed partial class JsCompiler
             _ => throw new NotSupportedException($"method key kind '{md.Key.GetType().Name}'"),
         };
         var arity = CountSimpleParams(md.Params);
-        var chunk = sub._b.Build(keyName);
-        var template = new JsFunction(keyName, chunk, arity)
+        var scope = DescribeScopeFor(md.Params, md.Body.Body, isArrow: false);
+        var code = CodeFor(new DeferredMethod(scope, md, keyName), md, md.Params, md.Body.Body);
+        var template = new JsFunction(keyName, code, arity, Array.Empty<JsValue>())
         {
             // Generator / async / async-generator methods run through the same
             // Suspend-based machinery as standalone functions; the runtime
@@ -683,8 +685,8 @@ public sealed partial class JsCompiler
         {
             staticKey = keyName;
         }
-        var entry = new MethodEntry(staticKey, mangled, kind, md.IsStatic, template, sub._upvalues.Count, md.Computed);
-        return (entry, sub._upvalues);
+        var entry = new MethodEntry(staticKey, mangled, kind, md.IsStatic, template, scope.Captures.Length, md.Computed);
+        return (entry, SourcesOf(scope));
     }
 
     private (FieldEntry Entry, IReadOnlyList<UpvalueRef> Upvalues) CompileFieldEntry(
@@ -914,16 +916,20 @@ public sealed partial class JsCompiler
                 flat.TryAdd(kv.Key, kv.Value); // inner (visited first) wins
             }
         }
-        foreach (var scope in _privateScopes)
+        for (var c = this; c is not null; c = c.LiveParent)
         {
-            Merge(scope);
-        }
-
-        for (var p = _parent; p is not null; p = p._parent)
-        {
-            foreach (var scope in p._privateScopes)
+            foreach (var scope in c._privateScopes)
             {
                 Merge(scope);
+            }
+
+            if (c._enclosure is RecordedEnclosure { Scope.PrivateNames: { } recorded })
+            {
+                foreach (var kv in recorded)
+                {
+                    flat ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                    flat.TryAdd(kv.Key, kv.Value);
+                }
             }
         }
 
@@ -936,21 +942,20 @@ public sealed partial class JsCompiler
     /// AllPrivateIdentifiersValid), so this throws <see cref="Parse.JsParseException"/>.</summary>
     internal string ResolvePrivateName(string privateName, JsPosition at)
     {
-        foreach (var scope in _privateScopes)
+        for (var c = this; c is not null; c = c.LiveParent)
         {
-            if (scope.TryGetValue(privateName, out var mangled))
-            {
-                return mangled;
-            }
-        }
-        for (var p = _parent; p is not null; p = p._parent)
-        {
-            foreach (var scope in p._privateScopes)
+            foreach (var scope in c._privateScopes)
             {
                 if (scope.TryGetValue(privateName, out var mangled))
                 {
                     return mangled;
                 }
+            }
+
+            if (c._enclosure is RecordedEnclosure { Scope.PrivateNames: { } recorded }
+                && recorded.TryGetValue(privateName, out var outer))
+            {
+                return outer;
             }
         }
         throw new Parse.JsParseException(

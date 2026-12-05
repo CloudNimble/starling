@@ -18,6 +18,7 @@ public static class CoreWebApiBinding
         WebUrlBindings.Install(realm);
         WebDataBindings.Install(realm);
         TextCodecBindings.Install(realm);
+        AbortBinding.Install(realm);
         StreamsBindings.InstallStreams(realm);
         InstallBase64(realm);
         InstallStructuredClone(realm);

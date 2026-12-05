@@ -33,8 +33,8 @@ public class DynamicImportTests
         public string? Resolve(string specifier, string? referrer) =>
             modules.ContainsKey(specifier) ? specifier : null;
 
-        public string? FetchSource(string resolvedUrl) =>
-            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var src) ? src : null);
     }
 
     /// <summary>Evaluate the entry module and return the single value the entry
@@ -115,8 +115,8 @@ public class DynamicImportTests
             return modules.ContainsKey(resolved) ? resolved : null;
         }
 
-        public string? FetchSource(string resolvedUrl) =>
-            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var src) ? src : null);
 
         private static string DirOf(string url)
         {

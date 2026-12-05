@@ -38,5 +38,5 @@ internal static class NestingGuard
 
     [DoesNotReturn]
     private static void Throw(JsPosition position) =>
-        throw new JsParseException("source is nested too deeply", position);
+        throw new JsParseException("source is nested too deeply", position) { IsNestingLimit = true };
 }

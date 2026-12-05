@@ -66,6 +66,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         _loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingScriptSession>();
         _loop = new WebEventLoop();
+        if (options.WindowState.Navigation.Fetch is not null)
+        {
+            // HR Time 3 §4: the time origin is the navigation start, so the page
+            // clock begins after the fetch and parse that came before this session.
+            _loop.AdvanceBy((int)Math.Ceiling(options.WindowState.Navigation.Since(System.Diagnostics.Stopwatch.GetTimestamp())));
+        }
 
         _runtime = new JsRuntime();
         // wp:M3-68 — page JS reads many host globals this engine doesn't
@@ -92,6 +98,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // engine never sees an engine-specific type.
         _runtime.Realm.ConsoleSink = (level, message) => _consoleSink(MapLevel(level), message);
 
+        // A page whose promise chain never ends must still return control to
+        // the host. The jobs past the limit run at the next checkpoint.
+        _runtime.Realm.Microtasks.CheckpointJobLimit = MicrotaskCheckpointJobLimit;
+
         _traverseHistory = WindowBinding.Install(_runtime, _document, options.WindowState, new WindowInstallOptions(
             InnerWidth: options.ViewportWidth,
             InnerHeight: options.ViewportHeight,
@@ -103,10 +113,13 @@ internal sealed class StarlingScriptSession : IScriptSession
             MonotonicTimeMs: () => _loop.NowMilliseconds)
         {
             DevicePixelRatio = options.DevicePixelRatio,
+            CanvasHost = options.CanvasHost is { } canvasHost && options.LayoutHost is { } layoutHost
+                ? CanvasBindings.WithStyles(canvasHost, layoutHost, _document)
+                : options.CanvasHost,
         });
 
         // setTimeout / setInterval / rAF / idle callbacks ride the same simulated
-        // WebEventLoop clock; PumpOnce advances it.
+        // WebEventLoop clock; PumpOnce and PumpFrame advance it.
         TimersBinding.Install(_runtime, _loop);
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
@@ -125,7 +138,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             (url, token) => _fetcher(url, token));
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http, options.AbortToken);
+        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
@@ -202,6 +215,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         set => _consoleSink = value ?? throw new ArgumentNullException(nameof(value));
     }
 
+    private const int MicrotaskCheckpointJobLimit = 100_000;
+
     private static int s_scriptDumpSeq;
 
     public void RunClassicScript(string source, string label, Element? element = null)
@@ -242,7 +257,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             Starling.Js.Bytecode.Chunk chunk;
             using (StarlingTelemetry.Span("js", "parse+compile"))
             {
-                var program = new JsParser(source).ParseProgram();
+                var program = ParsedSourceCache.Shared.ParseScript(source);
                 chunk = JsCompiler.Compile(program, label);
             }
             var vm = new JsVm(_runtime);
@@ -359,13 +374,35 @@ internal sealed class StarlingScriptSession : IScriptSession
     }
 
     public void FireDomContentLoaded()
-        => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime));
+    {
+        var performance = PerformanceBinding.For(_runtime.Realm);
+        performance?.NavigationEntry.RecordDomContentLoadedEventStart(performance.Now());
+        _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime));
+        performance?.NavigationEntry.RecordDomContentLoadedEventEnd(performance.Now());
+    }
 
     public void SetDocumentReadiness(DocumentReadyState readiness)
-        => _runtime.WithActiveVm(() => _document.UpdateReadiness(readiness));
+    {
+        // Navigation Timing 2 §3.1: the time before the readiness changes.
+        if (PerformanceBinding.For(_runtime.Realm) is { } performance)
+        {
+            performance.NavigationEntry.RecordReadiness(readiness, performance.Now());
+        }
+
+        _runtime.WithActiveVm(() => _document.UpdateReadiness(readiness));
+    }
 
     public void FireLoad()
-        => _runtime.WithActiveVm(() => WindowBinding.FireLoad(_runtime));
+    {
+        var performance = PerformanceBinding.For(_runtime.Realm);
+        performance?.NavigationEntry.RecordLoadEventStart(performance.Now());
+        _runtime.WithActiveVm(() => WindowBinding.FireLoad(_runtime));
+        if (performance is not null)
+        {
+            performance.NavigationEntry.RecordLoadEventEnd(performance.Now());
+            performance.Timeline.QueueNavigationEntry();
+        }
+    }
 
     public void FireBeforeUnload()
         => _runtime.WithActiveVm(() => WindowBinding.FireBeforeUnload(_runtime));
@@ -378,6 +415,26 @@ internal sealed class StarlingScriptSession : IScriptSession
         var traversed = false;
         _runtime.WithActiveVm(() => traversed = _traverseHistory(delta));
         return traversed;
+    }
+
+    public bool TryNavigateToFragment(string url)
+    {
+        if (NavigationBindings.For(_document) is not { } navigation)
+        {
+            return false;
+        }
+
+        var navigated = false;
+        _runtime.WithActiveVm(() => navigated = navigation.NavigateToFragmentFromBrowser(url));
+        return navigated;
+    }
+
+    public void AbortOngoingNavigation()
+    {
+        if (NavigationBindings.For(_document) is { } navigation)
+        {
+            _runtime.WithActiveVm(navigation.AbortNavigationThatLoadedNothing);
+        }
     }
 
     public void DrainMicrotasks() => _runtime.WithActiveVm(() => { });
@@ -393,6 +450,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         // Returns true while any front still has pending work, false when fully
         // idle. The engine's outer loop owns the wall-clock / idle budgets.
         const int SimulatedStepMs = 50;
+
+        if (_disposed)
+        {
+            return false;
+        }
 
         if (_runtime.Realm.Microtasks.PendingCount > 0)
         {
@@ -724,6 +786,18 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var before = _document.MutationVersion;
+
+        // Microtasks left by a checkpoint that hit its job limit run before
+        // any task. While they keep the limit busy, no frame runs.
+        if (_runtime.Realm.Microtasks.PendingCount > 0)
+        {
+            _runtime.WithActiveVm(static () => { });
+            if (_runtime.Realm.Microtasks.PendingCount > 0)
+            {
+                return _document.MutationVersion != before;
+            }
+        }
+
         // Clamp the per-tick clock advance. When the UI thread stalls (a heavy
         // relayout on a script-busy page), the next tick would otherwise
         // teleport the simulated clock by the whole stall — long watchdog
@@ -785,7 +859,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _disposed = true;
+
+        // HTML "unloading document cleanup steps": a discarded document's
+        // timers, frame callbacks and idle callbacks never run.
+        _loop.Discard();
         WebSocketBinding.Shutdown(_runtime);
+        BroadcastChannelBinding.Shutdown(_runtime);
+        WindowBinding.ReleaseLocks(_runtime);
+        IFrameBinding.EndFrames(_document);
         WorkerBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();

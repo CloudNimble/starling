@@ -76,6 +76,14 @@ public sealed partial class JsRealm
     /// propagating a raw .NET exception out of the interpreter.</summary>
     public Func<JsRealm, Exception, JsValue?>? NativeExceptionTranslator { get; set; }
 
+    /// <summary>ECMA-262 HostGetCodeForEval: the source text an object passed to
+    /// <c>eval</c> stands for, or null when <c>eval</c> returns the object unchanged.</summary>
+    public Func<JsObject, string?>? HostGetCodeForEval { get; set; }
+
+    // ECMA-262 §19.2.1.1 PerformEval steps 2 and 3.
+    internal JsValue CodeForEval(JsValue x) =>
+        x.IsObject && HostGetCodeForEval?.Invoke(x.AsObject) is { } code ? JsValue.String(code) : x;
+
     internal Dictionary<string, System.Diagnostics.Stopwatch> ConsoleTimers { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, int> ConsoleCounts { get; } = new(StringComparer.Ordinal);
     internal int ConsoleGroupDepth { get; set; }

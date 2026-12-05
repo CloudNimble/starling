@@ -13,6 +13,11 @@ namespace Starling.Js.Modules;
 /// </summary>
 /// <remarks>
 /// <para>
+/// A loader belongs to the thread that owns its runtime. Loading a graph
+/// starts the host fetch of each statically imported module as soon as its
+/// importer is parsed, and blocks that thread until every fetch finishes.
+/// </para>
+/// <para>
 /// The loader is host-agnostic: a <see cref="IModuleHost"/> supplies specifier
 /// resolution and source fetching, so the engine can plug in its file:// + http
 /// fetch mechanism while tests use an in-memory map.
@@ -36,7 +41,7 @@ namespace Starling.Js.Modules;
 /// builds on. <c>import.meta</c> is populated by the loader on demand.
 /// </para>
 /// </remarks>
-public sealed class ModuleLoader
+public sealed partial class ModuleLoader
 {
     private readonly JsRuntime _runtime;
     private readonly IModuleHost _host;
@@ -271,9 +276,18 @@ public sealed class ModuleLoader
 
     private ModuleRecord LoadGraph(string specifier, ModuleType type, string? referrer)
     {
-        var record = LoadModule(specifier, type, referrer);
-        LoadDependencies(record, new HashSet<ModuleRecord>());
-        return record;
+        var key = new ModuleKey(ResolveOrThrow(specifier, referrer), type);
+        FetchGraph(key, withDependencies: true);
+        try
+        {
+            var record = LoadModule(key);
+            LoadDependencies(record, new HashSet<ModuleRecord>());
+            return record;
+        }
+        finally
+        {
+            _loadFailures.Clear();
+        }
     }
 
     /// <summary>Load every module that <paramref name="record"/> depends on,
@@ -327,23 +341,33 @@ public sealed class ModuleLoader
 
     private ModuleRecord LoadModule(ModuleKey key)
     {
+        if (!_registry.ContainsKey(key) && !_loadFailures.ContainsKey(key))
+        {
+            FetchGraph(key, withDependencies: false);
+        }
+
         if (_registry.TryGetValue(key, out var existing))
         {
             return existing;
         }
 
-        var record = key.Type switch
-        {
-            ModuleType.JavaScript => CreateSourceTextModule(key.Url, FetchSourceOrThrow(key.Url)),
-            ModuleType.Json => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, FetchSourceOrThrow(key.Url))),
-            ModuleType.Text => CreateDefaultExportModule(key.Url, JsValue.String(FetchSourceOrThrow(key.Url))),
-            ModuleType.Bytes => CreateDefaultExportModule(key.Url, JsValue.Object(
-                Uint8ArrayBase64.CreateImmutable(_runtime.Realm, _host.FetchBytes(key.Url) ?? throw FetchFailed(key.Url)))),
-            _ => throw new UnreachableException(),
-        };
-        _registry[key] = record;
-        return record;
+        _loadFailures.Remove(key, out var failure);
+        failure!.Throw();
+        throw new UnreachableException();
     }
+
+    /// <summary>Builds the unregistered record of <paramref name="key"/> from
+    /// what the host returned. Content that is unavailable, or not of the
+    /// kind the module type needs, is a failed fetch.</summary>
+    private ModuleRecord CreateModule(ModuleKey key, ModuleContent content) => (key.Type, content) switch
+    {
+        (ModuleType.JavaScript, ModuleContent.Text text) => CreateSourceTextModule(key.Url, text.Source),
+        (ModuleType.Json, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsonObj.ParseText(_runtime.Realm, text.Source)),
+        (ModuleType.Text, ModuleContent.Text text) => CreateDefaultExportModule(key.Url, JsValue.String(text.Source)),
+        (ModuleType.Bytes, ModuleContent.Bytes bytes) => CreateDefaultExportModule(key.Url, JsValue.Object(
+            Uint8ArrayBase64.CreateImmutable(_runtime.Realm, bytes.Data))),
+        _ => throw FetchFailed(key.Url),
+    };
 
     private ModuleRecord CreateSourceTextModule(string url, string source)
     {
@@ -351,7 +375,7 @@ public sealed class ModuleLoader
         // implicit [+Await] context at top level, and the Module-specific early
         // errors (duplicate exports, escaped reserved words in import/export,
         // unresolvable exports, top-level new.target/super, …) run here.
-        var program = new JsParser(source).ParseModule();
+        var program = ParsedSourceCache.Shared.ParseModule(source);
         var compiled = JsCompiler.CompileModule(program, url);
 
         var record = new ModuleRecord(
@@ -365,8 +389,6 @@ public sealed class ModuleLoader
         _initializers[record] = compiled;
         return record;
     }
-
-    private string FetchSourceOrThrow(string url) => _host.FetchSource(url) ?? throw FetchFailed(url);
 
     private JsThrow FetchFailed(string url)
         => new(_runtime.Realm.NewError(_runtime.Realm.TypeErrorPrototype, $"Failed to fetch module: {url}"));
@@ -1449,24 +1471,40 @@ internal enum ModuleType
 
 internal readonly record struct ModuleKey(string Url, ModuleType Type);
 
-/// <summary>Host hook for specifier resolution and source fetching. Lets the
+/// <summary>Host hook for specifier resolution and module fetching. Lets the
 /// engine plug its file:// + http fetch path in while tests use an in-memory
 /// map.</summary>
+/// <remarks>
+/// A <see cref="ModuleLoader"/> calls every member on the thread that owns its
+/// runtime, so an implementation needs no locking for state that only these
+/// calls touch. The loader starts the fetches of a module graph without
+/// waiting for earlier ones, so several are pending at once, and it blocks its
+/// thread until they finish. A fetch task must therefore complete without that
+/// thread: it must not post its continuation back to the caller's context.
+/// </remarks>
 public interface IModuleHost
 {
     /// <summary>Resolve <paramref name="specifier"/> relative to
     /// <paramref name="referrer"/> (the absolute URL of the importing module, or
     /// null for the entry module) into an absolute module-map key. Return null on
-    /// failure.</summary>
+    /// failure. The loader may ask for the same pair more than once.</summary>
     string? Resolve(string specifier, string? referrer);
 
-    /// <summary>Fetch the source text for an already-resolved module URL. Return
-    /// null on failure.</summary>
-    string? FetchSource(string resolvedUrl);
+    /// <summary>Start fetching the source text of an already-resolved module
+    /// URL. A null result means the module is unavailable, and the import
+    /// fails with a <c>TypeError</c>. An exception from the task propagates
+    /// out of the load that imports the module. The loader fetches a URL once
+    /// for each module type it registers and does not remember a failure, so
+    /// a later import asks again. <paramref name="cancellationToken"/> fires
+    /// when the runtime's <see cref="Runtime.JsRuntime.AbortToken"/> does, or
+    /// when the load ends before this fetch finished.</summary>
+    Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken);
 
-    /// <summary>Fetch the raw, undecoded bytes of an already-resolved module
-    /// URL, for a <c>bytes</c> module. Return null on failure. A host that
-    /// serves only decoded text keeps the default, so a <c>bytes</c> import
-    /// fails rather than receiving re-encoded bytes.</summary>
-    byte[]? FetchBytes(string resolvedUrl) => null;
+    /// <summary>Start fetching the raw, undecoded bytes of an already-resolved
+    /// module URL, for a <c>bytes</c> module, under the rules of
+    /// <see cref="FetchSourceAsync"/>. A host that serves only decoded text
+    /// keeps the default, so a <c>bytes</c> import fails rather than receiving
+    /// re-encoded bytes.</summary>
+    Task<byte[]?> FetchBytesAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+        Task.FromResult<byte[]?>(null);
 }

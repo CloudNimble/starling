@@ -84,6 +84,10 @@ public static class WebSocketBinding
         }
     }
 
+    /// <summary>Canceled when <see cref="Shutdown"/> stops the runtime's page.</summary>
+    internal static CancellationToken Lifetime(JsRuntime runtime) =>
+        Lifetimes.GetValue(runtime, static _ => new CancellationTokenSource()).Token;
+
     internal static PageNetwork Page(JsRealm realm) =>
         Pages.TryGetValue(realm, out var page) ? page : throw new InvalidOperationException("WebSocket is not installed in this realm.");
 

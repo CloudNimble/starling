@@ -153,6 +153,9 @@ public sealed class Document : Node
 
     internal void NoteCustomElementStateChange(Element element) => NoteStyleChange(element, new CustomElementStateChange(element));
 
+    internal void NoteStatePseudoClassChange(Element element, ElementStatePseudoClass pseudoClass)
+        => NoteStyleChange(element, new StatePseudoClassChange(element, pseudoClass));
+
     // Checkedness, selectedness and the indeterminate flag feed :checked, :indeterminate and
     // :default. The log has no case for them, so the write forces a full restyle.
     internal void NoteFormStateChange(Element element) => NoteStyleChange(element, change: null);
@@ -510,6 +513,11 @@ public sealed class Document : Node
     /// (target, a reader of the old data). Subscribed by MutationObserverBinding for characterData
     /// MutationRecords.</summary>
     internal Action<Node, Func<string>>? CharacterDataMutated { get; set; }
+
+    /// <summary>HTML iframe "removing steps": called once for each <c>iframe</c>
+    /// or <c>frame</c> element that leaves this document's tree, after it is
+    /// disconnected. Null when no frame of this document has a browsing context.</summary>
+    public Action<Element>? FrameElementRemoved { get; set; }
 
     /// <summary>The custom element registry and reaction queues of this
     /// document's realm. Null for a document without a browsing context.</summary>

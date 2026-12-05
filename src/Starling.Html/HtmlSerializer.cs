@@ -164,6 +164,14 @@ public static class HtmlSerializer
             AppendAttributeValue(attr.Value, sb);
             sb.Append('"');
         }
+
+        if (element.IsValue is { } isValue && !element.HasAttribute("is"))
+        {
+            sb.Append(" is=\"");
+            AppendAttributeValue(isValue, sb);
+            sb.Append('"');
+        }
+
         sb.Append('>');
 
         if (IsVoidElement(tag))

@@ -55,6 +55,33 @@ public sealed class ObsoleteDocumentMembersBindingTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#the-htmlallcollection-interface", "2.6.2.1")]
+    public void A_repeated_read_site_sees_document_all_change()
+    {
+        var results = Results("""
+            function named() { return document.all.probe; }
+            function indexed() { return document.all[1]; }
+            function size() { return document.all.length; }
+            var seen = [];
+            for (var i = 0; i < 50; i++) { named(); indexed(); size(); }
+            seen.push(named() === undefined, size());
+            var probe = document.createElement('p');
+            probe.id = 'probe';
+            document.body.appendChild(probe);
+            for (var j = 0; j < 50; j++) { named(); }
+            seen.push(named() === probe, size());
+            probe.id = 'other';
+            seen.push(named() === undefined, document.all.other === probe);
+            var first = indexed();
+            document.documentElement.insertBefore(document.createElement('meta'), document.head);
+            seen.push(indexed() !== first);
+            out(seen.join());
+            """);
+
+        results.Should().Equal("true,3,true,4,true,true,true");
+    }
+
+    [SpecFact]
     public void Applets_is_empty_and_the_event_capture_methods_do_nothing()
     {
         Results("""

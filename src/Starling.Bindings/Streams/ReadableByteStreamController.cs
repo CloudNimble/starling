@@ -249,16 +249,25 @@ internal static partial class ReadableStreamOps
         }
 
         controller.Pulling = true;
-        var pullPromise = controller.PullAlgorithm!();
-        StreamPromises.Upon(controller.Realm, pullPromise, _ =>
+        StreamNesting.Run(controller.Realm, () =>
         {
-            controller.Pulling = false;
-            if (controller.PullAgain)
+            // A deferred pull finds the algorithms cleared when the stream closed or errored first.
+            if (controller.PullAlgorithm is not { } pull)
             {
-                controller.PullAgain = false;
-                ReadableByteStreamControllerCallPullIfNeeded(controller);
+                controller.Pulling = false;
+                return;
             }
-        }, e => ReadableByteStreamControllerError(controller, e));
+
+            StreamPromises.Upon(controller.Realm, pull(), _ =>
+            {
+                controller.Pulling = false;
+                if (controller.PullAgain)
+                {
+                    controller.PullAgain = false;
+                    ReadableByteStreamControllerCallPullIfNeeded(controller);
+                }
+            }, e => ReadableByteStreamControllerError(controller, e));
+        });
     }
 
     public static void ReadableByteStreamControllerClearAlgorithms(ReadableByteStreamController controller)

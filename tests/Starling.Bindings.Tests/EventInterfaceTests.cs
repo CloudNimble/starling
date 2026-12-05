@@ -319,8 +319,10 @@ public sealed class EventInterfaceTests
         page.Run("""
             window.addEventListener('hashchange', e => log([e instanceof HashChangeEvent, e.isTrusted, e.oldURL, e.newURL].join(',')));
             location.hash = 'next';
+            log('sync');
             """);
+        page.PumpUntilIdle();
 
-        page.Log.Should().Equal($"true,true,{SessionPage.Url},{SessionPage.Url}#next");
+        page.Log.Should().Equal("sync", $"true,true,{SessionPage.Url},{SessionPage.Url}#next");
     }
 }

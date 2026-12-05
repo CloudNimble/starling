@@ -1200,8 +1200,8 @@ internal sealed class BoxTreeBuilder
     /// <summary>
     /// Build a <c>&lt;canvas&gt;</c> as a replaced <see cref="ImageBox"/> whose
     /// natural size is its <c>width</c> and <c>height</c> attributes, 300 by
-    /// 150 by default (HTML §4.12.5). Its bitmap is not drawn and its
-    /// children are fallback content, so they get no boxes.
+    /// 150 by default (HTML §4.12.5). Paint reads its bitmap from the
+    /// element's context. Its children are fallback content, so they get no boxes.
     /// </summary>
     private void BuildCanvas(Element canvas, ComputedStyle style, Box.Box parentBox)
     {

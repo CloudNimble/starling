@@ -14,13 +14,15 @@ internal static class HtmlAllCollectionBinding
     private static readonly IdlLegacyObject<HtmlAllCollection>.Indexed Properties = new(
         self => self.Length,
         (realm, self, index) => IdlMarshal.Wrap<Element>(realm, self.Item(index)),
-        new(self => self.SupportedNames, (realm, self, name) => AllNamed(realm, self, name), Enumerable: false));
+        new(self => self.SupportedNames, (realm, self, name) => AllNamed(realm, self, name), Enumerable: false))
+    {
+        IsHTMLDDA = true,
+    };
 
     internal static void Install(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<HtmlAllCollection>(realm, "HTMLAllCollection", null);
-        IdlInterfaces.RegisterWrapper<HtmlAllCollection>(realm, (proto, self) =>
-            new IdlLegacyObject<HtmlAllCollection>(realm, proto, self, Properties) { IsHTMLDDA = true });
+        IdlInterfaces.RegisterWrapper<HtmlAllCollection>(realm, (proto, self) => Properties.Wrap(realm, proto, self));
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<HtmlAllCollection>(realm, thisValue, "HTMLAllCollection", "length").Length));
         IdlInterfaces.Operation(realm, prototype, "namedItem", 1, (thisValue, args) =>

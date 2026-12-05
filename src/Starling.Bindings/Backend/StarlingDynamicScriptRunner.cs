@@ -145,7 +145,7 @@ internal sealed class StarlingDynamicScriptRunner
                     document.CurrentScript = script;
                 }
 
-                var program = new JsParser(source).ParseProgram();
+                var program = ParsedSourceCache.Shared.ParseScript(source);
                 var chunk = JsCompiler.Compile(program);
                 if (document is null)
                 {

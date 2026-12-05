@@ -1,0 +1,11 @@
+{
+  "name": "WebLocks",
+  "interfaces": [
+    { "name": "LockManager", "implementation": "LockManager" },
+    { "name": "Lock", "implementation": "HeldLock" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["LockManager.request", "LockManager.query"],
+  "notImplemented": []
+}

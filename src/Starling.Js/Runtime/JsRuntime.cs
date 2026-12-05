@@ -267,12 +267,24 @@ public sealed partial class JsRuntime
     /// </remarks>
     public void DrainMicrotasks()
     {
+        // A checkpoint requested from inside a running one is the same
+        // checkpoint: the outer drain runs the remaining jobs and the end steps.
+        if (Realm.Microtasks.IsDraining)
+        {
+            return;
+        }
+
         Realm.Microtasks.DrainAll();
         // B4-6: cleanup pass + secondary drain to flush callbacks the pass
         // enqueued. Bounded — only run a cleanup pass once per outer drain
         // because per-turn cadence is sufficient for any observable contract.
-        RunFinalizationCleanupPass();
-        Realm.Microtasks.DrainAll();
+        // A drain stopped by its job limit leaves the pass to the next one.
+        if (Realm.Microtasks.PendingCount == 0)
+        {
+            RunFinalizationCleanupPass();
+            Realm.Microtasks.DrainAll();
+        }
+
         Realm.KeptAlive.Clear();
         ReportUnhandledRejections();
     }
@@ -354,11 +366,11 @@ public sealed partial class JsRuntime
 
     /// <summary>
     /// Run <paramref name="body"/> with <see cref="JsRealm.ActiveVm"/> set, then
-    /// drain the microtask queue. Use when re-entering JS from host code
-    /// (timers, fetch completions, event dispatch) where there's no enclosing
-    /// <see cref="JsVm.Run(Starling.Js.Bytecode.Chunk)"/> on the stack to
-    /// publish the VM and drain reactions. Restores the previous
-    /// <see cref="JsRealm.ActiveVm"/> on exit, even when the body throws.
+    /// drain the microtask queue unless script is still running on this
+    /// thread (<see cref="JsVm.IsExecutionContextStackEmpty"/>). Use when
+    /// re-entering JS from host code (timers, fetch completions, event
+    /// dispatch). Restores the previous <see cref="JsRealm.ActiveVm"/> on
+    /// exit, even when the body throws.
     /// </summary>
     public void WithActiveVm(Action body)
     {
@@ -368,7 +380,10 @@ public sealed partial class JsRuntime
         try
         {
             body();
-            DrainMicrotasks();
+            if (JsVm.IsExecutionContextStackEmpty)
+            {
+                DrainMicrotasks();
+            }
         }
         finally
         {

@@ -151,13 +151,12 @@ public sealed partial class StarlingHttpClient
             response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, lifetime.Token).ConfigureAwait(false);
             lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
             var body = await response.Content.ReadAsStreamAsync(lifetime.Token).ConfigureAwait(false);
-            var port = url.Port ?? url.DefaultPort ?? (url.IsHttps ? 443 : 80);
-            var head = BuildResponse(response, url, port, []);
+            var headers = ReadHeaders(response);
             if (includeCredentials)
             {
-                StoreResponseCookies(head, url);
+                StoreResponseCookies(headers, url);
             }
-            var result = new HttpStreamResponse(head.StatusCode, head.Headers, body, response, message, lifetime);
+            var result = new HttpStreamResponse((int)response.StatusCode, response.ReasonPhrase ?? "", headers, body, response, message, lifetime);
             return Result<HttpStreamResponse, NetworkError>.Ok(result);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -254,9 +253,10 @@ public sealed class HttpStreamResponse : IAsyncDisposable
     private readonly HttpRequestMessage _request;
     private readonly CancellationTokenSource _lifetime;
 
-    internal HttpStreamResponse(int statusCode, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime)
+    internal HttpStreamResponse(int statusCode, string reasonPhrase, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime)
     {
         StatusCode = statusCode;
+        ReasonPhrase = reasonPhrase;
         Headers = headers;
         Body = body;
         _response = response;
@@ -265,6 +265,9 @@ public sealed class HttpStreamResponse : IAsyncDisposable
     }
 
     public int StatusCode { get; }
+
+    /// <summary>The status message, empty when the response had none (as in HTTP/2).</summary>
+    public string ReasonPhrase { get; }
 
     public HttpHeaders Headers { get; }
 

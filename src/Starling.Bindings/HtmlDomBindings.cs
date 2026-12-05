@@ -35,9 +35,15 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args)
     {
         var name = IdlMarshal.RequireString(realm, args, 0, "createElement", 1);
+        var isValue = CustomElementsBinding.IsOption(realm, args, 1);
         try
         {
             var element = self.CreateNamedElement(name);
+            if (isValue is not null)
+            {
+                element.SetIsValue(isValue);
+            }
+
             return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
@@ -50,9 +56,16 @@ internal static partial class HtmlDomBindings
     {
         var ns = IdlMarshal.RequireNullableString(realm, args, 0, "createElementNS", 2);
         var name = IdlMarshal.RequireString(realm, args, 1, "createElementNS", 2);
+        var isValue = CustomElementsBinding.IsOption(realm, args, 2);
         try
         {
             var element = self.CreateQualifiedElement(ns, name);
+            if (isValue is not null)
+            {
+                element.SetIsValue(isValue);
+            }
+
+
             return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
@@ -196,9 +209,6 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetElementAnimations(realm, self, args);
-
-    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options) =>
-        self.LocalName.Equals("canvas", StringComparison.OrdinalIgnoreCase) && contextId == "2d" ? JsValue.Object(NodeBindings.BuildCanvas2dContext(realm)) : JsValue.Null;
 
     private static OffsetMetrics Offsets(JsRealm realm, Element self) =>
         WindowBinding.LayoutHostForRealm(realm)?.TryGetOffsetMetrics(self, out var offsets) == true ? offsets : default;

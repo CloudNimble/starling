@@ -54,6 +54,10 @@ internal sealed class PageSessionDiagnostics : ILoggerFactory
 
     public void AddProvider(ILoggerProvider provider) => throw new NotSupportedException("Configure the host logger factory instead.");
 
+    /// <summary>Record a session message in the console log the host reads.</summary>
+    internal void AddConsole(LogLevel level, string message) =>
+        Add(_console, new PageConsoleEntry(DateTimeOffset.UtcNow, level, message));
+
     internal IReadOnlyList<PageConsoleEntry> ConsoleSnapshot()
     {
         lock (_sync)

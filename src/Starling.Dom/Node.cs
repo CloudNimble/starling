@@ -996,6 +996,7 @@ public abstract class Node : EventTarget
         var wasConnected = customElementHost is { HasDefinitions: true } && IsConnectedToDocument;
         // HTML §4.2.4: a link's sheet leaves the cascade with the link.
         var removesLinkSheet = IsConnectedToDocument && HoldsLinkElement(this);
+        var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemoved : null;
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
         if ((OwnerDocument ?? this as Document) is { } doc)
@@ -1034,6 +1035,12 @@ public abstract class Node : EventTarget
         NextSibling = null;
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
+        if (OwnerDocument is { } popoverDocument)
+        {
+            HtmlPopover.Removed(this, popoverDocument);
+            HtmlDialog.Removed(this, popoverDocument);
+        }
+
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
@@ -1052,6 +1059,11 @@ public abstract class Node : EventTarget
         {
             (parent.OwnerDocument ?? parent as Document)?.ChildListMutated?.Invoke(
                 parent, null, new[] { this }, oldPrev, oldNext);
+        }
+
+        if (frameRemoved is not null)
+        {
+            NotifyFramesRemoved(frameRemoved);
         }
 
         if (wasConnected)
@@ -1139,6 +1151,7 @@ public abstract class Node : EventTarget
         var oldNext = node.NextSibling;
         node.UnlinkSiblings(oldParent);
         document?.NoteChildRemoved(oldParent, node);
+        HtmlFormControls.ChildrenChanged(oldParent);
         var removedAffectsLayout = !NeverRenders(node) && !NeverRenders(oldParent);
         oldParent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
@@ -1156,6 +1169,7 @@ public abstract class Node : EventTarget
         }
 
         document?.NoteChildInserted(this, node);
+        HtmlFormControls.ChildrenChanged(this);
         var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: insertedAffectsLayout);
         if (insertedAffectsLayout)
@@ -1172,22 +1186,32 @@ public abstract class Node : EventTarget
 
         if (node.IsConnectedToDocument && document?.CustomElementHost is { HasDefinitions: true } host)
         {
-            if (node is Element { CustomElementState: CustomElementState.Custom } movedElement)
+            // HTML moving steps run before each element's reactions are queued.
+            if (node is Element movedElement)
             {
-                host.Moved(movedElement);
+                MovingSteps(host, movedElement);
             }
 
             foreach (var descendant in node.ShadowIncludingDescendants())
             {
-                if (descendant is Element { CustomElementState: CustomElementState.Custom } element)
+                if (descendant is Element element)
                 {
-                    host.Moved(element);
+                    MovingSteps(host, element);
                 }
             }
         }
 
         document?.ChildListMutated?.Invoke(oldParent, null, new[] { node }, oldPrevious, oldNext);
         document?.ChildListMutated?.Invoke(this, new[] { node }, null, newPrevious, child);
+    }
+
+    private static void MovingSteps(ICustomElementHost host, Element element)
+    {
+        HtmlFormControls.UpdateFormAssociatedState(element);
+        if (element.CustomElementState == CustomElementState.Custom)
+        {
+            host.Moved(element);
+        }
     }
 
     // Unlinks this node from parent's child list without the removing steps.
@@ -1248,6 +1272,25 @@ public abstract class Node : EventTarget
         {
             previous.NextSibling = child;
         }
+    }
+
+    private void NotifyFramesRemoved(Action<Element> frameRemoved)
+    {
+        if (IsFrame(this))
+        {
+            frameRemoved((Element)this);
+        }
+
+        foreach (var descendant in ShadowIncludingDescendants())
+        {
+            if (IsFrame(descendant))
+            {
+                frameRemoved((Element)descendant);
+            }
+        }
+
+        static bool IsFrame(Node node) =>
+            node is Element { Namespace: Element.HtmlNamespace, LocalName: "iframe" or "frame" };
     }
 
     public IEnumerable<Node> ChildNodes

@@ -423,6 +423,11 @@ public sealed partial class HtmlTreeBuilder
             : _document.CreateElementNS(@namespace, token.Name);
         foreach (var attr in token.Attributes)
         {
+            if (attr.Name == "is" && element.IsValue is null)
+            {
+                element.SetIsValue(attr.Value);
+            }
+
             element.SetAttribute(attr.Name, attr.Value);
         }
 
