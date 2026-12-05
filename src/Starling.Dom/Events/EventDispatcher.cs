@@ -10,6 +10,8 @@ internal static class EventDispatcher
 {
     public static bool Dispatch(EventTarget target, Event @event)
     {
+        Element? activationTarget = null;
+        PreActivation preActivation = PreActivation.None.Instance;
         @event.DispatchFlag = true;
         try
         {
@@ -23,6 +25,12 @@ internal static class EventDispatcher
             // order.
             var path = BuildPath(target);
             @event.SetComposedPath(path);
+
+            activationTarget = ActivationTarget(path, @event);
+            if (activationTarget is not null)
+            {
+                preActivation = HtmlActivation.LegacyPreActivation(activationTarget);
+            }
 
             // 1) Capture pass: root → target (inclusive). Ancestors run with the
             //    CAPTURING_PHASE; the target runs at AT_TARGET (capture listeners).
@@ -63,11 +71,51 @@ internal static class EventDispatcher
             // can be dispatched again (canceled flag is preserved).
             @event.EventPhase = EventPhase.None;
             @event.CurrentTarget = null;
+            @event.SetComposedPath(Array.Empty<EventTarget>());
             @event.DispatchFlag = false;
             @event.ClearPropagationFlags();
         }
 
+        // DOM §2.9 dispatch step 11: activation runs after the event is reset, so its listeners see a finished
+        // event and may dispatch it again.
+        if (activationTarget is not null)
+        {
+            if (@event.DefaultPrevented)
+            {
+                HtmlActivation.LegacyCanceledActivation(activationTarget, preActivation);
+            }
+            else
+            {
+                HtmlActivation.Activate(activationTarget, @event, preActivation);
+            }
+        }
+
         return !@event.DefaultPrevented;
+    }
+
+    // DOM §2.9 dispatch step 5: the target if it has activation behavior, otherwise the nearest ancestor that has
+    // one, but only for a bubbling event.
+    private static Element? ActivationTarget(List<EventTarget> path, Event @event)
+    {
+        if (!HtmlActivation.IsActivationEvent(@event))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < path.Count; i++)
+        {
+            if (i > 0 && !@event.Bubbles)
+            {
+                return null;
+            }
+
+            if (path[i] is Element element && HtmlActivation.HasActivationBehavior(element))
+            {
+                return element;
+            }
+        }
+
+        return null;
     }
 
     private static List<EventTarget> BuildPath(EventTarget target)

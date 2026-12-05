@@ -607,6 +607,47 @@ public sealed class PageSessionTests
         (await session.BackAsync()).Value.Url.Should().Be(first);
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#following-hyperlinks", "4.6.4")]
+    public async Task Fragment_link_click_stays_in_the_live_document()
+    {
+        using var files = new Pages();
+        var first = files.Write("fragment.html", """
+            <a id=go href=#part>Part</a><p id=part>part</p>
+            <script>
+            var changes = 0;
+            addEventListener('hashchange', function () { changes++; document.title = changes + ':' + location.hash; });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#go")).Value;
+
+        state.Title.Should().Be("1:#part");
+        state.History.Should().Equal(first, first + "#part");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#checkbox-state-(type=checkbox)", "4.10.5.1.15")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/forms.html#the-label-element", "4.10.4")]
+    public async Task Clicking_a_checkbox_or_its_label_toggles_it_once()
+    {
+        using var files = new Pages();
+        var page = files.Write("checkbox.html", """
+            <input id=box type=checkbox><label id=label for=box>Box</label>
+            <script>
+            var box = document.getElementById('box'), changes = 0;
+            box.addEventListener('change', function () { changes++; document.title = box.checked + ':' + changes; });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync("#box")).Value.Title.Should().Be("true:1");
+        (await session.ClickAsync("#label")).Value.Title.Should().Be("false:2");
+    }
+
     [TestMethod]
     public async Task Page_calls_before_a_load_throw_no_page_loaded()
     {

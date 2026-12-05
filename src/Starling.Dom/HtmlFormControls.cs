@@ -92,16 +92,25 @@ public static class HtmlFormControls
             return;
         }
 
-        var name = element.GetAttribute("name") ?? string.Empty;
+        foreach (var other in OtherRadioGroupMembers(element))
+        {
+            other.RemoveAttribute("checked");
+        }
+    }
+
+    /// <summary>The other radio buttons in <paramref name="radio"/>'s group. A radio without a name has no group.</summary>
+    internal static IEnumerable<Element> OtherRadioGroupMembers(Element radio)
+    {
+        var name = radio.GetAttribute("name") ?? string.Empty;
         if (name.Length == 0)
         {
-            return;
+            yield break;
         }
 
-        var owner = FormOwner(element);
-        foreach (var other in element.OwnerDocument?.DescendantElements() ?? Root(element).DescendantElements())
+        var owner = FormOwner(radio);
+        foreach (var other in radio.OwnerDocument?.DescendantElements() ?? Root(radio).DescendantElements())
         {
-            if (ReferenceEquals(other, element))
+            if (ReferenceEquals(other, radio))
             {
                 continue;
             }
@@ -121,7 +130,7 @@ public static class HtmlFormControls
                 continue;
             }
 
-            other.RemoveAttribute("checked");
+            yield return other;
         }
     }
 

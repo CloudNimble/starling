@@ -93,7 +93,7 @@ public static class HtmlElementMembers
             }
         }
 
-        public void Click() => element.DispatchEvent(new MouseEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true)));
+        public void Click() => HtmlActivation.Click(element);
 
         public void Focus()
         {

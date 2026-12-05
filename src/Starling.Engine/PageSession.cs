@@ -31,6 +31,8 @@ public sealed partial class PageSession : IAsyncDisposable
     private readonly Stopwatch _clock = new();
     private RenderOptions _options;
     private LaidOutPage? _page;
+    private Document? _linkDocument;
+    private string? _pendingNavigation;
     private bool _disposed;
     private long _frameTimeMs;
 

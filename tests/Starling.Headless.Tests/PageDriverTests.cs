@@ -254,6 +254,27 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
+    public async Task Toggle_checks_a_scripted_checkbox_once()
+    {
+        var url = Page("a.html", """
+            <!doctype html><title>Prefs</title>
+            <input type="checkbox" id="c"><label for="c">Remember</label>
+            <script>
+              var changes = 0;
+              document.getElementById('c').addEventListener('change', function () { document.title = 'changes ' + ++changes; });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+        var row = RowOf(first, AccessibilityRole.CheckBox, "Remember");
+
+        var after = Loaded(await driver.ActivateAsync(row, CancellationToken.None));
+
+        after.Rows[row].Kind.Should().Be(new RowKind.Toggle(true));
+        after.Title.Should().Be("changes 1");
+    }
+
+    [TestMethod]
     public async Task A_submit_the_page_handles_returns_the_updated_outline()
     {
         var url = Page("a.html", """
@@ -263,7 +284,7 @@ public sealed class PageDriverTests
               document.getElementById('f').addEventListener('submit', function (e) {
                 e.preventDefault();
                 var p = document.createElement('p');
-                p.textContent = 'Handled';
+                p.textContent = 'Handled ' + document.querySelectorAll('p').length;
                 document.body.appendChild(p);
               });
             </script>
@@ -273,7 +294,7 @@ public sealed class PageDriverTests
 
         var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Send"), CancellationToken.None));
 
-        after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Handled");
+        after.Rows.Where(r => r.Role == AccessibilityRole.Paragraph).Select(r => r.Name).Should().Equal("Handled 0");
     }
 
     [TestMethod]

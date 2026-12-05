@@ -70,6 +70,7 @@ public static class WindowBinding
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
         var address = Hosting.DocumentAddress.Attach(document, state.History);
+        HtmlActivation.SetHyperlinkHandler(document, (_, href) => NavigateLocation(realm, document, href, replace: false));
         var initialUrl = address.InitialUrl;
         if (options.LayoutHost is { } layoutHost)
         {

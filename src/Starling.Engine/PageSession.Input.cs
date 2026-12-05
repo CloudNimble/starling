@@ -275,26 +275,45 @@ public sealed partial class PageSession
         Dispatch(target, pointer.Create("mouseup", _heldButtons));
         if (click)
         {
-            var clicked = pointer.Create("click", _heldButtons);
-            Dispatch(target, clicked);
-            if (!clicked.DefaultPrevented)
+            FollowLinksAcrossDocuments(RequirePage().Document);
+            _pendingNavigation = null;
+            Dispatch(target, pointer.Create("click", _heldButtons));
+            if (_pendingNavigation is { } url)
             {
-                for (var anchor = target; anchor is not null; anchor = anchor.ParentElement)
-                {
-                    if (anchor.LocalName == "a" && anchor.GetAttribute("href") is { } href)
-                    {
-                        var url = LinkResolver.Resolve(href, _history.Reload());
-                        if (url is not null)
-                        {
-                            return await NavigateToAsync(url, ct).ConfigureAwait(false);
-                        }
-                        break;
-                    }
-                }
+                _pendingNavigation = null;
+                return await NavigateToAsync(url, ct).ConfigureAwait(false);
             }
         }
         Relayout();
         return Result<PageState, RenderError>.Ok(State());
+    }
+
+    // Click activation follows links during dispatch. The script session's handler covers same-document fragment
+    // links; this one records any other link so the click can load it once dispatch returns.
+    private void FollowLinksAcrossDocuments(Document document)
+    {
+        if (ReferenceEquals(_linkDocument, document))
+        {
+            return;
+        }
+
+        _linkDocument = document;
+        var scripted = HtmlActivation.GetHyperlinkHandler(document);
+        HtmlActivation.SetHyperlinkHandler(document, (anchor, href) =>
+        {
+            if (scripted?.Invoke(anchor, href) == true)
+            {
+                return true;
+            }
+
+            if (LinkResolver.Resolve(href, _history.Reload()) is not { } url)
+            {
+                return false;
+            }
+
+            _pendingNavigation = url;
+            return true;
+        });
     }
 
     // [UI Events] buttons numbers the secondary and auxiliary bits the other way round from button.

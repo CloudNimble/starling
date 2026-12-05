@@ -38,6 +38,10 @@ internal sealed class PageDriver : IDisposable
     private RenderOptions _options = new(new ViewportSize(1280, 800), 16f);
     private OpenPage? _open;
 
+    // Click activation reports the link or form submission it starts here, and the driver loads it after dispatch.
+    private Document? _activationDocument;
+    private Navigation? _pendingNavigation;
+
     public PageDriver(ILoggerFactory loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -237,20 +241,30 @@ internal sealed class PageDriver : IDisposable
         }
 
         var click = new MouseEvent("click", new EventInit(Bubbles: true, Cancelable: true)) { Button = 0 };
-        var domChanged = Dispatch(open.Page, target.Element, click);
-        return click.DefaultPrevented
-            ? Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false))
-            : await DefaultActionAsync(open, target, domChanged, ct).ConfigureAwait(false);
+        var domChanged = DispatchClick(open.Page, target.Element, click);
+        return await AfterClickAsync(open, target.Element, click, domChanged, ct).ConfigureAwait(false);
     }
 
-    private async Task<DriveResult> DefaultActionAsync(OpenPage open, BuiltRow target, bool domChanged, CancellationToken ct) =>
-        target.Row.Kind switch
+    private async Task<DriveResult> AfterClickAsync(OpenPage open, Element activated, MouseEvent click, bool domChanged,
+        CancellationToken ct)
+    {
+        var navigation = _pendingNavigation;
+        _pendingNavigation = null;
+        switch (navigation)
         {
-            RowKind.Link => await FollowAsync(open, target.Element, domChanged, ct).ConfigureAwait(false),
-            RowKind.Toggle => Loaded(await SettleAsync(open, Toggle(open.Page, target.Element) | domChanged, SettleFrames, ct).ConfigureAwait(false)),
-            RowKind.Button => await PressAsync(open, target.Element, domChanged, ct).ConfigureAwait(false),
-            _ => Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)),
-        };
+            case Navigation.Link link:
+                return await FollowAsync(open, link.Href, domChanged, ct).ConfigureAwait(false);
+            case Navigation.Submit submit:
+                return await SubmitAsync(submit.Form, submit.Submitter, open.Page.Url, ct).ConfigureAwait(false);
+        }
+
+        if (!click.DefaultPrevented && UnsentFormProblem(activated) is { } problem)
+        {
+            return new DriveResult.Failed($"Form not sent: {problem}");
+        }
+
+        return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
+    }
 
     private async Task<DriveResult?> ResizeCoreAsync(ViewportSize viewport, CancellationToken ct)
     {
@@ -296,17 +310,11 @@ internal sealed class PageDriver : IDisposable
 
         domChanged |= Dispatch(page, target, PointerEvent("mouseup", point, relatedTarget: null));
         var click = PointerEvent("click", point, relatedTarget: null);
-        domChanged |= Dispatch(page, target, click);
-        if (click.DefaultPrevented || ActionRow(open.Outline, target) is not { } row)
+        domChanged |= DispatchClick(page, target, click);
+        if (_pendingNavigation is not null || click.DefaultPrevented || ActionRow(open.Outline, target) is not { } row
+            || row.Row.Kind is not RowKind.Field)
         {
-            return new ClickResult.Done(Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)));
-        }
-
-        if (row.Row.Kind is not RowKind.Field)
-        {
-            return row.Element.HasAttribute("disabled")
-                ? new ClickResult.Done(Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false)))
-                : new ClickResult.Done(await DefaultActionAsync(open, row, domChanged, ct).ConfigureAwait(false));
+            return new ClickResult.Done(await AfterClickAsync(open, target, click, domChanged, ct).ConfigureAwait(false));
         }
 
         var settled = await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false);
@@ -397,9 +405,8 @@ internal sealed class PageDriver : IDisposable
             RelatedTarget = relatedTarget,
         };
 
-    private async Task<DriveResult> FollowAsync(OpenPage open, Element link, bool domChanged, CancellationToken ct)
+    private async Task<DriveResult> FollowAsync(OpenPage open, string href, bool domChanged, CancellationToken ct)
     {
-        var href = link.GetAttribute("href");
         if (string.IsNullOrEmpty(href))
         {
             return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
@@ -445,74 +452,46 @@ internal sealed class PageDriver : IDisposable
             ct);
     }
 
-    private static bool Toggle(LaidOutPage page, Element control)
-    {
-        if (control.LocalName != "input")
-        {
-            return false;
-        }
-
-        var type = HtmlFormControls.InputType(control);
-        if (type is not ("checkbox" or "radio"))
-        {
-            return false;
-        }
-
-        HtmlFormControls.SetChecked(control, type == "radio" || !HtmlFormControls.Checked(control));
-        Dispatch(page, control, new InputEvent("input", new EventInit(Bubbles: true)));
-        Dispatch(page, control, new Event("change", new EventInit(Bubbles: true)));
-        return true;
-    }
-
-    private async Task<DriveResult> PressAsync(OpenPage open, Element button, bool domChanged, CancellationToken ct)
-    {
-        var page = open.Page;
-        var submits = button.LocalName is "button" or "input"
-            && HtmlFormControls.InputType(button) is "submit" or "image";
-        if (!submits || HtmlFormControls.FormOwner(button) is not { } form)
-        {
-            return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
-        }
-
-        string? firstProblem = null;
-        if (!button.HasAttribute("formnovalidate") && !form.HasAttribute("novalidate"))
-        {
-            foreach (var control in HtmlFormControls.FormControls(form))
-            {
-                if (HtmlFormControls.Validity(control).Valid)
-                {
-                    continue;
-                }
-
-                if (firstProblem is null)
-                {
-                    var message = HtmlFormControls.ValidationMessage(control);
-                    firstProblem = message.Length > 0 ? message : "a field is invalid.";
-                }
-
-                Dispatch(page, control, new Event("invalid", new EventInit(Cancelable: true)));
-            }
-        }
-
-        if (firstProblem is not null)
-        {
-            return new DriveResult.Failed($"Form not sent: {firstProblem}");
-        }
-
-        var submit = new Event("submit", new EventInit(Bubbles: true, Cancelable: true));
-        domChanged |= Dispatch(page, form, submit);
-        if (submit.DefaultPrevented)
-        {
-            return Loaded(await SettleAsync(open, domChanged, SettleFrames, ct).ConfigureAwait(false));
-        }
-
-        return FormSubmission.Build(form, button, page.Url) switch
+    private async Task<DriveResult> SubmitAsync(Element form, Element submitter, string documentUrl, CancellationToken ct) =>
+        FormSubmission.Build(form, submitter, documentUrl) switch
         {
             FormSubmission.Navigate navigate => await NavigateAsync(navigate.Url, ct).ConfigureAwait(false),
             FormSubmission.Post post => await PostAsync(post.Url, post.Body, ct).ConfigureAwait(false),
             FormSubmission.Refused refused => new DriveResult.Failed($"Form not sent: {refused.Reason}"),
             var other => throw new InvalidOperationException($"Unknown submission {other}."),
         };
+
+    // Click activation already fired invalid at the failing controls. This names the first one for the user.
+    private static string? UnsentFormProblem(Element activated)
+    {
+        Element? submitter = null;
+        for (var element = activated; element is not null; element = element.ParentElement)
+        {
+            if (element.LocalName is "button" or "input")
+            {
+                submitter = element;
+                break;
+            }
+        }
+
+        if (submitter is null || submitter.HasAttribute("disabled")
+            || HtmlFormControls.InputType(submitter) is not ("submit" or "image")
+            || HtmlFormControls.FormOwner(submitter) is not { } form
+            || submitter.HasAttribute("formnovalidate") || form.HasAttribute("novalidate"))
+        {
+            return null;
+        }
+
+        foreach (var control in HtmlFormControls.FormControls(form))
+        {
+            if (!HtmlFormControls.Validity(control).Valid)
+            {
+                var message = HtmlFormControls.ValidationMessage(control);
+                return message.Length > 0 ? message : "a field is invalid.";
+            }
+        }
+
+        return null;
     }
 
     private async Task<DriveResult> SetTextCoreAsync(int row, string text, CancellationToken ct)
@@ -636,6 +615,55 @@ internal sealed class PageDriver : IDisposable
 
     private static bool Dispatch(LaidOutPage page, Element target, Event evt)
         => page.Scripting?.DispatchEvent(target, evt) ?? false;
+
+    // A page without scripting still gets the click's activation behavior.
+    private bool DispatchClick(LaidOutPage page, Element target, MouseEvent click)
+    {
+        WatchActivation(page.Document);
+        _pendingNavigation = null;
+        if (page.Scripting is { } scripting)
+        {
+            return scripting.DispatchEvent(target, click);
+        }
+
+        var before = page.Document.MutationVersion;
+        target.DispatchEvent(click);
+        return page.Document.MutationVersion != before;
+    }
+
+    private void WatchActivation(Document document)
+    {
+        if (ReferenceEquals(_activationDocument, document))
+        {
+            return;
+        }
+
+        _activationDocument = document;
+        var scripted = HtmlActivation.GetHyperlinkHandler(document);
+        HtmlActivation.SetHyperlinkHandler(document, (anchor, href) =>
+        {
+            if (scripted?.Invoke(anchor, href) == true)
+            {
+                return true;
+            }
+
+            _pendingNavigation = new Navigation.Link(href);
+            return true;
+        });
+        HtmlActivation.SetFormSubmissionHandler(document,
+            (form, submitter) => _pendingNavigation = new Navigation.Submit(form, submitter));
+    }
+
+    private abstract record Navigation
+    {
+        private Navigation()
+        {
+        }
+
+        public sealed record Link(string Href) : Navigation;
+
+        public sealed record Submit(Element Form, Element Submitter) : Navigation;
+    }
 
     /// <summary>The page on screen, the version of its document it was laid out at, its outline, and the element under the pointer.</summary>
     private sealed record OpenPage(LaidOutPage Page, long LaidOutVersion, BuiltOutline Outline, Element? Hovered);
