@@ -16,7 +16,7 @@ namespace Starling.Bindings;
 /// </summary>
 public static class FileApiBinding
 {
-    private sealed record BlobUrls(BlobUrlStore Store, Func<string> Origin);
+    private sealed record BlobUrls(BlobUrlStore Store, Func<Url.Origin> Origin);
 
     private static readonly ConditionalWeakTable<JsRealm, BlobUrls> Stores = [];
 
@@ -33,7 +33,7 @@ public static class FileApiBinding
         }
 
         Stores.Add(realm, new BlobUrls(blobUrls ?? new BlobUrlStore(),
-            () => WebSocketBinding.DocumentOrigin(realm, WindowBinding.AssociatedDocument(realm))));
+            () => EnvironmentOrigins.Of(realm, WindowBinding.AssociatedDocument(realm))));
         FileApiBindings.Install(realm);
         IdlInterfaces.RegisterWrapper<WindowClipboard>(realm, (prototype, clipboard) =>
         {
@@ -52,8 +52,8 @@ public static class FileApiBinding
 
     /// <summary>Makes <c>URL.createObjectURL</c> in a realm without a window,
     /// such as a worker's, add to <paramref name="blobUrls"/> with the
-    /// serialized origin that <paramref name="origin"/> returns.</summary>
-    internal static void UseBlobUrls(JsRealm realm, BlobUrlStore blobUrls, Func<string> origin) =>
+    /// origin that <paramref name="origin"/> returns.</summary>
+    internal static void UseBlobUrls(JsRealm realm, BlobUrlStore blobUrls, Func<Url.Origin> origin) =>
         Stores.AddOrUpdate(realm, new BlobUrls(blobUrls, origin));
 
     /// <summary>Revokes every blob URL that scripts of <paramref name="runtime"/> created.</summary>
@@ -110,7 +110,11 @@ public static class FileApiBinding
 
     // A realm without a window has an opaque origin and a store of its own.
     private static BlobUrls Urls(JsRealm realm) =>
-        Stores.GetValue(realm, static _ => new BlobUrls(new BlobUrlStore(), static () => "null"));
+        Stores.GetValue(realm, static _ =>
+        {
+            var origin = Url.Origin.NewOpaque();
+            return new BlobUrls(new BlobUrlStore(), () => origin);
+        });
 
     /// <summary>Queue a task on the session's loop, or run it now when no
     /// session pumps the realm.</summary>

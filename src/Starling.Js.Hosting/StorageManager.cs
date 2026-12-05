@@ -7,15 +7,15 @@ namespace Starling.Js.Hosting;
 public sealed class StorageManager
 {
     /// <summary>Creates the storage manager of a new window.</summary>
-    /// <param name="origin">The window's serialized origin, or null when it is
-    /// opaque and has no storage shelf.</param>
-    public StorageManager(string? origin)
+    /// <param name="origin">The window's storage key, or null when it
+    /// has no storage shelf.</param>
+    public StorageManager(StorageKey? origin)
     {
         Origin = origin;
     }
 
-    /// <summary>Null when the origin is opaque.</summary>
-    public string? Origin { get; }
+    /// <summary>The storage key; null when the document has none.</summary>
+    public StorageKey? Origin { get; }
 
     /// <summary>Storage "persisted()": whether the default bucket's mode is persistent.</summary>
     public bool Persisted => false;

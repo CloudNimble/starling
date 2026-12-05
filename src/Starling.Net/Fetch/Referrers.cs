@@ -32,7 +32,7 @@ public static class Referrers
             referrerUrl = referrerOrigin;
         }
 
-        var sameOrigin = SameOrigin(UrlComponents.Origin(referrer), UrlComponents.Origin(currentUrl));
+        var sameOrigin = Origin.Of(referrer) == Origin.Of(currentUrl);
         var downgrade = IsPotentiallyTrustworthy(referrer) && !IsPotentiallyTrustworthy(currentUrl);
         return (policy == ReferrerPolicy.Unset ? DefaultPolicy : policy) switch
         {
@@ -63,11 +63,6 @@ public static class Referrers
 
         return policy;
     }
-
-    /// <summary>Two serialized origins are the same origin when both are tuple
-    /// origins and equal. An opaque origin serializes as <c>null</c> and is
-    /// never the same as another.</summary>
-    public static bool SameOrigin(string a, string b) => a != "null" && string.Equals(a, b, StringComparison.Ordinal);
 
     /// <summary>A potentially trustworthy URL (Secure Contexts §3.1 and §3.2).</summary>
     public static bool IsPotentiallyTrustworthy(StarlingUrl url)

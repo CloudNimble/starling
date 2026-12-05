@@ -38,7 +38,7 @@ internal static partial class WebFetchBindings
     {
         var init = ReadRequestInit(realm, initValue);
         var baseUrl = UrlParser.Parse(NodeBindings.DocumentBaseUri(realm, document)) is { IsOk: true } b ? b.Value : null;
-        var origin = WebSocketBinding.DocumentOrigin(realm, document);
+        var origin = EnvironmentOrigins.Of(realm, document);
         var inputRequest = IdlInterfaces.Unwrap<FetchRequest>(input);
 
         StarlingUrl url;
@@ -93,7 +93,7 @@ internal static partial class WebFetchBindings
                 var parsedReferrer = UrlParser.Parse(referrerText, baseUrl) is { IsOk: true } r
                     ? r.Value
                     : throw new JsThrow(realm.NewTypeError($"Failed to parse referrer URL from {referrerText}."));
-                referrer = parsedReferrer.ToString() == "about:client" || !Referrers.SameOrigin(UrlComponents.Origin(parsedReferrer), origin)
+                referrer = parsedReferrer.ToString() == "about:client" || Url.Origin.Of(parsedReferrer) != origin
                     ? new RequestReferrer.Client()
                     : new RequestReferrer.Url(parsedReferrer);
             }

@@ -12,7 +12,7 @@ public sealed class BlobUrlStoreTests
     private const string Store = "https://w3c.github.io/FileAPI/#BlobURLStore";
     private const string StoreSection = "8.2 Model";
     private const string BlobFetch = "https://fetch.spec.whatwg.org/#scheme-fetch";
-    private const string Origin = "https://page.test";
+    private static readonly Origin PageOrigin = Starling.Url.Origin.Of(UrlParser.Parse("https://page.test").Value);
 
     [SpecFact]
     [Spec("FileAPI", Store, StoreSection)]
@@ -20,13 +20,13 @@ public sealed class BlobUrlStoreTests
     {
         var store = new BlobUrlStore();
         var blob = new WebBlob(new byte[] { 1, 2 }, "");
-        string url = store.Add(blob, Origin, new object());
+        string url = store.Add(blob, PageOrigin, new object());
 
         url.Should().StartWith("blob:https://page.test/");
         store.Resolve(Parse(url))!.Blob.Should().BeSameAs(blob);
-        store.Resolve(Parse(url + "#part"))!.Origin.Should().Be(Origin);
+        store.Resolve(Parse(url + "#part"))!.Origin.Should().Be(PageOrigin);
 
-        store.Revoke(url, Origin);
+        store.Revoke(url, PageOrigin);
 
         store.Resolve(Parse(url)).Should().BeNull();
     }
@@ -36,11 +36,11 @@ public sealed class BlobUrlStoreTests
     public void Revoke_ignores_another_origin_and_a_URL_with_a_fragment()
     {
         var store = new BlobUrlStore();
-        string url = store.Add(new WebBlob(ReadOnlyMemory<byte>.Empty, ""), Origin, new object());
+        string url = store.Add(new WebBlob(ReadOnlyMemory<byte>.Empty, ""), PageOrigin, new object());
 
-        store.Revoke(url, "https://other.test");
-        store.Revoke(url + "#x", Origin);
-        store.Revoke("not a url", Origin);
+        store.Revoke(url, Starling.Url.Origin.Of(UrlParser.Parse("https://other.test").Value));
+        store.Revoke(url + "#x", PageOrigin);
+        store.Revoke("not a url", PageOrigin);
 
         store.Resolve(Parse(url)).Should().NotBeNull();
     }
@@ -51,8 +51,8 @@ public sealed class BlobUrlStoreTests
     {
         var store = new BlobUrlStore();
         object page = new(), other = new();
-        string mine = store.Add(new WebBlob(ReadOnlyMemory<byte>.Empty, ""), Origin, page);
-        string theirs = store.Add(new WebBlob(ReadOnlyMemory<byte>.Empty, ""), Origin, other);
+        string mine = store.Add(new WebBlob(ReadOnlyMemory<byte>.Empty, ""), PageOrigin, page);
+        string theirs = store.Add(new WebBlob(ReadOnlyMemory<byte>.Empty, ""), PageOrigin, other);
 
         store.RevokeAll(page);
 
@@ -65,7 +65,7 @@ public sealed class BlobUrlStoreTests
     public async Task The_client_answers_a_blob_URL_from_its_store_for_GET_only()
     {
         using var client = new StarlingHttpClient();
-        string url = client.BlobUrls.Add(new WebBlob("abc"u8.ToArray(), "text/csv"), Origin, new object());
+        string url = client.BlobUrls.Add(new WebBlob("abc"u8.ToArray(), "text/csv"), PageOrigin, new object());
 
         var response = await client.GetAsync(url);
         var post = await client.SendAsync(new HttpRequest("POST", Parse(url)));
@@ -85,9 +85,9 @@ public sealed class BlobUrlStoreTests
     public async Task A_request_keeps_the_entry_it_resolved_after_a_revoke()
     {
         using var client = new StarlingHttpClient();
-        string url = client.BlobUrls.Add(new WebBlob("kept"u8.ToArray(), ""), Origin, new object());
+        string url = client.BlobUrls.Add(new WebBlob("kept"u8.ToArray(), ""), PageOrigin, new object());
         var request = HttpRequest.Get(Parse(url)).WithBlobUrlEntry(client.BlobUrls.Resolve(Parse(url))!);
-        client.BlobUrls.Revoke(url, Origin);
+        client.BlobUrls.Revoke(url, PageOrigin);
 
         var response = await client.SendAsync(request);
 

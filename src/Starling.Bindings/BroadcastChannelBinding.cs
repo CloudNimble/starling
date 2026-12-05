@@ -13,11 +13,9 @@ internal static class BroadcastChannelBinding
     {
         public BroadcastChannelHub Hub { get; } = hub;
 
-        /// <summary>The serialized origin of the current document; "null" when opaque.</summary>
-        public string Origin { get; set; } = "null";
-
-        // Each opaque-origin document is its own origin.
-        public object OpaqueOrigin { get; set; } = new();
+        /// <summary>The origin of the current document. Channels match by
+        /// same-origin, so an opaque origin reaches only its own document.</summary>
+        public required Url.Origin Origin { get; set; }
 
         /// <summary>False once the realm's document stopped being fully active.</summary>
         public bool Active { get; set; } = true;
@@ -30,19 +28,19 @@ internal static class BroadcastChannelBinding
     /// <summary>Defines <c>BroadcastChannel</c> in a window realm.</summary>
     /// <param name="runtime">The window's runtime.</param>
     /// <param name="hub">The host's hub.</param>
-    /// <param name="origin">The serialized origin of the window's document, or null when it is opaque.</param>
-    public static void Install(JsRuntime runtime, BroadcastChannelHub hub, string? origin)
+    /// <param name="origin">The origin of the window's document.</param>
+    public static void Install(JsRuntime runtime, BroadcastChannelHub hub, Url.Origin origin)
     {
+        ArgumentNullException.ThrowIfNull(origin);
         var realm = runtime.Realm;
         if (Realms.TryGetValue(realm, out var existing))
         {
-            existing.Origin = origin ?? "null";
-            existing.OpaqueOrigin = new object();
+            existing.Origin = origin;
             existing.Active = true;
             return;
         }
 
-        Realms.Add(realm, new RealmChannels(hub) { Origin = origin ?? "null" });
+        Realms.Add(realm, new RealmChannels(hub) { Origin = origin });
         BroadcastChannelBindings.Install(realm);
         IdlInterfaces.RegisterWrapper<BroadcastChannel>(realm, (prototype, implementation) =>
         {
@@ -133,10 +131,9 @@ internal static partial class BroadcastChannelBindings
             var channels = BroadcastChannelBinding.Channels(realm);
             channels.Open.RemoveAll(static c => c.Closed);
             var origin = channels.Origin;
-            object key = origin == "null" ? channels.OpaqueOrigin : origin;
             var box = new StrongBox<BroadcastChannel?>();
             var loop = WindowEventLoop.For(realm);
-            var channel = channels.Hub.Open(key, origin, name, (message, from) => BroadcastChannelBinding.Deliver(realm, loop, box, message, from));
+            var channel = channels.Hub.Open(origin, name, (message, from) => BroadcastChannelBinding.Deliver(realm, loop, box, message, from));
             box.Value = channel;
             if (channels.Active)
             {
