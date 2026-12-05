@@ -165,6 +165,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     }
                     break;
                 case IdlOperation { Name: null, Special: IdlSpecialKind.Getter } when group.Exotics?.Any(e => e.Interface == bound.Name && e.IndexedGetter is not null) == true:
+                case IdlOperation { Name: null, Special: IdlSpecialKind.Setter } when group.Exotics?.Any(e => e.Interface == bound.Name && e.IndexedSetter is not null) == true:
                     // The exotic wrapper supplies the indexed properties.
                     break;
                 case IdlOperation { Name: { } name } operation:
@@ -213,19 +214,20 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         {
             Line($"        {assign}IdlInterfaces.Define<{bound.Implementation}>(realm, \"{bound.Name}\", {parent});");
         }
-        else if (constructors.Count > 1)
-        {
-            throw new InvalidOperationException($"{bound.Name}: the generator has no binding for overloaded constructors.");
-        }
         else if (Listed(group.EscapeHatches, $"{bound.Name}.constructor"))
         {
+            // Web IDL §3.7.1: the length of an overloaded constructor is the shortest required argument count.
             Record(bound.Name, "constructor", BindingKind.EscapeHatch);
-            int length = Required(constructors[0].Arguments);
-            if (!EmitCallbackConstructor(bound, constructors[0], parent, assign))
+            int length = constructors.Min(c => Required(c.Arguments));
+            if (constructors.Count > 1 || !EmitCallbackConstructor(bound, constructors[0], parent, assign))
             {
                 _escapeHatchDeclarations.Add($"private static partial Func<{bound.Implementation}> Construct{bound.Name}(JsRealm realm, JsValue[] args);");
                 Line($"        {assign}IdlInterfaces.DefineConstructible<{bound.Implementation}>(realm, \"{bound.Name}\", {parent}, {length}, args => Construct{bound.Name}(realm, args));");
             }
+        }
+        else if (constructors.Count > 1)
+        {
+            throw new InvalidOperationException($"{bound.Name}: the generator has no binding for overloaded constructors; use an escape hatch.");
         }
         else
         {

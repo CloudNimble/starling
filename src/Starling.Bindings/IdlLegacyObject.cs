@@ -16,6 +16,16 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
     internal sealed record Indexed(Func<T, int> Length, Func<JsRealm, T, int, JsValue> Get, Names? Names) : Properties(Names);
     internal sealed record Mutable(Names Names, Action<JsRealm, T, string, JsValue> Set, Action<T, string> Remove) : Properties(Names);
 
+    // Web IDL §3.9: an indexed setter receives every array index written as data.
+    internal sealed record WritableIndexed(Func<T, int> Length, Func<JsRealm, T, int, JsValue> Get, Action<JsRealm, T, uint, JsValue> Set) : Properties(Named: null);
+
+    private (Func<T, int> Length, Func<JsRealm, T, int, JsValue> Get)? IndexedAccess => properties switch
+    {
+        Indexed indexed => (indexed.Length, indexed.Get),
+        WritableIndexed writable => (writable.Length, writable.Get),
+        _ => null,
+    };
+
     private bool Shadowed(string name)
     {
         if (base.HasOwn(name))
@@ -36,11 +46,11 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
 
     public override PropertyDescriptor? GetOwnPropertyDescriptor(string name)
     {
-        if (properties is Indexed indexed && JsArray.IsArrayIndex(name, out var i))
+        if (IndexedAccess is { } indexed && JsArray.IsArrayIndex(name, out var i))
         {
             if (i <= int.MaxValue && indexed.Get(Realm, model, (int)i) is { IsNull: false } item)
             {
-                return PropertyDescriptor.Data(item, writable: false, enumerable: true, configurable: true);
+                return PropertyDescriptor.Data(item, writable: properties is WritableIndexed, enumerable: true, configurable: true);
             }
         }
         else if (properties.Named is { } named && named.Get(Realm, model, name) is { IsNull: false } value && !Shadowed(name))
@@ -57,6 +67,16 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
     // A missing index rejects writes too. By contrast, deleting it succeeds.
     private bool? DefineExotic(string name, PropertyDescriptor descriptor, bool isData)
     {
+        if (properties is WritableIndexed writable && JsArray.IsArrayIndex(name, out var index))
+        {
+            if (isData)
+            {
+                IdlInterfaces.Run(Realm, () => writable.Set(Realm, model, index, descriptor.Value));
+            }
+
+            return isData;
+        }
+
         if (properties is Indexed && JsArray.IsArrayIndex(name, out _))
         {
             return false;
@@ -97,7 +117,7 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
 
     public override bool Delete(string name)
     {
-        if (properties is Indexed indexed && JsArray.IsArrayIndex(name, out var index))
+        if (IndexedAccess is { } indexed && JsArray.IsArrayIndex(name, out var index))
         {
             return index >= indexed.Length(model);
         }
@@ -122,7 +142,7 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
 
     private IEnumerable<string> StringKeys(bool enumerableOnly)
     {
-        if (properties is Indexed indexed)
+        if (IndexedAccess is { } indexed)
         {
             var length = indexed.Length(model);
             for (int i = 0; i < length; i++)
@@ -135,7 +155,7 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
         {
             foreach (var name in named.Keys(model))
             {
-                if (!(properties is Indexed && JsArray.IsArrayIndex(name, out _)) && !Shadowed(name))
+                if (!(IndexedAccess is not null && JsArray.IsArrayIndex(name, out _)) && !Shadowed(name))
                 {
                     yield return name;
                 }
