@@ -237,4 +237,30 @@ public sealed class CssImportTests
         server.Hits("/bg.svg").Should().Be(0);
         server.Hits("/dir/bg.svg").Should().BeGreaterThan(0);
     }
+
+    [SpecFact]
+    [Spec("css-cascade-5", Import, "6.4")]
+    public async Task Font_faces_in_an_import_follow_all_of_its_conditions()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        Sheet(server, "/shown.css", "@font-face { font-family: Shown; src: url(missing.woff2); }");
+        Sheet(server, "/hidden.css", "@font-face { font-family: Hidden; src: url(missing.woff2); }");
+        Sheet(server, "/nested.css", "@import 'hidden.css' print;");
+        await using var session = await OpenAsync(server, """
+            <style>
+              @import url(/shown.css) supports(display: grid) screen;
+              @import url(/hidden.css) supports(not (display: grid)) screen;
+              @import url(/nested.css) screen;
+            </style>
+            <script>
+              window.onload = function () {
+                var families = [];
+                document.fonts.forEach(function (f) { families.push(f.family); });
+                document.getElementById('out').textContent = families.join(',');
+              };
+            </script>
+            """);
+
+        (await SettleAsync(session)).Should().Be("Shown");
+    }
 }

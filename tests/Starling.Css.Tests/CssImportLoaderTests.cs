@@ -65,6 +65,7 @@ public sealed class CssImportLoaderTests
         a.OwnerRule.Should().BeSameAs(rule);
         a.ParentStyleSheet.Should().BeSameAs(top);
         a.OwnerNode.Should().BeNull();
+        a.Media.Should().BeSameAs(rule.Media);
         a.Media.MediaText.Should().Be("screen");
         rule.LayerName.Should().Be("x");
         rule.SupportsText.Should().Be("display: grid");
