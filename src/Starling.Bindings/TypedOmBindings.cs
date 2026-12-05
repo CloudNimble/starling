@@ -90,7 +90,6 @@ internal static partial class TypedOmBindings
         return (property, values);
     }
 
-    private static partial void InstallCSSUnparsedValueIterable(JsRealm realm, JsObject prototype) => ArrayIterable(realm, prototype);
 
     private static partial Func<CssUnparsedValue> ConstructCSSUnparsedValue(JsRealm realm, JsValue[] args)
     {
@@ -225,9 +224,7 @@ internal static partial class TypedOmBindings
         return () => new CssMathClamp(lower, value, upper);
     }
 
-    private static partial void InstallCSSNumericArrayIterable(JsRealm realm, JsObject prototype) => ArrayIterable(realm, prototype);
 
-    private static partial void InstallCSSTransformValueIterable(JsRealm realm, JsObject prototype) => ArrayIterable(realm, prototype);
 
     private static partial Func<CssTransformValue> ConstructCSSTransformValue(JsRealm realm, JsValue[] args)
     {
@@ -331,17 +328,6 @@ internal static partial class TypedOmBindings
         var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "CSSMatrixComponentOptions");
         bool? is2D = IdlMarshal.DictionaryMember(realm, options, "is2D") is { IsUndefined: false } flag ? JsValue.ToBoolean(flag) : null;
         return () => new CssMatrixComponent(matrix, is2D);
-    }
-
-    // Web IDL § 3.7.9: an indexed value iterable uses the Array.prototype methods.
-    private static void ArrayIterable(JsRealm realm, JsObject prototype)
-    {
-        foreach (string name in new[] { "entries", "keys", "values", "forEach" })
-        {
-            prototype.DefineOwnProperty(name, PropertyDescriptor.Data(realm.ArrayPrototype.Get(name), writable: true, enumerable: true, configurable: true));
-        }
-
-        IdlInterfaces.ArrayValuesIterator(realm, prototype);
     }
 
     private static JsValue WrapAll(JsRealm realm, IEnumerable<CssStyleValue> values) =>

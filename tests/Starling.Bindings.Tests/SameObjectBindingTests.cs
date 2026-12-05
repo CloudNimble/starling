@@ -77,6 +77,37 @@ public sealed class SameObjectBindingTests
     }
 
     [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-iterators", "3.7.9")]
+    public void Value_iterators_over_an_indexed_getter_are_the_Array_prototype_functions()
+    {
+        Results("""
+            var div = document.body.appendChild(document.createElement('div'));
+            div.className = 'a b';
+            div.append(document.createElement('i'), 't');
+            var names = ['entries', 'keys', 'values', 'forEach'];
+            var shape = (proto, n) => {
+              var d = Object.getOwnPropertyDescriptor(proto, n);
+              return (d.value === Array.prototype[n] ? 'same' : 'other') + (d.writable ? 'w' : '') + (d.enumerable ? 'e' : '') + (d.configurable ? 'c' : '');
+            };
+            var iterator = proto => {
+              var d = Object.getOwnPropertyDescriptor(proto, Symbol.iterator);
+              return (d.value === Array.prototype[Symbol.iterator] ? 'same' : 'other') + (d.writable ? 'w' : '') + (d.enumerable ? 'e' : '') + (d.configurable ? 'c' : '');
+            };
+            [NodeList.prototype, DOMTokenList.prototype, CSSNumericArray.prototype, CSSTransformValue.prototype, CSSUnparsedValue.prototype]
+              .forEach(proto => out(names.map(n => shape(proto, n)).concat(iterator(proto)).join(' ')));
+            var seen = [];
+            div.childNodes.forEach((node, i, list) => seen.push(i + ':' + node.nodeName + ':' + (list === div.childNodes)));
+            out([seen.join(' '), [...div.childNodes.keys()].join(), [...div.classList.entries()].join('|'), [...div.classList].join()].join(' / '));
+            """).Should().Equal(
+                "samewec samewec samewec samewec samewc",
+                "samewec samewec samewec samewec samewc",
+                "samewec samewec samewec samewec samewc",
+                "samewec samewec samewec samewec samewc",
+                "samewec samewec samewec samewec samewc",
+                "0:I:true 1:#text:true / 0,1 / 0,a|1,b / a,b");
+    }
+
+    [SpecFact]
     [Spec("dom", "https://dom.spec.whatwg.org/#dom-node-childnodes", "4.4")]
     public void Reading_childNodes_of_a_large_element_does_not_copy_per_read()
     {

@@ -16,7 +16,21 @@ public abstract class Node : EventTarget
 {
     public abstract NodeKind Kind { get; }
 
-    public Node? ParentNode { get; internal set; }
+    private Node? _parentNode;
+    private bool _connected;
+    private bool _inShadowTree;
+
+    public Node? ParentNode
+    {
+        get => _parentNode;
+        internal set
+        {
+            _parentNode = value;
+            SetConnected(value is not null && value.IsConnectedToDocument);
+            SetInShadowTree(value is not null && value.IsInShadowTree);
+        }
+    }
+
     public Node? PreviousSibling { get; internal set; }
     public Node? NextSibling { get; internal set; }
     public Node? FirstChild { get; internal set; }
@@ -35,21 +49,69 @@ public abstract class Node : EventTarget
     /// not connected; incremental layout only batches mutations on connected
     /// nodes, since detached-subtree edits are subsumed when the subtree is
     /// attached and reconciled.</summary>
-    internal bool IsConnectedToDocument
+    /// <summary>DOM §4.2.2 connected: the shadow-including root is a document. Each node
+    /// keeps the answer, so a read costs the same at any depth.</summary>
+    internal bool IsConnectedToDocument => _connected || this is Document;
+
+    /// <summary>True when the root of this node is a shadow root. Each node keeps the
+    /// answer, so a read costs the same at any depth.</summary>
+    internal bool IsInShadowTree => _inShadowTree || this is ShadowRoot;
+
+    // A shadow root's own subtree keeps its answer, so the walk stops at hosts.
+    private void SetInShadowTree(bool inShadowTree)
     {
-        get
+        if (_inShadowTree == inShadowTree)
         {
-            // DOM §4.2.2: connected means the shadow-including root is a
-            // document, so a shadow root continues at its host.
-            for (Node? n = this; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
+            return;
+        }
+
+        if (FirstChild is null)
+        {
+            _inShadowTree = inShadowTree;
+            return;
+        }
+
+        var pending = new Stack<Node>();
+        pending.Push(this);
+        while (pending.TryPop(out var node))
+        {
+            node._inShadowTree = inShadowTree;
+            for (var child = node.FirstChild; child is not null; child = child.NextSibling)
             {
-                if (n is Document)
-                {
-                    return true;
-                }
+                pending.Push(child);
+            }
+        }
+    }
+
+    /// <summary>Records <paramref name="connected"/> on this node and its shadow-including
+    /// descendants, which share its shadow-including root.</summary>
+    internal void SetConnected(bool connected)
+    {
+        if (_connected == connected)
+        {
+            return;
+        }
+
+        if (FirstChild is null && this is not Element { ShadowRoot: not null })
+        {
+            _connected = connected;
+            return;
+        }
+
+        var pending = new Stack<Node>();
+        pending.Push(this);
+        while (pending.TryPop(out var node))
+        {
+            node._connected = connected;
+            for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+            {
+                pending.Push(child);
             }
 
-            return false;
+            if (node is Element { ShadowRoot: { } shadow })
+            {
+                pending.Push(shadow);
+            }
         }
     }
 
@@ -102,6 +164,26 @@ public abstract class Node : EventTarget
     // The replace variant differs only in that the replaced child does not
     // count as an existing element or doctype, and a doctype being replaced
     // may be replaced by an element.
+    // A node with no children and no shadow root is an ancestor only of itself, so
+    // appending a new node at the bottom of a deep chain does not walk the chain.
+    private bool IsHostIncludingInclusiveDescendantOf(Node node)
+    {
+        if (node.FirstChild is null && node is not Element { ShadowRoot: not null })
+        {
+            return ReferenceEquals(this, node);
+        }
+
+        for (var p = (Node?)this; p is not null; p = p.ParentNode ?? (p as ShadowRoot)?.Host)
+        {
+            if (ReferenceEquals(p, node))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void EnsureValidHierarchy(Node node, Node? child, Node? replaced)
     {
         if (this is not (Document or DocumentFragment or Element))
@@ -110,12 +192,9 @@ public abstract class Node : EventTarget
                 $"Node of type '{GetType().Name}' cannot have children");
         }
 
-        for (var p = (Node?)this; p is not null; p = p.ParentNode ?? (p as ShadowRoot)?.Host)
+        if (IsHostIncludingInclusiveDescendantOf(node))
         {
-            if (ReferenceEquals(p, node))
-            {
-                throw DomException.Create("HierarchyRequestError", "The new child element contains the parent");
-            }
+            throw DomException.Create("HierarchyRequestError", "The new child element contains the parent");
         }
 
         if (child is not null && !ReferenceEquals(child.ParentNode, this))
@@ -782,14 +861,9 @@ public abstract class Node : EventTarget
             throw DomException.Create("HierarchyRequestError", "A node cannot be its own child.");
         }
 
-        for (var ancestor = ParentNode ?? (this as ShadowRoot)?.Host;
-             ancestor is not null;
-             ancestor = ancestor.ParentNode ?? (ancestor as ShadowRoot)?.Host)
+        if (IsHostIncludingInclusiveDescendantOf(child))
         {
-            if (ancestor == child)
-            {
-                throw DomException.Create("HierarchyRequestError", "A node cannot be inserted into one of its descendants.");
-            }
+            throw DomException.Create("HierarchyRequestError", "A node cannot be inserted into one of its descendants.");
         }
 
         if (child is DocumentFragment fragment)
@@ -1556,6 +1630,20 @@ public abstract class Node : EventTarget
                 AppendChild(document is null
                     ? new Text(value)
                     : document.CreateTextNode(value));
+            }
+        }
+    }
+
+    /// <summary>DOM §4.4 <c>textContent</c>: null for a document or doctype, whose setter
+    /// changes nothing. <see cref="TextContent"/> gives a document its descendant text.</summary>
+    public string? DomTextContent
+    {
+        get => this is Document or DocumentType ? null : TextContent;
+        set
+        {
+            if (this is not (Document or DocumentType))
+            {
+                TextContent = value;
             }
         }
     }

@@ -74,7 +74,7 @@ public sealed class InputValueBindingTests
             q.value = 'hello world';
             q.setSelectionRange(6, 11);
             var valid = q.checkValidity();
-            result = invalid + '|' + valid + '|' + q.selectionStart + ':' + q.selectionEnd + '|' + f.serialize();
+            result = invalid + '|' + valid + '|' + q.selectionStart + ':' + q.selectionEnd + '|' + new URLSearchParams(new FormData(f));
         """).AsString.Should().Be("false|true|6:11|q=hello+world");
     }
 
@@ -92,7 +92,7 @@ public sealed class InputValueBindingTests
             var select = document.querySelector('select');
             agree.checked = true;
             select.value = 'air';
-            result = document.getElementById('f').serialize();
+            result = String(new URLSearchParams(new FormData(document.getElementById('f'))));
         """).AsString.Should().Be("agree=yes&ship=air");
     }
 
