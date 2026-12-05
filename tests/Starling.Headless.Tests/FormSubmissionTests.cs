@@ -133,6 +133,32 @@ public sealed class FormSubmissionTests
     }
 
     [TestMethod]
+    public async Task A_formdata_listener_changes_the_submitted_entries()
+    {
+        var results = Page("results.html", "<!doctype html><title>Results</title>");
+        var url = Page("f.html", """
+            <!doctype html><title>Search</title>
+            <form id=f action="results.html">
+              <input name="q" aria-label="Query" value="cats">
+              <input name="drop" aria-label="Drop" value="x">
+              <button>Search</button>
+            </form>
+            <script>
+            document.getElementById('f').addEventListener('formdata', function (e) {
+              e.formData.delete('drop');
+              e.formData.append('extra', '1');
+            });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Search"), CancellationToken.None));
+
+        after.Url.Should().Be(results + "?q=cats&extra=1");
+    }
+
+    [TestMethod]
     public async Task A_dialog_form_inside_an_open_dialog_closes_it_with_the_submitter_value()
     {
         using var driver = NewDriver();

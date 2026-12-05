@@ -28,6 +28,10 @@ internal sealed class FormControlState
     /// tried to submit the form, false again after a reset.</summary>
     public bool UserValidity { get; set; }
 
+    /// <summary>A form's constructing entry list flag, set while its formdata
+    /// event dispatches.</summary>
+    public bool ConstructingEntryList { get; set; }
+
     /// <summary>The output element's default value override, set once script assigned its value.</summary>
     public string? OutputDefaultOverride { get; set; }
 

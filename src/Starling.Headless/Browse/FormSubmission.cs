@@ -40,7 +40,11 @@ internal abstract record FormSubmission
 
         // A dialog-method submission closes its dialog in Starling DOM and never reaches here.
         var post = string.Equals(Attribute(submitter, form, "formmethod", "method"), "post", StringComparison.OrdinalIgnoreCase);
-        var entries = HtmlFormControls.ConstructEntryList(form, submitter);
+        if (HtmlFormControls.ConstructEntryList(form, submitter) is not { } entries)
+        {
+            return new Refused("the form is already building its entries.");
+        }
+
         return actionUri.Scheme switch
         {
             "http" or "https" when post => new Post(action, Encode(entries, Attribute(submitter, form, "formenctype", "enctype"))),
