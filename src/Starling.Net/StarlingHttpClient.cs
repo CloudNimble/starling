@@ -329,6 +329,9 @@ public sealed class StarlingHttpClientOptions
     public IReadOnlyList<string> AlpnProtocols { get; init; } = ["h2", "http/1.1"];
     public CookieJar? CookieJar { get; init; }
 
+    /// <summary>The clock of the CORS-preflight cache.</summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// Optional logger factory. When set, the client emits per-request log
     /// messages. Tracing spans and metrics are always emitted via

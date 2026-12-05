@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
+using Microsoft.Extensions.Logging;
+using Starling.Common;
+using Starling.Common.Diagnostics;
+using Starling.Net.Fetch;
+using Starling.Net.Http;
+using Starling.Url;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Net;
+
+internal static partial class StarlingHttpClientLog
+{
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Fetch of {Url} blocked: {Reason}")]
+    public static partial void RequestBlocked(ILogger logger, string url, string reason);
+}
+
+public sealed partial class StarlingHttpClient
+{
+    private const int MaxRedirects = 20;
+    private const int DefaultPreflightMaxAgeSeconds = 5;
+
+    private CorsPreflightCache? _preflightCache;
+
+    private CorsPreflightCache PreflightCache =>
+        LazyInitializer.EnsureInitialized(ref _preflightCache, () => new CorsPreflightCache(_options.TimeProvider));
+
+    /// <summary>
+    /// Runs the Fetch Standard's fetch for <paramref name="request"/>: mode and
+    /// CORS rules, a CORS preflight when one is needed, the credentials mode,
+    /// referrer policy, up to 20 redirects with their per-hop rules, and
+    /// Subresource Integrity. The response is filtered for its type, and its
+    /// body is still arriving unless integrity metadata required reading it.
+    /// </summary>
+    /// <remarks>Cancelling <paramref name="ct"/> throws
+    /// <see cref="OperationCanceledException"/>. Page subresource loads use
+    /// <see cref="SendAsync"/>, which applies none of these rules.</remarks>
+    public Task<Result<NetworkResponse, FetchFailure>> FetchAsync(NetworkRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new FetchRun(this, request).RunAsync(ct);
+    }
+
+    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request)
+    {
+        private readonly HttpHeaders _headers = request.Headers.Clone();
+        private readonly List<StarlingUrl> _urlList = [request.Url];
+        private string _method = request.Method;
+        private ReadOnlyMemory<byte>? _body = request.Body;
+        private ReferrerPolicy _referrerPolicy = request.ReferrerPolicy == ReferrerPolicy.Unset ? Referrers.DefaultPolicy : request.ReferrerPolicy;
+        private Tainting _tainting = Tainting.Basic;
+        private bool _taintedOrigin;
+
+        private StarlingUrl Current => _urlList[^1];
+
+        private string SerializedOrigin => _taintedOrigin ? "null" : request.Origin;
+
+        private bool CredentialsIncluded =>
+            request.Credentials == RequestCredentials.Include
+            || (request.Credentials == RequestCredentials.SameOrigin && _tainting == Tainting.Basic);
+
+        public async Task<Result<NetworkResponse, FetchFailure>> RunAsync(CancellationToken ct)
+        {
+            if (!_headers.Contains("Accept"))
+            {
+                _headers.Set("Accept", "*/*");
+            }
+
+            while (true)
+            {
+                if (MainFetchRefusal() is { } refusal)
+                {
+                    return Blocked(refusal);
+                }
+
+                if (Current.IsData)
+                {
+                    return DataResponse();
+                }
+
+                if (_tainting == Tainting.Cors && NeedsPreflight() && await PreflightAsync(ct).ConfigureAwait(false) is { } preflightFailure)
+                {
+                    return Result<NetworkResponse, FetchFailure>.Err(preflightFailure);
+                }
+
+                var sent = await client.OpenStreamAsync(new HttpRequest(_method, Current, HopHeaders(), _body ?? default), CredentialsIncluded, ct)
+                    .ConfigureAwait(false);
+                if (sent.IsErr)
+                {
+                    return Transport(sent.Error);
+                }
+
+                var response = sent.Value;
+                if (_tainting == Tainting.Cors && !CorsCheck.Passes(response.Headers, SerializedOrigin, CredentialsIncluded))
+                {
+                    await response.DisposeAsync().ConfigureAwait(false);
+                    return Blocked($"The response has no Access-Control-Allow-Origin header that allows origin '{SerializedOrigin}'.");
+                }
+
+                if (response.StatusCode is not (301 or 302 or 303 or 307 or 308)
+                    || response.Headers.GetAll("Location") is not [var location])
+                {
+                    return await FinalAsync(response, ResponseTypeFor(_tainting), ct).ConfigureAwait(false);
+                }
+
+                if (UrlParser.Parse(location, Current) is not { IsOk: true } parsed)
+                {
+                    await response.DisposeAsync().ConfigureAwait(false);
+                    return Blocked($"The redirect location '{location}' is not a valid URL.");
+                }
+
+                var locationUrl = parsed.Value.Fragment is null ? parsed.Value with { Fragment = Current.Fragment } : parsed.Value;
+                switch (request.Redirect)
+                {
+                    case RequestRedirect.Error:
+                        await response.DisposeAsync().ConfigureAwait(false);
+                        return Blocked("The request's redirect mode is 'error' and the response redirects.");
+                    case RequestRedirect.Manual:
+                        return await FinalAsync(response, ResponseType.OpaqueRedirect, ct).ConfigureAwait(false);
+                }
+
+                var redirectRefusal = Redirect(response.StatusCode, locationUrl, response.Headers);
+                await response.DisposeAsync().ConfigureAwait(false);
+                if (redirectRefusal is not null)
+                {
+                    return Blocked(redirectRefusal);
+                }
+            }
+        }
+
+        /// <summary>The checks of "main fetch" that pick the response tainting
+        /// for the current URL. Returns why the request is refused, or null.</summary>
+        private string? MainFetchRefusal()
+        {
+            if (request.Mode == RequestMode.Navigate)
+            {
+                return "A script cannot make a navigation request.";
+            }
+
+            if (Current.IsData)
+            {
+                return null;
+            }
+
+            if (_tainting == Tainting.Basic && Referrers.SameOrigin(UrlComponents.Origin(Current), request.Origin))
+            {
+                return Current.IsHttp || Current.IsHttps ? null : $"The scheme '{Current.Scheme}' is not supported.";
+            }
+
+            switch (request.Mode)
+            {
+                case RequestMode.SameOrigin:
+                    return $"The request's mode is 'same-origin' and '{Current}' is cross-origin.";
+                case RequestMode.NoCors:
+                    if (request.Redirect != RequestRedirect.Follow)
+                    {
+                        return "A 'no-cors' request must follow redirects.";
+                    }
+
+                    _tainting = Tainting.Opaque;
+                    break;
+                default:
+                    _tainting = Tainting.Cors;
+                    break;
+            }
+
+            return Current.IsHttp || Current.IsHttps ? null : $"The scheme '{Current.Scheme}' is not supported for a cross-origin request.";
+        }
+
+        /// <summary>The headers of one hop: the author's headers plus
+        /// <c>Referer</c>, <c>Origin</c> and the cache mode's headers.</summary>
+        private HttpHeaders HopHeaders()
+        {
+            var headers = _headers.Clone();
+            if (Referrers.Determine(_referrerPolicy, request.Referrer, Current) is { } referer)
+            {
+                headers.Set("Referer", referer);
+            }
+
+            if (OriginHeader() is { } origin)
+            {
+                headers.Set("Origin", origin);
+            }
+
+            if (request.Cache == RequestCache.NoCache && !headers.Contains("Cache-Control"))
+            {
+                headers.Set("Cache-Control", "max-age=0");
+            }
+
+            if (request.Cache is RequestCache.NoStore or RequestCache.Reload)
+            {
+                if (!headers.Contains("Pragma"))
+                {
+                    headers.Set("Pragma", "no-cache");
+                }
+
+                if (!headers.Contains("Cache-Control"))
+                {
+                    headers.Set("Cache-Control", "no-cache");
+                }
+            }
+
+            return headers;
+        }
+
+        /// <summary>"Append a request Origin header": the value, or null for none.</summary>
+        private string? OriginHeader()
+        {
+            if (_tainting == Tainting.Cors)
+            {
+                return SerializedOrigin;
+            }
+
+            if (_method is "GET" or "HEAD")
+            {
+                return null;
+            }
+
+            if (request.Mode == RequestMode.Cors)
+            {
+                return SerializedOrigin;
+            }
+
+            var originIsHttps = request.Origin.StartsWith("https:", StringComparison.Ordinal);
+            return _referrerPolicy switch
+            {
+                ReferrerPolicy.NoReferrer => "null",
+                ReferrerPolicy.NoReferrerWhenDowngrade or ReferrerPolicy.StrictOrigin or ReferrerPolicy.StrictOriginWhenCrossOrigin
+                    when originIsHttps && !Current.IsHttps => "null",
+                ReferrerPolicy.SameOrigin when !Referrers.SameOrigin(request.Origin, UrlComponents.Origin(Current)) => "null",
+                _ => SerializedOrigin,
+            };
+        }
+
+        private bool NeedsPreflight()
+        {
+            if (!request.UnsafeRequest)
+            {
+                return false;
+            }
+
+            var unsafeNames = FetchHeaderRules.CorsUnsafeRequestHeaderNames(_headers);
+            if (FetchHeaderRules.IsCorsSafelistedMethod(_method) && unsafeNames.Count == 0)
+            {
+                return false;
+            }
+
+            var cache = client.PreflightCache;
+            var origin = SerializedOrigin;
+            var url = Current.ToString();
+            var credentials = request.Credentials == RequestCredentials.Include;
+            if (!FetchHeaderRules.IsCorsSafelistedMethod(_method) && !cache.MatchesMethod(origin, url, credentials, _method))
+            {
+                return true;
+            }
+
+            foreach (var name in unsafeNames)
+            {
+                if (!cache.MatchesHeader(origin, url, credentials, name))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>"CORS-preflight fetch" (§4.9). Returns the network error, or
+        /// null when the actual request may go ahead.</summary>
+        private async Task<FetchFailure?> PreflightAsync(CancellationToken ct)
+        {
+            var unsafeNames = FetchHeaderRules.CorsUnsafeRequestHeaderNames(_headers);
+            var headers = new HttpHeaders();
+            headers.Set("Accept", "*/*");
+            headers.Set("Access-Control-Request-Method", _method);
+            if (unsafeNames.Count > 0)
+            {
+                headers.Set("Access-Control-Request-Headers", string.Join(',', unsafeNames));
+            }
+
+            headers.Set("Origin", SerializedOrigin);
+            if (Referrers.Determine(_referrerPolicy, request.Referrer, Current) is { } referer)
+            {
+                headers.Set("Referer", referer);
+            }
+
+            var sent = await client.OpenStreamAsync(new HttpRequest("OPTIONS", Current, headers), includeCredentials: false, ct).ConfigureAwait(false);
+            if (sent.IsErr)
+            {
+                return client.Fail(Current, new FetchFailure(FetchFailureKind.Transport, $"The CORS preflight failed: {sent.Error}."));
+            }
+
+            await using var response = sent.Value;
+            var credentials = request.Credentials == RequestCredentials.Include;
+            if (!CorsCheck.Passes(response.Headers, SerializedOrigin, credentials))
+            {
+                return BlockedFailure("The CORS preflight response does not allow this origin.");
+            }
+
+            if (response.StatusCode is < 200 or > 299)
+            {
+                return BlockedFailure($"The CORS preflight response has status {response.StatusCode}.");
+            }
+
+            var methods = FetchHeaderRules.ExtractListValues(response.Headers, "Access-Control-Allow-Methods");
+            var headerNames = FetchHeaderRules.ExtractListValues(response.Headers, "Access-Control-Allow-Headers");
+            if (!methods.TrueForAll(FetchHeaderRules.IsMethod) || !headerNames.TrueForAll(FetchHeaderRules.IsMethod))
+            {
+                return BlockedFailure("The CORS preflight response has an invalid allow list.");
+            }
+
+            if (!methods.Contains(_method) && !FetchHeaderRules.IsCorsSafelistedMethod(_method) && (credentials || !methods.Contains("*")))
+            {
+                return BlockedFailure($"Method {_method} is not allowed by Access-Control-Allow-Methods.");
+            }
+
+            if (_headers.Contains("Authorization") && !headerNames.Exists(n => n.Equals("authorization", StringComparison.OrdinalIgnoreCase)))
+            {
+                return BlockedFailure("Request header 'authorization' is not allowed by Access-Control-Allow-Headers.");
+            }
+
+            foreach (var name in unsafeNames)
+            {
+                if (!headerNames.Exists(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)) && (credentials || !headerNames.Contains("*")))
+                {
+                    return BlockedFailure($"Request header '{name}' is not allowed by Access-Control-Allow-Headers.");
+                }
+            }
+
+            var maxAge = response.Headers.GetAll("Access-Control-Max-Age") is [var value]
+                && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+                ? seconds
+                : DefaultPreflightMaxAgeSeconds;
+            var cache = client.PreflightCache;
+            var origin = SerializedOrigin;
+            var url = Current.ToString();
+            foreach (var method in methods)
+            {
+                cache.AddMethod(origin, url, credentials, method, maxAge);
+            }
+
+            foreach (var name in headerNames)
+            {
+                cache.AddHeader(origin, url, credentials, name, maxAge);
+            }
+
+            return null;
+        }
+
+        /// <summary>"HTTP-redirect fetch" steps that change the request before
+        /// the next hop. Returns why the redirect is refused, or null.</summary>
+        private string? Redirect(int status, StarlingUrl location, HttpHeaders responseHeaders)
+        {
+            if (!location.IsHttp && !location.IsHttps)
+            {
+                return $"The redirect to '{location.Scheme}:' is not an HTTP(S) URL.";
+            }
+
+            if (_urlList.Count - 1 >= MaxRedirects)
+            {
+                return "The request was redirected too many times.";
+            }
+
+            var locationOrigin = UrlComponents.Origin(location);
+            var hasCredentials = !string.IsNullOrEmpty(location.Username) || !string.IsNullOrEmpty(location.Password);
+            if (hasCredentials && request.Mode == RequestMode.Cors && !Referrers.SameOrigin(request.Origin, locationOrigin))
+            {
+                return "A cross-origin redirect URL includes credentials.";
+            }
+
+            if (hasCredentials && _tainting == Tainting.Cors)
+            {
+                return "A CORS redirect URL includes credentials.";
+            }
+
+            var currentOrigin = UrlComponents.Origin(Current);
+            if (!Referrers.SameOrigin(locationOrigin, currentOrigin) && !Referrers.SameOrigin(request.Origin, currentOrigin))
+            {
+                _taintedOrigin = true;
+            }
+
+            if ((status is 301 or 302 && _method == "POST") || (status == 303 && _method is not ("GET" or "HEAD")))
+            {
+                _method = "GET";
+                _body = null;
+                foreach (var name in FetchHeaderRules.RequestBodyHeaderNames)
+                {
+                    _headers.RemoveAll(name);
+                }
+            }
+
+            if (!Referrers.SameOrigin(currentOrigin, locationOrigin))
+            {
+                _headers.RemoveAll("Authorization");
+            }
+
+            _urlList.Add(location);
+            if (Referrers.ParseHeader(responseHeaders) is not ReferrerPolicy.Unset and var policy)
+            {
+                _referrerPolicy = policy;
+            }
+
+            return null;
+        }
+
+        private async Task<Result<NetworkResponse, FetchFailure>> FinalAsync(HttpStreamResponse response, ResponseType type, CancellationToken ct)
+        {
+            var opaque = type is ResponseType.Opaque or ResponseType.OpaqueRedirect;
+            if (request.Integrity.Length > 0 && opaque)
+            {
+                await response.DisposeAsync().ConfigureAwait(false);
+                return Blocked("An opaque response cannot be checked against the request's integrity metadata.");
+            }
+
+            var nullBody = opaque || _method == "HEAD" || response.StatusCode is 101 or 103 or 204 or 205 or 304;
+            Stream? body = nullBody ? null : response.Body;
+            IAsyncDisposable? owner = response;
+            if (nullBody || request.Integrity.Length > 0)
+            {
+                owner = null;
+                byte[] bytes = [];
+                if (body is not null)
+                {
+                    using var buffer = new MemoryStream();
+                    await body.CopyToAsync(buffer, ct).ConfigureAwait(false);
+                    bytes = buffer.ToArray();
+                    body = new MemoryStream(bytes, writable: false);
+                }
+
+                await response.DisposeAsync().ConfigureAwait(false);
+                if (request.Integrity.Length > 0 && !Integrity.Matches(bytes, request.Integrity))
+                {
+                    return Blocked("The response does not match the request's integrity metadata.");
+                }
+            }
+
+            var result = type switch
+            {
+                ResponseType.Opaque => new NetworkResponse(type, 0, "", new HttpHeaders(), [], null, null),
+                ResponseType.OpaqueRedirect => new NetworkResponse(type, 0, "", new HttpHeaders(), [.. _urlList], null, null),
+                ResponseType.Cors => new NetworkResponse(type, response.StatusCode, response.ReasonPhrase, CorsHeaders(response.Headers),
+                    [.. _urlList], body, owner),
+                _ => new NetworkResponse(type, response.StatusCode, response.ReasonPhrase, BasicHeaders(response.Headers),
+                    [.. _urlList], body, owner),
+            };
+            return Result<NetworkResponse, FetchFailure>.Ok(result);
+        }
+
+        private Result<NetworkResponse, FetchFailure> DataResponse()
+        {
+            if (!DataUrl.TryDecode(Current, out var payload))
+            {
+                return Blocked("The data: URL is invalid.");
+            }
+
+            var headers = new HttpHeaders();
+            headers.Set("Content-Type", payload.MediaType);
+            Stream? body = _method == "HEAD" ? null : new MemoryStream(payload.Bytes, writable: false);
+            if (request.Integrity.Length > 0 && !Integrity.Matches(payload.Bytes, request.Integrity))
+            {
+                return Blocked("The response does not match the request's integrity metadata.");
+            }
+
+            return Result<NetworkResponse, FetchFailure>.Ok(
+                new NetworkResponse(ResponseType.Basic, 200, "OK", headers, [.. _urlList], body, owner: null));
+        }
+
+        private static HttpHeaders BasicHeaders(HttpHeaders headers)
+        {
+            var filtered = new HttpHeaders();
+            foreach (var (name, value) in headers)
+            {
+                if (!FetchHeaderRules.IsForbiddenResponseHeaderName(name))
+                {
+                    filtered.Add(name, value);
+                }
+            }
+
+            return filtered;
+        }
+
+        private HttpHeaders CorsHeaders(HttpHeaders headers)
+        {
+            var exposed = FetchHeaderRules.ExtractListValues(headers, "Access-Control-Expose-Headers");
+            var exposeAll = request.Credentials != RequestCredentials.Include && exposed.Contains("*");
+            var filtered = new HttpHeaders();
+            foreach (var (name, value) in headers)
+            {
+                if (FetchHeaderRules.IsForbiddenResponseHeaderName(name))
+                {
+                    continue;
+                }
+
+                if (exposeAll || FetchHeaderRules.IsCorsSafelistedResponseHeaderName(name, exposed))
+                {
+                    filtered.Add(name, value);
+                }
+            }
+
+            return filtered;
+        }
+
+        private static ResponseType ResponseTypeFor(Tainting tainting) => tainting switch
+        {
+            Tainting.Cors => ResponseType.Cors,
+            Tainting.Opaque => ResponseType.Opaque,
+            _ => ResponseType.Basic,
+        };
+
+        private Result<NetworkResponse, FetchFailure> Blocked(string reason) =>
+            Result<NetworkResponse, FetchFailure>.Err(BlockedFailure(reason));
+
+        private FetchFailure BlockedFailure(string reason) =>
+            client.Fail(Current, new FetchFailure(FetchFailureKind.Blocked, reason));
+
+        private Result<NetworkResponse, FetchFailure> Transport(NetworkError error) =>
+            Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, $"The request failed: {error}."));
+    }
+
+    private FetchFailure Fail(StarlingUrl url, FetchFailure failure)
+    {
+        if (failure.Kind == FetchFailureKind.Blocked)
+        {
+            StarlingTelemetry.Counter("net.fetch.blocked", 1);
+            StarlingHttpClientLog.RequestBlocked(_log, url.ToString(), failure.Message);
+        }
+
+        return failure;
+    }
+
+    /// <summary>A request's response tainting.</summary>
+    private enum Tainting
+    {
+        Basic,
+        Cors,
+        Opaque,
+    }
+}
