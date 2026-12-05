@@ -22,6 +22,7 @@ public static class NodeClone
         return source switch
         {
             Element el when doc is not null => CloneElement(doc, el),
+            Element el when el.Namespace != Element.HtmlNamespace => Element.CreateNamespaced(el.Namespace, el.TagName),
             Element el => new Element(el.TagName, el.Namespace),
             CData cd => doc?.CreateCDataSection(cd.Data) ?? new CData(cd.Data),
             Text t => doc?.CreateTextNode(t.Data) ?? new Text(t.Data),

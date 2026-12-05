@@ -602,6 +602,8 @@ public sealed class Document : Node
     {
         Element e = IsHtmlTemplate(tagName, @namespace)
             ? new HtmlTemplateElement(tagName, @namespace)
+            : @namespace == Svg.SvgElement.SvgNamespace
+            ? Element.CreateNamespaced(@namespace, tagName)
             : new Element(tagName, @namespace);
         e.OwnerDocument = this;
         return e;
