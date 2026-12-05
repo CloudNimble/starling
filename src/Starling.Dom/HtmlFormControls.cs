@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Starling.Dom;
@@ -610,7 +611,52 @@ public static class HtmlFormControls
     }
 
     private static string OptionValue(Element option)
-        => option.GetAttribute("value") ?? option.TextContent.Trim();
+        => option.GetAttribute("value") ?? OptionText(option);
+
+    /// <summary>HTML §4.10.10: the option's text, which skips script elements
+    /// and strips and collapses ASCII whitespace.</summary>
+    public static string OptionText(Element option)
+    {
+        var text = new StringBuilder();
+        AppendOptionText(option, text);
+        var result = new StringBuilder(text.Length);
+        foreach (char c in text.ToString())
+        {
+            if (c is ' ' or '\t' or '\n' or '\f' or '\r')
+            {
+                if (result.Length > 0 && result[^1] != ' ')
+                {
+                    result.Append(' ');
+                }
+            }
+            else
+            {
+                result.Append(c);
+            }
+        }
+
+        return result.ToString().TrimEnd(' ');
+    }
+
+    private static void AppendOptionText(Node node, StringBuilder text)
+    {
+        for (var child = node.FirstChild; child is not null; child = child.NextSibling)
+        {
+            if (child is Text t)
+            {
+                text.Append(t.Data);
+            }
+            else if (child is Element { LocalName: "script" } script
+                && script.Namespace is Element.HtmlNamespace or "http://www.w3.org/2000/svg")
+            {
+                continue;
+            }
+            else
+            {
+                AppendOptionText(child, text);
+            }
+        }
+    }
 
     private static Node Root(Node node)
     {

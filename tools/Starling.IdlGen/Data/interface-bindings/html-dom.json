@@ -7,7 +7,6 @@
     { "interface": "Document", "members": ["implementation", "createElement", "createElementNS", "createAttribute", "createAttributeNS", "createCDATASection", "createEvent", "adoptNode", "importNode", "head", "body", "activeElement", "title", "URL", "documentURI", "domain", "referrer", "lastModified", "dir", "location", "defaultView", "characterSet", "charset", "inputEncoding", "readyState", "compatMode", "hidden", "visibilityState", "hasFocus", "styleSheets", "getAnimations", "images", "forms", "scripts", "embeds", "plugins", "links", "anchors", "getElementsByName", "scrollingElement", "elementFromPoint"] },
     { "interface": "Element", "members": ["cloneNode", "innerHTML", "outerHTML", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "getAttributeNode", "getAttributeNodeNS", "setAttributeNode", "setAttributeNodeNS", "removeAttributeNode", "getBoundingClientRect", "getClientRects", "checkVisibility", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft", "scroll", "scrollTo", "scrollBy", "scrollIntoView", "computedStyleMap", "animate", "getAnimations"] },
     { "interface": "ShadowRoot", "members": ["mode", "delegatesFocus", "slotAssignment", "clonable", "serializable", "host", "innerHTML"] },
-    { "interface": "HTMLButtonElement", "members": ["type"] },
     { "interface": "HTMLElement", "target": "Element", "members": ["focus", "blur", "click", "innerText", "style", "attributeStyleMap", "dataset", "offsetLeft", "offsetTop", "offsetWidth", "offsetHeight"] },
     { "interface": "HTMLInputElement", "target": "Element", "members": ["value", "checked", "disabled", "form", "willValidate", "validity", "validationMessage", "selectionStart", "selectionEnd", "setSelectionRange", "checkValidity", "reportValidity", "setCustomValidity"] },
     { "interface": "HTMLSelectElement", "target": "Element", "members": ["selectedIndex"] },
@@ -35,7 +34,7 @@
   ],
   "implementedAs": {
     "StylePropertyMap.size": "InlinePropertyCount", "StylePropertyMap.has": "HasStyleProperty", "StylePropertyMap.delete": "DeleteStyleProperty", "StylePropertyMap.clear": "ClearStyle",
-    "HTMLButtonElement.type": "ButtonType", "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
+    "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
     "HTMLInputElement.reportValidity": "CheckValidity", "HTMLInputElement.selectionStart": "ControlSelectionStart", "HTMLInputElement.selectionEnd": "ControlSelectionEnd", "HTMLTemplateElement.content": "TemplateContent"
   },
   "notImplemented": []

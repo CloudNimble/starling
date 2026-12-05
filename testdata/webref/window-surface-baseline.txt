@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 155 of 492
-# members: 1680 of 4214
+# members: 1732 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -145,8 +145,10 @@ Document.prototype.URL
 Document.prototype.activeElement
 Document.prototype.adoptNode
 Document.prototype.adoptedStyleSheets
+Document.prototype.alinkColor
 Document.prototype.anchors
 Document.prototype.append
+Document.prototype.bgColor
 Document.prototype.body
 Document.prototype.characterSet
 Document.prototype.charset
@@ -177,6 +179,7 @@ Document.prototype.documentURI
 Document.prototype.domain
 Document.prototype.elementFromPoint
 Document.prototype.embeds
+Document.prototype.fgColor
 Document.prototype.firstElementChild
 Document.prototype.fonts
 Document.prototype.forms
@@ -196,6 +199,7 @@ Document.prototype.importNode
 Document.prototype.inputEncoding
 Document.prototype.lastElementChild
 Document.prototype.lastModified
+Document.prototype.linkColor
 Document.prototype.links
 Document.prototype.onabort
 Document.prototype.onanimationcancel
@@ -312,6 +316,7 @@ Document.prototype.scrollingElement
 Document.prototype.styleSheets
 Document.prototype.title
 Document.prototype.visibilityState
+Document.prototype.vlinkColor
 DocumentFragment
 DocumentFragment.prototype.append
 DocumentFragment.prototype.childElementCount
@@ -505,33 +510,56 @@ HTMLAnchorElement
 HTMLAnchorElement.prototype.charset
 HTMLAnchorElement.prototype.coords
 HTMLAnchorElement.prototype.download
+HTMLAnchorElement.prototype.hash
+HTMLAnchorElement.prototype.host
+HTMLAnchorElement.prototype.hostname
+HTMLAnchorElement.prototype.href
 HTMLAnchorElement.prototype.hreflang
 HTMLAnchorElement.prototype.name
+HTMLAnchorElement.prototype.origin
+HTMLAnchorElement.prototype.password
+HTMLAnchorElement.prototype.pathname
 HTMLAnchorElement.prototype.ping
+HTMLAnchorElement.prototype.port
+HTMLAnchorElement.prototype.protocol
 HTMLAnchorElement.prototype.referrerPolicy
 HTMLAnchorElement.prototype.rel
 HTMLAnchorElement.prototype.relList
 HTMLAnchorElement.prototype.rev
+HTMLAnchorElement.prototype.search
 HTMLAnchorElement.prototype.shape
 HTMLAnchorElement.prototype.target
 HTMLAnchorElement.prototype.type
+HTMLAnchorElement.prototype.username
 HTMLAreaElement
 HTMLAreaElement.prototype.alt
 HTMLAreaElement.prototype.coords
 HTMLAreaElement.prototype.download
+HTMLAreaElement.prototype.hash
+HTMLAreaElement.prototype.host
+HTMLAreaElement.prototype.hostname
+HTMLAreaElement.prototype.href
 HTMLAreaElement.prototype.hreflang
 HTMLAreaElement.prototype.noHref
+HTMLAreaElement.prototype.origin
+HTMLAreaElement.prototype.password
+HTMLAreaElement.prototype.pathname
 HTMLAreaElement.prototype.ping
+HTMLAreaElement.prototype.port
+HTMLAreaElement.prototype.protocol
 HTMLAreaElement.prototype.referrerPolicy
 HTMLAreaElement.prototype.rel
 HTMLAreaElement.prototype.relList
+HTMLAreaElement.prototype.search
 HTMLAreaElement.prototype.shape
 HTMLAreaElement.prototype.target
 HTMLAreaElement.prototype.type
+HTMLAreaElement.prototype.username
 HTMLAudioElement
 HTMLBRElement
 HTMLBRElement.prototype.clear
 HTMLBaseElement
+HTMLBaseElement.prototype.href
 HTMLBaseElement.prototype.target
 HTMLBodyElement
 HTMLBodyElement.prototype.aLink
@@ -561,6 +589,7 @@ HTMLBodyElement.prototype.vLink
 HTMLButtonElement
 HTMLButtonElement.prototype.commandForElement
 HTMLButtonElement.prototype.disabled
+HTMLButtonElement.prototype.formAction
 HTMLButtonElement.prototype.formEnctype
 HTMLButtonElement.prototype.formMethod
 HTMLButtonElement.prototype.formNoValidate
@@ -570,6 +599,8 @@ HTMLButtonElement.prototype.popoverTargetElement
 HTMLButtonElement.prototype.type
 HTMLButtonElement.prototype.value
 HTMLCanvasElement
+HTMLCanvasElement.prototype.height
+HTMLCanvasElement.prototype.width
 HTMLCollection
 HTMLDListElement
 HTMLDListElement.prototype.compact
@@ -596,6 +627,7 @@ HTMLElement.prototype.hidden
 HTMLElement.prototype.inert
 HTMLElement.prototype.inputMode
 HTMLElement.prototype.lang
+HTMLElement.prototype.nonce
 HTMLElement.prototype.onabort
 HTMLElement.prototype.onanimationcancel
 HTMLElement.prototype.onanimationend
@@ -713,6 +745,7 @@ HTMLFontElement.prototype.face
 HTMLFontElement.prototype.size
 HTMLFormElement
 HTMLFormElement.prototype.acceptCharset
+HTMLFormElement.prototype.action
 HTMLFormElement.prototype.autocomplete
 HTMLFormElement.prototype.encoding
 HTMLFormElement.prototype.enctype
@@ -777,6 +810,7 @@ HTMLIFrameElement.prototype.referrerPolicy
 HTMLIFrameElement.prototype.sandbox
 HTMLIFrameElement.prototype.scrolling
 HTMLIFrameElement.prototype.src
+HTMLIFrameElement.prototype.srcdoc
 HTMLIFrameElement.prototype.width
 HTMLImageElement
 HTMLImageElement.prototype.align
@@ -785,6 +819,7 @@ HTMLImageElement.prototype.border
 HTMLImageElement.prototype.controls
 HTMLImageElement.prototype.crossOrigin
 HTMLImageElement.prototype.decoding
+HTMLImageElement.prototype.height
 HTMLImageElement.prototype.hspace
 HTMLImageElement.prototype.isMap
 HTMLImageElement.prototype.longDesc
@@ -796,19 +831,23 @@ HTMLImageElement.prototype.src
 HTMLImageElement.prototype.srcset
 HTMLImageElement.prototype.useMap
 HTMLImageElement.prototype.vspace
+HTMLImageElement.prototype.width
 HTMLInputElement
 HTMLInputElement.prototype.accept
 HTMLInputElement.prototype.align
 HTMLInputElement.prototype.alpha
 HTMLInputElement.prototype.alt
+HTMLInputElement.prototype.autocomplete
 HTMLInputElement.prototype.defaultChecked
 HTMLInputElement.prototype.defaultValue
 HTMLInputElement.prototype.dirName
 HTMLInputElement.prototype.disabled
+HTMLInputElement.prototype.formAction
 HTMLInputElement.prototype.formEnctype
 HTMLInputElement.prototype.formMethod
 HTMLInputElement.prototype.formNoValidate
 HTMLInputElement.prototype.formTarget
+HTMLInputElement.prototype.height
 HTMLInputElement.prototype.max
 HTMLInputElement.prototype.maxLength
 HTMLInputElement.prototype.min
@@ -825,6 +864,7 @@ HTMLInputElement.prototype.src
 HTMLInputElement.prototype.step
 HTMLInputElement.prototype.type
 HTMLInputElement.prototype.useMap
+HTMLInputElement.prototype.width
 HTMLLIElement
 HTMLLIElement.prototype.type
 HTMLLIElement.prototype.value
@@ -891,6 +931,12 @@ HTMLMetaElement.prototype.media
 HTMLMetaElement.prototype.name
 HTMLMetaElement.prototype.scheme
 HTMLMeterElement
+HTMLMeterElement.prototype.high
+HTMLMeterElement.prototype.low
+HTMLMeterElement.prototype.max
+HTMLMeterElement.prototype.min
+HTMLMeterElement.prototype.optimum
+HTMLMeterElement.prototype.value
 HTMLModElement
 HTMLModElement.prototype.cite
 HTMLModElement.prototype.dateTime
@@ -922,6 +968,8 @@ HTMLOptGroupElement.prototype.label
 HTMLOptionElement
 HTMLOptionElement.prototype.defaultSelected
 HTMLOptionElement.prototype.disabled
+HTMLOptionElement.prototype.label
+HTMLOptionElement.prototype.value
 HTMLOutputElement
 HTMLOutputElement.prototype.htmlFor
 HTMLOutputElement.prototype.name
@@ -951,6 +999,7 @@ HTMLScriptElement.prototype.noModule
 HTMLScriptElement.prototype.src
 HTMLScriptElement.prototype.type
 HTMLSelectElement
+HTMLSelectElement.prototype.autocomplete
 HTMLSelectElement.prototype.disabled
 HTMLSelectElement.prototype.multiple
 HTMLSelectElement.prototype.name
@@ -1023,6 +1072,7 @@ HTMLTemplateElement.prototype.shadowRootCustomElementRegistry
 HTMLTemplateElement.prototype.shadowRootDelegatesFocus
 HTMLTemplateElement.prototype.shadowRootSerializable
 HTMLTextAreaElement
+HTMLTextAreaElement.prototype.autocomplete
 HTMLTextAreaElement.prototype.cols
 HTMLTextAreaElement.prototype.dirName
 HTMLTextAreaElement.prototype.disabled
@@ -1117,6 +1167,7 @@ Location#replace
 Location#search
 MathMLElement
 MathMLElement.prototype.autofocus
+MathMLElement.prototype.nonce
 MathMLElement.prototype.onabort
 MathMLElement.prototype.onanimationcancel
 MathMLElement.prototype.onanimationend
@@ -1418,6 +1469,7 @@ Response.prototype.type
 Response.prototype.url
 SVGElement
 SVGElement.prototype.autofocus
+SVGElement.prototype.nonce
 SVGElement.prototype.onabort
 SVGElement.prototype.onanimationcancel
 SVGElement.prototype.onanimationend

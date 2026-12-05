@@ -394,6 +394,11 @@ public class Element : Node
     internal void OnAttributeMutated(AttrNode attribute, string? oldValue = null)
     {
         var attrName = attribute.Name;
+        if (attribute.Namespace is null && attribute.LocalName == "nonce")
+        {
+            ReflectedAttributes.NonceAttributeChanged(this);
+        }
+
         if (OwnerDocument is { } d)
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.

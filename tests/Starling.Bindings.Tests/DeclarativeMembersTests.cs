@@ -332,6 +332,160 @@ public sealed class DeclarativeMembersTests
         """).AsString.Should().Be("4,false,true,false,3,1,3,2,3");
     }
 
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/links.html#htmlhyperlinkelementutils", "4.6.6")]
+    public void Hyperlink_members_decompose_and_rewrite_href()
+    {
+        Eval("""
+            var a = document.createElement('a');
+            a.href = 'https://user:pw@site.example:8080/p/q?x=1#frag';
+            var parts = [a.href, a.origin, a.protocol, a.username, a.password, a.host, a.hostname, a.port,
+                a.pathname, a.search, a.hash, String(a)];
+            a.protocol = 'http:';
+            a.hostname = 'other.example';
+            a.port = '80';
+            a.pathname = 'r s';
+            a.search = '?y=2';
+            a.hash = 'h';
+            a.username = '';
+            a.password = '';
+            var area = document.createElement('area');
+            area.href = 'rel/path';
+            var none = document.createElement('a');
+            none.protocol = 'https:';
+            var mail = document.createElement('a');
+            mail.href = 'mailto:x@site.example';
+            mail.host = 'ignored.example';
+            result = [parts.join(' '), a.getAttribute('href'), area.href, area.origin,
+                none.protocol + none.host + none.href + none.hasAttribute('href'), mail.href, mail.origin,
+                Object.hasOwn(HTMLAnchorElement.prototype, 'toString'), Object.hasOwn(HTMLAreaElement.prototype, 'origin')].join('|');
+        """).AsString.Should().Be(
+            "https://user:pw@site.example:8080/p/q?x=1#frag https://site.example:8080 https: user pw site.example:8080"
+            + " site.example 8080 /p/q ?x=1 #frag https://user:pw@site.example:8080/p/q?x=1#frag"
+            + "|http://other.example/r%20s?y=2#h|http://example.test:8000/dir/rel/path|http://example.test:8000"
+            + "|:false|mailto:x@site.example|null|true|true");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflecting-content-attributes-in-idl-attributes", "2.6.1")]
+    public void Url_attribute_resolves_an_empty_value_and_a_scheme_relative_value()
+    {
+        Eval("""
+            var img = document.createElement('img');
+            img.setAttribute('src', '');
+            var empty = img.src;
+            img.src = '//site.example/path???@#l';
+            result = [empty, img.src].join('|');
+        """).AsString.Should().Be("http://example.test:8000/dir/page.html|http://site.example/path???@#l");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-fs-action", "4.10.18.6")]
+    public void Form_action_and_base_href_default_to_the_document_URL()
+    {
+        Eval("""
+            var form = document.createElement('form');
+            var missing = form.action;
+            form.setAttribute('action', '');
+            var empty = form.action;
+            var button = document.createElement('button');
+            button.formAction = 'go';
+            var input = document.createElement('input');
+            var base = document.createElement('base');
+            var baseMissing = base.href;
+            base.setAttribute('href', 'b/');
+            document.documentElement.appendChild(base);
+            var other = document.createElement('base');
+            other.setAttribute('href', 'c/');
+            result = [missing, empty, button.formAction, input.formAction, baseMissing, base.href, other.href].join('|');
+        """).AsString.Should().Be(
+            "http://example.test:8000/dir/page.html|http://example.test:8000/dir/page.html|http://example.test:8000/dir/b/go"
+            + "|http://example.test:8000/dir/page.html|http://example.test:8000/dir/page.html|http://example.test:8000/dir/b/"
+            + "|http://example.test:8000/dir/c/");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-integers", "2.3.4.1")]
+    public void Negative_zero_parses_as_zero_and_a_full_stop_may_precede_the_exponent()
+    {
+        Eval("""
+            var div = document.createElement('div');
+            div.setAttribute('tabindex', '-0');
+            var img = document.createElement('img');
+            img.setAttribute('hspace', '-0');
+            var progress = document.createElement('progress');
+            progress.setAttribute('max', '1.e2');
+            var hundred = progress.max;
+            progress.setAttribute('max', '2.');
+            var two = progress.max;
+            progress.setAttribute('max', '.e2');
+            result = [Object.is(div.tabIndex, 0), Object.is(img.hspace, 0), hundred, two, progress.max].join();
+        """).AsString.Should().Be("true,true,100,2,1");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/form-elements.html#the-meter-element", "4.10.14")]
+    public void Form_members_follow_their_element_rules()
+    {
+        Eval("""
+            var input = document.createElement('input');
+            var size = input.size;
+            var threw = '';
+            try { input.size = 0; } catch (e) { threw = e.name; }
+            var button = document.createElement('button');
+            var types = ['', 'RESET', 'bogus', 'button'].map(function (v) { button.setAttribute('type', v); return button.type; });
+            var meter = document.createElement('meter');
+            meter.setAttribute('min', '5');
+            var clamped = [meter.min, meter.max, meter.value, meter.low, meter.high, meter.optimum];
+            meter.value = 2.5;
+            var option = document.createElement('option');
+            option.innerHTML = ' a \n <script>x</scr' + 'ipt> <b>b</b> ';
+            var text = [option.label, option.value];
+            option.label = 'L';
+            var autocomplete = [' Section-x Shipping Street-Address ', 'nonsense', 'off', 'home tel webauthn', 'home street-address']
+                .map(function (v) { input.setAttribute('autocomplete', v); return '[' + input.autocomplete + ']'; });
+            input.type = 'hidden';
+            input.setAttribute('autocomplete', 'on');
+            var hidden = input.autocomplete;
+            result = [size, threw, types.join(), clamped.join(), meter.getAttribute('value'), text.join(), option.getAttribute('label'),
+                autocomplete.join(), '[' + hidden + ']', typeof document.createElement('textarea').autocomplete].join('|');
+        """).AsString.Should().Be(
+            "20|IndexSizeError|submit,reset,submit,button|5,5,5,5,5,5|2.5|a b,a b|L"
+            + "|[section-x shipping street-address],[],[off],[home tel webauthn],[]|[]|string");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/obsolete.html#dom-document-fgcolor", "16.3.1")]
+    public void Embedded_content_metadata_and_legacy_members_reflect()
+    {
+        Eval("""
+            var canvas = document.createElement('canvas');
+            var defaults = [canvas.width, canvas.height];
+            canvas.width = 7;
+            var link = document.createElement('link');
+            link.setAttribute('as', 'AUDIO');
+            var iframe = document.createElement('iframe');
+            iframe.srcdoc = '<p>x';
+            var style = document.createElement('style');
+            style.setAttribute('nonce', 'a');
+            style.nonce = 'b';
+            var nonces = [style.nonce, style.getAttribute('nonce')];
+            style.setAttribute('nonce', 'c');
+            nonces.push(style.nonce);
+            document.fgColor = 'red';
+            document.bgColor = null;
+            var table = document.createElement('table');
+            table.bgColor = null;
+            var img = document.createElement('img');
+            img.width = 5;
+            result = [defaults.join(), canvas.getAttribute('width'), link.as, iframe.getAttribute('srcdoc'), nonces.join(),
+                document.body.getAttribute('text'), '[' + document.body.getAttribute('bgcolor') + ']', document.fgColor,
+                '[' + table.getAttribute('bgcolor') + ']', img.getAttribute('width'), img.width].join('|');
+        """).AsString.Should().Be("300,150|7|audio|<p>x|b,a,c|red|[]|red|[]|5|0");
+    }
+
+    private const string DocumentUrl = "http://example.test:8000/dir/page.html";
+
     private static JsValue Eval(string source)
     {
         var doc = new Document();
@@ -340,7 +494,7 @@ public sealed class DeclarativeMembersTests
         doc.AppendChild(html);
         html.AppendChild(body);
         var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
+        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create(DocumentUrl));
         var program = new JsParser(source).ParseProgram();
         var chunk = JsCompiler.Compile(program);
         new JsVm(runtime).Run(chunk);

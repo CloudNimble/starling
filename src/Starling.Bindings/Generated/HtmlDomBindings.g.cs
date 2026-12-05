@@ -24,7 +24,6 @@ internal static partial class HtmlDomBindings
         InstallDocument(realm);
         InstallElement(realm);
         InstallShadowRoot(realm);
-        InstallHTMLButtonElement(realm);
         InstallHTMLElement(realm);
         InstallHTMLInputElement(realm);
         InstallHTMLSelectElement(realm);
@@ -378,13 +377,6 @@ internal static partial class HtmlDomBindings
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "host").Host));
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
-    }
-
-    private static void InstallHTMLButtonElement(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLButtonElement");
-        IdlInterfaces.Accessor(realm, prototype, "type", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLButtonElement", "type").ButtonType), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLButtonElement", "type").ButtonType = IdlMarshal.ToDomString(realm, value));
     }
 
     private static void InstallHTMLElement(JsRealm realm)

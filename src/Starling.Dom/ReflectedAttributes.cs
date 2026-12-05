@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -152,6 +153,133 @@ public static class ReflectedAttributes
     public static double GetPositiveDouble(Element element, string attribute, double defaultValue) =>
         ParseFloat(element.GetAttribute(attribute)) is { } d && d > 0 ? d : defaultValue;
 
+    // ---- meter ------------------------------------------------------------------
+
+    /// <summary>HTML §4.10.14: the meter's minimum, maximum, actual value, low,
+    /// high and optimum points, each clamped to the range that the others give.</summary>
+    public static double GetMeter(Element element, string member)
+    {
+        double min = ParseFloat(element.GetAttribute("min")) ?? 0;
+        double max = Math.Max(ParseFloat(element.GetAttribute("max")) ?? 1, min);
+        double Clamped(string attribute, double defaultValue, double lower) =>
+            Math.Clamp(ParseFloat(element.GetAttribute(attribute)) ?? defaultValue, lower, max);
+
+        return member switch
+        {
+            "min" => min,
+            "max" => max,
+            "value" => Clamped("value", 0, min),
+            "low" => Clamped("low", min, min),
+            "high" => Clamped("high", max, Clamped("low", min, min)),
+            "optimum" => Clamped("optimum", (min + max) / 2, min),
+            _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Not a meter member."),
+        };
+    }
+
+    // ---- nonce --------------------------------------------------------------------
+
+    // HTML §3.2.7 [[CryptographicNonce]] after script set it and before the next
+    // change of the content attribute. Otherwise the slot holds the attribute's value.
+    private static readonly ConditionalWeakTable<Element, string> NonceSlots = new();
+
+    public static string GetNonce(Element element) =>
+        NonceSlots.TryGetValue(element, out var nonce) ? nonce : element.GetAttribute("nonce") ?? "";
+
+    public static void SetNonce(Element element, string value) => NonceSlots.AddOrUpdate(element, value);
+
+    /// <summary>The nonce attribute change steps: the content attribute replaces the slot.</summary>
+    internal static void NonceAttributeChanged(Element element) => NonceSlots.Remove(element);
+
+    // ---- autocomplete -------------------------------------------------------------
+
+    private static readonly FrozenSet<string> NormalFieldNames = FrozenSet.Create(StringComparer.Ordinal,
+        "name", "honorific-prefix", "given-name", "additional-name", "family-name", "honorific-suffix", "nickname",
+        "username", "new-password", "current-password", "one-time-code", "organization-title", "organization",
+        "street-address", "address-line1", "address-line2", "address-line3", "address-level4", "address-level3",
+        "address-level2", "address-level1", "country", "country-name", "postal-code", "cc-name", "cc-given-name",
+        "cc-additional-name", "cc-family-name", "cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc",
+        "cc-type", "transaction-currency", "transaction-amount", "language", "bday", "bday-day", "bday-month",
+        "bday-year", "sex", "url", "photo");
+
+    private static readonly FrozenSet<string> ContactFieldNames = FrozenSet.Create(StringComparer.Ordinal,
+        "tel", "tel-country-code", "tel-national", "tel-area-code", "tel-local", "tel-local-prefix",
+        "tel-local-suffix", "tel-extension", "email", "impp");
+
+    /// <summary>HTML §4.10.18.7.1: the IDL-exposed autofill value of a form control.
+    /// Empty when the autocomplete attribute is missing or is not a valid list of
+    /// autofill detail tokens. The check of a field name against the control
+    /// type is not applied.</summary>
+    public static string GetAutocomplete(Element element)
+    {
+        if (element.GetAttribute("autocomplete") is not { } value)
+        {
+            return "";
+        }
+
+        var tokens = value.ToLowerInvariant().Split(AsciiWhitespace, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
+        {
+            return "";
+        }
+
+        // A hidden input wears the autofill anchor mantle, which has no on or off state.
+        bool anchor = element.LocalName == "input" && Ascii.EqualsIgnoreCase(element.GetAttribute("type") ?? "", "hidden");
+        if (tokens is [var only] && only is "on" or "off")
+        {
+            return anchor ? "" : only;
+        }
+
+        int index = tokens.Length - 1;
+        bool webauthn = tokens[index] == "webauthn";
+        if (webauthn)
+        {
+            index--;
+            if (index < 0)
+            {
+                return "";
+            }
+        }
+
+        string field = tokens[index];
+        bool contact = ContactFieldNames.Contains(field);
+        if (!contact && !NormalFieldNames.Contains(field))
+        {
+            return "";
+        }
+
+        var result = new List<string>(5) { field };
+        index--;
+        if (contact && index >= 0 && tokens[index] is "home" or "work" or "mobile" or "fax" or "pager")
+        {
+            result.Insert(0, tokens[index]);
+            index--;
+        }
+
+        if (index >= 0 && tokens[index] is "shipping" or "billing")
+        {
+            result.Insert(0, tokens[index]);
+            index--;
+        }
+
+        if (index >= 0 && tokens[index].StartsWith("section-", StringComparison.Ordinal))
+        {
+            result.Insert(0, tokens[index]);
+            index--;
+        }
+
+        if (index >= 0)
+        {
+            return "";
+        }
+
+        if (webauthn)
+        {
+            result.Add("webauthn");
+        }
+
+        return string.Join(' ', result);
+    }
+
     // ---- Element? and FrozenArray<Element>? -----------------------------------
 
     /// <summary>The attr-associated element: the explicitly set element when it
@@ -287,7 +415,8 @@ public static class ReflectedAttributes
             i++;
         }
 
-        return negative ? -value : value;
+        // "-0" parses as zero.
+        return negative && value != 0 ? -value : value;
     }
 
     /// <summary>HTML §2.3.4.3 rules for parsing floating-point number values.
@@ -313,7 +442,9 @@ public static class ReflectedAttributes
         }
 
         bool hasInteger = i > digits;
-        if (i + 1 < input.Length && input[i] == '.' && char.IsAsciiDigit(input[i + 1]))
+        // After an integer part, a full stop may be followed by nothing or by
+        // the exponent: "1." and "1.e2" are numbers.
+        if (i < input.Length && input[i] == '.' && (hasInteger || (i + 1 < input.Length && char.IsAsciiDigit(input[i + 1]))))
         {
             i++;
             while (i < input.Length && char.IsAsciiDigit(input[i]))

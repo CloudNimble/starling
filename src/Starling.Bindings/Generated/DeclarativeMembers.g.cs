@@ -311,6 +311,11 @@ internal static class DeclarativeMembersGenerated
             m.Handler("fullscreenerror", reflectWindow: false);
             m.Handler("readystatechange", reflectWindow: false);
             m.Handler("visibilitychange", reflectWindow: false);
+            m.BodyAttribute("fgColor", "text");
+            m.BodyAttribute("linkColor", "link");
+            m.BodyAttribute("vlinkColor", "vlink");
+            m.BodyAttribute("alinkColor", "alink");
+            m.BodyAttribute("bgColor", "bgcolor");
             m.Handler("animationstart", reflectWindow: false);
             m.Handler("animationiteration", reflectWindow: false);
             m.Handler("animationend", reflectWindow: false);
@@ -519,8 +524,19 @@ internal static class DeclarativeMembersGenerated
             m.Str("name", "name");
             m.Str("rev", "rev");
             m.Str("shape", "shape");
+            m.HyperlinkPart("origin");
+            m.HyperlinkPart("protocol");
+            m.HyperlinkPart("username");
+            m.HyperlinkPart("password");
+            m.HyperlinkPart("host");
+            m.HyperlinkPart("hostname");
+            m.HyperlinkPart("port");
+            m.HyperlinkPart("pathname");
+            m.HyperlinkPart("search");
+            m.HyperlinkPart("hash");
             m.Str("hreflang", "hreflang");
             m.Str("type", "type");
+            m.HyperlinkHref("href", "href");
             m.Str("target", "target");
         }
 
@@ -535,8 +551,19 @@ internal static class DeclarativeMembersGenerated
             m.TokenList("relList", "rel");
             m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.Bool("noHref", "nohref");
+            m.HyperlinkPart("origin");
+            m.HyperlinkPart("protocol");
+            m.HyperlinkPart("username");
+            m.HyperlinkPart("password");
+            m.HyperlinkPart("host");
+            m.HyperlinkPart("hostname");
+            m.HyperlinkPart("port");
+            m.HyperlinkPart("pathname");
+            m.HyperlinkPart("search");
+            m.HyperlinkPart("hash");
             m.Str("hreflang", "hreflang");
             m.Str("type", "type");
+            m.HyperlinkHref("href", "href");
             m.Str("target", "target");
         }
 
@@ -547,16 +574,17 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("HTMLBaseElement"))
         {
+            m.BaseHref("href", "href");
             m.Str("target", "target");
         }
 
         if (m.Interface("HTMLBodyElement"))
         {
-            m.Str("text", "text");
-            m.Str("link", "link");
-            m.Str("vLink", "vlink");
-            m.Str("aLink", "alink");
-            m.Str("bgColor", "bgcolor");
+            m.StrNullToEmpty("text", "text");
+            m.StrNullToEmpty("link", "link");
+            m.StrNullToEmpty("vLink", "vlink");
+            m.StrNullToEmpty("aLink", "alink");
+            m.StrNullToEmpty("bgColor", "bgcolor");
             m.Str("background", "background");
             m.Handler("afterprint", reflectWindow: true);
             m.Handler("beforeprint", reflectWindow: true);
@@ -582,13 +610,21 @@ internal static class DeclarativeMembersGenerated
         {
             m.ElementRef("commandForElement", "commandforelement");
             m.Bool("disabled", "disabled");
+            m.ActionUrl("formAction", "formaction");
             m.Enumerated("formEnctype", "formenctype", ["application/x-www-form-urlencoded", "multipart/form-data", "text/plain"], "", "application/x-www-form-urlencoded", "application/x-www-form-urlencoded");
             m.Enumerated("formMethod", "formmethod", ["get", "post", "dialog"], "", "get", "get");
             m.Bool("formNoValidate", "formnovalidate");
             m.Str("formTarget", "formtarget");
             m.Str("name", "name");
+            m.Enumerated("type", "type", ["submit", "reset", "button"], "submit", "submit", "submit");
             m.Str("value", "value");
             m.ElementRef("popoverTargetElement", "popovertargetelement");
+        }
+
+        if (m.Interface("HTMLCanvasElement"))
+        {
+            m.UnsignedLong("width", "width", 300);
+            m.UnsignedLong("height", "height", 150);
         }
 
         if (m.Interface("HTMLDListElement"))
@@ -733,6 +769,7 @@ internal static class DeclarativeMembersGenerated
             m.Handler("selectionchange", reflectWindow: false);
             m.Enumerated("enterKeyHint", "enterkeyhint", ["enter", "done", "go", "next", "previous", "search", "send"], "", "", "");
             m.Enumerated("inputMode", "inputmode", ["none", "text", "tel", "url", "email", "numeric", "decimal", "search"], "", "", "");
+            m.Nonce("nonce");
             m.Bool("autofocus", "autofocus");
             m.TabIndex("tabIndex", "tabindex");
         }
@@ -755,7 +792,7 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("HTMLFontElement"))
         {
-            m.Str("color", "color");
+            m.StrNullToEmpty("color", "color");
             m.Str("face", "face");
             m.Str("size", "size");
         }
@@ -763,6 +800,7 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("HTMLFormElement"))
         {
             m.Str("acceptCharset", "accept-charset");
+            m.ActionUrl("action", "action");
             m.Enumerated("autocomplete", "autocomplete", ["on", "off"], "on", "on", "on");
             m.Enumerated("enctype", "enctype", ["application/x-www-form-urlencoded", "multipart/form-data", "text/plain"], "application/x-www-form-urlencoded", "application/x-www-form-urlencoded", "application/x-www-form-urlencoded");
             m.Enumerated("encoding", "enctype", ["application/x-www-form-urlencoded", "multipart/form-data", "text/plain"], "application/x-www-form-urlencoded", "application/x-www-form-urlencoded", "application/x-www-form-urlencoded");
@@ -782,8 +820,8 @@ internal static class DeclarativeMembersGenerated
             m.Str("frameBorder", "frameborder");
             m.Url("longDesc", "longdesc");
             m.Bool("noResize", "noresize");
-            m.Str("marginHeight", "marginheight");
-            m.Str("marginWidth", "marginwidth");
+            m.StrNullToEmpty("marginHeight", "marginheight");
+            m.StrNullToEmpty("marginWidth", "marginwidth");
         }
 
         if (m.Interface("HTMLFrameSetElement"))
@@ -832,6 +870,7 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("HTMLIFrameElement"))
         {
             m.Url("src", "src");
+            m.Str("srcdoc", "srcdoc");
             m.Str("name", "name");
             m.TokenList("sandbox", "sandbox");
             m.Str("allow", "allow");
@@ -843,8 +882,8 @@ internal static class DeclarativeMembersGenerated
             m.Str("scrolling", "scrolling");
             m.Str("frameBorder", "frameborder");
             m.Url("longDesc", "longdesc");
-            m.Str("marginHeight", "marginheight");
-            m.Str("marginWidth", "marginwidth");
+            m.StrNullToEmpty("marginHeight", "marginheight");
+            m.StrNullToEmpty("marginWidth", "marginwidth");
         }
 
         if (m.Interface("HTMLImageElement"))
@@ -857,6 +896,8 @@ internal static class DeclarativeMembersGenerated
             m.Str("useMap", "usemap");
             m.Bool("isMap", "ismap");
             m.Bool("controls", "controls");
+            m.RenderedDimension("width", "width");
+            m.RenderedDimension("height", "height");
             m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.Enumerated("decoding", "decoding", ["async", "sync", "auto"], "auto", "auto", "auto");
             m.Str("name", "name");
@@ -865,7 +906,7 @@ internal static class DeclarativeMembersGenerated
             m.UnsignedLong("hspace", "hspace", 0);
             m.UnsignedLong("vspace", "vspace", 0);
             m.Url("longDesc", "longdesc");
-            m.Str("border", "border");
+            m.StrNullToEmpty("border", "border");
         }
 
         if (m.Interface("HTMLInputElement"))
@@ -873,13 +914,16 @@ internal static class DeclarativeMembersGenerated
             m.Str("accept", "accept");
             m.Bool("alpha", "alpha");
             m.Str("alt", "alt");
+            m.Autocomplete("autocomplete", "autocomplete");
             m.Bool("defaultChecked", "checked");
             m.Str("dirName", "dirname");
             m.Bool("disabled", "disabled");
+            m.ActionUrl("formAction", "formaction");
             m.Enumerated("formEnctype", "formenctype", ["application/x-www-form-urlencoded", "multipart/form-data", "text/plain"], "", "application/x-www-form-urlencoded", "application/x-www-form-urlencoded");
             m.Enumerated("formMethod", "formmethod", ["get", "post", "dialog"], "", "get", "get");
             m.Bool("formNoValidate", "formnovalidate");
             m.Str("formTarget", "formtarget");
+            m.RenderedDimension("height", "height");
             m.Str("max", "max");
             m.NonNegativeLong("maxLength", "maxlength", -1);
             m.Str("min", "min");
@@ -890,11 +934,12 @@ internal static class DeclarativeMembersGenerated
             m.Str("placeholder", "placeholder");
             m.Bool("readOnly", "readonly");
             m.Bool("required", "required");
-            m.UnsignedLong("size", "size", 0);
+            m.PositiveUnsignedLong("size", "size", 20, fallback: false);
             m.Url("src", "src");
             m.Str("step", "step");
             m.Enumerated("type", "type", ["month", "week", "hidden", "text", "search", "tel", "url", "email", "password", "date", "time", "datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button"], "text", "text", "text");
             m.Str("defaultValue", "value");
+            m.RenderedDimension("width", "width");
             m.Str("align", "align");
             m.Str("useMap", "usemap");
             m.ElementRef("popoverTargetElement", "popovertargetelement");
@@ -921,7 +966,7 @@ internal static class DeclarativeMembersGenerated
             m.Url("href", "href");
             m.Enumerated("crossOrigin", "crossorigin", ["anonymous", "use-credentials"], null, "anonymous", "anonymous");
             m.Str("rel", "rel");
-            m.Enumerated("as", "as", ["fetch", "font", "image", "script", "style", "track", "json", "text", "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker"], "", "", "");
+            m.Enumerated("as", "as", ["fetch", "audio", "audioworklet", "document", "embed", "font", "image", "json", "manifest", "object", "paintworklet", "report", "script", "serviceworker", "sharedworker", "style", "text", "track", "video", "worker", "xslt"], "", "", "");
             m.TokenList("relList", "rel");
             m.Str("media", "media");
             m.Str("integrity", "integrity");
@@ -992,6 +1037,16 @@ internal static class DeclarativeMembersGenerated
             m.Str("scheme", "scheme");
         }
 
+        if (m.Interface("HTMLMeterElement"))
+        {
+            m.Meter("value");
+            m.Meter("min");
+            m.Meter("max");
+            m.Meter("low");
+            m.Meter("high");
+            m.Meter("optimum");
+        }
+
         if (m.Interface("HTMLModElement"))
         {
             m.Url("cite", "cite");
@@ -1023,7 +1078,7 @@ internal static class DeclarativeMembersGenerated
             m.Url("codeBase", "codebase");
             m.Str("codeType", "codetype");
             m.Str("useMap", "usemap");
-            m.Str("border", "border");
+            m.StrNullToEmpty("border", "border");
         }
 
         if (m.Interface("HTMLOptGroupElement"))
@@ -1035,7 +1090,9 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("HTMLOptionElement"))
         {
             m.Bool("disabled", "disabled");
+            m.OptionLabel("label", "label");
             m.Bool("defaultSelected", "selected");
+            m.OptionValue("value", "value");
         }
 
         if (m.Interface("HTMLOutputElement"))
@@ -1088,6 +1145,7 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("HTMLSelectElement"))
         {
+            m.Autocomplete("autocomplete", "autocomplete");
             m.Bool("disabled", "disabled");
             m.Bool("multiple", "multiple");
             m.Str("name", "name");
@@ -1138,7 +1196,7 @@ internal static class DeclarativeMembersGenerated
             m.Str("chOff", "charoff");
             m.Bool("noWrap", "nowrap");
             m.Str("vAlign", "valign");
-            m.Str("bgColor", "bgcolor");
+            m.StrNullToEmpty("bgColor", "bgcolor");
         }
 
         if (m.Interface("HTMLTableColElement"))
@@ -1159,9 +1217,9 @@ internal static class DeclarativeMembersGenerated
             m.Str("rules", "rules");
             m.Str("summary", "summary");
             m.Str("width", "width");
-            m.Str("bgColor", "bgcolor");
-            m.Str("cellPadding", "cellpadding");
-            m.Str("cellSpacing", "cellspacing");
+            m.StrNullToEmpty("bgColor", "bgcolor");
+            m.StrNullToEmpty("cellPadding", "cellpadding");
+            m.StrNullToEmpty("cellSpacing", "cellspacing");
         }
 
         if (m.Interface("HTMLTableRowElement"))
@@ -1170,7 +1228,7 @@ internal static class DeclarativeMembersGenerated
             m.Str("ch", "char");
             m.Str("chOff", "charoff");
             m.Str("vAlign", "valign");
-            m.Str("bgColor", "bgcolor");
+            m.StrNullToEmpty("bgColor", "bgcolor");
         }
 
         if (m.Interface("HTMLTableSectionElement"))
@@ -1191,6 +1249,7 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("HTMLTextAreaElement"))
         {
+            m.Autocomplete("autocomplete", "autocomplete");
             m.PositiveUnsignedLong("cols", "cols", 20, fallback: true);
             m.Str("dirName", "dirname");
             m.Bool("disabled", "disabled");
@@ -1379,6 +1438,7 @@ internal static class DeclarativeMembersGenerated
             m.Handler("lostpointercapture", reflectWindow: false);
             m.Handler("selectstart", reflectWindow: false);
             m.Handler("selectionchange", reflectWindow: false);
+            m.Nonce("nonce");
             m.Bool("autofocus", "autofocus");
             m.TabIndex("tabIndex", "tabindex");
         }
@@ -1591,6 +1651,7 @@ internal static class DeclarativeMembersGenerated
             m.Handler("lostpointercapture", reflectWindow: false);
             m.Handler("selectstart", reflectWindow: false);
             m.Handler("selectionchange", reflectWindow: false);
+            m.Nonce("nonce");
             m.Bool("autofocus", "autofocus");
             m.TabIndex("tabIndex", "tabindex");
         }

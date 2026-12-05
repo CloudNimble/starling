@@ -50,16 +50,14 @@ public static class UrlParser
     /// </summary>
     public static Result<Url, ParseError> Parse(string input, Url? baseUrl)
     {
-        if (string.IsNullOrWhiteSpace(input))
-        {
-            return Result<Url, ParseError>.Err(ParseError.Empty);
-        }
-
         // Strip leading/trailing C0 controls + space per §4.4 preamble.
         var trimmed = input.AsSpan().Trim();
         if (trimmed.Length == 0)
         {
-            return Result<Url, ParseError>.Err(ParseError.Empty);
+            // An empty relative reference is the base without its fragment.
+            return baseUrl is null
+                ? Result<Url, ParseError>.Err(ParseError.Empty)
+                : Result<Url, ParseError>.Ok(baseUrl with { Fragment = null });
         }
 
         // Tab and newline removal per §4.4 (inputs may contain them when
@@ -319,14 +317,11 @@ public static class UrlParser
         // §4.4.1 relative state
         private Result<Url, ParseError>? StepRelative(char c)
         {
-            // base inherited fields are already set in NoScheme.
-            if (c == '/')
+            // base inherited fields are already set in NoScheme. A path or an
+            // authority replaces the base query.
+            if (c == '/' || (_isSpecial && c == '\\'))
             {
-                _state = State.RelativeSlash;
-                return null;
-            }
-            if (_isSpecial && c == '\\')
-            {
+                _query = null;
                 _state = State.RelativeSlash;
                 return null;
             }
@@ -364,13 +359,13 @@ public static class UrlParser
             {
                 // Protocol-relative ("//host/path"): a fresh authority follows,
                 // so the base path inherited in NoScheme must not leak in.
-                _pathSegments.Clear();
+                ClearInheritedAuthority();
                 _state = State.SpecialAuthorityIgnoreSlashes;
                 return null;
             }
             if (c == '/')
             {
-                _pathSegments.Clear();
+                ClearInheritedAuthority();
                 _state = State.Authority;
                 return null;
             }
@@ -381,6 +376,17 @@ public static class UrlParser
             _state = State.Path;
             _i--;
             return null;
+        }
+
+        // A scheme-relative reference ("//host/path") takes none of the base's
+        // authority or path.
+        private void ClearInheritedAuthority()
+        {
+            _pathSegments.Clear();
+            _host = null;
+            _port = null;
+            _username = null;
+            _password = null;
         }
 
         private Result<Url, ParseError>? StepSpecialAuthoritySlashes(char c)

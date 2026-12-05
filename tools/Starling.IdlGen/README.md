@@ -71,6 +71,22 @@ how many members of the surface are in each group.
 - `HTMLElement.hidden` and `tabIndex` have their own runtime calls. `hidden`
   has a union type and the Hidden Until Found state. The `tabIndex` default
   depends on the element.
+- `OwnCall` in the emitter gives other members a runtime call of their own,
+  where the IDL does not describe the value rules or marks them only with
+  `[ReflectSetter]`:
+  - the URL members of `a` and `area` (`HyperlinkElementUtils`, and `href`
+    with its stringifier),
+  - `nonce`, which uses an internal slot,
+  - `form.action`, `formAction` and `base.href`, which fall back to the
+    document's URL,
+  - the `meter` values, `option.label` and `option.value`, and `autocomplete`
+    on input, select and textarea,
+  - `width` and `height` of `img`, `input` and `canvas`, `input.size` and
+    `iframe.srcdoc`,
+  - the legacy colors of `Document`, which reflect the body element.
+- An enumerated data row may name a `[ReflectSetter]` attribute, such as
+  `button.type`. The row's keyword table then gives the getter.
+- `[LegacyNullToEmptyString]` string attributes write the empty string for null.
 - Not generated: other attributes with `[ReflectSetter]`, enumerated attributes
   without data rows, and the four
   legacy touch handlers, which a user agent without touch input does not expose.

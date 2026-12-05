@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Spec;
 namespace Starling.Url.Tests;
 
 [TestClass]
@@ -258,5 +259,26 @@ public class UrlParserTests
         var u = UrlParser.Parse("/other/img.png", baseUrl).Value;
         u.Host.Should().Be("example.com");
         u.Path.Should().Be("/other/img.png");
+    }
+
+    [TestMethod]
+    [Spec("url", "https://url.spec.whatwg.org/#relative-slash-state", "4.4")]
+    public void Scheme_relative_reference_takes_no_port_or_query_from_the_base()
+    {
+        var baseUrl = UrlParser.Parse("http://user:pw@127.0.0.1:8000/dir/page.html?q#f").Value;
+        UrlParser.Parse("//site.example/path???@#l", baseUrl).Value.ToString()
+            .Should().Be("http://site.example/path???@#l");
+        UrlParser.Parse("/other", baseUrl).Value.ToString()
+            .Should().Be("http://user:pw@127.0.0.1:8000/other");
+    }
+
+    [TestMethod]
+    [Spec("url", "https://url.spec.whatwg.org/#no-scheme-state", "4.4")]
+    public void Empty_reference_is_the_base_without_its_fragment()
+    {
+        var baseUrl = UrlParser.Parse("http://127.0.0.1:8000/dir/page.html?q#f").Value;
+        UrlParser.Parse("", baseUrl).Value.ToString().Should().Be("http://127.0.0.1:8000/dir/page.html?q");
+        UrlParser.Parse(" ", baseUrl).Value.ToString().Should().Be("http://127.0.0.1:8000/dir/page.html?q");
+        UrlParser.Parse("").IsOk.Should().BeFalse();
     }
 }

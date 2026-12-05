@@ -24,6 +24,8 @@ public class DeclarativeMembersEmitterTests
           [ReflectURL] attribute USVString src;
         };
         [Exposed=Window] interface HTMLAudioElement : HTMLMediaElement {};
+        [Exposed=Window] interface HTMLAnchorElement : HTMLElement {};
+        [Exposed=Window] interface Document : Node { attribute [LegacyNullToEmptyString] DOMString fgColor; };
         [Exposed=Window] interface HTMLBodyElement : HTMLElement {
           [Reflect="alink"] attribute [LegacyNullToEmptyString] DOMString aLink;
         };
@@ -52,6 +54,13 @@ public class DeclarativeMembersEmitterTests
           [Reflect="aria-activedescendant"] attribute Element? ariaActiveDescendantElement;
           [Reflect="aria-controls"] attribute FrozenArray<Element>? ariaControlsElements;
         };
+        interface mixin HyperlinkElementUtils {
+          readonly attribute USVString origin;
+          attribute USVString protocol;
+        };
+        interface mixin HTMLHyperlinkElementUtils { [ReflectSetter] stringifier attribute USVString href; };
+        HTMLAnchorElement includes HyperlinkElementUtils;
+        HTMLAnchorElement includes HTMLHyperlinkElementUtils;
         HTMLElement includes GlobalEventHandlers;
         Window includes GlobalEventHandlers;
         Window includes WindowEventHandlers;
@@ -105,7 +114,7 @@ public class DeclarativeMembersEmitterTests
     {
         string code = Emit(out _);
         code.Should().Contain("m.Str(\"title\", \"title\");");
-        code.Should().Contain("m.Str(\"aLink\", \"alink\");");
+        code.Should().Contain("m.StrNullToEmpty(\"aLink\", \"alink\");");
         code.Should().Contain("m.Url(\"src\", \"src\");");
         code.Should().Contain("m.NonNegativeLong(\"maxLength\", \"maxlength\", -1);");
         code.Should().Contain("m.PositiveUnsignedLong(\"size\", \"size\", 20, fallback: false);");
@@ -116,6 +125,9 @@ public class DeclarativeMembersEmitterTests
         code.Should().Contain("m.ElementArray(\"ariaControlsElements\", \"aria-controls\");");
         code.Should().Contain("m.Hidden(\"hidden\", \"hidden\");");
         code.Should().Contain("m.TabIndex(\"tabIndex\", \"tabindex\");");
+        code.Should().Contain("m.HyperlinkPart(\"origin\");").And.Contain("m.HyperlinkPart(\"protocol\");");
+        code.Should().Contain("m.HyperlinkHref(\"href\", \"href\");");
+        code.Should().Contain("m.BodyAttribute(\"fgColor\", \"text\");");
     }
 
     [TestMethod]

@@ -4,6 +4,8 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Starling.Dom;
 using Starling.Js.Runtime;
+using UrlComponents = Starling.Url.UrlComponents;
+using UrlRecord = Starling.Url.Url;
 
 namespace Starling.Bindings;
 
@@ -117,11 +119,165 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
                 }
             });
 
+    // [LegacyNullToEmptyString] DOMString: null writes the empty string.
+    public void StrNullToEmpty(string name, string attr) =>
+        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? ""), (e, v) => Write(e, attr, v.IsNull ? "" : ToDomString(v)));
+
     public void UsvStr(string name, string attr) =>
         Define(name, e => JsValue.String(e.GetAttribute(attr) ?? ""), (e, v) => Write(e, attr, ToUsvString(v)));
 
     public void Url(string name, string attr) =>
         Define(name, e => JsValue.String(ResolveUrl(e, attr)), (e, v) => Write(e, attr, ToUsvString(v)));
+
+    // HTML §4.6.6: href is also the stringifier.
+    public void HyperlinkHref(string name, string attr)
+    {
+        Url(name, attr);
+        if (Free("toString"))
+        {
+            var toString = new JsNativeFunction(realm, "toString", 0,
+                (thisV, _) => JsValue.String(ResolveUrl(Receiver(thisV, "toString"), attr)), isConstructor: false);
+            _target.DefineOwnProperty("toString",
+                PropertyDescriptor.Data(JsValue.Object(toString), writable: true, enumerable: true, configurable: true));
+        }
+    }
+
+    // HTML §4.6.6: a URL decomposition member of a and area. Each access parses
+    // href again. A setter that changes the URL writes href.
+    public void HyperlinkPart(string name)
+    {
+        Func<UrlRecord, string> get = name switch
+        {
+            "origin" => UrlComponents.Origin,
+            "protocol" => UrlComponents.Protocol,
+            "username" => u => u.Username ?? "",
+            "password" => u => u.Password ?? "",
+            "host" => UrlComponents.Host,
+            "hostname" => u => u.Host ?? "",
+            "port" => UrlComponents.Port,
+            "pathname" => u => u.Path,
+            "search" => UrlComponents.Search,
+            "hash" => UrlComponents.Hash,
+            _ => throw new ArgumentOutOfRangeException(nameof(name), name, "Not a HyperlinkElementUtils member."),
+        };
+        Func<UrlRecord, string, UrlRecord?>? set = name switch
+        {
+            "protocol" => UrlComponents.SetProtocol,
+            "username" => UrlComponents.SetUsername,
+            "password" => UrlComponents.SetPassword,
+            "host" => UrlComponents.SetHost,
+            "hostname" => UrlComponents.SetHostname,
+            "port" => UrlComponents.SetPort,
+            "pathname" => UrlComponents.SetPathname,
+            "search" => UrlComponents.SetSearch,
+            "hash" => UrlComponents.SetHash,
+            _ => null,
+        };
+        if (!Free(name))
+        {
+            return;
+        }
+
+        EventTargetBinding.DefineAccessor(realm, _target, name,
+            (thisV, _) => JsValue.String(HyperlinkUrl(Receiver(thisV, name)) is { } url ? get(url) : name == "protocol" ? ":" : ""),
+            set is null ? null : (thisV, args) =>
+            {
+                var e = Receiver(thisV, name);
+                string value = ToUsvString(args.Length > 0 ? args[0] : JsValue.Undefined);
+                if (HyperlinkUrl(e) is { } url && set(url, value) is { } changed)
+                {
+                    Write(e, "href", changed.ToString());
+                }
+
+                return JsValue.Undefined;
+            });
+    }
+
+    // HTML §4.10.18.6: an empty or missing action is the document's URL.
+    public void ActionUrl(string name, string attr) =>
+        Define(name,
+            e => JsValue.String(e.GetAttribute(attr) is { Length: > 0 } ? ResolveUrl(e, attr) : DocumentUrl(e)),
+            (e, v) => Write(e, attr, ToUsvString(v)));
+
+    // HTML §4.2.3: base href resolves against the document's fallback base URL,
+    // not against the base element itself.
+    public void BaseHref(string name, string attr) =>
+        Define(name,
+            e =>
+            {
+                string documentUrl = DocumentUrl(e);
+                if (e.GetAttribute(attr) is not { } value)
+                {
+                    return JsValue.String(documentUrl);
+                }
+
+                var fallback = Starling.Url.UrlParser.Parse(documentUrl);
+                var parsed = Starling.Url.UrlParser.Parse(value, fallback.IsOk ? fallback.Value : null);
+                return JsValue.String(parsed.IsOk ? parsed.Value.ToString() : value);
+            },
+            (e, v) => Write(e, attr, ToUsvString(v)));
+
+    public void Meter(string name) =>
+        Define(name, e => JsValue.Number(ReflectedAttributes.GetMeter(e, name)),
+            (e, v) => Write(e, name, Format(ToDouble(v))));
+
+    // HTML §4.8.4.3, §4.10.5.1.20: the rendered size, or 0 when the element is not
+    // rendered. The natural size of an image that is not rendered is not read.
+    public void RenderedDimension(string name, string attr) =>
+        Define(name,
+            e =>
+            {
+                bool image = e.LocalName == "img"
+                    || Ascii.EqualsIgnoreCase(e.GetAttribute("type") ?? "", "image");
+                if (!image || WindowBinding.LayoutHostForRealm(realm) is not { } host
+                    || !host.TryGetOffsetMetrics(e, out var metrics))
+                {
+                    return JsValue.Number(0);
+                }
+
+                return JsValue.Number(Math.Truncate(name == "width" ? metrics.ClientWidth : metrics.ClientHeight));
+            },
+            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetUnsignedLong(e, attr, (uint)ToLong(v), 0)));
+
+    public void Autocomplete(string name, string attr) =>
+        Define(name, e => JsValue.String(ReflectedAttributes.GetAutocomplete(e)), (e, v) => Write(e, attr, ToDomString(v)));
+
+    public void OptionLabel(string name, string attr) =>
+        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
+
+    public void OptionValue(string name, string attr) =>
+        Define(name, e => JsValue.String(e.GetAttribute(attr) ?? HtmlFormControls.OptionText(e)), (e, v) => Write(e, attr, ToDomString(v)));
+
+    // HTML §3.2.7: script reads and writes the [[CryptographicNonce]] slot. The
+    // content attribute does not change.
+    public void Nonce(string name) =>
+        Define(name, e => JsValue.String(ReflectedAttributes.GetNonce(e)), (e, v) => ReflectedAttributes.SetNonce(e, ToDomString(v)));
+
+    // HTML §16.3.1: [LegacyNullToEmptyString] DOMString members of Document that
+    // reflect an attribute of the body element. Without a body element the getter
+    // returns the empty string and the setter does nothing.
+    public void BodyAttribute(string name, string attr)
+    {
+        if (!Free(name))
+        {
+            return;
+        }
+
+        EventTargetBinding.DefineAccessor(realm, _target, name,
+            (thisV, _) => JsValue.String(BodyElement(DocumentReceiver(thisV, name))?.GetAttribute(attr) ?? ""),
+            (thisV, args) =>
+            {
+                var document = DocumentReceiver(thisV, name);
+                var v = args.Length > 0 ? args[0] : JsValue.Undefined;
+                string value = v.IsNull ? "" : ToDomString(v);
+                if (BodyElement(document) is { } body)
+                {
+                    Write(body, attr, value);
+                }
+
+                return JsValue.Undefined;
+            });
+    }
 
     public void Bool(string name, string attr) =>
         Define(name, e => JsValue.Boolean(e.HasAttribute(attr)),
@@ -386,6 +542,46 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
 
         var parsed = Starling.Url.UrlParser.Parse(value, baseUrl.Value);
         return parsed.IsOk ? parsed.Value.ToString() : value;
+    }
+
+    // HTML §4.6.6 "reinitialize url": href parsed against the document base URL,
+    // or null when href is missing or does not parse.
+    private UrlRecord? HyperlinkUrl(Element e)
+    {
+        if (e.GetAttribute("href") is not { } value
+            || Starling.Url.UrlParser.Parse(e.OwnerDocument is { } doc ? NodeBindings.DocumentBaseUri(realm, doc) : "") is not { IsOk: true } baseUrl)
+        {
+            return null;
+        }
+
+        var parsed = Starling.Url.UrlParser.Parse(value, baseUrl.Value);
+        return parsed.IsOk ? parsed.Value : null;
+    }
+
+    private string DocumentUrl(Element e) => e.OwnerDocument is { } doc ? WindowBinding.UrlFor(realm, doc) : "about:blank";
+
+    private Document DocumentReceiver(JsValue thisV, string name) =>
+        DomWrappers.UnwrapDocument(thisV)
+        ?? throw new JsThrow(realm.NewTypeError($"Failed to access '{name}': Illegal invocation"));
+
+    // HTML §3.1.5 "the body element": the first child of the html element that is
+    // body or frameset. The legacy colors use it only when it is body.
+    private static Element? BodyElement(Document document)
+    {
+        if (document.DocumentElement is not { LocalName: "html", Namespace: Element.HtmlNamespace } html)
+        {
+            return null;
+        }
+
+        for (var child = html.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child is { LocalName: "body" or "frameset", Namespace: Element.HtmlNamespace })
+            {
+                return child.LocalName == "body" ? child : null;
+            }
+        }
+
+        return null;
     }
 
     // ---- Web IDL conversions -------------------------------------------------------

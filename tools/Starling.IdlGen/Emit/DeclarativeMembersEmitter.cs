@@ -171,7 +171,7 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             if (!model.Interfaces.TryGetValue(iface, out var owner) || !InheritsFrom(owner, "HTMLElement")
                 || owner.Members.OfType<IdlAttribute>().SingleOrDefault(a => a.Name == name) is not
                 { Type.Name: "DOMString", Readonly: false, Static: false } attr
-                || attr.Type.Nullable != (missing is null) || attr.ExtendedAttributes.Any(a => a.Name == "ReflectSetter"))
+                || attr.Type.Nullable != (missing is null))
             {
                 throw new InvalidOperationException($"Enumerated attribute {iface}.{name} does not match a writable HTML string attribute in IDL.");
             }
@@ -255,6 +255,11 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             return (DeclarativeKind.Reflected, "hidden attribute", "m.Hidden(\"hidden\", \"hidden\");");
         }
 
+        if (OwnCall(iface, attr, isElement) is { } own)
+        {
+            return (DeclarativeKind.Reflected, "attribute with its own runtime call", own);
+        }
+
         if (!ext.Keys.Any(k => k.StartsWith("Reflect", StringComparison.Ordinal)))
         {
             return (Code, "attribute", null);
@@ -295,6 +300,7 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
         {
             line = (type.Name, type.Nullable, attr.Readonly) switch
             {
+                ("DOMString", false, false) when type.ExtendedAttributes.Any(a => a.Name == "LegacyNullToEmptyString") => Call("StrNullToEmpty"),
                 ("DOMString", false, false) => Call("Str"),
                 ("DOMString", true, false) => Call("NullableStr"),
                 ("USVString", false, false) => Call("UsvStr"),
@@ -321,6 +327,60 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             ? (Code, detail + ": no reflection rule for this type", null)
             : (DeclarativeKind.Reflected, detail, line);
     }
+
+    // Attributes whose value rules the IDL does not describe, or describes with
+    // [ReflectSetter] only. Each has a runtime call of its own.
+    private string? OwnCall(string iface, IdlAttribute attr, bool isElement)
+    {
+        bool html = model.Interfaces.TryGetValue(iface, out var owner) && InheritsFrom(owner, "HTMLElement");
+        bool reflects = attr.ExtendedAttributes.Any(a => a.Name.StartsWith("Reflect", StringComparison.Ordinal));
+        string name = attr.Name;
+
+        // HTML §4.6.6: the URL decomposition members of a and area.
+        if (html && FromMixin("HyperlinkElementUtils", attr) && !reflects)
+        {
+            return $"m.HyperlinkPart(\"{name}\");";
+        }
+
+        if (html && FromMixin("HTMLHyperlinkElementUtils", attr) && name == "href")
+        {
+            return "m.HyperlinkHref(\"href\", \"href\");";
+        }
+
+        // HTML §3.2.7: nonce reads and writes an internal slot.
+        if (isElement && FromMixin("HTMLOrSVGOrMathMLElement", attr) && name == "nonce")
+        {
+            return "m.Nonce(\"nonce\");";
+        }
+
+        return (iface, name) switch
+        {
+            ("HTMLFormElement", "action") => "m.ActionUrl(\"action\", \"action\");",
+            ("HTMLButtonElement" or "HTMLInputElement", "formAction") => "m.ActionUrl(\"formAction\", \"formaction\");",
+            ("HTMLBaseElement", "href") => "m.BaseHref(\"href\", \"href\");",
+            ("HTMLMeterElement", "value" or "min" or "max" or "low" or "high" or "optimum") => $"m.Meter(\"{name}\");",
+            // HTML §4.12.5: width and height reflect with the defaults 300 and 150.
+            ("HTMLCanvasElement", "width") => "m.UnsignedLong(\"width\", \"width\", 300);",
+            ("HTMLCanvasElement", "height") => "m.UnsignedLong(\"height\", \"height\", 150);",
+            ("HTMLImageElement" or "HTMLInputElement", "width" or "height") => $"m.RenderedDimension(\"{name}\", \"{name}\");",
+            // HTML §4.10.5.3.2: size is limited to only positive numbers with the default 20.
+            ("HTMLInputElement", "size") => "m.PositiveUnsignedLong(\"size\", \"size\", 20, fallback: false);",
+            ("HTMLIFrameElement", "srcdoc") => "m.Str(\"srcdoc\", \"srcdoc\");",
+            ("HTMLInputElement" or "HTMLSelectElement" or "HTMLTextAreaElement", "autocomplete") => "m.Autocomplete(\"autocomplete\", \"autocomplete\");",
+            ("HTMLOptionElement", "label") => "m.OptionLabel(\"label\", \"label\");",
+            ("HTMLOptionElement", "value") => "m.OptionValue(\"value\", \"value\");",
+            // HTML §16.3.1: the legacy color members of Document reflect attributes of the body element.
+            ("Document", "fgColor") => "m.BodyAttribute(\"fgColor\", \"text\");",
+            ("Document", "linkColor") => "m.BodyAttribute(\"linkColor\", \"link\");",
+            ("Document", "vlinkColor") => "m.BodyAttribute(\"vlinkColor\", \"vlink\");",
+            ("Document", "alinkColor") => "m.BodyAttribute(\"alinkColor\", \"alink\");",
+            ("Document", "bgColor") => "m.BodyAttribute(\"bgColor\", \"bgcolor\");",
+            _ => null,
+        };
+    }
+
+    private bool FromMixin(string mixin, IdlAttribute attr) =>
+        model.Mixins.TryGetValue(mixin, out var m) && m.Members.Any(x => ReferenceEquals(x, attr));
 
     // The interfaces that inherit from HTMLElement, parents first, then by name.
     public List<IdlInterface> HtmlInterfaces()

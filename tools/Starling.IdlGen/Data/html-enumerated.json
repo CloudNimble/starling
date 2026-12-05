@@ -60,6 +60,18 @@
     "invalid": "get"
   },
   {
+    "interface": "HTMLButtonElement",
+    "attribute": "type",
+    "contentAttribute": "type",
+    "keywords": [
+      "submit",
+      "reset",
+      "button"
+    ],
+    "missing": "submit",
+    "invalid": "submit"
+  },
+  {
     "interface": "HTMLElement",
     "attribute": "dir",
     "contentAttribute": "dir",
@@ -272,18 +284,26 @@
     "contentAttribute": "as",
     "keywords": [
       "fetch",
+      "audio",
+      "audioworklet",
+      "document",
+      "embed",
       "font",
       "image",
-      "script",
-      "style",
-      "track",
       "json",
-      "text",
-      "audioworklet",
+      "manifest",
+      "object",
       "paintworklet",
+      "report",
+      "script",
       "serviceworker",
       "sharedworker",
-      "worker"
+      "style",
+      "text",
+      "track",
+      "video",
+      "worker",
+      "xslt"
     ],
     "missing": "",
     "invalid": ""
