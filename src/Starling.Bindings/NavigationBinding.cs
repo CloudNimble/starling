@@ -1590,7 +1590,17 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     private void QueueTask(Action task)
     {
-        if (!MessagingBinding.TryQueueTask(Realm, () => Run(task)))
+        if (MessagingBinding.TryQueueTask(Realm, () => Run(task)))
+        {
+            return;
+        }
+
+        // A frame window has no task queue of its own; its tasks run on its ancestor's loop.
+        if (WindowEventLoop.For(Realm) is { } loop)
+        {
+            loop.Post(() => Run(task));
+        }
+        else
         {
             Realm.Microtasks.Enqueue(() => Run(task));
         }
