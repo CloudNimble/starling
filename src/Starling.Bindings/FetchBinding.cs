@@ -74,7 +74,7 @@ public static class FetchBinding
             isConstructor: false);
 
         realm.GlobalObject.DefineOwnProperty("fetch",
-            PropertyDescriptor.Data(JsValue.Object(fetch), true, false, true));
+            EventTargetBinding.IdlOperationProperty(JsValue.Object(fetch)));
     }
 
     /// <summary>The <c>fetch(input, init)</c> method steps.</summary>

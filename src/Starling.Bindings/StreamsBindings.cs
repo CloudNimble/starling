@@ -425,7 +425,7 @@ internal static partial class StreamsBindings
             var reader = ReadableStreamOps.AcquireReadableStreamDefaultReader(self);
             return JsValue.Object(new ReadableStreamAsyncIterator(iteratorPrototype, reader, preventCancel));
         });
-        prototype.DefineOwnProperty("values", PropertyDescriptor.BuiltinMethod(JsValue.Object(values)));
+        prototype.DefineOwnProperty("values", EventTargetBinding.IdlOperationProperty(JsValue.Object(values)));
         prototype.DefineOwnProperty(SymbolCtor.AsyncIterator, PropertyDescriptor.BuiltinMethod(JsValue.Object(values)));
     }
 

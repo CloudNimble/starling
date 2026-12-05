@@ -782,12 +782,18 @@ public static class EventTargetBinding
         return false;
     }
 
+    /// <summary>Defines a Web IDL operation. Unlike ECMAScript built-in methods,
+    /// operations are enumerable (Web IDL §3.7.7).</summary>
     internal static void DefineMethod(JsRealm realm, JsObject target, string name,
         Func<JsValue, JsValue[], JsValue> body, int length)
     {
         var fn = new JsNativeFunction(realm, name, length, body, isConstructor: false);
-        target.DefineOwnProperty(name, PropertyDescriptor.BuiltinMethod(JsValue.Object(fn)));
+        target.DefineOwnProperty(name, IdlOperationProperty(JsValue.Object(fn)));
     }
+
+    /// <summary>Web IDL §3.7.7: the property that holds a regular or static operation.</summary>
+    internal static PropertyDescriptor IdlOperationProperty(JsValue function) =>
+        PropertyDescriptor.Data(function, writable: true, enumerable: true, configurable: true);
 
     internal static void DefineAccessor(JsRealm realm, JsObject target, string name,
         Func<JsValue, JsValue[], JsValue> getter,

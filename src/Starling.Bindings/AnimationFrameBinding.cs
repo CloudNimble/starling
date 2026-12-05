@@ -59,7 +59,7 @@ public static class AnimationFrameBinding
     private static void DefineGlobal(JsRealm realm, string name, JsNativeFunction fn)
     {
         realm.GlobalObject.DefineOwnProperty(name,
-            PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
+            EventTargetBinding.IdlOperationProperty(JsValue.Object(fn)));
     }
 
     private static void InvokeCallback(JsRuntime runtime, JsValue handler, double timestamp)

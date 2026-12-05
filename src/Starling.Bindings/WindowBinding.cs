@@ -337,7 +337,7 @@ public static class WindowBinding
             return JsValue.Object(CssomBinding.BuildDeclaration(realm, ComputedStyle(realm, element, pseudoElement)));
         }, isConstructor: false);
         global.DefineOwnProperty("getComputedStyle",
-            PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
+            EventTargetBinding.IdlOperationProperty(JsValue.Object(fn)));
     }
 
     // CSSOM §9 getComputedStyle steps 3 and 4: a pseudoElt that starts with a
