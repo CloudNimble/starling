@@ -261,6 +261,12 @@ public sealed class DataTransfer
     }
 }
 
+/// <summary>HTML <c>DragEvent</c>.</summary>
+public sealed class DragEvent(string type, Starling.Dom.Events.EventInit init) : Starling.Dom.Events.MouseEvent(type, init)
+{
+    public DataTransfer? DataTransfer { get; init; }
+}
+
 /// <summary>HTML <c>DataTransferItemList</c>.</summary>
 public sealed class DataTransferItemList
 {

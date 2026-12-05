@@ -54,12 +54,12 @@ public sealed class FileReaderPackageTests
         var blob = new WebBlob(new byte[] { 0x61 }, "");
 
         var first = reader.Start(blob, new FileReadFormat.Text(null))!;
-        reader.ReadyState.Should().Be(FileReaderState.Loading);
+        reader.State.Should().Be(FileReaderState.Loading);
         reader.Start(blob, new FileReadFormat.Text(null)).Should().BeNull();
 
         reader.Abort().Should().BeSameAs(first);
         reader.IsCurrent(first).Should().BeFalse();
-        reader.ReadyState.Should().Be(FileReaderState.Done);
+        reader.State.Should().Be(FileReaderState.Done);
         reader.Result.Should().BeNull();
 
         var second = reader.Start(blob, new FileReadFormat.Text(null))!;

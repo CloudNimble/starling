@@ -62,7 +62,10 @@ public sealed class WebFileReader
 {
     private FileRead? _read;
 
-    public FileReaderState ReadyState { get; private set; }
+    public FileReaderState State { get; private set; }
+
+    /// <summary>The <c>readyState</c> attribute: the numeric <see cref="State"/>.</summary>
+    public ushort ReadyState => (ushort)State;
 
     /// <summary>Null until a read finishes, while one runs, and after an abort.</summary>
     public FileReaderResult? Result { get; private set; }
@@ -73,12 +76,12 @@ public sealed class WebFileReader
     {
         ArgumentNullException.ThrowIfNull(blob);
         ArgumentNullException.ThrowIfNull(format);
-        if (ReadyState == FileReaderState.Loading)
+        if (State == FileReaderState.Loading)
         {
             return null;
         }
 
-        ReadyState = FileReaderState.Loading;
+        State = FileReaderState.Loading;
         Result = null;
         _read = new FileRead(blob, format);
         return _read;
@@ -97,7 +100,7 @@ public sealed class WebFileReader
         }
 
         _read = null;
-        ReadyState = FileReaderState.Done;
+        State = FileReaderState.Done;
         Result = Package(read.Blob, read.Format);
     }
 
@@ -108,12 +111,12 @@ public sealed class WebFileReader
     {
         Result = null;
         var aborted = _read;
-        if (ReadyState != FileReaderState.Loading)
+        if (State != FileReaderState.Loading)
         {
             return null;
         }
 
-        ReadyState = FileReaderState.Done;
+        State = FileReaderState.Done;
         _read = null;
         return aborted;
     }

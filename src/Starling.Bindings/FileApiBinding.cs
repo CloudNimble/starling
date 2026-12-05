@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Streams;
+using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 using Starling.Net;
@@ -40,6 +41,13 @@ public static class FileApiBinding
             EventTargetBinding.BindWrapper(wrapper, clipboard);
             return wrapper;
         });
+        IdlInterfaces.RegisterWrapper<WebFileReader>(realm, (prototype, reader) =>
+        {
+            var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, reader);
+            EventTargetBinding.BindWrapper(wrapper, new InMemoryEventTarget());
+            return wrapper;
+        });
+        Generated.DeclarativeMembersGenerated.Install(realm, "FileReader");
     }
 
     /// <summary>Revokes every blob URL that scripts of <paramref name="runtime"/> created.</summary>
@@ -230,6 +238,152 @@ internal static partial class FileApiBindings
             }
         });
         return JsValue.Undefined;
+    }
+
+    // The members of every HTML element share one prototype, so only an input
+    // element answers; other elements read as if the member were absent.
+    private static partial JsValue GetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper)
+    {
+        if (self.Namespace != Element.HtmlNamespace || self.LocalName != "input")
+        {
+            return JsValue.Undefined;
+        }
+
+        return InputFileSelection.IsFileUpload(self) ? IdlInterfaces.Wrap(realm, InputFileSelection.Files(self)) : JsValue.Null;
+    }
+
+    // HTML: on setting, a FileList replaces the selection of a file input,
+    // and null changes nothing.
+    private static partial void SetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper, JsValue value)
+    {
+        var files = IdlMarshal.ToNullableInterface<WebFileList>(realm, value, "FileList");
+        if (files is not null && InputFileSelection.IsFileUpload(self))
+        {
+            InputFileSelection.SetFiles(self, files);
+        }
+    }
+
+    // One ArrayBuffer per finished read, so that `result` returns the same object each time.
+    private static readonly ConditionalWeakTable<FileReaderResult, JsObject> ResultBuffers = [];
+
+    private static partial Func<WebFileReader> ConstructFileReader(JsRealm realm, JsValue[] args) => () => new WebFileReader();
+
+    private static partial JsValue FileReaderReadAsArrayBuffer(JsRealm realm, WebFileReader self, JsObject wrapper, WebBlob blob) =>
+        StartRead(realm, self, blob, new FileReadFormat.ArrayBuffer());
+
+    private static partial JsValue FileReaderReadAsBinaryString(JsRealm realm, WebFileReader self, JsObject wrapper, WebBlob blob) =>
+        StartRead(realm, self, blob, new FileReadFormat.BinaryString());
+
+    private static partial JsValue FileReaderReadAsText(JsRealm realm, WebFileReader self, JsObject wrapper, WebBlob blob, string? encoding) =>
+        StartRead(realm, self, blob, new FileReadFormat.Text(encoding));
+
+    private static partial JsValue FileReaderReadAsDataURL(JsRealm realm, WebFileReader self, JsObject wrapper, WebBlob blob) =>
+        StartRead(realm, self, blob, new FileReadFormat.DataUrl());
+
+    private static partial JsValue FileReaderAbort(JsRealm realm, WebFileReader self, JsObject wrapper)
+    {
+        if (self.Abort() is not { } aborted)
+        {
+            return JsValue.Undefined;
+        }
+
+        FireProgress(realm, self, "abort", 0, aborted.Total);
+        if (self.State != FileReaderState.Loading)
+        {
+            FireProgress(realm, self, "loadend", 0, aborted.Total);
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue FileReaderResult(JsRealm realm, WebFileReader self, JsObject wrapper) => self.Result switch
+    {
+        Starling.Net.FileReaderResult.Text text => JsValue.String(text.Value),
+        Starling.Net.FileReaderResult.Buffer buffer => JsValue.Object(ResultBuffers.GetValue(buffer,
+            _ => Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, buffer.Bytes.Span))),
+        _ => JsValue.Null,
+    };
+
+    // Reads come from bytes already in memory, so no read fails.
+    private static partial JsValue FileReaderError(JsRealm realm, WebFileReader self, JsObject wrapper) => JsValue.Null;
+
+    // File API "read operation": loadstart, then progress for a non-empty
+    // blob, then load and loadend, each as its own task. A task of a read
+    // that was aborted or replaced does nothing.
+    private static JsValue StartRead(JsRealm realm, WebFileReader self, WebBlob blob, FileReadFormat format)
+    {
+        if (self.Start(blob, format) is not { } read)
+        {
+            throw new JsThrow(DomExceptionBinding.Make(realm, "InvalidStateError", "Failed to execute 'read' on 'FileReader': The object is already busy reading Blobs."));
+        }
+
+        FileApiBinding.QueueTask(realm, () =>
+        {
+            if (self.IsCurrent(read))
+            {
+                FireProgress(realm, self, "loadstart", 0, read.Total);
+            }
+        });
+        if (read.Total > 0)
+        {
+            FileApiBinding.QueueTask(realm, () =>
+            {
+                if (self.IsCurrent(read))
+                {
+                    FireProgress(realm, self, "progress", read.Total, read.Total);
+                }
+            });
+        }
+
+        FileApiBinding.QueueTask(realm, () =>
+        {
+            if (!self.IsCurrent(read))
+            {
+                return;
+            }
+
+            self.Complete(read);
+            FireProgress(realm, self, "load", read.Total, read.Total);
+            if (self.State != FileReaderState.Loading)
+            {
+                FireProgress(realm, self, "loadend", read.Total, read.Total);
+            }
+        });
+        return JsValue.Undefined;
+    }
+
+    private static void FireProgress(JsRealm realm, WebFileReader reader, string type, int loaded, int total) =>
+        WebSocketBinding.Fire(WebSocketBinding.Target(realm, reader), new Starling.Dom.Events.ProgressEvent(type)
+        {
+            Loaded = loaded,
+            Total = total,
+            LengthComputable = true,
+        });
+
+    private static partial Func<DragEvent> ConstructDragEvent(JsRealm realm, JsValue[] args)
+    {
+        var (type, init) = EventsBindings.Arguments(realm, args, "DragEvent", "DragEventInit");
+        var eventInit = init.EventInit();
+        var ui = init.UiEventInit();
+        var modifiers = init.Modifiers();
+        var mouse = init.MouseEventInit();
+        var data = init.Get("dataTransfer");
+        var dataTransfer = data.IsNullish ? null : IdlMarshal.ToInterface<DataTransfer>(realm, data, "DataTransfer");
+        return () => new DragEvent(type, eventInit)
+        {
+            Detail = ui.Detail,
+            View = ui.View,
+            Which = ui.Which,
+            Modifiers = modifiers,
+            Button = mouse.Button,
+            Buttons = mouse.Buttons,
+            ClientX = mouse.ClientX,
+            ClientY = mouse.ClientY,
+            RelatedTarget = mouse.RelatedTarget,
+            ScreenX = mouse.ScreenX,
+            ScreenY = mouse.ScreenY,
+            DataTransfer = dataTransfer,
+        };
     }
 
     private static partial Func<ClipboardEvent> ConstructClipboardEvent(JsRealm realm, JsValue[] args)

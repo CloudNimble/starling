@@ -180,4 +180,21 @@ public sealed class DataTransferTests
 
         page.Log.Should().Equal("a/b,c/d|0,1|a/b");
     }
+
+    [SpecFact]
+    [Spec("html", Dnd + "#the-dragevent-interface", "6.11.4 The DragEvent interface")]
+    public void DragEvent_is_a_MouseEvent_that_carries_its_DataTransfer()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var dt = new DataTransfer();
+            dt.setData('text', 'x');
+            var e = new DragEvent('drop', { bubbles: true, clientX: 4, shiftKey: true, dataTransfer: dt });
+            log([e instanceof MouseEvent, e.type, e.bubbles, e.clientX, e.shiftKey, e.dataTransfer === dt,
+                 e.dataTransfer.getData('text/plain'), new DragEvent('dragstart').dataTransfer].join('|'));
+            try { new DragEvent('x', { dataTransfer: {} }); } catch (err) { log(err.name); }
+            """);
+
+        page.Log.Should().Equal("true|drop|true|4|true|true|x|", "TypeError");
+    }
 }

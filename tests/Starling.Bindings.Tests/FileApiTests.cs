@@ -140,4 +140,26 @@ public sealed class FileApiTests
 
         page.Log.Should().Equal("true|2|true|true|||a.txt,b.txt", "TypeError");
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#dom-input-files", "4.10.5.4 Common input element APIs")]
+    public void A_file_input_keeps_its_FileList_until_script_assigns_another()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var input = document.createElement('input');
+            log('text ' + input.files);
+            input.type = 'FILE';
+            var empty = input.files;
+            var dt = new DataTransfer();
+            dt.items.add(new File(['x'], 'x.txt'));
+            input.files = null;
+            log([empty instanceof FileList, empty.length, input.files === empty].join('|'));
+            input.files = dt.files;
+            log([input.files === dt.files, input.files[0].name, document.createElement('div').files].join('|'));
+            try { input.files = {}; } catch (e) { log(e.name); }
+            """);
+
+        page.Log.Should().Equal("text null", "true|0|true", "true|x.txt|", "TypeError");
+    }
 }

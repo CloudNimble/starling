@@ -21,12 +21,15 @@ internal static partial class FileApiBindings
         }
 
         InstallFileList(realm);
+        InstallFileReader(realm);
         InstallDataTransfer(realm);
         InstallDataTransferItemList(realm);
         InstallDataTransferItem(realm);
+        InstallDragEvent(realm);
         InstallClipboardEvent(realm);
         InstallClipboardItem(realm);
         InstallClipboard(realm);
+        InstallHTMLInputElement(realm);
         IdlInterfaces.RegisterWrapper<WebFileList>(realm, (proto, self) => FileListProperties.Wrap(realm, proto, self));
         IdlInterfaces.RegisterWrapper<DataTransferItemList>(realm, (proto, self) => DataTransferItemListProperties.Wrap(realm, proto, self));
     }
@@ -44,6 +47,52 @@ internal static partial class FileApiBindings
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.Receiver<WebFileList>(realm, thisValue, "FileList", "length").Length)));
         IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallFileReader(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<WebFileReader>(realm, "FileReader", IdlInterfaces.OptionalParent(realm, "EventTarget"), 0, args => ConstructFileReader(realm, args));
+        IdlInterfaces.Operation(realm, prototype, "readAsArrayBuffer", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "readAsArrayBuffer");
+            IdlMarshal.RequireArguments(realm, args, 1, "FileReader", "readAsArrayBuffer");
+            var arg0 = IdlMarshal.ToInterface<Starling.Net.WebBlob>(realm, IdlMarshal.Argument(args, 0), "Blob");
+            return FileReaderReadAsArrayBuffer(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "readAsBinaryString", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "readAsBinaryString");
+            IdlMarshal.RequireArguments(realm, args, 1, "FileReader", "readAsBinaryString");
+            var arg0 = IdlMarshal.ToInterface<Starling.Net.WebBlob>(realm, IdlMarshal.Argument(args, 0), "Blob");
+            return FileReaderReadAsBinaryString(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "readAsText", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "readAsText");
+            IdlMarshal.RequireArguments(realm, args, 1, "FileReader", "readAsText");
+            var arg0 = IdlMarshal.ToInterface<Starling.Net.WebBlob>(realm, IdlMarshal.Argument(args, 0), "Blob");
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? null : IdlMarshal.ToDomString(realm, value1);
+            return FileReaderReadAsText(realm, self, thisValue.AsObject, arg0, arg1);
+        });
+        IdlInterfaces.Operation(realm, prototype, "readAsDataURL", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "readAsDataURL");
+            IdlMarshal.RequireArguments(realm, args, 1, "FileReader", "readAsDataURL");
+            var arg0 = IdlMarshal.ToInterface<Starling.Net.WebBlob>(realm, IdlMarshal.Argument(args, 0), "Blob");
+            return FileReaderReadAsDataURL(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "abort", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "abort");
+            return FileReaderAbort(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Getter(realm, prototype, "readyState", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "readyState").ReadyState));
+        IdlInterfaces.Getter(realm, prototype, "result", thisValue =>
+            FileReaderResult(realm, IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "result"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "error", thisValue =>
+            FileReaderError(realm, IdlMarshal.Receiver<WebFileReader>(realm, thisValue, "FileReader", "error"), thisValue.AsObject));
     }
 
     private static void InstallDataTransfer(JsRealm realm)
@@ -146,6 +195,13 @@ internal static partial class FileApiBindings
         });
     }
 
+    private static void InstallDragEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<DragEvent>(realm, "DragEvent", "MouseEvent", 1, args => ConstructDragEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "dataTransfer", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DragEvent>(realm, thisValue, "DragEvent", "dataTransfer").DataTransfer));
+    }
+
     private static void InstallClipboardEvent(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<ClipboardEvent>(realm, "ClipboardEvent", "Event", 1, args => ConstructClipboardEvent(realm, args));
@@ -203,17 +259,43 @@ internal static partial class FileApiBindings
         });
     }
 
+    private static void InstallHTMLInputElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        IdlInterfaces.Accessor(realm, prototype, "files", thisValue =>
+            GetHTMLInputElementFiles(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLInputElement", "files"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLInputElementFiles(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLInputElement", "files"), thisValue.AsObject, value));
+    }
+
     internal static readonly IdlLegacyObject<WebFileList>.Indexed FileListProperties = new(
         self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), null);
 
     internal static readonly IdlLegacyObject<DataTransferItemList>.Indexed DataTransferItemListProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.ItemAt(index)) : JsValue.Null, null);
 
+    private static partial JsValue FileReaderReadAsArrayBuffer(JsRealm realm, WebFileReader self, JsObject wrapper, Starling.Net.WebBlob @blob);
+
+    private static partial JsValue FileReaderReadAsBinaryString(JsRealm realm, WebFileReader self, JsObject wrapper, Starling.Net.WebBlob @blob);
+
+    private static partial JsValue FileReaderReadAsText(JsRealm realm, WebFileReader self, JsObject wrapper, Starling.Net.WebBlob @blob, string? @encoding);
+
+    private static partial JsValue FileReaderReadAsDataURL(JsRealm realm, WebFileReader self, JsObject wrapper, Starling.Net.WebBlob @blob);
+
+    private static partial JsValue FileReaderAbort(JsRealm realm, WebFileReader self, JsObject wrapper);
+
+    private static partial JsValue FileReaderResult(JsRealm realm, WebFileReader self, JsObject wrapper);
+
+    private static partial JsValue FileReaderError(JsRealm realm, WebFileReader self, JsObject wrapper);
+
+    private static partial Func<WebFileReader> ConstructFileReader(JsRealm realm, JsValue[] args);
+
     private static partial JsValue DataTransferTypes(JsRealm realm, DataTransfer self, JsObject wrapper);
 
     private static partial JsValue DataTransferItemListAdd(JsRealm realm, DataTransferItemList self, JsValue[] args);
 
     private static partial JsValue DataTransferItemGetAsString(JsRealm realm, DataTransferItem self, JsValue[] args);
+
+    private static partial Func<DragEvent> ConstructDragEvent(JsRealm realm, JsValue[] args);
 
     private static partial Func<ClipboardEvent> ConstructClipboardEvent(JsRealm realm, JsValue[] args);
 
@@ -232,4 +314,8 @@ internal static partial class FileApiBindings
     private static partial JsValue ClipboardWrite(JsRealm realm, WindowClipboard self, JsValue[] args);
 
     private static partial JsValue ClipboardWriteText(JsRealm realm, WindowClipboard self, JsObject wrapper, string @data);
+
+    private static partial JsValue GetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLInputElementFiles(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 }

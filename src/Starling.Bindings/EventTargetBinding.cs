@@ -268,13 +268,12 @@ public static class EventTargetBinding
         realm.FocusEventPrototype = IdlInterfaces.ExistingPrototype(realm, "FocusEvent");
         realm.InputEventPrototype = IdlInterfaces.ExistingPrototype(realm, "InputEvent");
 
-        // StorageEvent / TextEvent / DragEvent — constructible stubs without
+        // StorageEvent / TextEvent — constructible stubs without
         // their own members.
         foreach (var (name, proto) in new[]
         {
             ("StorageEvent", new JsObject(evProto)),
             ("TextEvent", new JsObject(realm.UiEventPrototype)),
-            ("DragEvent", new JsObject(realm.MouseEventPrototype)),
         })
         {
             var captured = proto;
@@ -283,7 +282,6 @@ public static class EventTargetBinding
                 (type, init) => capturedName switch
                 {
                     "TextEvent" => new UiEvent(type, ReadInit(init)),
-                    "DragEvent" => new MouseEvent(type, ReadInit(init)),
                     _ => new Event(type, ReadInit(init))
                 });
         }
