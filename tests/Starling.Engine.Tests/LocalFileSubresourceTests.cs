@@ -88,20 +88,22 @@ public sealed class LocalFileSubresourceTests
     public async Task An_http_page_cannot_load_a_file_script_module_or_import()
     {
         var (server, session) = await OpenAsync($$"""
-            <script src="{{FileUrl("leak.js")}}"></script>
-            <script type=module src="{{FileUrl("leak.mjs")}}"></script>
+            <script>var events = [];</script>
+            <script src="{{FileUrl("leak.js")}}" onload="events.push('classic:load')" onerror="events.push('classic:error')"></script>
+            <script type=module src="{{FileUrl("leak.mjs")}}" onload="events.push('module:load')" onerror="events.push('module:error')"></script>
             <script>
               window.onload = function () {
                 var s = document.createElement('script');
                 s.src = '{{FileUrl("leak.js")}}';
                 s.onerror = function () {
+                  events.push('inserted:error');
                   import('{{FileUrl("leak.mjs")}}').then(function () { report('import:loaded'); }, function () { report('import:rejected'); });
                 };
                 s.onload = function () { report('inserted:loaded'); };
                 document.head.appendChild(s);
               };
               function report(last) {
-                document.getElementById('out').textContent = [window.leaked, last].join('|');
+                document.getElementById('out').textContent = [events.join(' '), window.leaked, last].join('|');
               }
             </script>
             """);
@@ -109,7 +111,7 @@ public sealed class LocalFileSubresourceTests
         {
             await using (session)
             {
-                (await SettleAsync(session)).Should().Be("|import:rejected");
+                (await SettleAsync(session)).Should().Be("classic:error module:error inserted:error||import:rejected");
             }
         }
     }
@@ -272,7 +274,7 @@ public sealed class LocalFileSubresourceTests
         server.Page("/page", $$"""
             <p id=out>waiting</p>
             <script src="{{other}}/classic.js"></script>
-            <script type=module src="{{other}}/closed.mjs"></script>
+            <script type=module src="{{other}}/closed.mjs" onerror="window.ran = (window.ran || '') + 'closed:error '"></script>
             <script type=module src="{{other}}/open.mjs"></script>
             <script>
               window.onload = function () {
@@ -285,7 +287,7 @@ public sealed class LocalFileSubresourceTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("classic open import:rejected");
+        (await SettleAsync(session)).Should().Be("classic closed:error open import:rejected");
     }
 
     [SpecFact]

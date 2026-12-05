@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 404 of 492
-# members: 3618 of 4214
+# members: 3628 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -268,6 +268,7 @@ CSSMathValue.prototype.operator
 CSSMatrixComponent
 CSSMatrixComponent.prototype.matrix
 CSSMediaRule
+CSSMediaRule.prototype.matches
 CSSMediaRule.prototype.media
 CSSNamespaceRule
 CSSNamespaceRule.prototype.namespaceURI
@@ -562,6 +563,8 @@ DOMException.URL_MISMATCH_ERR
 DOMException.VALIDATION_ERR
 DOMException.WRONG_DOCUMENT_ERR
 DOMException.prototype.code
+DOMException.prototype.message
+DOMException.prototype.name
 DOMImplementation
 DOMImplementation.prototype.createDocument
 DOMImplementation.prototype.createDocumentType
@@ -707,6 +710,7 @@ DOMTokenList.prototype.item
 DOMTokenList.prototype.length
 DOMTokenList.prototype.remove
 DOMTokenList.prototype.replace
+DOMTokenList.prototype.supports
 DOMTokenList.prototype.toggle
 DOMTokenList.prototype.value
 DataTransfer
@@ -1406,6 +1410,7 @@ HTMLDivElement
 HTMLDivElement.prototype.align
 HTMLElement
 HTMLElement.prototype.accessKey
+HTMLElement.prototype.accessKeyLabel
 HTMLElement.prototype.attachInternals
 HTMLElement.prototype.attributeStyleMap
 HTMLElement.prototype.autocapitalize
@@ -1678,6 +1683,7 @@ HTMLInputElement.prototype.alt
 HTMLInputElement.prototype.autocomplete
 HTMLInputElement.prototype.checkValidity
 HTMLInputElement.prototype.checked
+HTMLInputElement.prototype.colorSpace
 HTMLInputElement.prototype.defaultChecked
 HTMLInputElement.prototype.defaultValue
 HTMLInputElement.prototype.dirName
@@ -3344,7 +3350,9 @@ SVGStringList.prototype.numberOfItems
 SVGStringList.prototype.removeItem
 SVGStringList.prototype.replaceItem
 SVGStyleElement
+SVGStyleElement.prototype.disabled
 SVGStyleElement.prototype.media
+SVGStyleElement.prototype.sheet
 SVGStyleElement.prototype.title
 SVGStyleElement.prototype.type
 SVGSwitchElement
@@ -3651,12 +3659,14 @@ URL.prototype.host
 URL.prototype.hostname
 URL.prototype.href
 URL.prototype.origin
+URL.prototype.password
 URL.prototype.pathname
 URL.prototype.port
 URL.prototype.protocol
 URL.prototype.search
 URL.prototype.searchParams
 URL.prototype.toJSON
+URL.prototype.username
 URL.revokeObjectURL
 URLSearchParams
 URLSearchParams.prototype.append
