@@ -9,6 +9,7 @@ Release builds.
 dotnet run -c Release --project bench/Starling.Bench -- --list flat
 dotnet run -c Release --project bench/Starling.Bench -- --filter '*PaintBench*'
 dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*'
+dotnet run -c Release --project bench/Starling.JsEngineBench -- --filter '*JsLoopBench*'
 dotnet run -c Release --project bench/Starling.HtmlParserBench -- --filter '*'
 ```
 
