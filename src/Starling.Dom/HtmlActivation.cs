@@ -256,6 +256,12 @@ public static class HtmlActivation
             return;
         }
 
+        // Step 4: a sandbox without allow-forms stops the submission before the submit event.
+        if (form.OwnerDocument?.ActiveSandboxingFlags.Has(SandboxingFlag.Forms) == true)
+        {
+            return;
+        }
+
         if (!submittedFromSubmitMethod)
         {
             SubmissionsInProgress.Add(form, form);

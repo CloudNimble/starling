@@ -66,9 +66,21 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         Line("            return;");
         Line("        }");
         Line();
-        foreach (string name in group.Interfaces.Select(i => i.Name).Concat(group.Extensions.Select(ExtensionInstaller)))
+        foreach (var (installer, iface) in group.Interfaces.Select(i => (i.Name, i.Name))
+                     .Concat(group.Extensions.Select(e => (ExtensionInstaller(e), e.Target ?? e.Interface))))
         {
-            Line($"        Install{name}(realm);");
+            // Web IDL §3.3.19: a [SecureContext] interface is absent from a non-secure realm.
+            if (Exposure?.SecureInterfaces.Contains(iface) == true)
+            {
+                Line("        if (IdlInterfaces.IsSecureContext(realm))");
+                Line("        {");
+                Line($"            Install{installer}(realm);");
+                Line("        }");
+            }
+            else
+            {
+                Line($"        Install{installer}(realm);");
+            }
         }
 
         EmitExoticRegistrations();
@@ -212,7 +224,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
             if (MemberName(member) is { } exposedName)
             {
-                GuardExposure(body, memberStart, bound.Name, exposedName);
+                GuardExposure(body, memberStart, bound.Name, exposedName, checkGlobals: true);
             }
         }
 
@@ -313,8 +325,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         var unforgeable = global
             ? []
             : extension.Members.Where(m => iface.Members.Any(x => MemberName(x) == m && x.ExtendedAttributes.Any(a => a.Name == "LegacyUnforgeable"))).ToList();
-        EmitSelectedMembers(body, extension.Interface, implementation, [.. extension.Members.Except(unforgeable)], [], guardExposure: !global);
-        EmitSelectedMembers(unforgeableBody, extension.Interface, implementation, unforgeable, [], guardExposure: !global);
+        EmitSelectedMembers(body, extension.Interface, implementation, [.. extension.Members.Except(unforgeable)], [], checkGlobals: !global);
+        EmitSelectedMembers(unforgeableBody, extension.Interface, implementation, unforgeable, [], checkGlobals: !global);
         _brandChecked = false;
         string installer = ExtensionInstaller(extension);
         if (unforgeableBody.Count > 0)
@@ -368,7 +380,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         Line("    }");
     }
 
-    private void EmitSelectedMembers(List<string> body, string name, string? implementation, IReadOnlyList<string> members, IReadOnlyList<string> getterOnly, bool guardExposure = false)
+    private void EmitSelectedMembers(List<string> body, string name, string? implementation, IReadOnlyList<string> members, IReadOnlyList<string> getterOnly, bool checkGlobals = false)
     {
         var iface = Interface(name) with { Members = InheritedMembers(name).ToList() };
         foreach (string member in getterOnly)
@@ -385,11 +397,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             if (iface.Members.OfType<IdlAttribute>().FirstOrDefault(a => a.Name == member) is { } attribute && implementation is not null)
             {
                 EmitAttribute(body, new(name, implementation), getterOnly.Contains(member) ? attribute with { Readonly = true } : attribute);
-                if (guardExposure)
-                {
-                    GuardExposure(body, memberStart, name, member);
-                }
-
+                GuardExposure(body, memberStart, name, member, checkGlobals);
                 continue;
             }
 
@@ -399,27 +407,56 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             var operation = iface.Members.OfType<IdlOperation>().FirstOrDefault(o => o.Name == operationName && o.Static == isStatic)
                 ?? throw new InvalidOperationException($"{name}.{member}: the interface has no member of this name.");
             EmitOperation(body, name, implementation, iface, operationName, operation);
-            if (guardExposure && !isStatic)
-            {
-                GuardExposure(body, memberStart, name, operationName);
-            }
+            GuardExposure(body, memberStart, name, operationName, checkGlobals && !isStatic);
         }
     }
 
     /// <summary>Where each interface member is exposed: names per interface for Window and
-    /// for a dedicated worker. Null skips the check.</summary>
+    /// for a dedicated worker, and what only a secure context exposes. Null skips the check.</summary>
     public MemberExposure? Exposure { get; init; }
 
     // Web IDL §3.3.7 [Exposed]: a group binds for Window and workers alike. A member
     // exposed in only one of them is installed only there, and a member exposed in
-    // neither is an error.
-    private void GuardExposure(List<string> body, int start, string iface, string member)
+    // neither is an error. checkGlobals is false where only one global can hold the
+    // member. Web IDL §3.3.19 [SecureContext]: a secure-only member is installed
+    // only in a secure realm.
+    private void GuardExposure(List<string> body, int start, string iface, string member, bool checkGlobals)
     {
         if (Exposure is not { } exposure || body.Count == start)
         {
             return;
         }
 
+        var conditions = new List<string>(2);
+        if (checkGlobals && GlobalCondition(exposure, iface, member) is { } global)
+        {
+            conditions.Add(global);
+        }
+
+        if (exposure.SecureMembers.TryGetValue(iface, out var secureMembers) && secureMembers.Contains(member))
+        {
+            conditions.Add("IdlInterfaces.IsSecureContext(realm)");
+        }
+
+        if (conditions.Count == 0)
+        {
+            return;
+        }
+
+        body.Insert(start, $"        if ({string.Join(" && ", conditions)})");
+        body.Insert(start + 1, "        {");
+        for (int i = start + 2; i < body.Count; i++)
+        {
+            body[i] = "    " + body[i];
+        }
+
+        body.Add("        }");
+    }
+
+    // The condition that limits the member to the one global it is exposed in, or
+    // null when it is exposed in every global the interface is.
+    private static string? GlobalCondition(MemberExposure exposure, string iface, string member)
+    {
         bool onWindow = exposure.Window.TryGetValue(iface, out var windowMembers);
         bool onWorker = exposure.Worker.TryGetValue(iface, out var workerMembers);
         bool memberOnWindow = onWindow && windowMembers!.Contains(member);
@@ -431,17 +468,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
         if (!onWindow || !onWorker || memberOnWindow == memberOnWorker)
         {
-            return;
+            return null;
         }
 
-        body.Insert(start, memberOnWindow ? "        if (!IdlInterfaces.IsWorker(realm))" : "        if (IdlInterfaces.IsWorker(realm))");
-        body.Insert(start + 1, "        {");
-        for (int i = start + 2; i < body.Count; i++)
-        {
-            body[i] = "    " + body[i];
-        }
-
-        body.Add("        }");
+        return memberOnWindow ? "!IdlInterfaces.IsWorker(realm)" : "IdlInterfaces.IsWorker(realm)";
     }
 
     private IEnumerable<IdlMember> InheritedMembers(string name)
@@ -1265,17 +1295,26 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
     private void Line(string text = "") => _sb.Append(text).Append('\n');
 }
 
-/// <summary>Member names per interface for each global a group binds for.</summary>
+/// <summary>Member names per interface for each global a group binds for, and the
+/// interfaces and member names that only a secure context exposes.</summary>
 public sealed record MemberExposure(
     IReadOnlyDictionary<string, IReadOnlySet<string>> Window,
-    IReadOnlyDictionary<string, IReadOnlySet<string>> Worker)
+    IReadOnlyDictionary<string, IReadOnlySet<string>> Worker,
+    IReadOnlySet<string> SecureInterfaces,
+    IReadOnlyDictionary<string, IReadOnlySet<string>> SecureMembers)
 {
     public static MemberExposure From(IReadOnlyList<Surface.SurfaceObject> window, IReadOnlyList<Surface.SurfaceObject> worker)
     {
-        static IReadOnlyDictionary<string, IReadOnlySet<string>> Names(IReadOnlyList<Surface.SurfaceObject> surface) =>
+        static IReadOnlyDictionary<string, IReadOnlySet<string>> Names(IEnumerable<Surface.SurfaceObject> surface, Func<Surface.SurfaceMember, bool> select) =>
             surface.Where(o => !o.IsNamespace)
-                .ToDictionary(o => o.Name, o => (IReadOnlySet<string>)o.Members.Select(m => m.Name).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+                .GroupBy(o => o.Name, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => (IReadOnlySet<string>)g.SelectMany(o => o.Members).Where(select).Select(m => m.Name).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
 
-        return new(Names(window), Names(worker));
+        var both = window.Concat(worker).ToList();
+        return new(
+            Names(window, static _ => true),
+            Names(worker, static _ => true),
+            both.Where(o => !o.IsNamespace && o.SecureContext).Select(o => o.Name).ToHashSet(StringComparer.Ordinal),
+            Names(both, static m => m.SecureContext));
     }
 }

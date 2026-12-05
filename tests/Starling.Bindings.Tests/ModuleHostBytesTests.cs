@@ -18,76 +18,31 @@ public sealed class ModuleHostBytesTests
 
     [SpecFact]
     [Spec("tc39-import-bytes", "https://tc39.es/proposal-import-bytes/", "Bytes module")]
-    public void Bytes_module_imports_receive_the_file_bytes_unchanged()
+    public async Task Bytes_module_imports_receive_the_response_bytes_unchanged()
     {
-        var dir = Directory.CreateTempSubdirectory("starling-module-bytes-");
-        try
+        await using var server = await LocalServer.Start(ctx =>
         {
-            File.WriteAllBytes(Path.Combine(dir.FullName, "data.bin"), s_raw);
-            File.WriteAllBytes(Path.Combine(dir.FullName, "empty.bin"), []);
-            var dataUrl = "data:application/octet-stream;base64," + Convert.ToBase64String(s_raw);
-            File.WriteAllText(Path.Combine(dir.FullName, "entry.js"), $$"""
-                import data from './data.bin' with { type: 'bytes' };
-                import empty from './empty.bin' with { type: 'bytes' };
-                import inline from '{{dataUrl}}' with { type: 'bytes' };
-                globalThis.out = [Array.from(data), empty.length, Array.from(inline)].join('|');
-                """);
-            var documentUrl = UrlParser.Parse(new Uri(Path.Combine(dir.FullName, "index.html")).AbsoluteUri).Value;
-            var runtime = new JsRuntime();
-            using var http = new StarlingHttpClient();
-            var host = new StarlingModuleHost(documentUrl, (url, _) =>
-                Task.FromResult<string?>(File.ReadAllText(url.ToFileSystemPath())), http);
-
-            new ModuleLoader(runtime, host).LoadAndEvaluate("./entry.js");
-
-            runtime.GetGlobal("out").AsString.Should().Be("255,254,0,128,195|0|255,254,0,128,195");
-        }
-        finally
-        {
-            dir.Delete(recursive: true);
-        }
-    }
-
-    [TestMethod]
-    public async Task File_read_observes_the_session_cancellation()
-    {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllBytes(path, s_raw);
-            using var http = new StarlingHttpClient();
-            var host = NewHost(http);
-
-            var read = () => host.FetchBytesAsync(new Uri(path).AbsoluteUri, new CancellationToken(canceled: true));
-
-            await read.Should().ThrowAsync<OperationCanceledException>();
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [TestMethod]
-    public async Task File_read_failure_returns_null()
-    {
-        var path = Path.GetTempFileName();
-        try
-        {
-            File.WriteAllBytes(path, s_raw);
-            using var http = new StarlingHttpClient();
-            var host = NewHost(http);
-
-            // An exclusive open makes every other open of the file fail with an IOException.
-            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            ctx.Response.StatusCode = 200;
+            if (ctx.Request.Url!.AbsolutePath == "/data.bin")
             {
-                (await host.FetchBytesAsync(new Uri(path).AbsoluteUri, CancellationToken.None)).Should().BeNull();
+                ctx.Response.OutputStream.Write(s_raw);
             }
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        });
+        var dataUrl = "data:application/octet-stream;base64," + Convert.ToBase64String(s_raw);
+        var entry = $$"""
+            import data from './data.bin' with { type: 'bytes' };
+            import empty from './empty.bin' with { type: 'bytes' };
+            import inline from '{{dataUrl}}' with { type: 'bytes' };
+            globalThis.out = [Array.from(data), empty.length, Array.from(inline)].join('|');
+            """;
+        var runtime = new JsRuntime();
+        using var http = new StarlingHttpClient();
+        var host = new StarlingModuleHost(UrlParser.Parse(server.BaseUrl + "/index.html").Value, (url, _) =>
+            Task.FromResult<string?>(url.Path.EndsWith("/entry.js", StringComparison.Ordinal) ? entry : null), http);
+
+        await Task.Run(() => new ModuleLoader(runtime, host).LoadAndEvaluate("./entry.js"));
+
+        runtime.GetGlobal("out").AsString.Should().Be("255,254,0,128,195|0|255,254,0,128,195");
     }
 
     [TestMethod]

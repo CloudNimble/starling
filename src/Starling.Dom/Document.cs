@@ -19,6 +19,27 @@ public sealed class Document : Node
         internal set { /* documents own themselves; setter is a no-op for tree machinery. */ }
     }
 
+    /// <summary>HTML "active sandboxing flag set". Empty for a document that no
+    /// sandbox restricts.</summary>
+    public SandboxingFlagSet ActiveSandboxingFlags { get; private set; }
+
+    /// <summary>The opaque origin that the sandboxed origin flag gives this
+    /// document, or null when that flag is not set.</summary>
+    public Url.Origin? SandboxedOrigin { get; private set; }
+
+    /// <summary>Adds <paramref name="flags"/> to the document's active sandboxing
+    /// flag set while the document is being created. Flags are never removed. The
+    /// first time the sandboxed origin flag is set, the document gets a new opaque
+    /// origin.</summary>
+    public void ApplySandboxingFlags(SandboxingFlagSet flags)
+    {
+        ActiveSandboxingFlags = ActiveSandboxingFlags.Union(flags);
+        if (SandboxedOrigin is null && ActiveSandboxingFlags.Has(SandboxingFlag.Origin))
+        {
+            SandboxedOrigin = Url.Origin.NewOpaque();
+        }
+    }
+
     public int MutationVersion { get; private set; }
 
     internal void BumpMutationVersion() => MutationVersion++;

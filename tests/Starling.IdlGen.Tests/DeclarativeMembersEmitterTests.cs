@@ -47,6 +47,7 @@ public class DeclarativeMembersEmitterTests
         interface mixin GlobalEventHandlers {
           attribute EventHandler onclick;
           attribute EventHandler ontouchstart;
+          [SecureContext] attribute EventHandler onpointerrawupdate;
         };
         interface mixin WindowEventHandlers { attribute EventHandler onhashchange; };
         interface mixin ARIAMixin {
@@ -172,6 +173,16 @@ public class DeclarativeMembersEmitterTests
         Block("if (m.Interface(\"HTMLMediaElement\"))").Should().Contain("m.Constant(\"HAVE_NOTHING\", 0);");
         Block("if (m.Interface(\"NodeFilterLike\"))").Should().Contain("m.Constant(\"SHOW_ALL\", 0xFFFFFFFF);");
         code.Should().NotContain("m.Interface(\"HTMLAudioElement\")", "an interface with no generated member has no block");
+    }
+
+    [TestMethod]
+    public void Secure_context_handlers_are_installed_only_in_a_secure_realm()
+    {
+        string code = Emit(out _);
+
+        code.Should().Contain("if (m.Interface(\"HTMLElement\") && m.IsSecureContext)\n        {\n            m.Handler(\"pointerrawupdate\", reflectWindow: false);\n        }");
+        code.Should().Contain("if (m.Global(\"Window\") && m.IsSecureContext)\n        {\n            m.Handler(\"pointerrawupdate\", reflectWindow: false);\n        }");
+        code.Split("m.Handler(\"pointerrawupdate\"").Should().HaveCount(3, "each handler is defined once, behind its guard");
     }
 
     private static string FindRepoRoot()

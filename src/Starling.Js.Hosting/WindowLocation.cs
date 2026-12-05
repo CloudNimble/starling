@@ -136,9 +136,11 @@ public sealed class DocumentAddress
 {
     private static readonly ConditionalWeakTable<Document, DocumentAddress> Addresses = [];
     private readonly SessionHistory _history;
+    private readonly Document _document;
 
-    private DocumentAddress(SessionHistory history)
+    private DocumentAddress(Document document, SessionHistory history)
     {
+        _document = document;
         _history = history;
         InitialUrl = history.Reload();
         ParsedInitialUrl = UrlParser.Parse(InitialUrl) is { IsOk: true } result ? result.Value : null;
@@ -156,33 +158,15 @@ public sealed class DocumentAddress
 
     /// <summary>The serialized effective domain of the document's origin: the host of
     /// its URL. Null when the origin is opaque.</summary>
-    public string? EffectiveDomain => ParsedInitialUrl is { IsSpecial: true, IsFile: false, Host: { } host } ? host : null;
+    public string? EffectiveDomain => _document.SandboxedOrigin is null && ParsedInitialUrl is { IsSpecial: true, IsFile: false, Host: { } host } ? host : null;
 
     /// <summary>HTML §7.1.1 serialization of the document's origin: scheme, host and
     /// non-default port, or "null" when the origin is opaque.</summary>
-    public string Origin => ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
-
-    /// <summary>Whether the document's URL is potentially trustworthy (Secure Contexts §3.2).
-    /// Ancestor documents are not consulted.</summary>
-    public bool IsSecureContext => ParsedInitialUrl switch
-    {
-        null => false,
-        { IsData: true } or { IsFile: true } or { Scheme: "https" or "wss" } => true,
-        { Scheme: "about", Path: "blank" or "srcdoc" } => true,
-        _ => EffectiveDomain is { } host && IsLoopbackHost(host),
-    };
-
-    private static bool IsLoopbackHost(string host)
-    {
-        host = host.TrimEnd('.');
-        return host is "localhost" or "[::1]"
-            || host.EndsWith(".localhost", StringComparison.Ordinal)
-            || (host.StartsWith("127.", StringComparison.Ordinal) && System.Net.IPAddress.TryParse(host, out _));
-    }
+    public string Origin => _document.SandboxedOrigin is null && ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
 
     public static DocumentAddress Attach(Document document, SessionHistory history)
     {
-        var address = new DocumentAddress(history);
+        var address = new DocumentAddress(document, history);
         Addresses.AddOrUpdate(document, address);
         return address;
     }

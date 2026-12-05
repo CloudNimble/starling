@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 
 namespace Starling.Url;
 
@@ -45,6 +47,12 @@ public abstract class Origin : IEquatable<Origin>
 
     public bool IsOpaque => this is Opaque;
 
+    /// <summary>[Secure Contexts §3.1] Whether content from this origin can be
+    /// trusted not to be read or changed in transit: an <c>https</c> or
+    /// <c>wss</c> origin, a loopback address or a <c>localhost</c> name. An
+    /// opaque origin is not.</summary>
+    public abstract bool IsPotentiallyTrustworthy { get; }
+
     /// <summary>[HTML] The ASCII serialization: <c>scheme://host[:port]</c>, or
     /// <c>null</c> for an opaque origin. For headers and script-visible values
     /// only.</summary>
@@ -73,6 +81,21 @@ public abstract class Origin : IEquatable<Origin>
             ? string.Create(CultureInfo.InvariantCulture, $"{Scheme}://{Host}:{p}")
             : $"{Scheme}://{Host}";
 
+        public override bool IsPotentiallyTrustworthy =>
+            Scheme is "https" or "wss" || IsLoopbackAddress(Host) || IsLocalhostName(Host);
+
+        // 127.0.0.0/8 or ::1/128. The URL parser has already serialized an IP
+        // host, so these are the only forms a loopback address can take.
+        private static bool IsLoopbackAddress(string host) =>
+            host == "[::1]" || (host.StartsWith("127.", StringComparison.Ordinal)
+                && IPAddress.TryParse(host, out var address) && address.AddressFamily == AddressFamily.InterNetwork);
+
+        private static bool IsLocalhostName(string host)
+        {
+            var name = host.EndsWith('.') ? host.AsSpan(0, host.Length - 1) : host.AsSpan();
+            return name is "localhost" || name.EndsWith(".localhost", StringComparison.Ordinal);
+        }
+
         public override bool Equals(Origin? other) =>
             other is Tuple tuple && tuple.Port == Port
             && string.Equals(tuple.Scheme, Scheme, StringComparison.Ordinal)
@@ -84,6 +107,8 @@ public abstract class Origin : IEquatable<Origin>
     private sealed class Opaque : Origin
     {
         public override string Serialize() => "null";
+
+        public override bool IsPotentiallyTrustworthy => false;
 
         public override bool Equals(Origin? other) => ReferenceEquals(this, other);
 

@@ -5,7 +5,7 @@ namespace Starling.Engine.Tests;
 
 /// <summary>
 /// Engine-level coverage for <c>&lt;script type="module"&gt;</c>: inline modules,
-/// external module entry points, and a multi-file file:// import graph including
+/// external module entry points, and a multi-file import graph including
 /// a cyclic-import case. Modules run deferred (after parse) and may mutate the
 /// DOM, so results surface in <see cref="RenderOutcome.DisplayText"/>.
 /// </summary>
@@ -54,7 +54,7 @@ public sealed class EngineModuleScriptTests
     }
 
     [TestMethod]
-    public async Task Module_graph_with_cycle_resolves_via_file_urls()
+    public async Task Module_graph_with_cycle_resolves()
     {
         await using var fixture = new ModuleFixture();
         // a <-> b cyclic import; function declarations cross the cycle.
@@ -205,8 +205,8 @@ public sealed class EngineModuleScriptTests
         outcome.DisplayText.Should().Contain("second-module-ran");
     }
 
-    /// <summary>Temp directory holding the HTML entry plus sibling .js modules so
-    /// relative file:// imports resolve.</summary>
+    /// <summary>Temp directory holding the HTML entry plus sibling .js modules,
+    /// served over loopback HTTP because modules need CORS, which a file: page never passes.</summary>
     private sealed class ModuleFixture : IAsyncDisposable
     {
         private readonly string _dir =
@@ -223,8 +223,9 @@ public sealed class EngineModuleScriptTests
             var pngPath = Path.Combine(_dir, "out.png");
             await File.WriteAllTextAsync(htmlPath, html, CancellationToken.None);
 
+            using var server = await SnapshotHttpServer.StartAsync(_dir);
             var engine = new StarlingEngine();
-            var url = new Uri(htmlPath).AbsoluteUri;
+            var url = $"http://127.0.0.1:{server.Port}/index.html";
             var result = await engine.RenderAsync(url, DefaultOptions, pngPath, CancellationToken.None);
             result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
             return result.Value;

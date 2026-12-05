@@ -43,7 +43,9 @@ public sealed record CanvasElementStyle(CanvasColor Color, double FontSizePx, do
 /// find the decoded image of an <c>&lt;img&gt;</c> element.</summary>
 /// <param name="Rasterizer">Draws every canvas of the page.</param>
 /// <param name="ResolveImage">Gives the state of an <c>&lt;img&gt;</c> that has a source.</param>
-public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, CanvasImageState> ResolveImage)
+/// <param name="Pixels">Charges every bitmap, image bitmap, pattern and image
+/// data that script can reach to the page's pixel budget.</param>
+public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, CanvasImageState> ResolveImage, PixelScope Pixels)
 {
     /// <summary>Gives the computed style of a connected canvas element, or null
     /// when the host has none for it. Null for a host without styles: its

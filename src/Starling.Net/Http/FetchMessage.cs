@@ -99,21 +99,4 @@ public sealed class FetchResponse
     public bool Redirected => UrlList.Count > 1;
 
     public bool Ok => Status is >= 200 and <= 299;
-
-    /// <summary>A response for a local file that a file page fetched.</summary>
-    public static FetchResponse FromFile(StarlingUrl url, string path)
-    {
-        var headers = new HttpHeaders();
-        headers.Set("content-type", Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".css" => "text/css",
-            ".html" or ".htm" => "text/html",
-            ".js" or ".mjs" => "text/javascript",
-            ".json" => "application/json",
-            ".wasm" => "application/wasm",
-            _ => "application/octet-stream",
-        });
-        headers.Guard = HeadersGuard.Immutable;
-        return new FetchResponse { Type = ResponseType.Basic, Status = 200, StatusText = "OK", Headers = headers, UrlList = [url] };
-    }
 }

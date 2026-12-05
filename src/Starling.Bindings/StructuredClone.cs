@@ -211,7 +211,10 @@ internal static class StructuredClone
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
                 Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
                 Value.TransferredPort p => ports[p.Index],
-                Value.CryptoKey k => IdlInterfaces.Wrap(realm, k.Key.Copy()).AsObject,
+                // HTML StructuredDeserialize: an interface the target realm does not expose cannot be deserialized.
+                Value.CryptoKey k => IdlInterfaces.IsSecureContext(realm)
+                    ? IdlInterfaces.Wrap(realm, k.Key.Copy()).AsObject
+                    : throw DomExceptionBinding.Throw(realm, "DataCloneError", "CryptoKey is not exposed in a non-secure context."),
                 Value.DomException e => DomExceptionBinding.Deserialize(realm, e.Name, e.Message, e.Quota, e.Requested),
                 _ => throw new InvalidOperationException(),
             };
