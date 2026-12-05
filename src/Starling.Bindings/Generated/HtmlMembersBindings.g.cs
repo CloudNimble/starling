@@ -23,6 +23,9 @@ internal static partial class HtmlMembersBindings
         InstallHTMLTableSectionElement(realm);
         InstallHTMLTableRowElement(realm);
         InstallHTMLTableCellElement(realm);
+        InstallElement(realm);
+        InstallText(realm);
+        InstallHTMLSlotElement(realm);
     }
 
     private static void InstallHTMLTableElement(JsRealm realm)
@@ -159,4 +162,53 @@ internal static partial class HtmlMembersBindings
         IdlInterfaces.Getter(realm, prototype, "cellIndex", thisValue =>
             JsValue.Number(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableCellElement", "cellIndex").CellIndex));
     }
+
+    private static void InstallElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        IdlInterfaces.Accessor(realm, prototype, "slot", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "part", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "part").Part), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "part").Part), "value", value));
+        IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "assignedSlot").AssignedSlot));
+    }
+
+    private static void InstallText(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Text");
+        IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "assignedSlot").AssignedSlot));
+    }
+
+    private static void InstallHTMLSlotElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLSlotElement");
+        IdlInterfaces.Operation(realm, prototype, "assignedNodes", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSlotElement", "assignedNodes");
+            var arg0 = ToAssignedNodesOptions(realm, IdlMarshal.Argument(args, 0));
+            return IdlMarshal.WrapNodeArray(realm, self.AssignedNodes(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "assignedElements", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSlotElement", "assignedElements");
+            var arg0 = ToAssignedNodesOptions(realm, IdlMarshal.Argument(args, 0));
+            return IdlMarshal.WrapNodeArray(realm, self.AssignedElements(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "assign", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSlotElement", "assign");
+            return HTMLSlotElementAssign(realm, self, args);
+        });
+    }
+
+    private static AssignedNodesOptions ToAssignedNodesOptions(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "AssignedNodesOptions");
+        var flatten = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, dictionary, "flatten"));
+        return new AssignedNodesOptions(Flatten: flatten);
+    }
+
+    private static partial JsValue HTMLSlotElementAssign(JsRealm realm, Element self, JsValue[] args);
 }

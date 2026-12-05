@@ -77,6 +77,19 @@ public sealed class ShadowRoot : DocumentFragment
     internal Element? AssignedSlot(Node slottable) =>
         CurrentAssignments().SlotOf.GetValueOrDefault(slottable);
 
+    /// <summary>Drops the cached assignments after <c>assign()</c>, which
+    /// changes the flat tree without a tree mutation.</summary>
+    internal void InvalidateSlotAssignments()
+    {
+        _assignments = null;
+        if (OwnerDocument is { } document)
+        {
+            document.BumpMutationVersion();
+            document.BumpLayoutInvalidationVersion();
+            document.BumpRenderInvalidationVersion();
+        }
+    }
+
     // The document's mutation version is the dirty flag: every tree or
     // attribute change advances it. A tree without a document has no version,
     // so it is assigned on each read.
@@ -105,9 +118,35 @@ public sealed class ShadowRoot : DocumentFragment
         var bySlot = new Dictionary<Element, List<Node>>(ReferenceEqualityComparer.Instance);
         var slotOf = new Dictionary<Node, Element>(ReferenceEqualityComparer.Instance);
 
-        // Manual assignment needs HTMLSlotElement.assign(); without it no
-        // slot has manually assigned nodes.
-        if (SlotAssignment == SlotAssignmentMode.Named && Host.FirstChild is not null)
+        if (SlotAssignment == SlotAssignmentMode.Manual && Host.FirstChild is not null)
+        {
+            // A node is in at most one slot's manually assigned nodes.
+            foreach (var node in Descendants())
+            {
+                if (node is not Element slot || !FlatTree.IsSlotElement(slot))
+                {
+                    continue;
+                }
+
+                foreach (var slottable in SlotMembers.ManualAssignments(slot))
+                {
+                    if (!ReferenceEquals(slottable.ParentNode, Host))
+                    {
+                        continue;
+                    }
+
+                    if (!bySlot.TryGetValue(slot, out var assigned))
+                    {
+                        assigned = [];
+                        bySlot.Add(slot, assigned);
+                    }
+
+                    assigned.Add(slottable);
+                    slotOf.Add(slottable, slot);
+                }
+            }
+        }
+        else if (SlotAssignment == SlotAssignmentMode.Named && Host.FirstChild is not null)
         {
             Dictionary<string, Element>? firstSlotByName = null;
             foreach (var node in Descendants())

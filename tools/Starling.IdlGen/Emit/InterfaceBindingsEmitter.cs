@@ -855,6 +855,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             return $"IdlMarshal.WrapStringArray(realm, {expression})";
         }
 
+        if (type is { Name: "sequence", Nullable: false, TypeArgs: [{ Nullable: false, IsUnion: false } item] } && IsNode(item.Name))
+        {
+            return $"IdlMarshal.WrapNodeArray(realm, {expression})";
+        }
+
         if (type is { Name: "ByteString" or "USVString", Nullable: true })
         {
             return $"IdlMarshal.WrapString({expression})";

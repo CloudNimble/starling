@@ -5,7 +5,10 @@
     { "interface": "HTMLTableElement", "members": ["caption", "createCaption", "deleteCaption", "tHead", "createTHead", "deleteTHead", "tFoot", "createTFoot", "deleteTFoot", "tBodies", "createTBody", "rows", "insertRow", "deleteRow"] },
     { "interface": "HTMLTableSectionElement", "members": ["rows", "insertRow", "deleteRow"] },
     { "interface": "HTMLTableRowElement", "members": ["rowIndex", "sectionRowIndex", "cells", "insertCell", "deleteCell"] },
-    { "interface": "HTMLTableCellElement", "members": ["cellIndex"] }
+    { "interface": "HTMLTableCellElement", "members": ["cellIndex"] },
+    { "interface": "Element", "members": ["slot", "part", "assignedSlot"] },
+    { "interface": "Text", "members": ["assignedSlot"] },
+    { "interface": "HTMLSlotElement", "members": ["assignedNodes", "assignedElements", "assign"] }
   ],
   "implementedAs": {
     "HTMLTableElement.caption": "TableCaption", "HTMLTableElement.createCaption": "CreateTableCaption", "HTMLTableElement.deleteCaption": "DeleteTableCaption",
@@ -17,6 +20,6 @@
     "HTMLTableRowElement.cells": "RowCells", "HTMLTableRowElement.insertCell": "InsertRowCell", "HTMLTableRowElement.deleteCell": "DeleteRowCell"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": [],
+  "escapeHatches": ["HTMLSlotElement.assign"],
   "notImplemented": []
 }

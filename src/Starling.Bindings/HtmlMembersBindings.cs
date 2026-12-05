@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Dom;
+using Starling.Js.Runtime;
+
+namespace Starling.Bindings;
+
+internal static partial class HtmlMembersBindings
+{
+    // The variadic (Element or Text) argument has no generator conversion.
+    private static partial JsValue HTMLSlotElementAssign(JsRealm realm, Element self, JsValue[] args)
+    {
+        var nodes = new Node[args.Length];
+        for (var i = 0; i < args.Length; i++)
+        {
+            nodes[i] = DomWrappers.UnwrapNode(args[i]) is { } node && node is Element or Text
+                ? node
+                : throw new JsThrow(realm.NewTypeError($"Failed to execute 'assign' on 'HTMLSlotElement': parameter {i + 1} is not of type '(Element or Text)'."));
+        }
+
+        self.Assign(nodes);
+        return JsValue.Undefined;
+    }
+}
