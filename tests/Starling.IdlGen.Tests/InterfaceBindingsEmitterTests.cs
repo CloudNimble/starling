@@ -264,6 +264,22 @@ public class InterfaceBindingsEmitterTests
         code.Should().Contain("self.Add(arg0);");
     }
 
+    [TestMethod]
+    public void Unforgeable_members_are_installed_on_each_instance_not_on_the_prototype()
+    {
+        const string idl = "interface Place { [LegacyUnforgeable] stringifier attribute USVString href; readonly attribute DOMString note; };";
+        var group = Labels with { Interfaces = [new("Place", "PlaceImpl")] };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        members.Select(m => m.Member).Should().BeEquivalentTo(["href", "toString", "note"]);
+        string prototype = code[code.IndexOf("private static void InstallPlace(", StringComparison.Ordinal)..code.IndexOf("private static void InstallPlaceUnforgeable(", StringComparison.Ordinal)];
+        string instance = code[code.IndexOf("private static void InstallPlaceUnforgeable(", StringComparison.Ordinal)..];
+        prototype.Should().Contain("\"note\"").And.Contain("IdlInterfaces.RegisterUnforgeable<PlaceImpl>(realm, instance => InstallPlaceUnforgeable(realm, instance));")
+            .And.NotContain("\"href\"").And.NotContain("\"toString\"");
+        instance.Should().Contain("\"href\"").And.Contain("\"toString\"").And.NotContain("\"note\"");
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
