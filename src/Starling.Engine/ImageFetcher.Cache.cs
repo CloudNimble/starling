@@ -14,10 +14,16 @@ internal sealed partial class ImageFetcher
     // object may still draw them. An image handed to a canvas, which an
     // ImageBitmap or pattern can keep, stays charged until the garbage collector
     // frees it, so script that keeps released images alive runs out of budget.
+    // Finding out needs a forced collection, which runs at most once per
+    // BytesPerForcedCollection of decoded pixels offered to the cache, so its
+    // cost stays proportional to decoding work.
+    private const long BytesPerForcedCollection = 16L * 1024 * 1024;
+
     private readonly ConcurrentDictionary<DecodedImage, CacheEntry> _entries = new(ReferenceEqualityComparer.Instance);
     private readonly List<(WeakReference<DecodedImage> Image, long Bytes)> _released = [];
     private readonly Lock _cacheLock = new();
     private long _useClock;
+    private long _offeredSinceCollection = BytesPerForcedCollection;
 
     // Advances at each sweep. An entry layout or paint resolved for CSS since
     // the last sweep counts as in use.
@@ -50,6 +56,7 @@ internal sealed partial class ImageFetcher
     {
         lock (_cacheLock)
         {
+            _offeredSinceCollection += bytes;
             if (_decodedBytes + bytes > _limits.MaxDecodedBytes)
             {
                 PruneReleased();
@@ -160,7 +167,8 @@ internal sealed partial class ImageFetcher
 
     // Releases unused entries in least-recently-used order until the new image
     // fits. A released image whose pixels are still referenced stays charged, so
-    // each round collects garbage and releases more when the first ones live on.
+    // a round collects garbage, when the bound allows, and the next releases
+    // more when the first ones live on.
     private void Sweep(long needed)
     {
         const int MaxRounds = 3;
@@ -176,11 +184,12 @@ internal sealed partial class ImageFetcher
                 freed += entry.Bytes;
             }
 
-            if (_released.Count == 0)
+            if (_released.Count == 0 || _offeredSinceCollection < BytesPerForcedCollection)
             {
                 return;
             }
 
+            _offeredSinceCollection = 0;
             GC.Collect();
             PruneReleased();
             if (unused.Count == 0)

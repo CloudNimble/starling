@@ -44,6 +44,10 @@ public static class WorkerScriptFetch
 {
     private const int MaxRedirects = 20;
 
+    /// <summary>The largest script body, in bytes. A longer body is a network
+    /// error.</summary>
+    public const int MaxScriptBytes = 64 * 1024 * 1024;
+
     // MIME Sniffing §4.6: the JavaScript MIME type essences.
     private static readonly FrozenSet<string> JavaScriptEssences = new[]
     {
@@ -101,7 +105,7 @@ public static class WorkerScriptFetch
                 return Fail($"{current} is not same-origin with {clientOrigin}");
             }
 
-            var result = await http.GetAsync(current, ct).ConfigureAwait(false);
+            var result = await http.GetAsync(current, MaxScriptBytes, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (result.IsErr)
             {
@@ -174,6 +178,11 @@ public static class WorkerScriptFetch
         if (!File.Exists(path))
         {
             return Fail($"File not found: {path}");
+        }
+
+        if (new FileInfo(path).Length > MaxScriptBytes)
+        {
+            return Fail($"{path} is larger than {MaxScriptBytes} bytes");
         }
 
         byte[] bytes;

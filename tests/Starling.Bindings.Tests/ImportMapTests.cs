@@ -387,7 +387,7 @@ public sealed class ImportMapTests
         }
 
         public Task RunInlineModuleAsync(string source) =>
-            Session.RunModuleScriptAsync(s_documentUrl, source, CancellationToken.None);
+            Session.RunModuleScriptAsync(s_documentUrl, source, Document.CreateElement("script"), CancellationToken.None);
 
         public void Dispose()
         {

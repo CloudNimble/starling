@@ -13,6 +13,29 @@ public sealed partial class ModuleLoader
     /// entries do not outlive the load: a later import fetches again.</summary>
     private readonly Dictionary<ModuleKey, ExceptionDispatchInfo> _loadFailures = new();
 
+    /// <summary>The modules the last <see cref="FetchGraph"/> could not
+    /// fetch, as opposed to ones it fetched but could not parse.</summary>
+    private readonly HashSet<ModuleKey> _unfetched = new();
+
+    /// <summary>HTML §8.1.4.2 "fetch a module script graph" for a script
+    /// element. Fetches the graph rooted at the registered or absolute
+    /// <paramref name="url"/> and returns false when a module in it cannot be
+    /// fetched. A module that does not parse leaves the result true. Its
+    /// error surfaces when the graph is evaluated.</summary>
+    public bool FetchScriptGraph(string url)
+    {
+        try
+        {
+            FetchGraph(new ModuleKey(url, ModuleType.JavaScript), withDependencies: true);
+            return _unfetched.Count == 0;
+        }
+        finally
+        {
+            _loadFailures.Clear();
+            _unfetched.Clear();
+        }
+    }
+
     /// <summary>Fetches, parses and registers <paramref name="root"/> and,
     /// with <paramref name="withDependencies"/>, every module its static
     /// imports reach. The host fetches run concurrently and this thread waits
@@ -22,6 +45,7 @@ public sealed partial class ModuleLoader
     /// was cancelled. Fetches still pending are cancelled too.</exception>
     private void FetchGraph(ModuleKey root, bool withDependencies)
     {
+        _unfetched.Clear();
         var abortToken = _runtime.AbortToken;
         using var fetchCancellation = CancellationTokenSource.CreateLinkedTokenSource(abortToken);
         var fetch = new GraphFetch(this, fetchCancellation.Token);
@@ -167,6 +191,11 @@ public sealed partial class ModuleLoader
 
         public void Complete(ModuleKey key, Task<ModuleContent> task)
         {
+            if (!task.IsCompletedSuccessfully || task.Result is ModuleContent.Unavailable)
+            {
+                loader._unfetched.Add(key);
+            }
+
             ModuleRecord record;
             try
             {

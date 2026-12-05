@@ -173,7 +173,7 @@ public sealed class ModuleGraphFetchTests
         }
 
         public Task RunInlineModuleAsync(string source) =>
-            _session.RunModuleScriptAsync(s_documentUrl, source, CancellationToken.None);
+            _session.RunModuleScriptAsync(s_documentUrl, source, _document.CreateElement("script"), CancellationToken.None);
 
         public void Dispose()
         {
