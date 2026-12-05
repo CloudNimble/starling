@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+
 namespace Starling.Dom;
 
 /// <summary>The HTMLElement and form control members that the generated bindings call.</summary>
 public static class HtmlElementMembers
 {
+    // Script elements whose "force async" flag is clear. A script starts
+    // with the flag set unless a parser created it.
+    private static readonly ConditionalWeakTable<Element, object> ParserOrdered = new();
+
+    /// <summary>Clears the HTML "force async" flag of a script element.</summary>
+    public static void ClearForceAsync(Element script)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        ParserOrdered.AddOrUpdate(script, script);
+    }
+
     extension(Element element)
     {
         public string Value
@@ -30,10 +43,16 @@ public static class HtmlElementMembers
             set => HtmlFormControls.SetOptionSelected(element, value);
         }
 
+        /// <summary>HTML <c>async</c>: true while the "force async" flag is set,
+        /// otherwise the presence of the attribute. Setting it clears the flag.</summary>
         public bool Async
         {
-            get => element.HasAttribute("async");
-            set => element.ToggleAttribute("async", value);
+            get => !ParserOrdered.TryGetValue(element, out _) || element.HasAttribute("async");
+            set
+            {
+                ClearForceAsync(element);
+                element.ToggleAttribute("async", value);
+            }
         }
 
         public Element? Form => HtmlFormControls.FormOf(element);

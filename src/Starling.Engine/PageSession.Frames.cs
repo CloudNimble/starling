@@ -33,6 +33,7 @@ public sealed partial class PageSession
             Relayout();
             _page.Scripting?.SetDevicePixelRatio(scale);
             Relayout();
+            ImageEnvironmentChanged();
             return State();
         }, ct);
 

@@ -287,7 +287,7 @@ internal sealed record UnderlyingSource(JsValue? Start, JsValue? Pull, JsValue? 
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "UnderlyingSource");
         var autoAllocate = IdlMarshal.DictionaryMember(realm, dictionary, "autoAllocateChunkSize");
-        ulong? chunkSize = autoAllocate.IsUndefined ? null : ByteStreamSupport.EnforceRangeUnsignedLongLong(realm, autoAllocate);
+        ulong? chunkSize = autoAllocate.IsUndefined ? null : IdlMarshal.ToUnsignedLongLongEnforceRange(realm, autoAllocate);
         var cancel = StreamSupport.OptionalCallback(realm, dictionary, "UnderlyingSource", "cancel");
         var pull = StreamSupport.OptionalCallback(realm, dictionary, "UnderlyingSource", "pull");
         var start = StreamSupport.OptionalCallback(realm, dictionary, "UnderlyingSource", "start");

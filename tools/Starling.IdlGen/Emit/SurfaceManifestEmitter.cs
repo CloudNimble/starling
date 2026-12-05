@@ -125,7 +125,7 @@ public sealed class SurfaceManifestEmitter(WebIdlModel model, IReadOnlySet<strin
             {
                 Kind = "method",
                 Writable = true,
-                Enumerable = false,
+                Enumerable = true,
                 Configurable = true,
             },
         };

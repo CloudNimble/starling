@@ -270,6 +270,11 @@ internal static class DeclarativeMembersGenerated
             m.Constant("FONT_FEATURE_VALUES_RULE", 14);
         }
 
+        if (m.Interface("CharacterData"))
+        {
+            m.Unscopables("before", "after", "replaceWith", "remove");
+        }
+
         if (m.Interface("CloseWatcher"))
         {
             m.Handler("cancel", reflectWindow: false);
@@ -415,6 +420,17 @@ internal static class DeclarativeMembersGenerated
             m.Handler("lostpointercapture", reflectWindow: false);
             m.Handler("selectstart", reflectWindow: false);
             m.Handler("selectionchange", reflectWindow: false);
+            m.Unscopables("fullscreen", "prepend", "append", "replaceChildren");
+        }
+
+        if (m.Interface("DocumentFragment"))
+        {
+            m.Unscopables("prepend", "append", "replaceChildren");
+        }
+
+        if (m.Interface("DocumentType"))
+        {
+            m.Unscopables("before", "after", "replaceWith", "remove");
         }
 
         if (m.Interface("Element"))
@@ -473,6 +489,7 @@ internal static class DeclarativeMembersGenerated
             m.NullableStr("ariaValueMin", "aria-valuemin");
             m.NullableStr("ariaValueNow", "aria-valuenow");
             m.NullableStr("ariaValueText", "aria-valuetext");
+            m.Unscopables("slot", "prepend", "append", "replaceChildren", "before", "after", "replaceWith", "remove");
         }
 
         if (m.Interface("ElementInternals"))
@@ -973,6 +990,7 @@ internal static class DeclarativeMembersGenerated
             m.Str("alt", "alt");
             m.Autocomplete("autocomplete", "autocomplete");
             m.Bool("defaultChecked", "checked");
+            m.Enumerated("colorSpace", "colorspace", ["limited-srgb", "display-p3"], "limited-srgb", "limited-srgb", "limited-srgb");
             m.Str("dirName", "dirname");
             m.Bool("disabled", "disabled");
             m.ActionUrl("formAction", "formaction");

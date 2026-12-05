@@ -14,9 +14,6 @@ public readonly record struct GetRootNodeOptions(bool Composed);
 /// </remarks>
 public abstract class Node : EventTarget
 {
-    /// <summary>Notifies a host of a removal before the parent link is cleared.</summary>
-    public static Action<Document, Node>? NodeRemovedHook;
-
     public abstract NodeKind Kind { get; }
 
     public Node? ParentNode { get; internal set; }
@@ -24,6 +21,11 @@ public abstract class Node : EventTarget
     public Node? NextSibling { get; internal set; }
     public Node? FirstChild { get; internal set; }
     public Node? LastChild { get; internal set; }
+
+    private ChildNodeList? _childNodeList;
+
+    /// <summary>DOM <c>childNodes</c>: one live NodeList per node.</summary>
+    public DomNodeList ChildNodeList => _childNodeList ??= new ChildNodeList(this, ChildNodes.Count());
 
     public virtual Document? OwnerDocument { get; internal set; }
 
@@ -475,32 +477,66 @@ public abstract class Node : EventTarget
     /// Cross-root order is implementation-defined but internally consistent.</summary>
     public ushort CompareDocumentPosition(Node other)
     {
+        const ushort disconnected = 1, preceding = 2, following = 4, contains = 8, containedBy = 16, implementationSpecific = 32;
         if (ReferenceEquals(this, other))
         {
             return 0;
         }
 
-        if (!ReferenceEquals(GetRootNode(default), other.GetRootNode(default)))
+        // DOM §4.4: an attribute takes its element's place in the tree and
+        // comes after the element itself.
+        Node? node1 = other;
+        Node? node2 = this;
+        AttrNode? attr1 = null;
+        AttrNode? attr2 = null;
+        if (node1 is AttrNode otherAttr)
+        {
+            attr1 = otherAttr;
+            node1 = otherAttr.OwnerElement;
+        }
+
+        if (node2 is AttrNode selfAttr)
+        {
+            attr2 = selfAttr;
+            node2 = selfAttr.OwnerElement;
+            if (attr1 is not null && node1 is Element element && ReferenceEquals(node1, node2))
+            {
+                var attributes = element.Attributes;
+                for (var i = 0; i < attributes.Count; i++)
+                {
+                    if (ReferenceEquals(attributes[i], attr1))
+                    {
+                        return implementationSpecific | preceding;
+                    }
+
+                    if (ReferenceEquals(attributes[i], attr2))
+                    {
+                        return implementationSpecific | following;
+                    }
+                }
+            }
+        }
+
+        if (node1 is null || node2 is null || !ReferenceEquals(node1.GetRootNode(default), node2.GetRootNode(default)))
         {
             int selfHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
             int otherHash = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(other);
-            int precedingOrFollowing = otherHash < selfHash || (otherHash == selfHash && GetHashCode() < other.GetHashCode()) ? 2 : 4;
-            return (ushort)(1 | 32 | precedingOrFollowing);   // DISCONNECTED | IMPLEMENTATION_SPECIFIC | (PRECEDING|FOLLOWING)
+            int precedingOrFollowing = otherHash < selfHash || (otherHash == selfHash && GetHashCode() < other.GetHashCode()) ? preceding : following;
+            return (ushort)(disconnected | implementationSpecific | precedingOrFollowing);
         }
 
-        int bits = 0;
-        if (Contains(other))
+        var same = ReferenceEquals(node1, node2);
+        if ((attr1 is null && !same && node1.Contains(node2)) || (attr2 is not null && same))
         {
-            bits |= 16;        // CONTAINED_BY
+            return contains | preceding;
         }
 
-        if (other.Contains(this))
+        if ((attr2 is null && !same && node2.Contains(node1)) || (attr1 is not null && same))
         {
-            bits |= 8;    // CONTAINS
+            return containedBy | following;
         }
 
-        bits |= IsBeforeInTreeOrder(other, this) ? 2 : 4;   // PRECEDING : FOLLOWING
-        return (ushort)bits;
+        return IsBeforeInTreeOrder(node1, node2) ? preceding : following;
     }
 
     private static bool IsBeforeInTreeOrder(Node a, Node b)
@@ -510,9 +546,10 @@ public abstract class Node : EventTarget
             var path = new List<Node>();
             for (var cur = (Node?)n; cur is not null; cur = cur.ParentNode)
             {
-                path.Insert(0, cur);
+                path.Add(cur);
             }
 
+            path.Reverse();
             return path;
         }
 
@@ -784,6 +821,7 @@ public abstract class Node : EventTarget
             var fragNext = moved[^1].NextSibling;
             (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
                 this, moved, null, fragPrev, fragNext);
+            SlotChangeSignals.ChildrenChanged(this, moved, null);
             foreach (var node in moved)
             {
                 NotifyConnected(node);
@@ -801,6 +839,7 @@ public abstract class Node : EventTarget
         var insertedNext = child.NextSibling;
         (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
             this, new[] { child }, null, insertedPrev, insertedNext);
+        SlotChangeSignals.ChildrenChanged(this, [child], null);
         NotifyConnected(child);
         return child;
     }
@@ -845,6 +884,8 @@ public abstract class Node : EventTarget
                 previous.NextSibling = child;
             }
         }
+
+        _childNodeList?.ChildAdded();
 
         // DOM §5.3.4 "insert": update live Range boundary points now that the
         // child is linked into the tree. An appended child lands at the old
@@ -984,7 +1025,6 @@ public abstract class Node : EventTarget
         if ((OwnerDocument ?? this as Document) is { } doc)
         {
             NodeIterator.NotifyNodeRemoval(doc, this);
-            NodeRemovedHook?.Invoke(doc, this);
         }
 
         // DOM §5.3.4 "remove": update live Range boundary points before the
@@ -1016,6 +1056,7 @@ public abstract class Node : EventTarget
         ParentNode = null;
         PreviousSibling = null;
         NextSibling = null;
+        parent._childNodeList?.ChildRemoved();
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
         HtmlImageElements.ChildrenChanged(parent, this);
@@ -1044,6 +1085,8 @@ public abstract class Node : EventTarget
             (parent.OwnerDocument ?? parent as Document)?.ChildListMutated?.Invoke(
                 parent, null, new[] { this }, oldPrev, oldNext);
         }
+
+        SlotChangeSignals.ChildrenChanged(parent, null, [this]);
 
         if (frameRemoved is not null)
         {
@@ -1187,6 +1230,8 @@ public abstract class Node : EventTarget
 
         document?.ChildListMutated?.Invoke(oldParent, null, new[] { node }, oldPrevious, oldNext);
         document?.ChildListMutated?.Invoke(this, new[] { node }, null, newPrevious, child);
+        SlotChangeSignals.ChildrenChanged(oldParent, null, [node]);
+        SlotChangeSignals.ChildrenChanged(this, [node], null);
     }
 
     private static void MovingSteps(ICustomElementHost host, Element element)
@@ -1222,6 +1267,7 @@ public abstract class Node : EventTarget
         ParentNode = null;
         PreviousSibling = null;
         NextSibling = null;
+        parent._childNodeList?.ChildRemoved();
     }
 
     // Links child into this node's child list before referenceChild, or last.
@@ -1241,6 +1287,7 @@ public abstract class Node : EventTarget
                 LastChild = child;
             }
 
+            _childNodeList?.ChildAdded();
             return;
         }
 
@@ -1256,6 +1303,8 @@ public abstract class Node : EventTarget
         {
             previous.NextSibling = child;
         }
+
+        _childNodeList?.ChildAdded();
     }
 
     private void NotifyFramesRemoved(Action<Element> frameRemoved)
@@ -1576,6 +1625,13 @@ public abstract class Node : EventTarget
 
     internal void SetOwnerDocumentRecursive(Document? document)
     {
+        // Every node of a tree shares one node document, so a subtree that
+        // already belongs to the document needs no walk.
+        if (this is not Document && ReferenceEquals(OwnerDocument, document))
+        {
+            return;
+        }
+
         if (OwnerDocument is { } oldDocument && document is not null && !ReferenceEquals(oldDocument, document))
         {
             DomRange.OnAdopting(this, oldDocument, document);

@@ -50,12 +50,12 @@ internal static partial class MutationObservationBindings
         var prototype = IdlInterfaces.Define<MutationRecord>(realm, "MutationRecord", null);
         IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
             MutationRecordType(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "type"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "target", thisValue =>
-            IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "target").Target));
-        IdlInterfaces.Getter(realm, prototype, "addedNodes", thisValue =>
-            MutationRecordAddedNodes(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "addedNodes"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "removedNodes", thisValue =>
-            MutationRecordRemovedNodes(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "removedNodes"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "target", IdlInterfaces.SameObject(thisValue =>
+            IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "target").Target)));
+        IdlInterfaces.Getter(realm, prototype, "addedNodes", IdlInterfaces.SameObject(thisValue =>
+            MutationRecordAddedNodes(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "addedNodes"), thisValue.AsObject)));
+        IdlInterfaces.Getter(realm, prototype, "removedNodes", IdlInterfaces.SameObject(thisValue =>
+            MutationRecordRemovedNodes(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "removedNodes"), thisValue.AsObject)));
         IdlInterfaces.Getter(realm, prototype, "previousSibling", thisValue =>
             MutationRecordPreviousSibling(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "previousSibling"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "nextSibling", thisValue =>

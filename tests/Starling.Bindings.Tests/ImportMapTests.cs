@@ -8,6 +8,7 @@ using Starling.Net;
 using Starling.Spec;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
+using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Tests;
 
@@ -394,7 +395,7 @@ public sealed class ImportMapTests
             _http.Dispose();
         }
 
-        private Task<string?> Fetch(StarlingUrl url, CancellationToken ct)
+        private Task<string?> Fetch(StarlingUrl url, CorsSettings cors, CancellationToken ct)
         {
             var key = url.ToString();
             Fetched.Add(key);

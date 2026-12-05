@@ -139,8 +139,8 @@ internal static partial class HtmlDomBindings
     private static void InstallDocument(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
-        IdlInterfaces.Getter(realm, prototype, "implementation", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "implementation").Implementation));
+        IdlInterfaces.Getter(realm, prototype, "implementation", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "implementation").Implementation)));
         IdlInterfaces.Operation(realm, prototype, "createElement", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createElement");
@@ -240,48 +240,48 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "hasFocus");
             return JsValue.Boolean(self.HasFocus());
         });
-        IdlInterfaces.Getter(realm, prototype, "styleSheets", thisValue =>
-            DocumentStyleSheets(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "styleSheets"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "styleSheets", IdlInterfaces.SameObject(thisValue =>
+            DocumentStyleSheets(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "styleSheets"), thisValue.AsObject)));
         IdlInterfaces.Operation(realm, prototype, "getAnimations", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "getAnimations");
             return DocumentGetAnimations(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Getter(realm, prototype, "images", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "images", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "images");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Images);
-        });
-        IdlInterfaces.Getter(realm, prototype, "forms", thisValue =>
+        }));
+        IdlInterfaces.Getter(realm, prototype, "forms", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "forms");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Forms);
-        });
-        IdlInterfaces.Getter(realm, prototype, "scripts", thisValue =>
+        }));
+        IdlInterfaces.Getter(realm, prototype, "scripts", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "scripts");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Scripts);
-        });
-        IdlInterfaces.Getter(realm, prototype, "embeds", thisValue =>
+        }));
+        IdlInterfaces.Getter(realm, prototype, "embeds", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "embeds");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Embeds);
-        });
-        IdlInterfaces.Getter(realm, prototype, "plugins", thisValue =>
+        }));
+        IdlInterfaces.Getter(realm, prototype, "plugins", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "plugins");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Embeds);
-        });
-        IdlInterfaces.Getter(realm, prototype, "links", thisValue =>
+        }));
+        IdlInterfaces.Getter(realm, prototype, "links", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "links");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Links);
-        });
-        IdlInterfaces.Getter(realm, prototype, "anchors", thisValue =>
+        }));
+        IdlInterfaces.Getter(realm, prototype, "anchors", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "anchors");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Anchors);
-        });
+        }));
         IdlInterfaces.Operation(realm, prototype, "getElementsByName", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "getElementsByName");
@@ -307,13 +307,13 @@ internal static partial class HtmlDomBindings
             var arg1 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 1));
             return DocumentElementsFromPoint(realm, self, thisValue.AsObject, arg0, arg1);
         });
-        IdlInterfaces.Getter(realm, prototype, "applets", thisValue =>
+        IdlInterfaces.Getter(realm, prototype, "applets", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "applets");
             return IdlMarshal.WrapHtmlCollection(realm, () => self.Applets);
-        });
-        IdlInterfaces.Getter(realm, prototype, "all", thisValue =>
-            DocumentAll(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "all"), thisValue.AsObject));
+        }));
+        IdlInterfaces.Getter(realm, prototype, "all", IdlInterfaces.SameObject(thisValue =>
+            DocumentAll(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "all"), thisValue.AsObject)));
         IdlInterfaces.Operation(realm, prototype, "clear", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "clear");
@@ -582,12 +582,12 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Accessor(realm, prototype, "outerText", thisValue =>
             GetHTMLElementOuterText(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "outerText"), thisValue.AsObject), (thisValue, value) =>
             SetHTMLElementOuterText(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "outerText"), thisValue.AsObject, value));
-        IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
-            HTMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "style"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
-            HTMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "attributeStyleMap"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "dataset", thisValue =>
-            HTMLElementDataset(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "dataset"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            HTMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "style"), thisValue.AsObject)));
+        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", IdlInterfaces.SameObject(thisValue =>
+            HTMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "attributeStyleMap"), thisValue.AsObject)));
+        IdlInterfaces.Getter(realm, prototype, "dataset", IdlInterfaces.SameObject(thisValue =>
+            HTMLElementDataset(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "dataset"), thisValue.AsObject)));
         IdlInterfaces.Getter(realm, prototype, "offsetParent", thisValue =>
             HTMLElementOffsetParent(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "offsetParent"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "offsetTop", thisValue =>
@@ -602,6 +602,8 @@ internal static partial class HtmlDomBindings
             IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "contentEditable").ContentEditable), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "contentEditable").ContentEditable = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "isContentEditable", thisValue =>
             JsValue.Boolean(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "isContentEditable").IsContentEditable));
+        IdlInterfaces.Getter(realm, prototype, "accessKeyLabel", thisValue =>
+            HTMLElementAccessKeyLabel(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "accessKeyLabel"), thisValue.AsObject));
     }
 
     private static void InstallSVGElement(JsRealm realm)
@@ -618,12 +620,12 @@ internal static partial class HtmlDomBindings
             self.Blur();
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
-            SVGElementStyle(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "style"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
-            SVGElementAttributeStyleMap(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "attributeStyleMap"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "dataset", thisValue =>
-            SVGElementDataset(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "dataset"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            SVGElementStyle(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "style"), thisValue.AsObject)));
+        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", IdlInterfaces.SameObject(thisValue =>
+            SVGElementAttributeStyleMap(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "attributeStyleMap"), thisValue.AsObject)));
+        IdlInterfaces.Getter(realm, prototype, "dataset", IdlInterfaces.SameObject(thisValue =>
+            SVGElementDataset(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "dataset"), thisValue.AsObject)));
     }
 
     private static void InstallMathMLElement(JsRealm realm)
@@ -640,12 +642,12 @@ internal static partial class HtmlDomBindings
             self.Blur();
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
-            MathMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "style"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
-            MathMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "attributeStyleMap"), thisValue.AsObject));
-        IdlInterfaces.Getter(realm, prototype, "dataset", thisValue =>
-            MathMLElementDataset(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "dataset"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            MathMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "style"), thisValue.AsObject)));
+        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", IdlInterfaces.SameObject(thisValue =>
+            MathMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "attributeStyleMap"), thisValue.AsObject)));
+        IdlInterfaces.Getter(realm, prototype, "dataset", IdlInterfaces.SameObject(thisValue =>
+            MathMLElementDataset(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "dataset"), thisValue.AsObject)));
     }
 
     private static void InstallHTMLInputElement(JsRealm realm)
@@ -785,8 +787,8 @@ internal static partial class HtmlDomBindings
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "form").Form));
         IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "type").ControlType));
-        IdlInterfaces.Getter(realm, prototype, "options", thisValue =>
-            HTMLSelectElementOptions(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "options"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "options", IdlInterfaces.SameObject(thisValue =>
+            HTMLSelectElementOptions(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "options"), thisValue.AsObject)));
         IdlInterfaces.Accessor(realm, prototype, "length", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "length").SelectLength)), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "length").SelectLength = IdlMarshal.ToUnsignedLong(realm, value));
         IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
@@ -814,8 +816,8 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "remove");
             return HTMLSelectElementRemove(realm, self, args);
         });
-        IdlInterfaces.Getter(realm, prototype, "selectedOptions", thisValue =>
-            HTMLSelectElementSelectedOptions(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "selectedOptions"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "selectedOptions", IdlInterfaces.SameObject(thisValue =>
+            HTMLSelectElementSelectedOptions(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "selectedOptions"), thisValue.AsObject)));
         IdlInterfaces.Accessor(realm, prototype, "selectedIndex", thisValue =>
             JsValue.Number(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "selectedIndex").SelectedIndex), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLSelectElement", "selectedIndex").SelectedIndex = AbstractOperations.ToInt32(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "value", thisValue =>
@@ -965,8 +967,8 @@ internal static partial class HtmlDomBindings
     private static void InstallHTMLFormElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLFormElement");
-        IdlInterfaces.Getter(realm, prototype, "elements", thisValue =>
-            HTMLFormElementElements(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFormElement", "elements"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "elements", IdlInterfaces.SameObject(thisValue =>
+            HTMLFormElementElements(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFormElement", "elements"), thisValue.AsObject)));
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFormElement", "length").FormLength)));
         IdlInterfaces.Operation(realm, prototype, "submit", 0, (thisValue, args) =>
@@ -1007,12 +1009,12 @@ internal static partial class HtmlDomBindings
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "form").Form));
         IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "type").ControlType));
-        IdlInterfaces.Getter(realm, prototype, "elements", thisValue =>
-            HTMLFieldSetElementElements(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "elements"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "elements", IdlInterfaces.SameObject(thisValue =>
+            HTMLFieldSetElementElements(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "elements"), thisValue.AsObject)));
         IdlInterfaces.Getter(realm, prototype, "willValidate", thisValue =>
             JsValue.Boolean(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "willValidate").WillValidate));
-        IdlInterfaces.Getter(realm, prototype, "validity", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "validity").Validity));
+        IdlInterfaces.Getter(realm, prototype, "validity", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "validity").Validity)));
         IdlInterfaces.Getter(realm, prototype, "validationMessage", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFieldSetElement", "validationMessage").ValidationMessage));
         IdlInterfaces.Operation(realm, prototype, "checkValidity", 0, (thisValue, args) =>
@@ -1067,8 +1069,8 @@ internal static partial class HtmlDomBindings
     private static void InstallHTMLDataListElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLDataListElement");
-        IdlInterfaces.Getter(realm, prototype, "options", thisValue =>
-            HTMLDataListElementOptions(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLDataListElement", "options"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "options", IdlInterfaces.SameObject(thisValue =>
+            HTMLDataListElementOptions(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLDataListElement", "options"), thisValue.AsObject)));
     }
 
     private static void InstallHTMLProgressElement(JsRealm realm)
@@ -1141,6 +1143,9 @@ internal static partial class HtmlDomBindings
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
         IdlInterfaces.Getter(realm, prototype, "sheet", thisValue =>
             HTMLStyleElementSheet(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLStyleElement", "sheet"), thisValue.AsObject));
+        IdlInterfaces.Accessor(realm, prototype, "disabled", thisValue =>
+            GetHTMLStyleElementDisabled(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLStyleElement", "disabled"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLStyleElementDisabled(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLStyleElement", "disabled"), thisValue.AsObject, value));
     }
 
     private static void InstallHTMLLinkElement(JsRealm realm)
@@ -1316,6 +1321,8 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper);
 
+    private static partial JsValue HTMLElementAccessKeyLabel(JsRealm realm, Element self, JsObject wrapper);
+
     private static partial JsValue SVGElementFocus(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsValue[] args);
 
     private static partial JsValue SVGElementStyle(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper);
@@ -1383,6 +1390,10 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue GetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper);
 

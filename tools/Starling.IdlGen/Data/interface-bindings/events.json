@@ -36,14 +36,14 @@
   ],
   "implementedAs": {
     "Event.srcElement": "Target",
-    "MouseEvent.x": "ClientX", "MouseEvent.y": "ClientY", "MouseEvent.pageX": "ClientX", "MouseEvent.pageY": "ClientY",
+    "MouseEvent.x": "ClientX", "MouseEvent.y": "ClientY",
     "TouchList.length": "Length"
   },
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "AnimationEvent.constructor", "TransitionEvent.constructor",
     "UIEvent.constructor", "UIEvent.view", "UIEvent.initUIEvent",
-    "MouseEvent.constructor", "MouseEvent.initMouseEvent", "MouseEvent.offsetX", "MouseEvent.offsetY",
+    "MouseEvent.constructor", "MouseEvent.initMouseEvent", "MouseEvent.offsetX", "MouseEvent.offsetY", "MouseEvent.pageX", "MouseEvent.pageY",
     "PointerEvent.constructor", "PointerEvent.getCoalescedEvents", "PointerEvent.getPredictedEvents",
     "WheelEvent.constructor",
     "KeyboardEvent.constructor", "KeyboardEvent.initKeyboardEvent",

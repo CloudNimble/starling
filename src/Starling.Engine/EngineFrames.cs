@@ -276,12 +276,15 @@ public sealed partial class StarlingEngine
                 Document = document;
                 _baseUrl = baseUrl;
                 var engine = owner._engine;
-                _images = new ImageFetcher(engine._loggerFactory, owner._http, ImageLoadLimits.Default,
+                // The frame document's own fetches are made by its origin.
+                var url = baseUrl ?? UrlParser.Parse("about:blank").Value;
+                var client = new FetchClient(url, Origin.Of(url));
+                _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1));
-                _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http);
+                _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
-                _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http);
+                _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http, client);
             }
 
             public Element Element { get; }

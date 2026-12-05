@@ -70,18 +70,31 @@ public sealed partial class StarlingHttpClient
         var body = Array.Empty<byte>();
         if (response.Body is { } stream)
         {
+            // The request timeout also bounds the body, so a server that stalls
+            // after its headers cannot hold the fetch open.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(_options.RequestTimeout);
             using var buffer = new MemoryStream();
             var chunk = new byte[16 * 1024];
             int read;
-            while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+            try
             {
-                if (buffer.Length + read > maxBodyBytes)
+                while ((read = await stream.ReadAsync(chunk, deadline.Token).ConfigureAwait(false)) > 0)
                 {
-                    return Result<SubresourceResponse, FetchFailure>.Err(
-                        new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBodyBytes} bytes."));
-                }
+                    if (buffer.Length + read > maxBodyBytes)
+                    {
+                        return Result<SubresourceResponse, FetchFailure>.Err(
+                            new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBodyBytes} bytes."));
+                    }
 
-                buffer.Write(chunk, 0, read);
+                    buffer.Write(chunk, 0, read);
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                RecordError(NetworkError.RequestTimeout);
+                return Result<SubresourceResponse, FetchFailure>.Err(
+                    new FetchFailure(FetchFailureKind.Transport, $"The response body did not arrive within {_options.RequestTimeout}."));
             }
 
             body = buffer.ToArray();

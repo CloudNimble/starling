@@ -54,6 +54,11 @@ public static class WindowBinding
 
     private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
 
+    /// <summary>The scroll position of the realm's window in CSS pixels, or zero
+    /// when the realm has no window.</summary>
+    internal static (double X, double Y) ScrollOffset(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) ? (parts.Viewport.ScrollX, parts.Viewport.ScrollY) : (0, 0);
+
     /// <summary>Install the full Window / EventTarget / Node / Element /
     /// Document surface on <paramref name="runtime"/>'s realm and bind it to
     /// <paramref name="document"/>. Idempotent per realm.</summary>
@@ -70,6 +75,7 @@ public static class WindowBinding
 
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
+        SlotChangeSignals.SetScheduler(document, job => realm.Microtasks.Enqueue(job));
         var address = Hosting.DocumentAddress.Attach(document, state.History);
         HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
@@ -236,7 +242,7 @@ public static class WindowBinding
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, document, state.History);
         NavigationBinding.Install(runtime, document, state);
-        StorageBinding.Install(runtime, state.LocalStorageArea, state.SessionStorageArea);
+        StorageBinding.Install(runtime, document, state.LocalStorageArea, state.SessionStorageArea);
         BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, state.Origin);
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
@@ -344,7 +350,7 @@ public static class WindowBinding
             return JsValue.Object(CssomBinding.BuildDeclaration(realm, ComputedStyle(realm, element, pseudoElement)));
         }, isConstructor: false);
         global.DefineOwnProperty("getComputedStyle",
-            PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
+            EventTargetBinding.IdlOperationProperty(JsValue.Object(fn)));
     }
 
     // CSSOM §9 getComputedStyle steps 3 and 4: a pseudoElt that starts with a

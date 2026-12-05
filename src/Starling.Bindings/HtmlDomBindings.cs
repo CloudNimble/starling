@@ -177,6 +177,12 @@ internal static partial class HtmlDomBindings
     }
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
+
+    private static partial JsValue GetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.GetStyleElementDisabled(self);
+
+    private static partial void SetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper, JsValue value) => CssomBinding.SetStyleElementDisabled(self, value);
+
+    private static partial JsValue HTMLElementAccessKeyLabel(JsRealm realm, Element self, JsObject wrapper) => JsValue.String(HtmlAccessKeys.Label(self));
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForInlineStyle(self));
@@ -213,13 +219,6 @@ internal static partial class HtmlDomBindings
         if (WindowBinding.LayoutHostForRealm(realm) is not { } host
             || !host.TryGetBoxSizes(self, out _)
             || host.GetComputedProperty(self, "display") == "inline")
-        {
-            return 0;
-        }
-
-        // CSS Backgrounds §3.3: the computed width is zero when the style is
-        // none or hidden. The resolved width the host reports ignores that.
-        if (host.GetComputedProperty(self, $"border-{side}-style") is "none" or "hidden")
         {
             return 0;
         }
