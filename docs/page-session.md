@@ -65,6 +65,22 @@ Each dedicated worker runs on its own thread with its own JavaScript runtime. A 
 
 A worker script must be same-origin with the page, or be a `data:` URL or a same-origin `blob:` URL. The constructor resolves a `blob:` URL at once, so revoking it right after `new Worker()` is safe. An HTTP response must have a JavaScript MIME type. `importScripts()` and module imports always need one. Workers have timers, messaging, `fetch`, streams, `crypto` with `crypto.subtle`, `performance`, `console`, `URL` with blob URLs, text encoding, `Blob`, `File`, geometry types and `WebAssembly`. They do not have `XMLHttpRequest`, `WebSocket`, `EventSource`, `FileReader`, `indexedDB`, nested workers, `SharedWorker` or service workers. A worker's `console` lines go to the page console. Blob URLs that a worker creates are revoked when it ends.
 
+## Timers and the event loop
+
+The page runs on a simulated clock. `performance.now()`, `Date.now()`, timer due times and animation frame timestamps all read it. When the clock moves past a timer's due time, the timer runs with the clock set to that due time. Animation frame callbacks then get the frame's time, and all callbacks of one frame get the same time. `AdvanceAsync` moves the clock by the host's elapsed time, at most one second per call.
+
+Timers follow the HTML nesting rule. Past five nested levels, a delay under 4 ms becomes 4 ms. So a zero-delay timer chain or `setInterval(f, 0)` moves the clock forward, and a clock step ends. One clock step runs at most 10,000 timers. The rest wait for the next step.
+
+A timer that re-arms itself fires once per period of page time. An `AdvanceAsync` step that covers several periods runs it several times, so a 16 ms timer fires once per 16 ms step, but can fire twice in a 20 ms step.
+
+A zero-delay chain therefore costs page time. Its first six hops run at once, then one hop runs per 4 ms. Load advances the clock by at most two seconds for such work, so about 506 hops of a chain run before `NavigateAsync` returns. Load still fires `load` and reports success, with `document.readyState` set to `complete`. The rest of the chain runs during later `AdvanceAsync` calls, at most 250 hops per call, because a call moves the clock by at most one second.
+
+One microtask checkpoint runs at most 100,000 jobs. The jobs left over run first on the next pump, before any timer or frame. A promise chain that never ends therefore gets no timers or frames, but each `AdvanceAsync` still returns, and the eight-second limit ends its load. A synchronous script that never returns still blocks the call until the navigation is cancelled.
+
+`AbortSignal.timeout` and the `XMLHttpRequest` `timeout` count page time, like timers. While a request is in flight, load moves the clock with real time, so a timeout does not fire before a response that arrives in time.
+
+An idle callback's `timeRemaining()` counts real time, because the page clock stands still during an idle period. Worker timers use the same nesting rule on their real-time clock.
+
 ## Ownership and failures
 
 - Calls serialize within a session. No UI dispatcher is needed. Separate sessions can run at the same time.

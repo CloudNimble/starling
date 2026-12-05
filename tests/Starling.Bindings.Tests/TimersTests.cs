@@ -4,6 +4,7 @@ using Starling.Js.Modules;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Loop;
+using Starling.Spec;
 namespace Starling.Bindings.Tests;
 
 [TestClass]
@@ -113,13 +114,17 @@ public sealed class TimersTests
         runtime.GetGlobal("__count").AsNumber.Should().Be(3);
     }
 
-    [TestMethod]
-    public void Non_callable_handler_throws_TypeError()
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void Non_callable_handler_is_converted_to_a_string_and_does_not_throw_when_set()
     {
-        var (runtime, _, _) = NewHost();
+        var (runtime, loop, errors) = NewHost();
 
-        Action act = () => Eval(runtime, "setTimeout('not a function', 0);");
-        act.Should().Throw<JsThrow>();
+        Eval(runtime, "globalThis.__id = setTimeout('not a function', 0);");
+        runtime.GetGlobal("__id").AsNumber.Should().BeGreaterThan(0);
+
+        loop.RunUntilIdle();
+        errors.Should().ContainSingle().Which.Should().Contain("SyntaxError");
     }
 
     [TestMethod]
@@ -341,6 +346,192 @@ public sealed class TimersTests
         runtime.GetGlobal("__count").AsNumber.Should().Be(2);
     }
 
+    private const string TimersUrl = "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps";
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void Zero_delay_chain_is_clamped_to_4ms_past_nesting_level_5()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__n = 0;
+            setTimeout(function f() { __n++; if (__n < 1000) setTimeout(f, 0); }, 0);
+        ");
+
+        loop.RunUntilIdle();
+        runtime.GetGlobal("__n").AsNumber.Should().Be(6);
+
+        loop.AdvanceBy(3);
+        runtime.GetGlobal("__n").AsNumber.Should().Be(6);
+        loop.AdvanceBy(1);
+        runtime.GetGlobal("__n").AsNumber.Should().Be(7);
+        loop.AdvanceBy(40);
+        runtime.GetGlobal("__n").AsNumber.Should().Be(17);
+    }
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void Zero_delay_interval_repeats_are_clamped_to_4ms_past_nesting_level_5()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__n = 0;
+            globalThis.__id = setInterval(function () { __n++; if (__n >= 1000) clearInterval(__id); }, 0);
+        ");
+
+        loop.RunUntilIdle();
+        runtime.GetGlobal("__n").AsNumber.Should().Be(6);
+        loop.AdvanceBy(8);
+        runtime.GetGlobal("__n").AsNumber.Should().Be(8);
+    }
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void Timeout_converts_as_a_Web_IDL_long()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__fired = [];
+            setTimeout(() => __fired.push('wrapped'), 2 ** 32 + 20);
+            setTimeout(() => __fired.push('string'), '10');
+            setTimeout(() => __fired.push('nan'), NaN);
+            setTimeout(() => __fired.push('huge'), 2 ** 31);
+        ");
+
+        loop.AdvanceBy(0);
+        string.Join(",", ArrayStrings(runtime, "__fired")).Should().Be("nan,huge");
+        loop.AdvanceBy(20);
+        string.Join(",", ArrayStrings(runtime, "__fired")).Should().Be("nan,huge,string,wrapped");
+    }
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void Timers_fire_in_expiry_order_and_equal_expiry_in_creation_order()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__order = [];
+            setTimeout(() => __order.push('b'), 10);
+            setTimeout(() => __order.push('a'), 5);
+            setTimeout(() => __order.push('c'), 10);
+            setTimeout(() => __order.push('d'), 0);
+        ");
+
+        loop.AdvanceBy(50);
+        string.Join(",", ArrayStrings(runtime, "__order")).Should().Be("d,a,b,c");
+    }
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void Function_handler_runs_with_the_global_as_this()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__this = null;
+            setTimeout(function () { 'use strict'; globalThis.__this = this === globalThis; }, 0);
+        ");
+
+        loop.RunUntilIdle();
+        runtime.GetGlobal("__this").AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void String_handler_is_compiled_and_run_as_a_classic_script_when_the_timer_fires()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__seen = null;
+            setTimeout('globalThis.__seen = typeof later + "":"" + (this === globalThis)', 0);
+            setTimeout({ toString() { return 'globalThis.__object = 1'; } }, 0);
+            globalThis.later = 1;
+        ");
+
+        loop.RunUntilIdle();
+        runtime.GetGlobal("__seen").AsString.Should().Be("number:true");
+        runtime.GetGlobal("__object").AsNumber.Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void String_handler_with_a_syntax_error_is_reported_and_other_timers_still_fire()
+    {
+        var (runtime, loop, errors) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__after = false;
+            setTimeout('(', 0);
+            setTimeout(() => { globalThis.__after = true; }, 0);
+        ");
+
+        loop.RunUntilIdle();
+        errors.Should().ContainSingle().Which.Should().Contain("SyntaxError");
+        runtime.GetGlobal("__after").AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-cleartimeout", "8.6")]
+    public void ClearTimeout_and_clearInterval_share_one_id_space_and_ignore_unknown_ids()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__fired = [];
+            var interval = setInterval(() => __fired.push('interval'), 10);
+            var timeout = setTimeout(() => __fired.push('timeout'), 10);
+            var wrapped = setTimeout(() => __fired.push('wrapped'), 10);
+            clearTimeout(interval);
+            clearInterval(timeout);
+            clearTimeout(wrapped + 2 ** 32);
+            clearTimeout(123456); clearTimeout('x'); clearTimeout(); clearInterval(-1);
+            globalThis.__ids = [interval, timeout, wrapped].every(id => Number.isInteger(id) && id > 0);
+        ");
+
+        loop.AdvanceBy(50);
+        runtime.GetGlobal("__fired").AsObject.Get("length").AsNumber.Should().Be(0);
+        runtime.GetGlobal("__ids").AsBool.Should().BeTrue();
+    }
+
+    [SpecFact]
+    [Spec("html", TimersUrl, "8.6")]
+    public void An_id_the_page_was_never_given_does_not_cancel_an_interval()
+    {
+        var (runtime, loop, _) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__count = 0;
+            globalThis.__id = setInterval(() => { __count++; }, 10);
+        ");
+        loop.AdvanceBy(10);
+        Eval(runtime, "for (var i = 1; i < 10; i++) { if (i !== __id) clearTimeout(i); }");
+        loop.AdvanceBy(10);
+        loop.AdvanceBy(10);
+
+        runtime.GetGlobal("__count").AsNumber.Should().Be(3);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#microtask-queuing", "8.7")]
+    public void QueueMicrotask_reports_a_throwing_callback_and_runs_the_next_one()
+    {
+        var (runtime, _, errors) = NewHost();
+
+        Eval(runtime, @"
+            globalThis.__next = false;
+            queueMicrotask(() => { throw new Error('micro boom'); });
+            queueMicrotask(() => { globalThis.__next = true; });
+        ");
+
+        errors.Should().ContainSingle().Which.Should().Contain("micro boom");
+        runtime.GetGlobal("__next").AsBool.Should().BeTrue();
+    }
+
     // ----- helpers ---------------------------------------------------------
 
     private static (JsRuntime Runtime, WebEventLoop Loop, List<string> Errors) NewHost()
@@ -357,6 +548,19 @@ public sealed class TimersTests
         };
         TimersBinding.Install(runtime, loop);
         return (runtime, loop, errors);
+    }
+
+    private static string[] ArrayStrings(JsRuntime runtime, string name)
+    {
+        var array = runtime.GetGlobal(name).AsObject;
+        var length = (int)array.Get("length").AsNumber;
+        var items = new string[length];
+        for (var i = 0; i < length; i++)
+        {
+            items[i] = JsValue.ToStringValue(array.Get(i.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        return items;
     }
 
     private static JsValue Eval(JsRuntime runtime, string source)

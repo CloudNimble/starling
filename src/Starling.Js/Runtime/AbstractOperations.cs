@@ -821,6 +821,13 @@ public static class AbstractOperations
         // passes through without a second .NET throw.
         catch (Exception ex) when (vm is not null && ex is not (JsThrow or OperationCanceledException))
         {
+            // A native body that ran out of stack fails the way script
+            // recursion does, not with a TypeError carrying the .NET message.
+            if (ex is InsufficientExecutionStackException)
+            {
+                throw new JsThrow(vm.Realm.NewRangeError("Maximum call stack size exceeded"));
+            }
+
             if (vm.Realm.NativeExceptionTranslator?.Invoke(vm.Realm, ex) is { } translated)
             {
                 throw new JsThrow(translated);

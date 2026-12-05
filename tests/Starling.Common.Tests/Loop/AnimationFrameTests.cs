@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Spec;
 namespace Starling.Loop.Tests;
 
 [TestClass]
@@ -118,5 +119,26 @@ public sealed class AnimationFrameTests
         loop.RequestAnimationFrame(t => fired.Add(t));
         loop.AdvanceBy(16);
         fired.Should().Equal(16.0);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#run-the-animation-frame-callbacks", "8.10")]
+    public void Cancelling_a_later_callback_during_a_frame_stops_it_from_running()
+    {
+        var loop = new WebEventLoop();
+        var fired = new List<string>();
+        var second = 0;
+
+        loop.RequestAnimationFrame(_ =>
+        {
+            fired.Add("first");
+            loop.CancelAnimationFrame(second).Should().BeTrue();
+        });
+        second = loop.RequestAnimationFrame(_ => fired.Add("second"));
+
+        loop.RunFrame(16);
+
+        fired.Should().Equal("first");
+        loop.PendingAnimationFrameCount.Should().Be(0);
     }
 }
