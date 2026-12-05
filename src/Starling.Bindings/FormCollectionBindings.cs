@@ -198,27 +198,39 @@ internal static class FormCollectionBindings
 
 /// <summary>The wrapper of an HTML form or select element, which carries the element's indexed
 /// and named properties (HTML §4.10.3, §4.10.7).</summary>
-internal sealed class JsFormElementWrapper(JsObject prototype, Element element, JsRealm realm) : JsObject(prototype)
+internal sealed class JsFormElementWrapper : JsObject
 {
-    private bool IsSelect => element.LocalName == "select";
+    private readonly Element _element;
+    private readonly JsRealm _realm;
+
+    public JsFormElementWrapper(JsObject prototype, Element element, JsRealm realm) : base(prototype)
+    {
+        _element = element;
+        _realm = realm;
+
+        // An index or a control name hides a prototype property of the same name.
+        DisableInlineCache();
+    }
+
+    private bool IsSelect => _element.LocalName == "select";
 
     private JsValue IndexedItem(uint index) =>
         index > int.MaxValue
             ? JsValue.Null
-            : IdlMarshal.Wrap(realm, IsSelect
-                ? HtmlOptionsCollection.For(element).Item((int)index)
-                : HtmlFormControlsCollection.For(element).Item((int)index));
+            : IdlMarshal.Wrap(_realm, IsSelect
+                ? HtmlOptionsCollection.For(_element).Item((int)index)
+                : HtmlFormControlsCollection.For(_element).Item((int)index));
 
-    private int Length => IsSelect ? HtmlOptionsCollection.For(element).Length : HtmlFormControlsCollection.For(element).Length;
+    private int Length => IsSelect ? HtmlOptionsCollection.For(_element).Length : HtmlFormControlsCollection.For(_element).Length;
 
     // HTMLFormElement is [LegacyOverrideBuiltIns], so only own properties hide its named properties.
     private JsValue NamedItem(string name) =>
         IsSelect || base.HasOwn(name)
             ? JsValue.Null
-            : HtmlFormControlsCollection.For(element).NamedControl(name) switch
+            : HtmlFormControlsCollection.For(_element).NamedControl(name) switch
             {
-                Element control => IdlMarshal.Wrap(realm, control),
-                RadioNodeList list => IdlInterfaces.Wrap(realm, list),
+                Element control => IdlMarshal.Wrap(_realm, control),
+                RadioNodeList list => IdlInterfaces.Wrap(_realm, list),
                 _ => JsValue.Null,
             };
 
@@ -249,8 +261,8 @@ internal sealed class JsFormElementWrapper(JsObject prototype, Element element, 
                 return false;
             }
 
-            var options = HtmlOptionsCollection.For(element);
-            FormCollectionBindings.Translate(realm, () => options.SetOption((int)index, OptionValue(descriptor.Value)));
+            var options = HtmlOptionsCollection.For(_element);
+            FormCollectionBindings.Translate(_realm, () => options.SetOption((int)index, OptionValue(descriptor.Value)));
             return true;
         }
 
@@ -266,7 +278,7 @@ internal sealed class JsFormElementWrapper(JsObject prototype, Element element, 
 
         return DomWrappers.UnwrapElement(value) is { } option && ElementInterfaces.Implements(option, "HTMLOptionElement")
             ? option
-            : throw new JsThrow(realm.NewTypeError("The value is not of type 'HTMLOptionElement'."));
+            : throw new JsThrow(_realm.NewTypeError("The value is not of type 'HTMLOptionElement'."));
     }
 
     public override bool DefineOwnProperty(string name, PropertyDescriptor desc) =>
@@ -308,7 +320,7 @@ internal sealed class JsFormElementWrapper(JsObject prototype, Element element, 
 
         if (!enumerableOnly && !IsSelect)
         {
-            foreach (var name in HtmlFormControlsCollection.For(element).SupportedNames)
+            foreach (var name in HtmlFormControlsCollection.For(_element).SupportedNames)
             {
                 if (!JsArray.IsArrayIndex(name, out _) && !base.HasOwn(name))
                 {

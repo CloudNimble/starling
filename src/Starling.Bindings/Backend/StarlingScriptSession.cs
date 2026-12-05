@@ -98,6 +98,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // engine never sees an engine-specific type.
         _runtime.Realm.ConsoleSink = (level, message) => _consoleSink(MapLevel(level), message);
 
+        // A page whose promise chain never ends must still return control to
+        // the host. The jobs past the limit run at the next checkpoint.
+        _runtime.Realm.Microtasks.CheckpointJobLimit = MicrotaskCheckpointJobLimit;
+
         _traverseHistory = WindowBinding.Install(_runtime, _document, options.WindowState, new WindowInstallOptions(
             InnerWidth: options.ViewportWidth,
             InnerHeight: options.ViewportHeight,
@@ -115,7 +119,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         });
 
         // setTimeout / setInterval / rAF / idle callbacks ride the same simulated
-        // WebEventLoop clock; PumpOnce advances it.
+        // WebEventLoop clock; PumpOnce and PumpFrame advance it.
         TimersBinding.Install(_runtime, _loop);
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
@@ -133,7 +137,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             (url, token) => _fetcher(url, token));
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http, options.AbortToken);
+        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
     }
 
@@ -142,6 +146,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         get => _consoleSink;
         set => _consoleSink = value ?? throw new ArgumentNullException(nameof(value));
     }
+
+    private const int MicrotaskCheckpointJobLimit = 100_000;
 
     private static int s_scriptDumpSeq;
 
@@ -183,7 +189,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             Starling.Js.Bytecode.Chunk chunk;
             using (StarlingTelemetry.Span("js", "parse+compile"))
             {
-                var program = new JsParser(source).ParseProgram();
+                var program = ParsedSourceCache.Shared.ParseScript(source);
                 chunk = JsCompiler.Compile(program, label);
             }
             var vm = new JsVm(_runtime);
@@ -342,6 +348,26 @@ internal sealed class StarlingScriptSession : IScriptSession
         return traversed;
     }
 
+    public bool TryNavigateToFragment(string url)
+    {
+        if (NavigationBindings.For(_document) is not { } navigation)
+        {
+            return false;
+        }
+
+        var navigated = false;
+        _runtime.WithActiveVm(() => navigated = navigation.NavigateToFragmentFromBrowser(url));
+        return navigated;
+    }
+
+    public void AbortOngoingNavigation()
+    {
+        if (NavigationBindings.For(_document) is { } navigation)
+        {
+            _runtime.WithActiveVm(navigation.AbortNavigationThatLoadedNothing);
+        }
+    }
+
     public void DrainMicrotasks() => _runtime.WithActiveVm(() => { });
 
     public bool PumpOnce()
@@ -355,6 +381,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         // Returns true while any front still has pending work, false when fully
         // idle. The engine's outer loop owns the wall-clock / idle budgets.
         const int SimulatedStepMs = 50;
+
+        if (_disposed)
+        {
+            return false;
+        }
 
         if (_runtime.Realm.Microtasks.PendingCount > 0)
         {
@@ -686,6 +717,18 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var before = _document.MutationVersion;
+
+        // Microtasks left by a checkpoint that hit its job limit run before
+        // any task. While they keep the limit busy, no frame runs.
+        if (_runtime.Realm.Microtasks.PendingCount > 0)
+        {
+            _runtime.WithActiveVm(static () => { });
+            if (_runtime.Realm.Microtasks.PendingCount > 0)
+            {
+                return _document.MutationVersion != before;
+            }
+        }
+
         // Clamp the per-tick clock advance. When the UI thread stalls (a heavy
         // relayout on a script-busy page), the next tick would otherwise
         // teleport the simulated clock by the whole stall — long watchdog
@@ -747,6 +790,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _disposed = true;
+
+        // HTML "unloading document cleanup steps": a discarded document's
+        // timers, frame callbacks and idle callbacks never run.
+        _loop.Discard();
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
         WindowBinding.ReleaseLocks(_runtime);

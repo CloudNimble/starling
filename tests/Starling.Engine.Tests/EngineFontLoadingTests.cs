@@ -103,6 +103,31 @@ public sealed class EngineFontLoadingTests
     }
 
     [SpecFact]
+    [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-css-connection", "2.3")]
+    public async Task A_late_font_load_settles_its_face_while_a_zero_delay_chain_runs()
+    {
+        var html = """
+            <!doctype html><html><body>
+            <p id='out'>?</p><p id='hops'>0</p>
+            <span style='font-family: Late'>late</span>
+            <script>
+                var hops = 0;
+                setTimeout(function hop() { document.getElementById('hops').textContent = ++hops; setTimeout(hop, 0); }, 0);
+                var style = document.createElement('style');
+                style.textContent = "@font-face { font-family: Late; src: url(mono.ttf); }";
+                document.head.appendChild(style);
+                var [face] = [...document.fonts];
+                face.loaded.then(() => { document.getElementById('out').textContent = 'late ' + face.status; });
+            </script>
+            </body></html>
+            """;
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("late loaded");
+    }
+
+    [SpecFact]
     [Spec("css-font-loading-3", "https://drafts.csswg.org/css-font-loading/#font-face-load", "2.2")]
     public async Task Font_data_that_layout_cannot_decode_never_reports_loaded()
     {

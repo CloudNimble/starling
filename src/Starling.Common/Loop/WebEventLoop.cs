@@ -9,11 +9,15 @@ namespace Starling.Loop;
 public sealed class WebEventLoop
 {
     private readonly PriorityQueue<TimerTask, TimerKey> _timers = new();
+    // Handles of timers that are scheduled and not cleared. A cleared timer
+    // stays in the heap and is skipped when it reaches the top.
+    private readonly HashSet<int> _liveTimers = [];
     private readonly Queue<Action> _microtasks = new();
-    // rAF queue (CSS Animations 1 §3.5 / HTML §"run the animation frame callbacks"):
-    // snapshotted at the top of RunFrame so callbacks scheduled *during* the
-    // drain land in the queue for the *next* frame, not the current one.
-    private readonly List<RafCallback> _animationCallbacks = new();
+    // HTML "run the animation frame callbacks": the handles are snapshotted at
+    // the top of RunFrame, so a callback scheduled during the run waits for the
+    // next frame, and a callback cancelled during the run does not run.
+    private readonly List<int> _animationOrder = [];
+    private readonly Dictionary<int, Action<double>> _animationCallbacks = [];
     // requestIdleCallback §4: requests wait in the first list and move to the
     // second when an idle period starts, so a request made by an idle callback
     // waits for the next period.
@@ -25,8 +29,18 @@ public sealed class WebEventLoop
     private int _nextIdleCallbackId = 1;
     private readonly Func<long>? _clock;
     private long _sequence;
+    private int _runningTimerNestingLevel;
 
     private const int MaxIdlePeriodMilliseconds = 50;
+
+    // HTML timer initialization steps: past this nesting level a timeout below
+    // MinimumNestedTimeoutMilliseconds is raised to it.
+    private const int MaxUnclampedNestingLevel = 5;
+    private const int MinimumNestedTimeoutMilliseconds = 4;
+
+    // Bounds one pass over due timers, so a page that fans timers out cannot
+    // keep the host inside one pass.
+    private const int MaxTimerTasksPerPass = 10_000;
 
     /// <summary>A loop whose clock moves only through <see cref="RunFrame"/>
     /// and <see cref="AdvanceBy"/>.</summary>
@@ -51,7 +65,7 @@ public sealed class WebEventLoop
             return _nowMs;
         }
     }
-    public int PendingTimerCount => _timers.Count;
+    public int PendingTimerCount => _liveTimers.Count;
     public int PendingMicrotaskCount => _microtasks.Count;
     public int PendingAnimationFrameCount => _animationCallbacks.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
@@ -63,7 +77,7 @@ public sealed class WebEventLoop
 
     /// <summary>The clock time at which the earliest pending timer is due, or
     /// null when no timer is pending.</summary>
-    public long? NextTimerDueMilliseconds => _timers.TryPeek(out _, out var key) ? key.DueMilliseconds : null;
+    public long? NextTimerDueMilliseconds => NextLiveTimerDue();
 
     public void QueueMicrotask(Action callback)
     {
@@ -71,40 +85,68 @@ public sealed class WebEventLoop
         _microtasks.Enqueue(callback);
     }
 
+    /// <summary>HTML "run steps after a timeout": queue <paramref name="callback"/>
+    /// as a task once <paramref name="delayMilliseconds"/> have passed. A
+    /// negative delay counts as zero. The task has timer nesting level zero.
+    /// Returns a handle for <see cref="ClearTimeout(int)"/>.</summary>
     public int SetTimeout(Action callback, int delayMilliseconds)
     {
         ArgumentNullException.ThrowIfNull(callback);
-        if (delayMilliseconds < 0)
+        return Schedule(callback, Math.Max(0, delayMilliseconds), nestingLevel: 0);
+    }
+
+    /// <summary>HTML timer initialization steps for <c>setTimeout</c> and
+    /// <c>setInterval</c>. A negative timeout counts as zero. A timer started
+    /// from a timer task nests one level deeper than that task. Past nesting
+    /// level 5, a timeout below 4 ms becomes 4 ms. Returns a handle for
+    /// <see cref="ClearTimeout(int)"/>.</summary>
+    public int StartTimer(Action callback, int timeoutMilliseconds)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        var nestingLevel = _runningTimerNestingLevel;
+        var timeout = Math.Max(0, timeoutMilliseconds);
+        if (nestingLevel > MaxUnclampedNestingLevel && timeout < MinimumNestedTimeoutMilliseconds)
         {
-            delayMilliseconds = 0;
+            timeout = MinimumNestedTimeoutMilliseconds;
         }
 
+        return Schedule(callback, timeout, nestingLevel + 1);
+    }
+
+    private int Schedule(Action callback, int delayMilliseconds, int nestingLevel)
+    {
         SyncClock();
-        var task = new TimerTask(_nextTimerId++, callback, Cancelled: false);
-        _timers.Enqueue(task, new TimerKey(_nowMs + delayMilliseconds, _sequence++));
-        return task.Id;
+        var id = _nextTimerId++;
+        _liveTimers.Add(id);
+        _timers.Enqueue(new TimerTask(id, callback, nestingLevel), new TimerKey(_nowMs + delayMilliseconds, _sequence++));
+        return id;
     }
 
     public bool ClearTimeout(int id)
     {
-        var removed = false;
-        var kept = new List<(TimerTask Task, TimerKey Key)>(_timers.Count);
-        while (_timers.TryDequeue(out var task, out var key))
+        if (!_liveTimers.Remove(id))
         {
-            if (task.Id == id)
+            return false;
+        }
+
+        // Cleared entries wait in the heap until they reach the top. Rebuild
+        // it when they outnumber the live ones, so set-then-clear loops with
+        // long delays do not grow it without bound.
+        if (_timers.Count > 1024 && _timers.Count > 2 * _liveTimers.Count)
+        {
+            var live = new List<(TimerTask, TimerKey)>(_liveTimers.Count);
+            while (_timers.TryDequeue(out var task, out var key))
             {
-                removed = true;
-                continue;
+                if (_liveTimers.Contains(task.Id))
+                {
+                    live.Add((task, key));
+                }
             }
-            kept.Add((task, key));
+
+            _timers.EnqueueRange(live);
         }
 
-        foreach (var (task, key) in kept)
-        {
-            _timers.Enqueue(task, key);
-        }
-
-        return removed;
+        return true;
     }
 
     /// <summary>Schedule <paramref name="callback"/> to fire on the next
@@ -114,24 +156,15 @@ public sealed class WebEventLoop
     {
         ArgumentNullException.ThrowIfNull(callback);
         var id = _nextRafId++;
-        _animationCallbacks.Add(new RafCallback(id, callback, Cancelled: false));
+        _animationOrder.Add(id);
+        _animationCallbacks.Add(id, callback);
         return id;
     }
 
-    /// <summary>Cancel a pending rAF callback by handle. Returns true if a
-    /// pending callback was found and removed (or marked cancelled).</summary>
-    public bool CancelAnimationFrame(int handle)
-    {
-        for (var i = 0; i < _animationCallbacks.Count; i++)
-        {
-            if (_animationCallbacks[i].Id == handle)
-            {
-                _animationCallbacks[i] = _animationCallbacks[i] with { Cancelled = true };
-                return true;
-            }
-        }
-        return false;
-    }
+    /// <summary>Cancel a pending rAF callback by handle, including one that
+    /// the running frame has not reached yet. Returns true if a pending
+    /// callback was removed.</summary>
+    public bool CancelAnimationFrame(int handle) => _animationCallbacks.Remove(handle);
 
     /// <summary>Schedule <paramref name="callback"/> for the next idle period:
     /// the end of a <see cref="RunFrame(long)"/> that leaves time before the next
@@ -153,6 +186,19 @@ public sealed class WebEventLoop
     public bool CancelIdleCallback(int handle) =>
         _idleRequests.RemoveAll(c => c.Id == handle) + _runnableIdleCallbacks.RemoveAll(c => c.Id == handle) > 0;
 
+    /// <summary>Drop every pending timer, animation frame callback, idle
+    /// callback and microtask. A discarded document's tasks never run.</summary>
+    public void Discard()
+    {
+        _timers.Clear();
+        _liveTimers.Clear();
+        _animationOrder.Clear();
+        _animationCallbacks.Clear();
+        _idleRequests.Clear();
+        _runnableIdleCallbacks.Clear();
+        _microtasks.Clear();
+    }
+
     /// <summary>Run the earliest timer that is due at the current clock time,
     /// then drain microtasks. Returns false when no timer is due. A host that
     /// also runs other tasks calls it once per turn, so a timer that keeps
@@ -160,13 +206,12 @@ public sealed class WebEventLoop
     public bool RunNextDueTimer()
     {
         SyncClock();
-        if (!_timers.TryPeek(out _, out var key) || key.DueMilliseconds > _nowMs)
+        if (NextLiveTimerDue() is not { } due || due > _nowMs)
         {
             return false;
         }
 
-        _timers.Dequeue().Callback();
-        DrainMicrotasks();
+        RunTimer(_timers.Dequeue(), due);
         return true;
     }
 
@@ -190,13 +235,12 @@ public sealed class WebEventLoop
 
     /// <summary>
     /// Advance the loop's monotonic clock to <paramref name="nowMs"/>, then
-    /// run one "task + frame" cycle: drain microtasks, fire due timers (each
-    /// followed by a microtask drain), run the idle callbacks whose timeout has
-    /// elapsed, drain the rAF queue (snapshotted, so nested rAFs land on the
-    /// *next* frame), drain microtasks once more, and run one idle period.
-    /// All rAF callbacks in a single frame observe the same
-    /// <paramref name="nowMs"/> timestamp — required by CSS Animations 1 §3.5
-    /// for synchronized samples across animations in one frame.
+    /// run one "task + frame" cycle: drain microtasks, fire the timers due by
+    /// then (see <see cref="RunUntilIdle"/>), run the idle callbacks whose
+    /// timeout has elapsed, run the animation frame callbacks, drain
+    /// microtasks once more, and run one idle period. Each timer runs with the
+    /// clock at its due time. Every animation frame callback of one frame
+    /// receives <paramref name="nowMs"/>.
     /// </summary>
     public void RunFrame(long nowMs)
     {
@@ -205,8 +249,8 @@ public sealed class WebEventLoop
             throw new ArgumentOutOfRangeException(nameof(nowMs), "Cannot move event-loop time backwards.");
         }
 
+        RunDueTimers(nowMs);
         _nowMs = nowMs;
-        RunUntilIdle();
         RunTimedOutIdleCallbacks();
 
         if (UpdateAnimations is { } updateAnimations)
@@ -215,19 +259,19 @@ public sealed class WebEventLoop
             DrainMicrotasks();
         }
 
-        if (_animationCallbacks.Count > 0)
+        if (_animationOrder.Count > 0)
         {
-            var snapshot = _animationCallbacks.ToArray();
-            _animationCallbacks.Clear();
+            var snapshot = _animationOrder.ToArray();
+            _animationOrder.Clear();
             var timestamp = (double)nowMs;
-            foreach (var cb in snapshot)
+            foreach (var handle in snapshot)
             {
-                if (cb.Cancelled)
+                if (!_animationCallbacks.Remove(handle, out var callback))
                 {
                     continue;
                 }
 
-                cb.Callback(timestamp);
+                callback(timestamp);
                 DrainMicrotasks();
             }
         }
@@ -236,14 +280,45 @@ public sealed class WebEventLoop
         RunIdlePeriod();
     }
 
+    /// <summary>Drain microtasks, then run the timers due at the current
+    /// time in expiry order, with a microtask drain after each. One pass runs
+    /// at most 10,000 timers. The rest stay due for the next pass.</summary>
     public void RunUntilIdle()
     {
+        SyncClock();
+        RunDueTimers(_nowMs);
+    }
+
+    private void RunDueTimers(long untilMs)
+    {
         DrainMicrotasks();
-        while (_timers.TryPeek(out _, out var key) && key.DueMilliseconds <= _nowMs)
+        var ran = 0;
+        while (ran < MaxTimerTasksPerPass && _timers.TryPeek(out var task, out var key) && key.DueMilliseconds <= untilMs)
         {
-            var task = _timers.Dequeue();
+            if (!_liveTimers.Contains(task.Id))
+            {
+                _timers.Dequeue();
+                continue;
+            }
+
+            RunTimer(_timers.Dequeue(), key.DueMilliseconds);
+            ran++;
+        }
+    }
+
+    private void RunTimer(TimerTask task, long dueMilliseconds)
+    {
+        _liveTimers.Remove(task.Id);
+        _nowMs = Math.Max(_nowMs, dueMilliseconds);
+        _runningTimerNestingLevel = task.NestingLevel;
+        try
+        {
             task.Callback();
             DrainMicrotasks();
+        }
+        finally
+        {
+            _runningTimerNestingLevel = 0;
         }
     }
 
@@ -290,9 +365,9 @@ public sealed class WebEventLoop
         }
 
         var deadline = _nowMs + MaxIdlePeriodMilliseconds;
-        if (_timers.TryPeek(out _, out var key) && key.DueMilliseconds < deadline)
+        if (NextLiveTimerDue() is { } due && due < deadline)
         {
-            deadline = key.DueMilliseconds;
+            deadline = due;
         }
 
         if (deadline <= _nowMs)
@@ -311,6 +386,21 @@ public sealed class WebEventLoop
         }
     }
 
+    private long? NextLiveTimerDue()
+    {
+        while (_timers.TryPeek(out var task, out var key))
+        {
+            if (_liveTimers.Contains(task.Id))
+            {
+                return key.DueMilliseconds;
+            }
+
+            _timers.Dequeue();
+        }
+
+        return null;
+    }
+
     private void DrainMicrotasks()
     {
         while (_microtasks.TryDequeue(out var callback))
@@ -319,9 +409,7 @@ public sealed class WebEventLoop
         }
     }
 
-    private readonly record struct TimerTask(int Id, Action Callback, bool Cancelled);
-
-    private readonly record struct RafCallback(int Id, Action<double> Callback, bool Cancelled);
+    private readonly record struct TimerTask(int Id, Action Callback, int NestingLevel);
 
     private readonly record struct IdleCallback(int Id, Action<IdleDeadline> Callback, long? TimeoutAtMilliseconds);
 

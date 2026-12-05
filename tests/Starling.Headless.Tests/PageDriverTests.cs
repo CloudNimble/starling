@@ -109,6 +109,40 @@ public sealed class PageDriverTests
     }
 
     [TestMethod]
+    public async Task A_javascript_link_runs_in_the_page_and_keeps_its_url()
+    {
+        var url = Page("js.html", """
+            <!doctype html><title>First</title>
+            <a href="javascript:document.body.appendChild(document.createElement('p')).textContent='Ran%20it'">Run</a>
+            <script>document.title = 'First';</script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Link, "Run"), CancellationToken.None));
+
+        after.Url.Should().Be(url);
+        after.Rows.Should().Contain(r => r.Role == AccessibilityRole.Paragraph && r.Name == "Ran it");
+    }
+
+    [TestMethod]
+    public async Task A_link_to_a_named_target_that_does_not_exist_stays_on_the_page()
+    {
+        Page("b.html", "<!doctype html><title>Second</title>");
+        var url = Page("a.html", """
+            <!doctype html><title>First</title><a href="b.html" target="elsewhere">Go</a>
+            <script>document.title = 'First';</script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Link, "Go"), CancellationToken.None));
+
+        after.Url.Should().Be(url);
+        after.Title.Should().Be("First");
+    }
+
+    [TestMethod]
     public async Task A_link_whose_click_handler_prevents_default_stays_on_the_page()
     {
         Page("b.html", "<!doctype html><title>Second</title>");
