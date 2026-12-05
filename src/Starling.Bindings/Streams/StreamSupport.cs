@@ -186,3 +186,38 @@ internal static class StreamSupport
     /// <summary>Converts a nullable <c>unrestricted double</c> result.</summary>
     public static JsValue NullableNumber(double? value) => value is { } number ? JsValue.Number(number) : JsValue.Null;
 }
+
+/// <summary>
+/// Runs stream steps that can start the same steps on another stream. A tee
+/// branch pulls from its parent within its own pull, and a parent that closes
+/// closes its branches within its close steps, so a chain of tees nests one
+/// set of native frames per link. Past <see cref="MaxNesting"/> nested steps,
+/// the next step runs in a microtask from a shallow stack instead. The streams
+/// give the same chunks in the same order, later.
+/// </summary>
+internal static class StreamNesting
+{
+    internal const int MaxNesting = 256;
+
+    [ThreadStatic]
+    private static int t_depth;
+
+    public static void Run(JsRealm realm, Action steps)
+    {
+        if (t_depth >= MaxNesting)
+        {
+            realm.Microtasks.Enqueue(() => Run(realm, steps));
+            return;
+        }
+
+        t_depth++;
+        try
+        {
+            steps();
+        }
+        finally
+        {
+            t_depth--;
+        }
+    }
+}

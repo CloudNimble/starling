@@ -294,4 +294,21 @@ public sealed class StreamEdgeCaseTests
 
         runtime.GetGlobal("result").AsString.Should().Be("sink stop");
     }
+    [SpecFact]
+    [Spec("streams", TeeUrl, TeeSection)]
+    [DataRow("default")]
+    [DataRow("bytes")]
+    public void A_long_chain_of_tees_reads_without_recursion(string kind)
+    {
+        using var page = new SessionPage();
+        page.Run($$"""
+            const type = '{{kind}}' === 'bytes' ? 'bytes' : undefined;
+            let s = new ReadableStream({ type, start(c) { c.enqueue(new Uint8Array([1, 2])); c.close(); } });
+            for (let i = 0; i < 100000; i++) { s = s.tee()[0]; }
+            s.getReader().read().then(r => log(Array.from(r.value).join(' ')), e => log(e.name));
+            """);
+        page.PumpUntilIdle();
+
+        page.Log.Should().Equal("1 2");
+    }
 }

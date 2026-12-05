@@ -244,6 +244,23 @@ public sealed class FetchApiTests
 
     [SpecFact]
     [Spec(Fetch, ResponseUrl, ResponseSection)]
+    public async Task A_long_chain_of_clones_of_a_stream_body_reads_without_recursion()
+    {
+        using var page = new LoopbackPage("http://127.0.0.1:1/");
+        page.Run("""
+            var stream = new ReadableStream({ type: 'bytes', start: function (c) { c.enqueue(new Uint8Array([111, 107])); c.close(); } });
+            var r = new Response(stream);
+            for (var i = 0; i < 100000; i++) { r = r.clone(); }
+            r.text().then(function (t) { log(t); }, function (e) { log(e.name); });
+            """);
+
+        await page.PumpUntilLogged(1, timeoutMs: 60_000);
+
+        page.Log.Should().Equal("ok");
+    }
+
+    [SpecFact]
+    [Spec(Fetch, ResponseUrl, ResponseSection)]
     public async Task A_clone_reads_the_same_bytes_as_the_original()
     {
         using var page = new LoopbackPage("http://127.0.0.1:1/");

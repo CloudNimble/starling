@@ -83,20 +83,23 @@ internal static partial class ReadableStreamOps
                 () =>
                 {
                     _reading = false;
-                    if (!_canceled1)
+                    StreamNesting.Run(_realm, () =>
                     {
-                        ReadableStreamDefaultControllerClose(Controller1);
-                    }
+                        if (!_canceled1)
+                        {
+                            ReadableStreamDefaultControllerClose(Controller1);
+                        }
 
-                    if (!_canceled2)
-                    {
-                        ReadableStreamDefaultControllerClose(Controller2);
-                    }
+                        if (!_canceled2)
+                        {
+                            ReadableStreamDefaultControllerClose(Controller2);
+                        }
 
-                    if (!_canceled1 || !_canceled2)
-                    {
-                        ResolveCancelPromise(JsValue.Undefined);
-                    }
+                        if (!_canceled1 || !_canceled2)
+                        {
+                            ResolveCancelPromise(JsValue.Undefined);
+                        }
+                    });
                 },
                 _ => _reading = false));
             return StreamPromises.ResolvedWithUndefined(_realm);
@@ -236,30 +239,33 @@ internal static partial class ReadableStreamOps
                 () =>
                 {
                     _reading = false;
-                    if (!_canceled1)
+                    StreamNesting.Run(_realm, () =>
                     {
-                        ReadableByteStreamControllerClose(Controller1);
-                    }
+                        if (!_canceled1)
+                        {
+                            ReadableByteStreamControllerClose(Controller1);
+                        }
 
-                    if (!_canceled2)
-                    {
-                        ReadableByteStreamControllerClose(Controller2);
-                    }
+                        if (!_canceled2)
+                        {
+                            ReadableByteStreamControllerClose(Controller2);
+                        }
 
-                    if (Controller1.PendingPullIntos.Count > 0)
-                    {
-                        ReadableByteStreamControllerRespond(Controller1, 0);
-                    }
+                        if (Controller1.PendingPullIntos.Count > 0)
+                        {
+                            ReadableByteStreamControllerRespond(Controller1, 0);
+                        }
 
-                    if (Controller2.PendingPullIntos.Count > 0)
-                    {
-                        ReadableByteStreamControllerRespond(Controller2, 0);
-                    }
+                        if (Controller2.PendingPullIntos.Count > 0)
+                        {
+                            ReadableByteStreamControllerRespond(Controller2, 0);
+                        }
 
-                    if (!_canceled1 || !_canceled2)
-                    {
-                        ResolveCancelPromise(JsValue.Undefined);
-                    }
+                        if (!_canceled1 || !_canceled2)
+                        {
+                            ResolveCancelPromise(JsValue.Undefined);
+                        }
+                    });
                 },
                 _ => _reading = false));
         }
@@ -314,7 +320,7 @@ internal static partial class ReadableStreamOps
                     _reading = false;
                     PullAgainIfRequested();
                 }),
-                chunk =>
+                chunk => StreamNesting.Run(_realm, () =>
                 {
                     _reading = false;
                     bool byobCanceled = forBranch2 ? _canceled2 : _canceled1;
@@ -346,7 +352,7 @@ internal static partial class ReadableStreamOps
                     {
                         ResolveCancelPromise(JsValue.Undefined);
                     }
-                },
+                }),
                 _ => _reading = false));
         }
 
