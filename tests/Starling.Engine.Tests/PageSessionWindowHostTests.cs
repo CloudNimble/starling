@@ -89,6 +89,24 @@ public sealed class PageSessionWindowHostTests
         (await session.ClickAsync(10, 10)).Value.Title.Should().Be("true,true");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event", "activation triggering input event")]
+    public async Task Script_dispatched_input_does_not_activate_a_live_page()
+    {
+        using var files = new Pages();
+        var url = files.Write("synthetic.html", """
+            <script>
+            document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+            document.body.click();
+            document.title = [navigator.userActivation.hasBeenActive, navigator.userActivation.isActive].join();
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        (await session.NavigateAsync(url)).Value.Title.Should().Be("false,false");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-window-host-" + Guid.NewGuid());
