@@ -109,7 +109,9 @@ internal static class FontFaceBinding
         var baseUrl = face.BaseUrl is { } sheetUrl && UrlParser.Parse(sheetUrl) is { IsOk: true } parsed
             ? parsed.Value
             : WebSocketBinding.BaseUrl(realm, page.Document);
-        var allowFiles = WindowBinding.UrlFor(realm, page.Document).StartsWith("file:", StringComparison.OrdinalIgnoreCase);
+        var documentUrl = WindowBinding.UrlFor(realm, page.Document);
+        var allowFiles = documentUrl.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
+        var origin = UrlParser.Parse(documentUrl) is { IsOk: true } parsedDocument ? UrlComponents.Origin(parsedDocument.Value) : "null";
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
@@ -133,7 +135,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, allowFiles).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, allowFiles, origin).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -154,7 +156,9 @@ internal static class FontFaceBinding
         });
     }
 
-    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles)
+    private const int MaxFontBytes = 64 * 1024 * 1024;
+
+    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, string origin)
     {
         var url = request.Url;
         try
@@ -167,14 +171,34 @@ internal static class FontFaceBinding
             if (url.IsFile)
             {
                 // Only a page loaded from a file may read local files.
-                var path = url.ToFileSystemPath();
-                return allowFiles && File.Exists(path) ? await File.ReadAllBytesAsync(path).ConfigureAwait(false) : null;
+                var file = new FileInfo(url.ToFileSystemPath());
+                return allowFiles && file.Exists && file.Length <= MaxFontBytes ? await File.ReadAllBytesAsync(file.FullName).ConfigureAwait(false) : null;
             }
 
             if ((url.IsHttp || url.IsHttps || url.IsBlob) && http is not null)
             {
-                var response = await http.SendAsync(request).ConfigureAwait(false);
-                return response.IsOk && response.Value.StatusCode is >= 200 and < 300 ? response.Value.Body.ToArray() : null;
+                // CSS Fonts 4 §4.8.2: a font request is a CORS request with same-origin credentials.
+                var response = await http.FetchSubresourceAsync(
+                    new Net.Fetch.NetworkRequest
+                    {
+                        Method = "GET",
+                        Url = url,
+                        BlobUrlEntry = request.BlobUrlEntry,
+                        Headers = new Net.Http.HttpHeaders(),
+                        Body = null,
+                        Origin = origin,
+                        Referrer = null,
+                        ReferrerPolicy = Net.Fetch.ReferrerPolicy.Unset,
+                        Mode = Net.Fetch.RequestMode.Cors,
+                        Credentials = Net.Fetch.RequestCredentials.SameOrigin,
+                        Redirect = Net.Fetch.RequestRedirect.Follow,
+                        Cache = Net.Fetch.RequestCache.Default,
+                        Integrity = "",
+                        UnsafeRequest = false,
+                    },
+                    MaxFontBytes,
+                    CancellationToken.None).ConfigureAwait(false);
+                return response.IsOk && response.Value.Status is >= 200 and < 300 ? response.Value.Body : null;
             }
         }
         catch (IOException)
