@@ -1,7 +1,19 @@
 # Web IDL binding generator
 
-Generates Starling DOM bindings from the pinned Web Interface Definition
-Language (Web IDL) files in `testdata/webref/idl/`.
+`Starling.IdlGen` writes the Starling DOM script bindings from the pinned Web
+Interface Definition Language (Web IDL) files in `testdata/webref/idl/`.
+Bind every new interface and member through its data files. Write code in
+`Starling.Bindings` only for an escape hatch that `emit` asks for.
+
+`emit` reads the IDL and `Data/`, then writes three outputs:
+
+| Output | Emitter | Content |
+| --- | --- | --- |
+| `src/Starling.Bindings/Generated/DeclarativeMembers.g.cs` | `Emit/DeclarativeMembersEmitter.cs` | Constants, event handlers, reflected attributes and HTML tag rows for every interface exposed on `Window` |
+| `src/Starling.Bindings/Generated/{Name}Bindings.g.cs` | `Emit/InterfaceBindingsEmitter.cs` | One class for each group file in `Data/interface-bindings/` |
+| `testdata/webref/core-dom-surface.json` | `Emit/SurfaceManifestEmitter.cs` | The property shapes of eleven core DOM interfaces |
+
+## Run the generator
 
 Run from the repo root:
 
@@ -9,71 +21,140 @@ Run from the repo root:
 dotnet run --project tools/Starling.IdlGen -- parse
 dotnet run --project tools/Starling.IdlGen -- model
 dotnet run --project tools/Starling.IdlGen -- emit
+dotnet run --project tools/Starling.IdlGen -- manifest
 ```
 
 - `parse` checks each input file and prints a summary. It takes an optional
   directory, such as a webref checkout.
 - `model` merges partial interfaces and mixins, then lists unresolved includes.
-- `emit` writes to `src/Starling.Bindings/Generated/`: the declarative members
-  to `DeclarativeMembers.g.cs` and one `{Name}Bindings.g.cs` file for each group
-  of interface bindings. It also writes the surface manifest to
-  `testdata/webref/core-dom-surface.json`.
-- `manifest` writes only the surface manifest. It records member names,
-  argument counts, nullability, and property descriptors for binding tests.
+- `emit` writes all three outputs. For each output file it prints how many
+  members fall in each kind.
+- `manifest` writes only `testdata/webref/core-dom-surface.json`.
 
-The core DOM manifest derives descriptors from the merged IDL for eleven
-interfaces. The runtime harness checks the shape of the constants, the
-`DomTree` extension members and the hand-written members in
-`Data/core-dom-required.json`. The [whole-surface baseline](#whole-surface-baseline)
-checks coverage independently of which installer supplies a member.
+`emit` fails with a message that names the member when the data and the IDL
+disagree. Fix the data file. Do not edit a `.g.cs` file.
+
+## Regenerate and check
+
+After any change to `Data/` or to the IDL, run:
 
 ```bash
+dotnet run --project tools/Starling.IdlGen -- emit
 dotnet build src/Starling.Bindings/Starling.Bindings.csproj
 dotnet test tests/Starling.IdlGen.Tests
 dotnet test tests/Starling.Bindings.Tests
 dotnet test tests/Starling.BindingSurface.Tests
 ```
 
-## Declarative members
+Commit the data change and the regenerated files together. A second `emit`
+must leave `git diff` clean. The build of `Starling.Bindings` checks every
+generated call against the implementation types. A missing C# member or a
+wrong parameter type fails that build.
 
-`Emit/DeclarativeMembersEmitter.cs` emits declarative members for every
-interface that the input exposes on `Window`:
+`emit` overwrites the files of current groups. It does not delete the
+`.g.cs` file of a group you remove or rename. Delete that file yourself.
+
+## Add an interface
+
+1. Pick a group file in `Data/interface-bindings/`, or add one. The
+   [group list](#group-files) says what each covers.
+2. Add `{ "name": "Foo", "implementation": "FooImpl" }` to `interfaces`.
+   Put a parent before its children. A parent in another group must have its
+   installer run first.
+3. Add the namespace of `FooImpl` to the group's `namespaces`, or to the shared
+   `Data/interface-bindings.json` if many groups use it.
+4. Run `emit`. Each member must convert, or `emit` fails. Add the member to
+   `escapeHatches` or `notImplemented` only when `emit` asks.
+5. Write the behavior as C# members of `FooImpl` in the engine module that owns
+   it. Write each escape hatch as a `partial` method of `{Name}Bindings` in
+   `src/Starling.Bindings`, such as `src/Starling.Bindings/RangeBindings.cs`.
+6. Call `{Name}Bindings.Install(realm)` from the installer that sets up the
+   realm, such as `WindowBinding.cs`. A second call in the same realm returns
+   at once.
+
+For a group named `Range`, `emit` writes `RangeBindings` to
+`Generated/RangeBindings.g.cs`. Two groups cannot share a name or define the
+same interface. `emit` reads the group files in file name order.
+
+For each member, the generated code checks the receiver, converts the
+arguments, then calls the C# member with the Pascal-case name. For example,
+`Range.setStart(node, offset)` calls `DomRange.SetStart(Node, int)`. A dashed
+name such as `font-family` calls `FontFamily`. `implementedAs` maps a member
+to another C# identifier, such as `Node.insertBefore` to `PreInsert`.
+
+Put API behavior outside `Starling.Bindings`. Use a member of the
+implementation type, or a C# `extension` member in a module that the type
+cannot reference. For example, `Range.createContextualFragment` needs the HTML
+parser, so it is an extension on `DomRange` in `Starling.Html`.
+
+## Add a member to an existing interface
+
+Use `extensions` when another installer already defines the interface object:
+
+```json
+{ "interface": "HTMLDialogElement", "members": ["returnValue", "show", "showModal"] }
+```
+
+Where the member lands:
+
+| Data | Property location |
+| --- | --- |
+| Member of an `interfaces` entry | `Interface.prototype` |
+| `[LegacyUnforgeable]` member of an `interfaces` entry | An own property of each instance, made non-configurable |
+| Static operation of an `interfaces` entry | The interface object |
+| `extensions` entry | The existing `Interface.prototype` |
+| `extensions` entry with `"target": "Element"` | `Element.prototype`. The IDL of `interface` sets the conversions. |
+| `extensions` entry for a `[Global]` interface, such as `Window` | The global object |
+| `"static.name"` in an extension's `members` | The interface object |
+| `instanceMembers` entry | The object passed to the generated `Install{Interface}(realm, prototype, implementation)`, with a captured receiver |
+
+An extension member on an HTML or MathML element interface checks the
+receiver's brand. These elements share the `Element` implementation type, so
+the receiver check asks whether the element implements that interface. An extension with a
+`target` does not check the brand. Its receiver only needs the target's
+implementation type.
+
+Static operations must be escape hatches. Static attributes are not
+supported.
+
+`Window` has no implementation type. Its extension operations must be escape
+hatches. `instanceMembers` can bind `Window` members to a host object, such as
+`WindowViewport`. `getterOnly` there makes a selected attribute read-only.
+
+## Members never written in Starling.Bindings
+
+`DeclarativeMembersEmitter` generates these members for every interface the
+IDL exposes on `Window`. Do not bind them in a group file or in a bridge.
 
 - constants,
 - event handler attributes,
 - attributes that reflect a content attribute (`[Reflect]` and its variants),
 - enumerated attributes listed in `Data/html-enumerated.json`,
+- `ARIAMixin` attributes on `ElementInternals`,
+- the `@@unscopables` object of an interface with `[Unscopable]` members,
 - the HTML element interfaces, with their parents and their tag names.
 
-These members need no code of their own. Do not write one by hand. `emit` prints
-how many members of the surface are in each group.
+`src/Starling.Bindings/DeclarativeMembers.cs` defines them at run time. It
+skips an interface that Starling does not expose. It does not replace a
+property that another installer already defined.
 
-- The tag names come from `testdata/webref/elements/html.json`. The tags that
-  the HTML Standard lists as obsolete are not in that file. Their rows are in
-  `Data/html-obsolete-elements.json`, from "Requirements for implementations"
-  in the Obsolete features section of the standard.
-- `src/Starling.Bindings/DeclarativeMembers.cs` defines the members at run time.
-  It skips an interface that Starling does not expose, and it does not replace
-  a member that a hand-written installer defined.
+The emitter also writes `InstallDedicatedWorker` for the surface of a
+dedicated worker's global, and `WindowOnlyNames` for the names that `Window`
+exposes but a dedicated worker does not.
+
+Rules for each kind:
+
+- Tag names come from `testdata/webref/elements/html.json`. Obsolete tags are
+  not in that file. Their rows are in `Data/html-obsolete-elements.json`.
 - The value rules of reflected attributes are in
   `src/Starling.Dom/ReflectedAttributes.cs`.
-- Each enumerated row names one IDL attribute, its content attribute, its
-  canonical keywords, and its missing and invalid defaults. `empty` names a
-  canonical keyword when the empty string is an alias. A null missing default
-  identifies a nullable attribute; the generator checks it against the IDL.
-  Rows come from the pinned WPT `html/dom` reflection tables. The HTML Standard
-  supplies the [form methods](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attr-fs-method)
-  and [link destinations](https://html.spec.whatwg.org/multipage/semantics.html#attr-link-as).
-  Starling chooses `metadata` for both implementation-defined `preload` defaults.
 - A `WindowEventHandlers` accessor on `body` or `frameset` uses the active
   document's Window. The [six Window-reflecting handlers](https://html.spec.whatwg.org/multipage/webappapis.html#window-reflecting-body-element-event-handler-set)
   on `HTMLElement.prototype` use the same rule for those two receivers only.
 - `HTMLElement.hidden` and `tabIndex` have their own runtime calls. `hidden`
   has a union type and the Hidden Until Found state. The `tabIndex` default
   depends on the element.
-- `OwnCall` in the emitter gives other members a runtime call of their own,
-  where the IDL does not describe the value rules or marks them only with
-  `[ReflectSetter]`:
+- `OwnCall` in the emitter gives these attributes a runtime call of their own:
   - the URL members of `a` and `area` (`HyperlinkElementUtils`, and `href`
     with its stringifier),
   - `nonce`, which uses an internal slot,
@@ -83,259 +164,391 @@ how many members of the surface are in each group.
     on input, select and textarea,
   - `width` and `height` of `img`, `input` and `canvas`, `input.size` and
     `iframe.srcdoc`,
+  - `popoverTargetElement` on button and input, which reflects
+    `popovertarget`,
+  - `commandForElement` on button, which reflects `commandfor`,
   - the legacy colors of `Document`, which reflect the body element.
-- An enumerated data row may name a `[ReflectSetter]` attribute, such as
-  `button.type`. The row's keyword table then gives the getter.
+- `ElementInternals` attributes from `ARIAMixin` have no content attribute.
+  They read and write state on the `ElementInternals` object. The
+  `ElementInternals` group lists them under `notImplemented` so that this
+  path supplies them.
 - `[LegacyNullToEmptyString]` string attributes write the empty string for null.
+- An enumerated row can name a `[ReflectSetter]` attribute. The row then
+  supplies the getter.
 - Not generated: other attributes with `[ReflectSetter]`, enumerated attributes
-  without data rows, and the four
-  legacy touch handlers, which a user agent without touch input does not expose.
+  without a row, reflected types without a rule, and the four legacy touch
+  handlers. A user agent without touch input does not expose those handlers.
 
-## Interface bindings
+### Add an enumerated attribute
 
-`Emit/InterfaceBindingsEmitter.cs` emits the complete binding of each interface
-in a group: the interface object, the prototype chain, and each member on the
-object that Web IDL names. Use this path to bind a new interface or to replace
-a hand-written installer.
+Add a row to `Data/html-enumerated.json`:
 
-A group is one file in `Data/interface-bindings/`, such as `range.json`. For
-the group named `Range`, `emit` writes the class `RangeBindings` to
-`Generated/RangeBindings.g.cs`. A hand-written installer calls
-`RangeBindings.Install(realm)`. Put interfaces in one group when one installer
-call can define them together. A member of one group can take or return an
-interface of another group. The installer of that other group must run first
-when the interface is a parent.
+```json
+{ "interface": "HTMLImageElement", "attribute": "loading", "contentAttribute": "loading",
+  "keywords": ["lazy", "eager"], "missing": "eager", "invalid": "eager" }
+```
 
-For a member, the generated code converts the receiver and the arguments, then
-calls the C# member with the Pascal-case name on the implementation type. For
-example, `Range.setStart(node, offset)` calls `DomRange.SetStart(Node, int)`.
-The C# compiler checks that call. A missing member or a wrong type fails the
-build of `Starling.Bindings`.
+- `interface` must inherit from `Element`. `attribute` must be a writable
+  `DOMString` attribute in the IDL.
+- `missing` is the missing value default. `null` marks a nullable attribute.
+  `emit` checks that against the IDL.
+- `invalid` is the invalid value default. `empty` names the keyword for the
+  empty string, when it differs from `invalid`.
+- Keywords must be ASCII and distinct without regard to case. Each non-empty
+  default must be one of the keywords.
+- `emit` fails when a row names an attribute that is not on the `Window`
+  surface.
 
-Put the behavior of a member in the engine module that owns it:
+Starling chooses `metadata` for both implementation-defined `preload`
+defaults.
 
-- as a member of the implementation type, or
-- as a C# `extension` member in a module that the type cannot reference. For
-  example, `Range.createContextualFragment` needs the HTML parser, so it is an
-  extension on `DomRange` in `Starling.Html`.
+## Escape hatches
 
-New and migrated API behavior belongs outside `Starling.Bindings`. That module
-keeps generated code, the runtime (`IdlInterfaces.cs` and `IdlMarshal.cs`) and
-explicit JavaScript bridges. Native installers remain for members not yet
-converted to generated contracts.
+An escape hatch is a `partial` method in `src/Starling.Bindings` that binds one
+member by hand. Use one only when the generator cannot convert the member, or
+when the member needs the realm, the wrapper object or raw script values.
+`emit` names the member and the list to use when it cannot convert it.
 
-`emit` gives each member one of three kinds and prints the counts:
+The generator writes the property, the receiver check and the required
+argument count check. The escape hatch gets the converted arguments when the
+operation has one overload and every argument converts. Otherwise it gets the
+raw `JsValue[]` and converts the arguments itself.
 
-| Kind | Meaning | Configuration |
+| Key in `escapeHatches` | Partial method to write |
+| --- | --- |
+| `Foo.bar` (operation, converted arguments) | `JsValue FooBar(JsRealm realm, FooImpl self, JsObject wrapper, …)` |
+| `Foo.bar` (operation, raw arguments) | `JsValue FooBar(JsRealm realm, FooImpl self, JsValue[] args)` |
+| `Foo.static.bar` | `JsValue FooStaticBar(JsRealm realm, …)`, with no receiver |
+| `Foo.bar` (read-only attribute) | `JsValue FooBar(JsRealm realm, FooImpl self, JsObject wrapper)` |
+| `Foo.bar` (writable attribute) | `GetFooBar(realm, self, wrapper)` and `SetFooBar(realm, self, wrapper, value)` |
+| `Foo.constructor` | `Func<FooImpl> ConstructFoo(JsRealm realm, JsValue[] args)` |
+| `Foo.iterable` | `void InstallFooIterable(JsRealm realm, JsObject prototype)` |
+| `Foo.setlike` | `void InstallFooSetlike(JsRealm realm, JsObject prototype)` |
+| `Foo.indexedGetter` | `JsValue FooIndexedGetter(JsRealm realm, FooImpl self, int index)` |
+| `Foo.indexedSetter` | `void FooIndexedSetter(JsRealm realm, FooImpl self, JsValue value, int index)` |
+
+- A raw-argument escape hatch gets `wrapper` only in `instanceMembers`.
+- An `extensions` entry selects a static operation as `"static.bar"`. Its
+  escape-hatch key is `Foo.static.bar`.
+- A constructor escape hatch handles every overload. The function `length` is
+  the required argument count of the shortest overload.
+- A constructor with an argument of a type in `callbacks` gets that argument
+  as its adapter. An optional dictionary argument that defaults to `{}` stays a
+  `JsValue`.
+- `emit` fails when a list names a member that no interface or extension in
+  the group has.
+
+### Promise-returning operations
+
+A member that returns a non-nullable `Promise<T>` turns every exception into a
+rejected promise. This holds for typed members and escape hatches alike.
+
+| IDL | Registration | Return value |
 | --- | --- | --- |
-| `Typed` | The generated code calls the C# member | None |
-| `EscapeHatch` | A hand-written `partial` method handles a member that needs the realm, wrapper or script values | `escapeHatches` |
-| `NotImplemented` | This group does not generate the member | `notImplemented` |
+| `[NewObject] Promise<T>` | `IdlInterfaces.PromiseOperation` | The C# result, or the escape hatch's value, resolves a new promise |
+| `Promise<T>` without `[NewObject]` | `IdlInterfaces.RejectingOperation` | The escape hatch returns the promise it holds |
 
-`emit` fails when it has no conversion for a member that neither list names,
-and when a list names a member that does not exist.
+A typed member of the second kind has no conversion. Bind it as an escape
+hatch.
 
-Most omitted members are absent. An existing installer can supply one, such as
-XHR's `onreadystatechange` data property. Use the runtime surface check, not
-the omission count, to measure missing APIs.
+### Constructors
 
-Operation escape hatches receive converted arguments when every argument type
-has a generator conversion. The generator checks the receiver and required
-argument count first. Otherwise, the escape hatch receives `JsValue[]` and owns
-argument conversion. Constructor escape hatches also receive `JsValue[]`.
+`IdlInterfaces.DefineConstructible` calls a preparation step that converts the
+arguments and returns a `Func<T>` factory. The runtime reads
+`new.target.prototype` after conversion and before it calls the factory. Keep
+API validation and initialization in the factory. Calls without `new` fail
+before conversion.
 
-The other keys of a group:
+- A typed constructor calls `new FooImpl(…)`. Each interface in
+  `associatedDocumentConstructors` gets the associated `Document` of the global
+  object as its first argument.
+- Two IDL constructors with the same signature count as one.
+- Overloaded constructors need a `Foo.constructor` escape hatch.
+- Constructors written outside the generator call `IdlInterfaces.RequireNew`
+  and `IdlInterfaces.NewTargetPrototype`, which apply the same rules.
 
-- `interfaces`: each generated interface and its implementation type. A
-  subclass of an implementation type gets the prototype of its nearest bound
-  base type. A parent
-  in the same group comes before its children. `parent` can preserve an existing
-  chain when an intermediate interface is absent. `allowMissingParent` permits
-  an external parent to be absent during standalone installation; it preserves
-  the existing `Object.prototype` fallback rather than installing another global.
-- `extensions`: attributes and operations that the generator adds to an interface that a
-  hand-written installer defines. `Window` has no implementation type, so its
-  operations are escape hatches. `target` preserves an existing placement on a
-  broader prototype without changing the IDL member used for conversion.
-- `instanceMembers`: selected own members installed on an existing object,
-  bound to its captured implementation. This preserves existing borrowed-call
-  behavior without introducing globals or prototypes. `getterOnly` preserves
-  existing read-only exposure of selected attributes.
-- `namespaces`: imports for this group, in addition to the shared imports.
-- `callbacks`: callback types this group converts at its Web IDL boundary.
-  The generator reads the arguments, operation name and result type from IDL.
-  An observer adapter requires a callable and reports thrown exceptions. Its
-  caller supplies the callback receiver and wraps each record. The adapter
-  creates the record array in the callback's realm. `NodeFilter` accepts a
-  callable or an object. It looks up `acceptNode` on each invocation, converts
-  the result to `unsigned short`, and propagates exceptions to traversal.
-  These groups do not implement callbacks with optional or variadic arguments,
-  promise results, or multiple callback-interface operations.
-  Callable filters use their function realm for result conversion. Ordinary
-  filter objects use the binding realm because the VM does not store their
-  allocation realm.
-- `implementedAs`: an optional map from `Interface.member` to a single C#
-  identifier. For example, `Node.insertBefore` calls `Node.PreInsert`, which
-  checks hierarchy constraints before inserting the node. An entry cannot
-  contain a C# expression.
-- `associatedDocumentConstructors`: interfaces whose constructor gets the
-  associated `Document` of the global object as its first argument.
+## Omit a member with notImplemented
 
-`Data/interface-bindings.json` holds what every group shares:
+`notImplemented` tells the group not to emit an attribute or a named
+operation. The generator writes nothing for it and counts it as
+`NotImplemented`. Another installer can supply it, such as the declarative
+`ElementInternals` ARIA members. Otherwise the member is absent from script.
 
-- `eventTargets`: interfaces that a hand-written installer defines, with their
-  implementation types. A generated member can take or return them.
-- `externalInterfaces`: other hand-written interfaces with known implementation
-  types, such as existing event wrappers. They can supply receivers, arguments
-  and external parent prototypes.
-- `namespaces`: the namespaces of the implementation types and of their
-  extension members.
+Use the runtime surface check, not the `NotImplemented` count, to measure
+missing APIs. Constructors, iterables, setlikes and maplikes cannot be listed
+here.
 
-`Headers` and `URLSearchParams` use one constructor escape hatch each to
-read the initializer's iterator or record properties. Their other members are
-typed. A string-pair iterable binds the implementation's `Entries` property.
-The iterator and `forEach` observe changes between steps. `HttpHeaders` keeps
-raw wire fields separate and supplies a sorted, combined view for script.
-`UrlSearchParams` updates its associated `URL` without replacing the wrapper.
-Only sessions with fetch installed expose `Headers`.
+## Surface baseline and manifest
 
-`Storage` binds all six members directly to `StorageArea` in
-`Starling.Js.Hosting`. Its generated named-property contract uses the shared
-legacy-object runtime and the generated prototype. The generated installer
-registers the wrapper before its implementation is first wrapped.
+Two checks cover different scopes:
 
-`History` binds `length` and `scrollRestoration` directly to `SessionHistory`.
-The host contract uses the `ScrollRestoration` enum (`Auto` or `Manual`). Replace
-the former `ManualScrollRestoration` boolean with `SessionHistory.ScrollRestoration`.
-Its six other members use escape hatches for structured cloning, per-wrapper
-state identity and `popstate` delivery. Their argument checks and conversions
-are generated. A borrowed getter or traversal method uses the receiver's realm
-for state objects and events. Neither migration changes host ownership or the
-[storage and navigation limits](../../docs/page-session.md#ownership-and-failures).
+| Check | Input | Scope | Test |
+| --- | --- | --- | --- |
+| Whole-surface baseline | `Surface/WindowSurface.cs`, `testdata/webref/window-surface-baseline.txt` | The presence of every interface, namespace and member exposed on `Window` | `tests/Starling.BindingSurface.Tests` |
+| Core DOM manifest | `testdata/webref/core-dom-surface.json` | Descriptors, argument counts and nullability for eleven core DOM interfaces | `tests/Starling.BindingSurface.Tests`, `tests/Starling.IdlGen.Tests` |
 
-`IdleDeadline` binds to the loop's `IdleDeadline` in `Starling.Common`. The two
-Window operations are escape hatches that reach the session's `WebEventLoop`,
-so only a script session exposes them, like `requestAnimationFrame`.
-`navigator.webdriver` is hand-written because the pinned IDL has no WebDriver
-fragment.
-
-Both interfaces expose non-constructible interface objects and IDL prototype
-members. Calls with invalid receivers or missing required arguments throw
-`TypeError`. `pushState` and `replaceState` convert the required `unused` string
-argument before cloning, even though the host does not use it.
-
-The generator converts these types: `boolean`, `unsigned short`,
-`unsigned long`, `long` (as an argument), `short` (as a result), `DOMString`,
-an interface with an implementation type, and dictionaries with required members
-or boolean members that default to false. Writable attributes use the IDL conversion for setters.
-The DOM tree group also uses nullable strings, live `HTMLCollection` results,
-node and string arrays, and variadic `(Node or DOMString)` arguments. Selector
-operations call extension members in `Starling.Css.Selectors`. The element's
-`attributes` and `classList` getters cache script wrappers. Its `setAttribute`
-escape hatch notifies the realm after writing a `src` attribute.
-
-It also converts `ByteString` and `USVString` arguments, nullable `USVString`
-arguments, nullable results of these types, and sequences of these strings as
-results. `any` arguments pass through as `JsValue` for script bridges.
-Enumeration attributes map to a C# enum with Pascal-case value names. The
-generator rejects values that cannot map to identifiers. Enumeration setters
-ignore unknown strings, as Web IDL requires.
-
-Named getter, setter and deleter operations generate prototype methods. The
-`exotics` list also generates indexed and named property contracts for `NodeList`,
-`HTMLCollection`, `DOMTokenList`, `NamedNodeMap`, `CSSStyleDeclaration` and
-`Storage`. Each entry names its implementation and, for named properties, the
-member supplying supported names. An indexed getter with a non-nullable result
-supports the indices below `length`. `namedGetter` selects a distinct
-exact-name lookup when the prototype method folds case. The generator reads getter, setter and deleter signatures
-and `[LegacyUnenumerableNamedProperties]` from IDL. The shared runtime handles
-property descriptors, key order, prototype shadowing and writes. This contract
-does not cover indexed setters, anonymous special operations, globals, derived
-exotic interfaces or `[LegacyOverrideBuiltIns]`. General writes with a distinct
-receiver and assignments to shadowed Storage names remain unsupported.
-
-A generated interface with an indexed property getter and no iterable
-declaration gets `%Array.prototype.values%` as its `Symbol.iterator`, as Web IDL
-requires. `NamedNodeMap` and `CSSStyleDeclaration` are the ones today. `DOMTokenList` has an iterable
-declaration, so its escape hatch defines the iterator.
-
-A read-only attribute with `[Replaceable]` gets the setter that Web IDL defines:
-assignment gives the receiver an own data property of that name. A page can then
-declare its own global `origin` or `scrollX`. Escape-hatch attributes do not get it.
-
-Static operations require explicit escape hatches. A static operation uses the key
-`Interface.static.member`; an instance member uses `Interface.member`.
-Overloads register one operation with the minimum required argument count.
-The FormData overload shape selects a string or interface by brand with two
-arguments. Three or more arguments select the longer signature. Other overload
-sets still require an escape hatch.
-
-Constructor preparation converts arguments and returns a `Func<T>` factory.
-The runtime reads `new.target.prototype` after conversion and before it calls
-the factory. An escape constructor must leave API validation and initialization
-in the factory. A `BufferSource` input retains its view until that call.
-Calls without `new` fail before conversion. A non-object prototype falls back
-to the interface prototype installed in `new.target`'s function realm, without
-reading a replaced global constructor.
-
-Hand-written constructors do not use the preparation contract. They call
-`IdlInterfaces.RequireNew` and `IdlInterfaces.NewTargetPrototype`, which apply
-the same `new` check and prototype rule. Their cross-realm fallback reads the
-interface object from the global of `new.target`'s function realm.
-
-Buffered `[NewObject] Promise<T>` methods return a typed fulfillment value.
-The runtime creates an intrinsic promise and rejects receiver, conversion and
-implementation errors. Fetch JSON readers retain a realm hook for `%JSON.parse%`.
-The codec bindings accept fixed-length shared and non-shared buffer sources,
-including views. They obtain the byte range after argument conversion, and
-reject resizable buffers. Count dictionaries write their numeric properties
-in IDL order.
-
-Writable escape attributes supply `GetInterfaceMember` and `SetInterfaceMember`
-hooks. Non-string-pair iterables require an explicit installer escape. Typed
-variadic `DOMString` operations receive a `string[]` after all conversions
-finish. Restricted `double` rejects non-finite input; `unrestricted double`
-accepts it. Optional strings and `any` arguments preserve their IDL defaults.
-
-Static attributes, anonymous special operations, general dictionary conversion
-and general overload resolution remain unsupported. Native JS data-property
-shapes and values that the generator cannot convert remain explicit bridges.
-
-## Migrated behavior and remaining bridges
-
-Generated contracts cover selected members in all eight migration areas.
-This is not a complete conversion of every installer or web API.
-
-| Area | Behavior owner | Hand-written bridge responsibilities |
-| --- | --- | --- |
-| Storage and History | `Starling.Js.Hosting` | Structured cloning, realm-local state and events |
-| DOM and HTML | `Starling.Dom`, `Starling.Html`, `Starling.Css`, `Starling.Js.Hosting` | Cross-realm errors, wrapper identity, layout hosts, overloaded arguments and JS result shapes |
-| Events, traversal and collections | `Starling.Dom` | Event callbacks, filter identity, init dictionaries and iteration |
-| URL, binary/form data and encoding | `Starling.Url`, `Starling.Net`, `Starling.Common` | Constructor inputs, FormData entry results and iteration, and `Blob.slice` index conversion |
-| Fetch and XHR | `Starling.Net` | JS body inputs, JSON parsing, asynchronous network requests, abort signals and event delivery |
-| Observers | `Starling.Dom`, `Starling.Js.Hosting` | Microtask scheduling and record marshalling |
-| CSS, fonts and animations | `Starling.Css`, `Starling.Js.Hosting` | Promises, keyframe inputs, host notifications, dynamic properties and JS lists |
-| Window and host services | `Starling.Js.Hosting`, `Starling.Html`, `Starling.Net` | Realm creation, script evaluation, callback dispatch and native data-property shapes |
-
-Generated receiver checks, argument conversion and function lengths follow
-the pinned IDL where supported. Existing own-property placements and captured
-receivers use `instanceMembers`. This can correct invalid-call behavior without
-adding a web API implementation. Legacy stubs and missing features remain:
-for example, ResizeObserver does not deliver records, Fetch bodies are buffered,
-and cross-document history traversal is still host-limited.
-
-## Whole-surface baseline
-
-`Surface/WindowSurface.cs` lists every interface, namespace and member that the
-input files expose on `Window`. `tests/Starling.BindingSurface.Tests` asks a
-script session which of them exist and compares the answer with
-`testdata/webref/window-surface-baseline.txt`. The check is presence only.
-
-The test fails when a member is lost or added. After an intended change, write
-the baseline again and commit it:
+The baseline test fails when a member is lost or added. After an intended
+change, write the baseline again and commit it:
 
 ```bash
 STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 ```
 
+The manifest records each member's name, kind, type, nullability, argument
+counts and property descriptor. Operations are writable, enumerable and
+configurable. Attributes are enumerable, configurable accessors. Constants are
+enumerable, non-writable and non-configurable. A read-only `[PutForwards]`
+attribute records its target in `putForwards`. A member is `required` when it
+is a constant, is listed in `Data/core-dom-required.json`, or is in an
+extension of the `DomTree` group. `emit` fails when a required name is not in
+the merged IDL. The runtime tests compare the descriptors of required members
+in a script session with the manifest.
+
 See the [snapshot notes](../../testdata/webref/README.md) to refresh the inputs.
+
+## Reference
+
+### Group file keys
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `name` | Yes | The class is `{name}Bindings` |
+| `interfaces` | Yes | Interfaces the group defines in full: `name`, `implementation`, optional `parent` and `allowMissingParent` |
+| `extensions` | Yes | Members added to an interface another installer defines: `interface`, `members`, optional `target` |
+| `associatedDocumentConstructors` | Yes | Constructors that get the associated `Document` first |
+| `escapeHatches` | Yes | Members bound by a `partial` method |
+| `notImplemented` | Yes | Members the group omits |
+| `instanceMembers` | No | Own members on an existing object: `interface`, `implementation`, `members`, optional `getterOnly` |
+| `exotics` | No | Indexed and named property objects. See [exotic objects](#exotic-objects). |
+| `callbacks` | No | Callback types the group converts |
+| `implementedAs` | No | Map from `Interface.member` to a C# identifier. An expression is rejected. |
+| `namespaces` | No | `using` directives added to the shared list |
+
+- `parent` keeps an existing prototype chain when an intermediate interface
+  is absent.
+- `allowMissingParent` lets an external parent be absent. The interface then
+  keeps the `Object.prototype` fallback. The parent must be in
+  `eventTargets` or `externalInterfaces`.
+- A subclass of an implementation type gets the prototype of its nearest bound
+  base type.
+
+`Data/interface-bindings.json` holds what every group shares:
+
+| Key | Meaning |
+| --- | --- |
+| `namespaces` | Namespaces of the implementation types and their extension members |
+| `eventTargets` | Interfaces that `DomWrappers` wraps, with their implementation types |
+| `externalInterfaces` | Other interfaces with known implementation types, such as `Event` |
+
+An HTML element interface without its own entry uses the `Element`
+implementation type.
+
+### Exotic objects
+
+An `exotics` entry gives an interface a legacy platform object with indexed or
+named properties. The generator reads the getter, setter and deleter
+signatures and `[LegacyUnenumerableNamedProperties]` from the IDL.
+
+| Key | Meaning |
+| --- | --- |
+| `interface`, `implementation` | The IDL interface and its C# type |
+| `indexedGetter` | The C# method behind an anonymous indexed getter |
+| `indexedSetter` | The C# method behind an anonymous indexed setter. It receives the converted value, then the index. |
+| `supportedNames` | The C# member that lists supported names. Required with a named getter. |
+| `namedGetter` | A C# method for exact-name lookup, when the prototype method folds case |
+
+Two shapes are supported:
+
+- Indexed: an `unsigned long` getter, with an optional named getter and an
+  optional indexed setter.
+- Mutable named: a `DOMString` getter, setter and deleter with no indexed
+  getter, as in `Storage`.
+
+An indexed getter with a non-nullable result supports the indices below
+`length`. An indexed getter with a non-nullable result and no conversion needs a
+`Foo.indexedGetter` escape hatch. An indexed setter whose value has no
+conversion needs `Foo.indexedSetter`. The indexed setter receives every array
+index. The implementation decides whether a new index is allowed.
+
+`emit` rejects other special operations, `[Global]` and
+`[LegacyOverrideBuiltIns]` interfaces, and named properties on a derived
+interface. Named special operations, such as `getNamedItem`, also become
+prototype methods.
+
+An interface with an indexed getter and no iterable declaration gets
+`%Array.prototype.values%` as its `Symbol.iterator`.
+
+### Iterable, setlike and maplike declarations
+
+| Declaration | Binding |
+| --- | --- |
+| `iterable<K, V>` with string keys and values (`ByteString`, `USVString`) | Generated from the implementation's `Entries` |
+| `iterable<V>` on an interface with an indexed getter | Generated. `entries`, `keys`, `values`, `forEach` and `Symbol.iterator` are the `%Array.prototype%` functions. |
+| Any other `iterable` or `async iterable` | `Foo.iterable` escape hatch |
+| `setlike` | `Foo.setlike` escape hatch |
+| `maplike` | Not supported. `emit` fails. |
+
+### Type conversions
+
+Arguments and attribute setters:
+
+| IDL type | Conversion |
+| --- | --- |
+| `any` | Passes through as `JsValue` |
+| `boolean` | `bool` |
+| `long` | `int` |
+| `unsigned short`, `[Clamp] unsigned short` | `int` |
+| `unsigned long`, `[EnforceRange] unsigned long` | `int`. A required argument on an `eventTargets` interface is `uint`. |
+| `double` | Rejects non-finite values |
+| `unrestricted double` | Accepts any number |
+| `float` | Rejects values that are not finite as a `float` |
+| `unrestricted float` | Accepts any number |
+| `DOMString`, `CSSOMString`, `ByteString`, `USVString` | `string`. `[LegacyNullToEmptyString]` turns null into the empty string. |
+| Nullable `DOMString`, `CSSOMString`, `USVString`, `long`, `unsigned long`, `unsigned short`, `double` | `null` for null or undefined |
+| An interface with an implementation type | The unwrapped object. An optional `HTML…` argument or a setter value checks the element's brand. |
+| A dictionary with no parent whose members are required, or are booleans that default to `false` | A generated reader that reads members in lexicographic order |
+| A callback type in `callbacks` | `{Name}Adapter` |
+| `AllowSharedBufferSource`, `[AllowShared] Uint8Array` | `ReadOnlySpan<byte>`, `Span<byte>` |
+| Variadic `DOMString` | `string[]` |
+| Variadic `(Node or DOMString)` on an `eventTargets` interface | `List<Node>` |
+| A union of Trusted Types and one string type | The trusted value's own data, or the string conversion |
+
+Results and attribute getters:
+
+| IDL type | Result |
+| --- | --- |
+| `boolean`, `short`, `unsigned short`, `long`, `unsigned long`, `long long`, `unsigned long long`, `float`, `double` and their unrestricted forms | A boolean or number |
+| Strings, nullable strings, nullable numbers | A string or number, or null |
+| An enumeration | The keyword string |
+| An interface | Its wrapper |
+| A union of element interfaces | The element wrapper |
+| `HTMLCollection` | A live collection |
+| `NodeList` from an operation | A static snapshot |
+| `sequence` of strings | An array of strings |
+| `sequence` of a `Node` interface, such as `sequence<Node>` | An array of node wrappers |
+| `Uint8Array`, `ArrayBuffer` | A new buffer |
+| A dictionary whose members are all `unsigned long long` | A plain object, members in lexicographic order |
+
+Optional arguments that are `undefined` take their IDL default. With no
+default, the implementation gets `null`. An enumeration attribute maps to a C#
+enum with Pascal-case values. Its setter ignores unknown strings. Enumeration
+arguments have no conversion.
+
+Union types lose each member interface that has no implementation type. A
+union with one member left becomes that member. Trusted Types setters use this
+rule. A setter typed `(TrustedHTML or DOMString)` takes a C# `string`. The
+generated code passes a `TrustedHTML` value's own data, never its script
+`toString`.
+
+Overloads register one operation with the shortest required argument count.
+One overload shape is generated, as in `FormData.append`. A two-argument
+string form and a three-argument form with an interface second argument are
+told apart by the brand of the second argument and by the argument count.
+Other overload sets need an escape hatch.
+
+Callbacks in `callbacks` must be a callback function that returns `undefined`
+or a callback interface with one operation. Their arguments must be fixed and
+required. A callback function argument that is a `sequence` of an interface
+becomes an array created in the callback's realm.
+
+### Extended attributes
+
+| Extended attribute | Effect |
+| --- | --- |
+| `[Exposed]` | Selects the `Window` and dedicated worker surfaces for declarative members and the baseline. Group bindings ignore it, including on members. |
+| `[Global]` | Extension members and declarative members go on the global object |
+| `[LegacyUnforgeable]` | Own property of each instance, for members of `interfaces` entries only |
+| `[Replaceable]` | Assignment to the read-only attribute defines an own data property on the receiver. Applies to escape-hatch attributes too. |
+| `[PutForwards]` | Assignment sets the named attribute of the current value. Typed attributes only. |
+| `[SameObject]` | The getter returns its first value for each receiver on every later read |
+| `[LegacyLenientSetter]` | The setter checks the receiver, then ignores the value |
+| `[Unscopable]` | The member name goes into the prototype's `@@unscopables` object |
+| `[NewObject]` on a promise operation | Selects `PromiseOperation` |
+| `[LegacyUnenumerableNamedProperties]` | Named properties are not enumerable |
+| `[LegacyOverrideBuiltIns]` | `emit` rejects an exotic entry for the interface |
+| `[Clamp]`, `[EnforceRange]` | Integer conversion for `unsigned short` and `unsigned long` |
+| `[AllowShared]` | Shared buffers for `Uint8Array` |
+| `[LegacyNullToEmptyString]` | Null converts to the empty string |
+| `[Reflect…]`, `[ReflectSetter]` | Declarative reflection, as above |
+
+The generator ignores `[SecureContext]`, `[CEReactions]`,
+`[LegacyFactoryFunction]` and `[LegacyWindowAlias]`.
+
+Every generated operation is writable, enumerable and configurable, as Web IDL
+§3.7.7 requires. When two IDL fragments define the same attribute, the first
+definition wins.
+
+### Group files
+
+Each file in `Data/interface-bindings/` is one group:
+
+| File | Class | Covers |
+| --- | --- | --- |
+| `animation.json` | `AnimationBindings` | Web Animations: timelines, effects, `Animation` and CSS animations |
+| `broadcast-channel.json` | `BroadcastChannelBindings` | `BroadcastChannel` |
+| `canvas.json` | `CanvasBindings` | The 2D context, `ImageData`, `Path2D`, `ImageBitmap` and `OffscreenCanvas` |
+| `collections.json` | `CollectionsBindings` | `NamedNodeMap`, `DOMTokenList`, and the exotic objects of `NodeList` and `HTMLCollection` |
+| `command.json` | `CommandBindings` | `command` and `type` on `HTMLButtonElement` |
+| `cssom.json` | `CssomBindings` | Style sheets, CSS rules and `CSSStyleDeclaration` |
+| `dialog.json` | `DialogBindings` | `HTMLDialogElement` members |
+| `dom-parsing.json` | `DomParsingBindings` | `DOMParser`, `XMLSerializer`, `document.write` and `getHTML` |
+| `dom-string-list.json` | `DomStringListBindings` | `DOMStringList` |
+| `dom-tree.json` | `DomTreeBindings` | Node, element, document and character data members |
+| `element-internals.json` | `ElementInternalsBindings` | `ElementInternals`, `CustomStateSet` and `attachInternals` |
+| `events.json` | `EventsBindings` | `Event` members and the UI, pointer, keyboard, touch, page and progress events |
+| `file-api.json` | `FileApiBindings` | `FileList`, `FileReader`, drag and drop, and the clipboard |
+| `fonts.json` | `FontFaceBindings` | `FontFace`, `FontFaceSet` and `document.fonts` |
+| `form-data-event.json` | `FormDataEventBindings` | `FormDataEvent` |
+| `fullscreen.json` | `FullscreenBindings` | Fullscreen members of `Element`, `Document` and `ShadowRoot` |
+| `geometry.json` | `GeometryBindings` | `DOMPoint`, `DOMRect`, `DOMQuad` and `DOMMatrix` |
+| `headers.json` | `HeadersBindings` | `Headers` |
+| `history.json` | `HistoryBindings` | `History` |
+| `html-dom.json` | `HtmlDomBindings` | Document, element and form control members, `ValidityState` and `DOMImplementation` |
+| `html-members.json` | `HtmlMembersBindings` | Table, slot, script, title, anchor and map members |
+| `idle-callback.json` | `IdleCallbackBindings` | `IdleDeadline` and `requestIdleCallback` |
+| `indexed-db.json` | `IndexedDbBindings` | IndexedDB and `window.indexedDB` |
+| `intersection-observer.json` | `IntersectionObservationBindings` | `IntersectionObserver` |
+| `mutation-observer.json` | `MutationObservationBindings` | `MutationObserver` and `MutationRecord` |
+| `navigation.json` | `NavigationBindings` | The Navigation API and `window.navigation` |
+| `performance-timeline.json` | `PerformanceTimelineBindings` | `Performance`, its entries and `PerformanceObserver` |
+| `pointer-capture.json` | `PointerCaptureBindings` | Pointer capture on `Element` |
+| `popover.json` | `PopoverBindings` | The popover members of `HTMLElement` |
+| `range.json` | `RangeBindings` | `Range`, `StaticRange` and `createRange` |
+| `resize-observer.json` | `ResizeObservationBindings` | `ResizeObserver` |
+| `selection.json` | `SelectionBindings` | `Selection` and `getSelection` |
+| `server-sent-events.json` | `ServerSentEventsBindings` | `EventSource` |
+| `storage-manager.json` | `StorageManagerBindings` | `StorageManager` |
+| `storage.json` | `StorageBindings` | `Storage` |
+| `streams.json` | `StreamsBindings` | Readable, writable and transform streams, strategies and text codec streams |
+| `svg.json` | `SvgBindings` | SVG 2 DOM interfaces |
+| `text-codec.json` | `TextCodecBindings` | `TextEncoder` and `TextDecoder` |
+| `traversal.json` | `TraversalBindings` | `TreeWalker`, `NodeIterator` and `NodeFilter` |
+| `trusted-types.json` | `TrustedTypesBindings` | Trusted Types values and policies |
+| `typed-om.json` | `TypedOmBindings` | CSS Typed OM values and style property maps |
+| `url-search-params.json` | `UrlSearchParamsBindings` | `URLSearchParams` |
+| `web-crypto.json` | `WebCryptoBindings` | `Crypto`, `SubtleCrypto` and `CryptoKey` |
+| `web-data.json` | `WebDataBindings` | `Blob`, `File` and `FormData` |
+| `web-fetch.json` | `WebFetchBindings` | `Request` and `Response` |
+| `web-locks.json` | `WebLocksBindings` | `LockManager` and `Lock` |
+| `web-sockets.json` | `WebSocketsBindings` | `WebSocket` and `CloseEvent` |
+| `web-url.json` | `WebUrlBindings` | `URL` |
+| `web-xhr.json` | `WebXhrBindings` | `XMLHttpRequest` and its upload target |
+| `window-services.json` | `WindowServicesBindings` | `Navigator`, `Location`, `Screen`, `VisualViewport`, `MediaQueryList` and `Window` members |
+| `worker-scope.json` | `WorkerScopeBindings` | `WorkerLocation` and `WorkerNavigator` |
+| `workers.json` | `WorkersBindings` | `Worker` |
+| `xpath.json` | `XPathBindings` | XPath evaluation and results |
+
+Notes on some groups:
+
+- `Headers` and `URLSearchParams` each use one constructor escape hatch to read
+  the initializer. Their other members are typed. Their string-pair iterables
+  bind the implementation's `Entries` property.
+- `Storage` binds its members to `WindowStorage` in `Starling.Js.Hosting`, one
+  window's view of a shared `StorageArea`.
+  `implementedAs` maps `length`, `key`, `setItem` and `removeItem`. Its
+  `exotics` entry supplies the named properties.
+- `History` binds `length` and `scrollRestoration` to `SessionHistory`. Its
+  six other members are escape hatches for structured cloning, state identity
+  and `popstate` delivery.
+- `IdleDeadline` binds to `IdleDeadline` in `Starling.Common`. The two `Window`
+  operations are escape hatches that reach the session's event loop.

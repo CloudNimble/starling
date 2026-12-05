@@ -16,8 +16,10 @@ public static class DocumentStyleSheets
     /// <paramref name="parsed"/> sheet with <paramref name="link"/>, or removes
     /// the association when <paramref name="parsed"/> is null. A sheet already
     /// fetched from <paramref name="href"/> is kept, so it keeps its CSSOM
-    /// identity and edits. A change invalidates the document's cascade.</summary>
-    public static void SetLinkSheet(Element link, StyleSheet? parsed, string? href)
+    /// identity and edits. A change invalidates the document's cascade.
+    /// <paramref name="originClean"/> is false when the response came from
+    /// another origin without CORS allowing it.</summary>
+    public static void SetLinkSheet(Element link, StyleSheet? parsed, string? href, bool originClean)
     {
         ArgumentNullException.ThrowIfNull(link);
         if (parsed is null)
@@ -29,12 +31,12 @@ public static class DocumentStyleSheets
         }
         else
         {
-            if (LinkSheets.TryGetValue(link, out var current) && current.Href == href)
+            if (LinkSheets.TryGetValue(link, out var current) && current.Href == href && current.OriginClean == originClean)
             {
                 return;
             }
 
-            LinkSheets.AddOrUpdate(link, new CssomStyleSheet(parsed, link, href));
+            LinkSheets.AddOrUpdate(link, new CssomStyleSheet(parsed, link, href, originClean));
         }
 
         link.OwnerDocument?.NotifyStyleSheetsChanged();
@@ -100,7 +102,7 @@ public static class DocumentStyleSheets
                 var source = element.TextContent ?? string.Empty;
                 if (!ElementSheets.TryGetValue(element, out var entry) || !string.Equals(entry.Source, source, StringComparison.Ordinal))
                 {
-                    entry = new(source, new CssomStyleSheet(CssParser.ParseStyleSheet(source, StyleOrigin.Author), element));
+                    entry = new(source, new CssomStyleSheet(CssParser.ParseStyleSheet(source, StyleOrigin.Author), element, href: null, originClean: true));
                     ElementSheets.AddOrUpdate(element, entry);
                 }
 
