@@ -30,6 +30,47 @@ public sealed class PageSessionWindowHostTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#evaluate-media-queries-and-report-changes", "report changes")]
+    public async Task A_device_scale_change_fires_change_at_a_resolution_media_query()
+    {
+        using var files = new Pages();
+        var url = files.Write("dpr.html", """
+            <script>
+            var log = [];
+            var mql = matchMedia('(min-resolution: 2dppx)');
+            mql.onchange = e => { log.push(e.matches); document.title = log.join(' '); };
+            document.title = 'loaded ' + mql.matches;
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).Value.Title.Should().Be("loaded false");
+
+        (await session.SetDeviceScaleAsync(2)).Title.Should().Be("true");
+        (await session.SetDeviceScaleAsync(1)).Title.Should().Be("true false");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-location-interface", "ancestor origins list")]
+    public async Task A_frame_lists_its_parent_origin_and_cannot_close_itself()
+    {
+        using var files = new Pages();
+        files.Write("child.html", "<p>child</p>");
+        var url = files.Write("parent.html", """
+            <iframe src="child.html"></iframe>
+            <script>
+            window.addEventListener('load', () => {
+              var w = document.querySelector('iframe').contentWindow;
+              w.close();
+              document.title = [w.location.ancestorOrigins.length, w.location.ancestorOrigins.item(0), w.closed].join();
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        (await session.NavigateAsync(url)).Value.Title.Should().Be("1,null,false");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#user-activation-data-model", "user activation")]
     public async Task A_click_gives_the_page_transient_activation()
     {
