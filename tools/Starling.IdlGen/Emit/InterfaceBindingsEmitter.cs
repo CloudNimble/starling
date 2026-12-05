@@ -987,7 +987,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "ArrayBuffer" => $"JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, {expression}.Span))",
             "boolean" => $"JsValue.Boolean({expression})",
             "short" or "unsigned short" or "long" or "long long" or "unsigned long long" or "float" or "unrestricted float" or "double" or "unrestricted double" => $"JsValue.Number({expression})",
-            "HTMLCollection" => $"IdlMarshal.WrapHtmlCollection(realm, () => {expression})",
+            "HTMLCollection" => $"IdlMarshal.WrapHtmlCollection(realm, self, () => {expression})",
             "NodeList" => $"IdlMarshal.WrapNodeList(realm, {expression})",
             // The implementation holds the 32 bits of an unsigned long in an int.
             "unsigned long" => $"JsValue.Number(unchecked((uint){expression}))",

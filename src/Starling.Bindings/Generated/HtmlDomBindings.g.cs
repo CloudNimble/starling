@@ -250,37 +250,37 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Getter(realm, prototype, "images", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "images");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Images);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Images);
         }));
         IdlInterfaces.Getter(realm, prototype, "forms", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "forms");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Forms);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Forms);
         }));
         IdlInterfaces.Getter(realm, prototype, "scripts", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "scripts");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Scripts);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Scripts);
         }));
         IdlInterfaces.Getter(realm, prototype, "embeds", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "embeds");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Embeds);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Embeds);
         }));
         IdlInterfaces.Getter(realm, prototype, "plugins", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "plugins");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Embeds);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Embeds);
         }));
         IdlInterfaces.Getter(realm, prototype, "links", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "links");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Links);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Links);
         }));
         IdlInterfaces.Getter(realm, prototype, "anchors", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "anchors");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Anchors);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Anchors);
         }));
         IdlInterfaces.Operation(realm, prototype, "getElementsByName", 1, (thisValue, args) =>
         {
@@ -310,7 +310,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Getter(realm, prototype, "applets", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "applets");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Applets);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Applets);
         }));
         IdlInterfaces.Getter(realm, prototype, "all", IdlInterfaces.SameObject(thisValue =>
             DocumentAll(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "all"), thisValue.AsObject)));

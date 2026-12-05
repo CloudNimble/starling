@@ -183,7 +183,7 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Getter(realm, prototype, "children", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "children");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Children);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Children);
         }));
         IdlInterfaces.Getter(realm, prototype, "firstElementChild", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "firstElementChild").FirstElementChild));
@@ -313,7 +313,7 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getElementsByTagName");
             IdlMarshal.RequireArguments(realm, args, 1, null, "getElementsByTagName");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "getElementsByTagName", 1);
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.GetElementsByTagName(arg0));
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.GetElementsByTagName(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "getElementsByTagNameNS", 2, (thisValue, args) =>
         {
@@ -321,14 +321,14 @@ internal static partial class DomTreeBindings
             IdlMarshal.RequireArguments(realm, args, 2, null, "getElementsByTagNameNS");
             var arg0 = IdlMarshal.RequireNullableString(realm, args, 0, "getElementsByTagNameNS", 2);
             var arg1 = IdlMarshal.RequireString(realm, args, 1, "getElementsByTagNameNS", 2);
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.GetElementsByTagNameNS(arg0, arg1));
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.GetElementsByTagNameNS(arg0, arg1));
         });
         IdlInterfaces.Operation(realm, prototype, "getElementsByClassName", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getElementsByClassName");
             IdlMarshal.RequireArguments(realm, args, 1, null, "getElementsByClassName");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "getElementsByClassName", 1);
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.GetElementsByClassName(arg0));
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.GetElementsByClassName(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "prepend", 0, (thisValue, args) =>
         {
@@ -417,7 +417,7 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Getter(realm, prototype, "children", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "children");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Children);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Children);
         }));
         IdlInterfaces.Getter(realm, prototype, "firstElementChild", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "firstElementChild").FirstElementChild));
@@ -430,7 +430,7 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "getElementsByTagName");
             IdlMarshal.RequireArguments(realm, args, 1, null, "getElementsByTagName");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "getElementsByTagName", 1);
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.GetElementsByTagName(arg0));
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.GetElementsByTagName(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "getElementsByTagNameNS", 2, (thisValue, args) =>
         {
@@ -438,14 +438,14 @@ internal static partial class DomTreeBindings
             IdlMarshal.RequireArguments(realm, args, 2, null, "getElementsByTagNameNS");
             var arg0 = IdlMarshal.RequireNullableString(realm, args, 0, "getElementsByTagNameNS", 2);
             var arg1 = IdlMarshal.RequireString(realm, args, 1, "getElementsByTagNameNS", 2);
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.GetElementsByTagNameNS(arg0, arg1));
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.GetElementsByTagNameNS(arg0, arg1));
         });
         IdlInterfaces.Operation(realm, prototype, "getElementsByClassName", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "getElementsByClassName");
             IdlMarshal.RequireArguments(realm, args, 1, null, "getElementsByClassName");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "getElementsByClassName", 1);
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.GetElementsByClassName(arg0));
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.GetElementsByClassName(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "createDocumentFragment", 0, (thisValue, args) =>
         {
@@ -633,7 +633,7 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Getter(realm, prototype, "children", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "children");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.Children);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.Children);
         }));
         IdlInterfaces.Getter(realm, prototype, "firstElementChild", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "firstElementChild").FirstElementChild));

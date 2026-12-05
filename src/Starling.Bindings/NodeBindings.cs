@@ -532,6 +532,11 @@ public static class NodeBindings
     internal static JsValue BuildHtmlCollection(JsRealm realm, Func<IReadOnlyList<Element>> source)
         => JsValue.Object(CollectionsBindings.HTMLCollectionProperties.Wrap(realm, HtmlCollectionPrototype(realm), new(source)));
 
+    /// <summary>A live HTMLCollection whose members depend only on the tree and attributes
+    /// in the document of <paramref name="root"/>, so reads reuse a snapshot until it changes.</summary>
+    internal static JsValue BuildHtmlCollection(JsRealm realm, Node root, Func<IReadOnlyList<Element>> source)
+        => JsValue.Object(CollectionsBindings.HTMLCollectionProperties.Wrap(realm, HtmlCollectionPrototype(realm), new(root, source)));
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, JsObject> NodeListProtos = new();
 
     internal static JsObject NodeListPrototype(JsRealm realm)

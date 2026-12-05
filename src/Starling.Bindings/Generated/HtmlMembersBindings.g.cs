@@ -76,7 +76,7 @@ internal static partial class HtmlMembersBindings
         IdlInterfaces.Getter(realm, prototype, "tBodies", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableElement", "tBodies");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.TableBodies);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.TableBodies);
         }));
         IdlInterfaces.Operation(realm, prototype, "createTBody", 0, (thisValue, args) =>
         {
@@ -86,7 +86,7 @@ internal static partial class HtmlMembersBindings
         IdlInterfaces.Getter(realm, prototype, "rows", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableElement", "rows");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.TableRows);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.TableRows);
         }));
         IdlInterfaces.Operation(realm, prototype, "insertRow", 0, (thisValue, args) =>
         {
@@ -111,7 +111,7 @@ internal static partial class HtmlMembersBindings
         IdlInterfaces.Getter(realm, prototype, "rows", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableSectionElement", "rows");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.SectionRows);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.SectionRows);
         }));
         IdlInterfaces.Operation(realm, prototype, "insertRow", 0, (thisValue, args) =>
         {
@@ -140,7 +140,7 @@ internal static partial class HtmlMembersBindings
         IdlInterfaces.Getter(realm, prototype, "cells", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTableRowElement", "cells");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.RowCells);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.RowCells);
         }));
         IdlInterfaces.Operation(realm, prototype, "insertCell", 0, (thisValue, args) =>
         {
@@ -221,7 +221,7 @@ internal static partial class HtmlMembersBindings
         IdlInterfaces.Getter(realm, prototype, "areas", IdlInterfaces.SameObject(thisValue =>
         {
             var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLMapElement", "areas");
-            return IdlMarshal.WrapHtmlCollection(realm, () => self.MapAreas);
+            return IdlMarshal.WrapHtmlCollection(realm, self, () => self.MapAreas);
         }));
     }
 
