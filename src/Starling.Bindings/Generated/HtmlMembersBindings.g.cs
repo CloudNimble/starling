@@ -30,6 +30,7 @@ internal static partial class HtmlMembersBindings
         InstallHTMLTitleElement(realm);
         InstallHTMLAnchorElement(realm);
         InstallHTMLMapElement(realm);
+        InstallShadowRoot(realm);
     }
 
     private static void InstallHTMLTableElement(JsRealm realm)
@@ -244,6 +245,15 @@ internal static partial class HtmlMembersBindings
         });
     }
 
+    private static void InstallShadowRoot(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "ShadowRoot");
+        IdlInterfaces.Getter(realm, prototype, "activeElement", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "activeElement").ActiveElement));
+        IdlInterfaces.Getter(realm, prototype, "styleSheets", thisValue =>
+            ShadowRootStyleSheets(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "styleSheets"), thisValue.AsObject));
+    }
+
     private static AssignedNodesOptions ToAssignedNodesOptions(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "AssignedNodesOptions");
@@ -254,4 +264,6 @@ internal static partial class HtmlMembersBindings
     private static partial JsValue HTMLSlotElementAssign(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue HTMLScriptElementStaticSupports(JsRealm realm, string @type);
+
+    private static partial JsValue ShadowRootStyleSheets(JsRealm realm, ShadowRoot self, JsObject wrapper);
 }

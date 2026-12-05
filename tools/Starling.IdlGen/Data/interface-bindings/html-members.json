@@ -12,7 +12,8 @@
     { "interface": "HTMLScriptElement", "members": ["text", "static.supports"] },
     { "interface": "HTMLTitleElement", "members": ["text"] },
     { "interface": "HTMLAnchorElement", "members": ["text"] },
-    { "interface": "HTMLMapElement", "members": ["areas"] }
+    { "interface": "HTMLMapElement", "members": ["areas"] },
+    { "interface": "ShadowRoot", "members": ["activeElement", "styleSheets"] }
   ],
   "implementedAs": {
     "HTMLTableElement.caption": "TableCaption", "HTMLTableElement.createCaption": "CreateTableCaption", "HTMLTableElement.deleteCaption": "DeleteTableCaption",
@@ -25,6 +26,6 @@
     "HTMLTableRowElement.cells": "RowCells", "HTMLTableRowElement.insertCell": "InsertRowCell", "HTMLTableRowElement.deleteCell": "DeleteRowCell"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["HTMLSlotElement.assign", "HTMLScriptElement.static.supports"],
+  "escapeHatches": ["HTMLSlotElement.assign", "HTMLScriptElement.static.supports", "ShadowRoot.styleSheets"],
   "notImplemented": []
 }
