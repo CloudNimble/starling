@@ -31,6 +31,18 @@ public abstract class EventTarget
         }
 
         _listeners.Add(new ListenerEntry(type, listener, options));
+        ListenersChanged(type);
+    }
+
+    /// <summary>Whether a listener for <paramref name="type"/> is registered and not removed.</summary>
+    public bool HasEventListener(string type)
+        => _listeners is not null && _listeners.Exists(e => !e.Removed && e.Type == type);
+
+    /// <summary>Runs after <see cref="AddEventListener"/> adds a listener or
+    /// <see cref="RemoveEventListener"/> removes one. A <c>once</c> listener removed by
+    /// dispatch does not run it.</summary>
+    protected virtual void ListenersChanged(string type)
+    {
     }
 
     public bool RemoveEventListener(string type, EventListener listener, RemoveEventListenerOptions options = default)
@@ -53,6 +65,7 @@ public abstract class EventTarget
             if (entry.Type == type && entry.Capture == options.Capture && entry.Listener == listener)
             {
                 entry.Removed = true;
+                ListenersChanged(type);
                 return true;
             }
         }
@@ -69,6 +82,10 @@ public abstract class EventTarget
 
         return EventDispatcher.Dispatch(this, @event);
     }
+
+    /// <summary>DOM §2.7 "get the parent" for a target that is not a node.
+    /// Null ends the event path.</summary>
+    protected internal virtual EventTarget? GetTheParent() => null;
 
     internal IReadOnlyList<ListenerEntry> ListenersSnapshot()
         => _listeners is null ? Array.Empty<ListenerEntry>() : _listeners.ToArray();

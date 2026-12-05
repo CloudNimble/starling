@@ -10,10 +10,17 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
     internal sealed record Names(Func<T, IEnumerable<string>> Keys, Func<JsRealm, T, string, JsValue> Get, bool Enumerable);
     internal abstract record Properties(Names? Named)
     {
+        /// <summary>[LegacyOverrideBuiltIns]: only own properties hide a named property.</summary>
+        public bool OverrideBuiltIns { get; init; }
+
         internal IdlLegacyObject<T> Wrap(JsRealm realm, JsObject prototype, T target) => new(realm, prototype, target, this);
     }
 
-    internal sealed record Indexed(Func<T, int> Length, Func<JsRealm, T, int, JsValue> Get, Names? Names) : Properties(Names);
+    internal sealed record Indexed(Func<T, int> Length, Func<JsRealm, T, int, JsValue> Get, Names? Names) : Properties(Names)
+    {
+        /// <summary>The indexed property setter, or null when the interface has none.</summary>
+        public Action<JsRealm, T, int, JsValue>? SetIndex { get; init; }
+    }
     internal sealed record Mutable(Names Names, Action<JsRealm, T, string, JsValue> Set, Action<T, string> Remove) : Properties(Names);
 
     private bool Shadowed(string name)
@@ -21,6 +28,11 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
         if (base.HasOwn(name))
         {
             return true;
+        }
+
+        if (properties.OverrideBuiltIns)
+        {
+            return false;
         }
 
         for (var proto = GetPrototypeOf(); proto is not null; proto = proto.GetPrototypeOf())
@@ -40,7 +52,7 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
         {
             if (i <= int.MaxValue && indexed.Get(Realm, model, (int)i) is { IsNull: false } item)
             {
-                return PropertyDescriptor.Data(item, writable: false, enumerable: true, configurable: true);
+                return PropertyDescriptor.Data(item, writable: indexed.SetIndex is not null, enumerable: true, configurable: true);
             }
         }
         else if (properties.Named is { } named && named.Get(Realm, model, name) is { IsNull: false } value && !Shadowed(name))
@@ -57,9 +69,15 @@ internal sealed class IdlLegacyObject<T>(JsRealm realm, JsObject prototype, T mo
     // A missing index rejects writes too. By contrast, deleting it succeeds.
     private bool? DefineExotic(string name, PropertyDescriptor descriptor, bool isData)
     {
-        if (properties is Indexed && JsArray.IsArrayIndex(name, out _))
+        if (properties is Indexed indexed && JsArray.IsArrayIndex(name, out var index))
         {
-            return false;
+            if (indexed.SetIndex is not { } set || !isData || index > int.MaxValue)
+            {
+                return false;
+            }
+
+            set(Realm, model, (int)index, descriptor.Value);
+            return true;
         }
 
         if (properties.Named is not { } names || Shadowed(name))

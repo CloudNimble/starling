@@ -51,28 +51,28 @@ internal static partial class WorkerScopeBindings
 
     private static void InstallWorkerNavigator(JsRealm realm)
     {
-        var prototype = IdlInterfaces.Define<WindowNavigator>(realm, "WorkerNavigator", null);
+        var prototype = IdlInterfaces.Define<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, "WorkerNavigator", null);
         IdlInterfaces.Getter(realm, prototype, "appCodeName", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "appCodeName").AppCodeName));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "appCodeName").AppCodeName));
         IdlInterfaces.Getter(realm, prototype, "appName", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "appName").AppName));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "appName").AppName));
         IdlInterfaces.Getter(realm, prototype, "appVersion", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "appVersion").AppVersion));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "appVersion").AppVersion));
         IdlInterfaces.Getter(realm, prototype, "platform", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "platform").Platform));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "platform").Platform));
         IdlInterfaces.Getter(realm, prototype, "product", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "product").Product));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "product").Product));
         IdlInterfaces.Getter(realm, prototype, "userAgent", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "userAgent").UserAgent));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "userAgent").UserAgent));
         IdlInterfaces.Getter(realm, prototype, "language", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "language").Language));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "language").Language));
         IdlInterfaces.Getter(realm, prototype, "languages", thisValue =>
-            WorkerNavigatorLanguages(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "languages"), thisValue.AsObject));
+            WorkerNavigatorLanguages(realm, IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "languages"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "onLine", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "onLine").OnLine));
+            JsValue.Boolean(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "onLine").OnLine));
         IdlInterfaces.Getter(realm, prototype, "hardwareConcurrency", thisValue =>
-            JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "WorkerNavigator", "hardwareConcurrency").HardwareConcurrency));
+            JsValue.Number(IdlMarshal.Receiver<Starling.Js.Hosting.Workers.WorkerNavigator>(realm, thisValue, "WorkerNavigator", "hardwareConcurrency").HardwareConcurrency));
     }
 
-    private static partial JsValue WorkerNavigatorLanguages(JsRealm realm, WindowNavigator self, JsObject wrapper);
+    private static partial JsValue WorkerNavigatorLanguages(JsRealm realm, Starling.Js.Hosting.Workers.WorkerNavigator self, JsObject wrapper);
 }

@@ -4,7 +4,6 @@ using Starling.Bindings.Backend;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Bytecode;
-using Starling.Js.Hosting;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Modules;
 using Starling.Js.Parse;
@@ -24,7 +23,7 @@ internal sealed class DedicatedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 /// <summary>What the page decided when it created a worker (HTML §10.2.6.3
 /// <c>new Worker()</c> steps): the parsed URL, the options and the client
 /// URL that the worker's same-origin fetch compares with.</summary>
-internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl, string Name, bool IsModule);
+internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl, string Name, bool IsModule, WorkerNavigator Navigator);
 
 /// <summary>
 /// One dedicated worker's realm (HTML §10.2): a <c>DedicatedWorkerGlobalScope</c>
@@ -178,7 +177,7 @@ internal sealed class DedicatedWorkerScope
             RequireGlobal(thisValue, "location");
             return IdlInterfaces.Wrap(realm, _location);
         });
-        var navigator = IdlInterfaces.Wrap(realm, new WindowNavigator(null));
+        var navigator = IdlInterfaces.Wrap(realm, _start.Navigator);
         IdlInterfaces.Getter(realm, scopeProto, "navigator", thisValue =>
         {
             RequireGlobal(thisValue, "navigator");

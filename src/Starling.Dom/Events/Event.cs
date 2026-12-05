@@ -67,6 +67,10 @@ public class Event
     /// callback runs so that <see cref="PreventDefault"/> becomes a no-op.</summary>
     internal bool InPassiveListener { get; set; }
 
+    /// <summary>DOM §2.9 "legacy-output did listeners throw flag": set when a
+    /// listener threw during the most recent dispatch.</summary>
+    internal bool ListenerThrew { get; set; }
+
     /// <summary>Public accessor for the dispatch flag — used by JS bindings
     /// to check whether this event is already being dispatched before calling
     /// <c>EventTarget.DispatchEvent</c> (which would throw internally).</summary>

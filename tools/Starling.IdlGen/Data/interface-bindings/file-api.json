@@ -1,0 +1,33 @@
+{
+  "name": "FileApi",
+  "namespaces": ["Starling.Net"],
+  "exotics": [
+    { "interface": "FileList", "implementation": "WebFileList" },
+    { "interface": "DataTransferItemList", "implementation": "DataTransferItemList", "indexedGetter": "ItemAt" }
+  ],
+  "interfaces": [
+    { "name": "FileList", "implementation": "WebFileList" },
+    { "name": "FileReader", "implementation": "WebFileReader", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "DataTransfer", "implementation": "DataTransfer" },
+    { "name": "DataTransferItemList", "implementation": "DataTransferItemList" },
+    { "name": "DataTransferItem", "implementation": "DataTransferItem" },
+    { "name": "DragEvent", "implementation": "DragEvent" },
+    { "name": "ClipboardEvent", "implementation": "ClipboardEvent" },
+    { "name": "ClipboardItem", "implementation": "ScriptClipboardItem" },
+    { "name": "Clipboard", "implementation": "WindowClipboard", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [
+    { "interface": "HTMLInputElement", "members": ["files"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "HTMLInputElement.files", "FileReader.constructor", "FileReader.readAsArrayBuffer", "FileReader.readAsBinaryString", "FileReader.readAsText",
+    "FileReader.readAsDataURL", "FileReader.abort", "FileReader.result", "FileReader.error",
+    "DataTransfer.types", "DataTransferItemList.add", "DataTransferItem.getAsString", "DragEvent.constructor",
+    "ClipboardEvent.constructor", "ClipboardItem.constructor", "ClipboardItem.types", "ClipboardItem.getType", "ClipboardItem.static.supports",
+    "Clipboard.read", "Clipboard.readText", "Clipboard.write", "Clipboard.writeText"
+  ],
+  "notImplemented": [
+    "FileReader.onloadstart", "FileReader.onprogress", "FileReader.onload", "FileReader.onabort", "FileReader.onerror", "FileReader.onloadend"
+  ]
+}

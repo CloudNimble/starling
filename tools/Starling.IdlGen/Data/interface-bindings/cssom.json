@@ -2,30 +2,52 @@
   "name": "Cssom",
   "namespaces": ["Starling.Css.Cssom"],
   "interfaces": [
+    { "name": "MediaList", "implementation": "CssomMediaList" },
     { "name": "StyleSheet", "implementation": "IStyleSheet" },
     { "name": "CSSStyleSheet", "implementation": "CssomStyleSheet" },
+    { "name": "StyleSheetList", "implementation": "CssomStyleSheetList" },
+    { "name": "CSSRuleList", "implementation": "CssomRuleList" },
+    { "name": "CSSRule", "implementation": "CssomRule" },
+    { "name": "CSSGroupingRule", "implementation": "CssomGroupingRule" },
+    { "name": "CSSStyleRule", "implementation": "CssomStyleRule" },
+    { "name": "CSSConditionRule", "implementation": "CssomConditionRule" },
+    { "name": "CSSMediaRule", "implementation": "CssomMediaRule" },
+    { "name": "CSSSupportsRule", "implementation": "CssomSupportsRule" },
+    { "name": "CSSContainerRule", "implementation": "CssomContainerRule" },
+    { "name": "CSSLayerBlockRule", "implementation": "CssomLayerBlockRule" },
+    { "name": "CSSLayerStatementRule", "implementation": "CssomLayerStatementRule" },
+    { "name": "CSSStartingStyleRule", "implementation": "CssomStartingStyleRule" },
+    { "name": "CSSImportRule", "implementation": "CssomImportRule" },
+    { "name": "CSSNamespaceRule", "implementation": "CssomNamespaceRule" },
+    { "name": "CSSPageRule", "implementation": "CssomPageRule" },
+    { "name": "CSSKeyframesRule", "implementation": "CssomKeyframesRule" },
+    { "name": "CSSKeyframeRule", "implementation": "CssomKeyframeRule" },
+    { "name": "CSSFontFaceRule", "implementation": "CssomFontFaceRule" },
+    { "name": "CSSCounterStyleRule", "implementation": "CssomCounterStyleRule" },
+    { "name": "CSSPropertyRule", "implementation": "CssomPropertyRule" },
+    { "name": "CSSNestedDeclarations", "implementation": "CssomNestedDeclarations" },
     { "name": "CSSStyleDeclaration", "implementation": "CssStyleDeclaration" },
-    { "name": "CSSStyleProperties", "implementation": "CssStyleProperties" }
+    { "name": "CSSStyleProperties", "implementation": "CssStyleProperties" },
+    { "name": "CSSFontFaceDescriptors", "implementation": "CssomFontFaceDescriptors" },
+    { "name": "CSSPageDescriptors", "implementation": "CssomPageDescriptors" }
   ],
   "exotics": [
-    { "interface": "CSSStyleDeclaration", "implementation": "CssStyleDeclaration" }
+    { "interface": "CSSStyleDeclaration", "implementation": "CssStyleDeclaration" },
+    { "interface": "MediaList", "implementation": "CssomMediaList" },
+    { "interface": "StyleSheetList", "implementation": "CssomStyleSheetList" },
+    { "interface": "CSSRuleList", "implementation": "CssomRuleList" },
+    { "interface": "CSSKeyframesRule", "implementation": "CssomKeyframesRule", "indexedGetter": "Item" }
   ],
   "extensions": [
     { "interface": "Document", "members": ["adoptedStyleSheets"] },
     { "interface": "ShadowRoot", "members": ["adoptedStyleSheets"] }
   ],
-  "instanceMembers": [
-    { "interface": "StyleSheetList", "implementation": "IReadOnlyList<CssomStyleSheet>", "members": ["item"] },
-    { "interface": "CSSRuleList", "implementation": "CssomRuleList", "members": ["item"] },
-    { "interface": "CSSStyleRule", "implementation": "CssomStyleRule", "members": ["selectorText", "style", "cssText", "type"], "getterOnly": ["cssText"] },
-    { "interface": "CSSMediaRule", "implementation": "CssomGroupingRule", "members": ["conditionText", "cssRules", "insertRule", "deleteRule", "cssText", "type"], "getterOnly": ["cssText"] },
-    { "interface": "CSSSupportsRule", "implementation": "CssomGroupingRule", "members": ["conditionText", "cssRules", "insertRule", "deleteRule", "cssText", "type"], "getterOnly": ["cssText"] }
-  ],
   "implementedAs": {
     "CSSStyleDeclaration.length": "Count",
-    "CSSStyleDeclaration.item": "ItemName"
+    "CSSStyleDeclaration.item": "ItemName",
+    "CSSStyleSheet.rules": "CssRules"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["CSSStyleDeclaration.parentRule", "CSSStyleSheet.constructor", "CSSStyleSheet.cssRules", "CSSStyleSheet.rules", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "StyleSheetList.item", "CSSRuleList.item", "CSSStyleRule.style", "CSSMediaRule.cssRules", "CSSSupportsRule.cssRules"],
-  "notImplemented": ["StyleSheet.media", "StyleSheet.parentStyleSheet", "CSSStyleSheet.ownerRule"]
+  "escapeHatches": ["CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList"],
+  "notImplemented": ["CSSStyleRule.styleMap", "CSSMediaRule.matches", "CSSContainerRule.conditions"]
 }

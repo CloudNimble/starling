@@ -3,7 +3,7 @@
   "namespaces": ["Starling.Js.Hosting.Workers"],
   "interfaces": [
     { "name": "WorkerLocation", "implementation": "Starling.Js.Hosting.Workers.WorkerLocation" },
-    { "name": "WorkerNavigator", "implementation": "WindowNavigator" }
+    { "name": "WorkerNavigator", "implementation": "Starling.Js.Hosting.Workers.WorkerNavigator" }
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],

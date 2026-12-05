@@ -2,7 +2,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Dom.Events;
-using Starling.Js.Hosting;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Runtime;
 using Starling.Net;
@@ -223,7 +222,8 @@ public static class WorkerBinding
 
         var client = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document));
         var clientUrl = client.IsOk ? client.Value : parsed.Value;
-        var start = new WorkerStart(parsed.Value, clientUrl, name, isModule);
+        var navigator = new WorkerNavigator(WindowBinding.NavigatorFor(realm) ?? throw new InvalidOperationException("Worker needs a window."));
+        var start = new WorkerStart(parsed.Value, clientUrl, name, isModule, navigator);
         return () =>
         {
             lock (page.Workers)
@@ -273,6 +273,6 @@ internal static partial class WorkerScopeBindings
 {
     private static readonly ConditionalWeakTable<JsObject, JsObject> Languages = [];
 
-    private static partial JsValue WorkerNavigatorLanguages(JsRealm realm, WindowNavigator self, JsObject wrapper) =>
+    private static partial JsValue WorkerNavigatorLanguages(JsRealm realm, WorkerNavigator self, JsObject wrapper) =>
         JsValue.Object(Languages.GetValue(wrapper, _ => IdlMarshal.FrozenArray(realm, [JsValue.String(self.Language), JsValue.String("en")]).AsObject));
 }

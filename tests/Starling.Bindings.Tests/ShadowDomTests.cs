@@ -68,14 +68,14 @@ public sealed class ShadowDomTests
         Eval(runtime, """
             var open = document.createElement('div');
             var openRoot = open.attachShadow({ mode: 'open' });
-            var closed = document.createElement('div');
-            var closedRoot = closed.attachShadow({ mode: 'closed' });
+            var closedHost = document.createElement('div');
+            var closedRoot = closedHost.attachShadow({ mode: 'closed' });
             result = [
               document.createElement('div').shadowRoot,
               open.shadowRoot === openRoot,
-              closed.shadowRoot,
+              closedHost.shadowRoot,
               closedRoot instanceof ShadowRoot,
-              closedRoot.host === closed,
+              closedRoot.host === closedHost,
             ].join();
         """).AsString.Should().Be(",true,,true,true");
     }

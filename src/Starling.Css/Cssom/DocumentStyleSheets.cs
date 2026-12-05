@@ -82,7 +82,13 @@ public static class DocumentStyleSheets
                 if (element.LocalName.Equals("link", StringComparison.OrdinalIgnoreCase))
                 {
                     // HTML §4.2.4: a removed link no longer has a sheet.
-                    return element.IsConnected && LinkSheets.TryGetValue(element, out var linkSheet) ? linkSheet : null;
+                    if (!element.IsConnected || !LinkSheets.TryGetValue(element, out var linkSheet))
+                    {
+                        return null;
+                    }
+
+                    linkSheet.SyncOwnerMedia();
+                    return linkSheet;
                 }
 
                 if (!element.LocalName.Equals("style", StringComparison.OrdinalIgnoreCase))
@@ -98,8 +104,37 @@ public static class DocumentStyleSheets
                     ElementSheets.AddOrUpdate(element, entry);
                 }
 
+                entry.Sheet.SyncOwnerMedia();
                 return entry.Sheet;
             }
         }
+    }
+}
+
+/// <summary>The live list of a document's style sheets (CSSOM §6.2.1 StyleSheetList).</summary>
+public sealed class CssomStyleSheetList
+{
+    private static readonly ConditionalWeakTable<Document, CssomStyleSheetList> Lists = new();
+    private readonly Document _document;
+
+    private CssomStyleSheetList(Document document)
+    {
+        _document = document;
+    }
+
+    /// <summary>The one list of <paramref name="document"/>.</summary>
+    public static CssomStyleSheetList For(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return Lists.GetValue(document, d => new CssomStyleSheetList(d));
+    }
+
+    public int Length => _document.StyleSheets.Count;
+
+    /// <summary>The sheet at <paramref name="index"/>, or null past the end.</summary>
+    public CssomStyleSheet? Item(int index)
+    {
+        var sheets = _document.StyleSheets;
+        return (uint)index < (uint)sheets.Count ? sheets[index] : null;
     }
 }

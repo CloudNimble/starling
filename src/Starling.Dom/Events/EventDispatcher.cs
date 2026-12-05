@@ -13,6 +13,7 @@ internal static class EventDispatcher
         Element? activationTarget = null;
         PreActivation preActivation = PreActivation.None.Instance;
         @event.DispatchFlag = true;
+        @event.ListenerThrew = false;
         try
         {
             @event.Target = target;
@@ -128,6 +129,13 @@ internal static class EventDispatcher
                 path.Add(ancestor);
             }
         }
+        else
+        {
+            for (var parent = target.GetTheParent(); parent is not null; parent = parent.GetTheParent())
+            {
+                path.Add(parent);
+            }
+        }
         return path;
     }
 
@@ -174,6 +182,7 @@ internal static class EventDispatcher
             }
             catch (Exception ex)
             {
+                @event.ListenerThrew = true;
                 // Swallow listener exceptions per spec (browsers report to console, we drop on the floor in v1).
                 EventDispatcherLog.ListenerException(NullLogger.Instance, ex, @event.Type);
             }
