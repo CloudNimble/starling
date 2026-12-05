@@ -118,9 +118,11 @@ public static class WindowBinding
         document.WindowTarget = hostWindowTarget;
 
         // 3) Window-shaped own properties on the global.
-        var docWrapper = DomWrappers.Wrap(realm, document);
-        global.DefineOwnProperty("window",
-            PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
+        DomWrappers.Wrap(realm, document);
+        // HTML [LegacyUnforgeable] window, document, location and top: own, non-configurable
+        // accessors, so a page cannot shadow them to defeat frame-busting. They read the
+        // realm's current document, because a second install rebinds the realm.
+        DefineUnforgeable(realm, global, "window", () => JsValue.Object(global));
         global.DefineOwnProperty("self",
             PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
         // Top-level browsing context with no parent/opener: parent, top, and
@@ -130,8 +132,7 @@ public static class WindowBinding
         // into undefined and calls postMessage on a phantom window.
         global.DefineOwnProperty("parent",
             PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
-        global.DefineOwnProperty("top",
-            PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
+        DefineUnforgeable(realm, global, "top", () => TopResolvers.TryGetValue(realm, out var top) ? top() : JsValue.Object(global));
         global.DefineOwnProperty("frames",
             PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("frameElement",
@@ -147,8 +148,7 @@ public static class WindowBinding
             });
         global.DefineOwnProperty("opener",
             PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
-        global.DefineOwnProperty("document",
-            PropertyDescriptor.Data(JsValue.Object(docWrapper), writable: true, enumerable: true, configurable: true));
+        DefineUnforgeable(realm, global, "document", () => JsValue.Object(DomWrappers.Wrap(realm, AssociatedDocument(realm))));
         // `location` is exposed as an accessor on the global so reads always
         // resolve through LocationObjectFor (which caches per document). The
         // VM's LoadGlobal now routes through AbstractOperations.Get so the
@@ -160,12 +160,12 @@ public static class WindowBinding
         // dispatched, or undefined when no dispatch is active.
         EventTargetBinding.DefineAccessor(realm, global, "event",
             (_, _) => EventTargetBinding.GetCurrentEvent(realm));
-        EventTargetBinding.DefineAccessor(realm, global, "location",
-            (_, _) => JsValue.Object(LocationObjectFor(realm, document)),
+        DefineUnforgeable(realm, global, "location",
+            () => JsValue.Object(LocationObjectFor(realm, AssociatedDocument(realm))),
             (_, args) =>
             {
                 // [PutForwards=href]: assignment sets the href of the Location object.
-                var location = LocationObjectFor(realm, document);
+                var location = LocationObjectFor(realm, AssociatedDocument(realm));
                 var href = location.GetOwnPropertyDescriptor("href")?.Setter
                     ?? throw new InvalidOperationException("Location has no href setter.");
                 AbstractOperations.Call(realm.ActiveVm, JsValue.Object(href), JsValue.Object(location), [IdlMarshal.Argument(args, 0)]);
@@ -446,6 +446,25 @@ public static class WindowBinding
     internal static void SetParsedDocumentUrl(Document doc, string url) => ParsedDocumentUrls.AddOrUpdate(doc, url);
 
     /// <summary>HTML §7.2.2: the associated Document of the realm's Window.</summary>
+    private static readonly ConditionalWeakTable<JsRealm, Func<JsValue>> TopResolvers = new();
+
+    /// <summary>Makes <c>top</c> in <paramref name="realm"/> read <paramref name="top"/>:
+    /// a frame's top-level window is outside its own realm.</summary>
+    internal static void SetTop(JsRealm realm, Func<JsValue> top) => TopResolvers.AddOrUpdate(realm, top);
+
+    private static void DefineUnforgeable(JsRealm realm, JsObject global, string name, Func<JsValue> getter,
+        Func<JsValue, JsValue[], JsValue>? setter = null)
+    {
+        if (global.GetOwnPropertyDescriptor(name) is { Configurable: false })
+        {
+            return;
+        }
+
+        var get = new JsNativeFunction(realm, $"get {name}", 0, (_, _) => getter(), isConstructor: false);
+        var set = setter is null ? null : new JsNativeFunction(realm, $"set {name}", 1, setter, isConstructor: false);
+        global.DefineOwnProperty(name, PropertyDescriptor.Accessor(get, set, enumerable: true, configurable: false));
+    }
+
     internal static Document AssociatedDocument(JsRealm realm) =>
         RealmToDocument.TryGetValue(realm, out var document)
             ? document
