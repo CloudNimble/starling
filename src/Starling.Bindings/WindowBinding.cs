@@ -493,10 +493,15 @@ public static class WindowBinding
         {
             return false;
         }
-        var change = address.Navigate(UrlFor(realm, doc), target, replace);
+        var oldUrl = UrlFor(realm, doc);
+        var change = address.Navigate(oldUrl, target, replace);
         if (change == Hosting.LocationChange.FragmentChanged)
         {
-            FireWindowEvent(realm, "hashchange", cancelable: false);
+            FireWindowEvent(realm, new HashChangeEvent("hashchange")
+            {
+                OldURL = oldUrl,
+                NewURL = UrlFor(realm, doc),
+            });
         }
 
         return change != Hosting.LocationChange.Rejected;
@@ -598,34 +603,42 @@ public static class WindowBinding
     }
 
     /// <summary>Dispatches <c>load</c> on the window target after host-driven
-    /// document loading completes.</summary>
+    /// document loading completes, then <c>pageshow</c>.</summary>
     public static void FireLoad(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, "load", cancelable: false);
+        FireWindowEvent(runtime.Realm, new Event("load"));
+        FirePageTransition(runtime.Realm, "pageshow");
     }
 
     public static void FireBeforeUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, "beforeunload", cancelable: true);
+        FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)));
     }
 
+    /// <summary>Dispatches <c>pagehide</c>, then <c>unload</c>.</summary>
     public static void FireUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, "unload", cancelable: false);
+        FirePageTransition(runtime.Realm, "pagehide");
+        FireWindowEvent(runtime.Realm, new Event("unload"));
     }
 
-    private static void FireWindowEvent(JsRealm realm, string type, bool cancelable)
+    // [HTML] "fire a page transition event". Starling keeps no back/forward
+    // cache, so a page is never persisted.
+    private static void FirePageTransition(JsRealm realm, string type) =>
+        FireWindowEvent(realm, new PageTransitionEvent(type, new EventInit(Bubbles: true, Cancelable: true)) { Persisted = false });
+
+    private static void FireWindowEvent(JsRealm realm, Event ev)
     {
-        var hostTarget = EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject));
-        if (hostTarget is null)
+        if (EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject)) is not { } hostTarget)
         {
             return;
         }
 
-        hostTarget.DispatchEvent(new Event(type, new EventInit(Bubbles: false, Cancelable: cancelable)));
+        ev.IsTrusted = true;
+        hostTarget.DispatchEvent(ev);
     }
 
 }
