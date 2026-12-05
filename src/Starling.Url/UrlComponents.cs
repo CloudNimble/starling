@@ -15,18 +15,10 @@ namespace Starling.Url;
 /// </remarks>
 public static class UrlComponents
 {
-    /// <summary>The ASCII serialization of the URL's origin. An opaque origin is <c>null</c>.</summary>
-    public static string Origin(Url url)
-    {
-        if (url.Scheme == "blob")
-        {
-            return UrlParser.Parse(url.Path) is { IsOk: true } inner && inner.Value.Scheme is "http" or "https"
-                ? Origin(inner.Value)
-                : "null";
-        }
-
-        return url.Scheme is "http" or "https" or "ws" or "wss" or "ftp" ? $"{url.Scheme}://{Host(url)}" : "null";
-    }
+    /// <summary>The ASCII serialization of the URL's origin, as <c>URL.origin</c>
+    /// returns it. An opaque origin is <c>null</c>. Same-origin checks compare
+    /// <see cref="Origin"/> values instead.</summary>
+    public static string SerializedOrigin(Url url) => Starling.Url.Origin.Of(url).Serialize();
 
     public static string Protocol(Url url) => url.Scheme + ":";
 

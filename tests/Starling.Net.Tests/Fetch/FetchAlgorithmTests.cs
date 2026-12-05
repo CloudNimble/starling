@@ -531,7 +531,7 @@ public sealed class FetchAlgorithmTests
         BlobUrlEntry = null,
         Headers = new HttpHeaders(),
         Body = null,
-        Origin = origin,
+        Origin = Starling.Url.Origin.Of(UrlParser.Parse(origin).Value),
         Referrer = null,
         ReferrerPolicy = ReferrerPolicy.Unset,
         Mode = RequestMode.Cors,

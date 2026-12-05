@@ -18,10 +18,16 @@ namespace Starling.Bindings.Tests;
 internal sealed class LoopbackPage : IDisposable
 {
     private readonly Element _html;
+    private readonly bool _ownsHttp;
 
-    public LoopbackPage(string url)
+    /// <summary>A page at <paramref name="url"/>.</summary>
+    /// <param name="url">The document URL.</param>
+    /// <param name="sharedHttp">A client that other pages also use, as tabs of one browser
+    /// share a blob URL store. The page does not dispose it. Null gives the page its own client.</param>
+    public LoopbackPage(string url, StarlingHttpClient? sharedHttp = null)
     {
-        Http = new StarlingHttpClient(new StarlingHttpClientOptions { CookieJar = new CookieJar() });
+        _ownsHttp = sharedHttp is null;
+        Http = sharedHttp ?? new StarlingHttpClient(new StarlingHttpClientOptions { CookieJar = new CookieJar() });
         var document = new Document();
         _html = document.CreateElement("html");
         document.AppendChild(_html);
@@ -104,6 +110,9 @@ internal sealed class LoopbackPage : IDisposable
     public void Dispose()
     {
         Session.Dispose();
-        Http.Dispose();
+        if (_ownsHttp)
+        {
+            Http.Dispose();
+        }
     }
 }

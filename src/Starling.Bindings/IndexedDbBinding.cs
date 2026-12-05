@@ -33,7 +33,7 @@ public static class IndexedDbBinding
             Generated.DeclarativeMembersGenerated.Install(realm, name);
         }
 
-        var factory = new IdbFactory(state.IndexedDb, IndexedDbStorage.StorageKeyFor(state.StorageUrl), new EventLoop(runtime));
+        var factory = new IdbFactory(state.IndexedDb, IndexedDbStorage.StorageKeyFor(state.StorageOrigin), new EventLoop(runtime));
         IndexedDbBindings.InstallWindow(realm, realm.GlobalObject, new IndexedDbWindow(factory));
         return factory;
     }

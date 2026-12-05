@@ -247,6 +247,27 @@ public sealed class StorageTests
         """).AsString.Should().Be("k,length:true:false:true:2");
     }
 
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    [DataRow("file:///a/one.html", "file:///b/two.html")]
+    [DataRow("data:text/html,one", "data:text/html,two")]
+    [DataRow("file:///a/one.html", "data:text/html,two")]
+    public void Opaque_origin_pages_do_not_share_local_storage(string first, string second)
+    {
+        Eval(BuildEnv(first), "localStorage.setItem('k', 'secret'); result = localStorage.getItem('k');").AsString.Should().Be("secret");
+
+        Eval(BuildEnv(second), "result = String(localStorage.getItem('k'));").AsString.Should().Be("null");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public void Tuple_origin_pages_share_local_storage()
+    {
+        Eval(BuildEnv("https://a.example.com/one"), "localStorage.setItem('k', 'shared'); result = 0;");
+
+        Eval(BuildEnv("https://a.example.com/two"), "result = String(localStorage.getItem('k'));").AsString.Should().Be("shared");
+    }
+
     private JsRuntime BuildEnv(string url)
     {
         var doc = new Document();

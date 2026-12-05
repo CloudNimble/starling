@@ -41,6 +41,10 @@ public sealed class FrameContext
         Containers.AddOrUpdate(document, this);
     }
 
+    /// <summary>The frame element whose nested document is <paramref name="document"/>; null for a top-level document.</summary>
+    public static Element? FrameOf(Document document) =>
+        Containers.TryGetValue(document, out var context) && ReferenceEquals(context.Document, document) ? context.Frame : null;
+
     /// <summary>HTML "ancestor origins list": the origins of the documents that
     /// contain <paramref name="document"/>, nearest first. Empty for a top-level document.</summary>
     public static IReadOnlyList<string> AncestorOrigins(Document document)

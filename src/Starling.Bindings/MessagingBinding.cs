@@ -225,16 +225,16 @@ internal static class MessagingBinding
                 transfer = Arg(args, 2);
             }
 
-            var own = OriginOf(WindowBinding.UrlFor(realm, WindowBinding.AssociatedDocument(realm)));
-            string? required = null;
+            var own = EnvironmentOrigins.Of(realm, WindowBinding.AssociatedDocument(realm));
+            Url.Origin? required = null;
             if (targetOrigin == "/")
             {
                 required = own;
             }
             else if (targetOrigin != "*")
             {
-                required = Uri.TryCreate(targetOrigin, UriKind.Absolute, out var parsedTarget)
-                    ? OriginOf(parsedTarget.AbsoluteUri)
+                required = Url.UrlParser.Parse(targetOrigin) is { IsOk: true } parsedTarget
+                    ? Url.Origin.Of(parsedTarget.Value)
                     : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
             }
 
@@ -251,7 +251,7 @@ internal static class MessagingBinding
                     new MessageEventHost("message", default, FrozenArray(realm, ports))
                     {
                         Data = StructuredClone.Deserialize(realm, message.Data, ports),
-                        Origin = own,
+                        Origin = own.Serialize(),
                         Source = JsValue.Object(realm.GlobalObject),
                     }, state.MessageEventPrototype);
             });
@@ -606,11 +606,6 @@ internal static class MessagingBinding
         array.PreventExtensions();
         return array;
     }
-
-    /// <summary>The ASCII serialization of a URL's origin: "null" for an
-    /// opaque origin.</summary>
-    private static string OriginOf(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? $"{uri.Scheme}://{uri.Authority}" : "null";
 
     private static void DefineInterface(JsRealm realm, string name, JsObject proto, JsNativeFunction ctor)
     {

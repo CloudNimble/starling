@@ -57,7 +57,7 @@ public sealed class WindowNavigation : EventTarget
         _history = history;
         _documentEntry = history.CurrentEntry;
         _fullyActive = fullyActive;
-        _opaqueOrigin = Origin(_documentEntry.Url) is null;
+        _opaqueOrigin = OriginOf(_documentEntry.Url) is not { IsOpaque: false };
         Activation = CreateActivation(history.Activation);
     }
 
@@ -91,15 +91,14 @@ public sealed class WindowNavigation : EventTarget
 
         var all = _history.EntryList;
         var current = _history.Index;
-        var origin = Origin(all[current].Url);
         var start = current;
-        while (start > 0 && Origin(all[start - 1].Url) == origin)
+        while (start > 0 && SameOrigin(all[start - 1], all[current]))
         {
             start--;
         }
 
         var end = current;
-        while (end + 1 < all.Count && Origin(all[end + 1].Url) == origin)
+        while (end + 1 < all.Count && SameOrigin(all[end + 1], all[current]))
         {
             end++;
         }
@@ -158,8 +157,7 @@ public sealed class WindowNavigation : EventTarget
     public bool IsSameDocument(SessionHistoryEntry entry) => entry.IsSameDocument(_documentEntry);
 
     /// <summary>Whether <paramref name="entry"/> has the same origin as the current entry.</summary>
-    public bool IsSameOrigin(SessionHistoryEntry entry) =>
-        Origin(entry.Url) is { } origin && origin == Origin(_history.CurrentEntry.Url);
+    public bool IsSameOrigin(SessionHistoryEntry entry) => SameOrigin(entry, _history.CurrentEntry);
 
     /// <summary>Forget the entry objects whose session history entries left the history, and return
     /// them in list order so they can receive <c>dispose</c>.</summary>
@@ -248,11 +246,14 @@ public sealed class WindowNavigation : EventTarget
         return new NavigationActivation(from, current, activation.NavigationType);
     }
 
-    // An opaque origin is null.
-    private static string? Origin(string url) =>
-        UrlParser.Parse(url) is { IsOk: true } parsed && UrlComponents.Origin(parsed.Value) is var origin && origin != "null"
-            ? origin
-            : null;
+    // An entry keeps only its URL. Entries of one document share that
+    // document's origin. Other entries take their URL's origin, so the
+    // entries of two opaque-origin documents are never the same origin.
+    private static bool SameOrigin(SessionHistoryEntry a, SessionHistoryEntry b) =>
+        a.IsSameDocument(b) || (OriginOf(a.Url) is { } first && OriginOf(b.Url) is { } second && first == second);
+
+    private static Url.Origin? OriginOf(string url) =>
+        UrlParser.Parse(url) is { IsOk: true } parsed ? Url.Origin.Of(parsed.Value) : null;
 }
 
 /// <summary>HTML NavigationHistoryEntry. It keeps reading its session history entry after the entry
