@@ -59,9 +59,40 @@ internal static class ImageSharpFontLookup
     /// Options for a run drawn with its alphabetic baseline at the origin.
     /// The default origin is the top of a line box one em tall, which puts
     /// the baseline above the one layout computes from the font's ascent.
+    /// Code points <paramref name="font"/> lacks are drawn from an installed
+    /// font chosen per code point by <see cref="SystemFallback"/>, so
+    /// measurement and paint share the same fallback faces.
     /// </summary>
     public static TextOptions BaselineTextOptions(Font font)
-        => new(font) { TextBaseline = TextBaseline.Alphabetic };
+        => new(font)
+        {
+            TextBaseline = TextBaseline.Alphabetic,
+            FontFallbackResolver = SystemFallback,
+        };
+
+    /// <summary>
+    /// Per-code-point fallback to an installed font, or <c>null</c> when the
+    /// host has no font service.
+    /// </summary>
+    public static IFontFallbackResolver? SystemFallback => s_systemFallback.Value;
+
+    private static readonly Lazy<SystemFontFallback?> s_systemFallback = new(CreateSystemFallback);
+
+    private static SystemFontFallback? CreateSystemFallback()
+    {
+        try
+        {
+            return new SystemFontFallback(SystemFonts.FallbackResolver, [.. SystemFonts.Families]);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Without a platform font service, missing glyphs keep the
+            // missing-glyph outline.
+            ImageSharpFontLookupLog.SystemFallbackUnavailable(
+                NullLoggerFactory.Instance.CreateLogger(typeof(ImageSharpFontLookup)), ex);
+            return null;
+        }
+    }
 
     /// <summary>
     /// Resolves <paramref name="spec"/> against <paramref name="collection"/>,
@@ -350,4 +381,7 @@ internal static partial class ImageSharpFontLookupLog
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "system fonts unavailable; bundled fonts will be used as fallback")]
     public static partial void SystemFontsUnavailable(ILogger logger, Exception ex);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "system font fallback unavailable; missing glyphs will draw as boxes")]
+    public static partial void SystemFallbackUnavailable(ILogger logger, Exception ex);
 }

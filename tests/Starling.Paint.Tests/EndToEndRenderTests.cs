@@ -97,6 +97,60 @@ public sealed class EndToEndRenderTests
             "rendering the same text with sans-serif and monospace should differ at the pixel level");
     }
 
+    // Open Sans has no CJK glyphs. Without per-glyph fallback every ideograph
+    // draws the same missing-glyph box, so two different strings of equal
+    // length rasterize identically.
+    [TestMethod]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm", section: "5")]
+    public void Glyphs_missing_from_the_font_fall_back_to_a_system_font()
+    {
+        if (!HostHasFontCovering('日') || !HostHasFontCovering('中'))
+        {
+            Assert.Inconclusive("no installed font covers CJK ideographs on this host");
+            return;
+        }
+
+        var painter = new Painter();
+        using var japanese = painter.RenderDocument(
+            HtmlParser.Parse("<body><p style=\"font-family:'Open Sans'\">日本語</p></body>"), new LayoutSize(200, 60));
+        using var chinese = painter.RenderDocument(
+            HtmlParser.Parse("<body><p style=\"font-family:'Open Sans'\">中文字</p></body>"), new LayoutSize(200, 60));
+
+        BitmapPixels.PixelsEqual(japanese, chinese).Should().BeFalse(
+            "different ideographs must draw different glyphs, not identical missing-glyph boxes");
+    }
+
+    private static bool HostHasFontCovering(char c)
+    {
+        IEnumerable<SixLabors.Fonts.FontFamily> families;
+        try
+        {
+            families = [.. SixLabors.Fonts.SystemFonts.Families];
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false;
+        }
+
+        foreach (var family in families)
+        {
+            var styles = family.GetAvailableStyles().Span;
+            try
+            {
+                if (styles.Length > 0 && family.CreateFont(16f, styles[0]).TryGetGlyphId(new SixLabors.Fonts.Unicode.CodePoint(c), out _))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Some installed faces use outline formats SixLabors.Fonts cannot read.
+            }
+        }
+
+        return false;
+    }
+
     [TestMethod]
     public void Backend_reuses_context_for_two_sequential_renders()
     {

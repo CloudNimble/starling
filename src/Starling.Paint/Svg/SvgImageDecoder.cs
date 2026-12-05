@@ -1077,7 +1077,7 @@ public static class SvgImageDecoder
 
         var font = ResolveFont(el, size);
         var color = style.EffectiveFill() ?? Color.Black;
-        var options = new TextOptions(font);
+        var options = new TextOptions(font) { FontFallbackResolver = ImageSharpFontLookup.SystemFallback };
 
         // SVG y is the baseline; ImageSharp draws from the top, so lift by the ascent.
         float ascent = font.FontMetrics.HorizontalMetrics.Ascender
