@@ -51,6 +51,7 @@ internal sealed partial class LoopCompiler
     private readonly Dictionary<int, LocalBuilder> _freshCells = [];
     private readonly HashSet<int> _rawLoadedSlots = [];
     private readonly Dictionary<int, LocalBuilder> _slotLocals = [];
+    private readonly HashSet<int> _storedPromotedSlots = [];
     private ILGenerator _il = null!;
     private LocalBuilder _locals = null!;
     private LocalBuilder _upvalues = null!;
@@ -104,6 +105,11 @@ internal sealed partial class LoopCompiler
             {
                 _rawLoadedSlots.Add(insn.A);
             }
+
+            if ((insn.Op is Opcode.StoreLocal or Opcode.DeclareLocal) && _promoted.ContainsKey(insn.A))
+            {
+                _storedPromotedSlots.Add(insn.A);
+            }
         }
 
         _il.Emit(OpCodes.Ldarg, ArgFrame);
@@ -126,7 +132,6 @@ internal sealed partial class LoopCompiler
         if (_promoted.Count > 0)
         {
             EmitLoadPromotedLocals();
-            _il.BeginExceptionBlock();
         }
 
         var fallsThrough = true;
@@ -157,15 +162,6 @@ internal sealed partial class LoopCompiler
         for (var i = 0; i < _cold.Count; i++)
         {
             _cold[i]();
-        }
-
-        if (_promoted.Count > 0)
-        {
-            // A throw leaves through here, so the interpreter's handler sees
-            // the locals as the interpreter would have left them.
-            _il.BeginFaultBlock();
-            EmitWriteBackPromotedLocals();
-            _il.EndExceptionBlock();
         }
 
         _il.MarkLabel(_return);
@@ -809,11 +805,16 @@ internal sealed partial class LoopCompiler
 
     // ----- Control flow -----
 
+    /// <summary>Prepares for a helper call that can throw: the interpreter's
+    /// handler reads the throwing instruction from the frame and the locals
+    /// from the frame's slots. The method has no exception handler, so the
+    /// promoted locals stay in registers between these points.</summary>
     private void StoreIp(int ip)
     {
         _il.Emit(OpCodes.Ldarg, ArgFrame);
         _il.Emit(OpCodes.Ldc_I4, ip);
         _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
+        EmitWriteBackPromotedLocals();
     }
 
     /// <summary>Writes <paramref name="entries"/> above the entry depth of the
@@ -821,6 +822,7 @@ internal sealed partial class LoopCompiler
     /// interpreter.</summary>
     private void EmitExit(IReadOnlyList<Entry> entries, int resumeIp)
     {
+        EmitWriteBackPromotedLocals();
         if (entries.Count > 0)
         {
             _il.Emit(OpCodes.Ldarg, ArgFrame);
@@ -836,10 +838,9 @@ internal sealed partial class LoopCompiler
             }
         }
 
-        EmitWriteBackPromotedLocals();
         _il.Emit(OpCodes.Ldc_I4, resumeIp);
         _il.Emit(OpCodes.Stloc, _resume);
-        _il.Emit(OpCodes.Leave, _return);
+        _il.Emit(OpCodes.Br, _return);
     }
 
     /// <summary>Loads the promoted locals from the frame. Returns to the
@@ -887,10 +888,17 @@ internal sealed partial class LoopCompiler
         _il.MarkLabel(start);
     }
 
+    /// <summary>Stores the promoted locals the region assigns back into the
+    /// frame's slots. The others still hold the values loaded at entry.</summary>
     private void EmitWriteBackPromotedLocals()
     {
         foreach (var (slot, isNumber) in _promoted)
         {
+            if (!_storedPromotedSlots.Contains(slot))
+            {
+                continue;
+            }
+
             _il.Emit(OpCodes.Ldloc, _locals);
             _il.Emit(OpCodes.Ldc_I4, slot);
             _il.Emit(OpCodes.Ldloc, _slotLocals[slot]);
@@ -928,6 +936,7 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldc_I4, AbortCheckMask);
         _il.Emit(OpCodes.And);
         _il.Emit(OpCodes.Brtrue, skip);
+        EmitWriteBackPromotedLocals();
         _il.Emit(OpCodes.Ldarg, ArgVm);
         _il.Emit(OpCodes.Call, JitMembers.CheckAbort);
         _il.MarkLabel(skip);
