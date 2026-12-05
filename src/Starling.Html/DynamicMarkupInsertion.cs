@@ -69,6 +69,13 @@ public sealed class DynamicMarkupInsertion
     private Element? _pendingParsingBlockingScript;
     private int _scriptNestingLevel;
 
+    // Nested calls to open(), write() and close(), made by script that one
+    // of them runs: an event listener, or a custom element reaction of the
+    // [CEReactions] scope each call holds. Past MaxScriptNestingLevel they do
+    // nothing, so script that reopens or rewrites the document from its own
+    // callbacks cannot exhaust the stack.
+    private int _callDepth;
+
     private DynamicMarkupInsertion(Document document) => _document = document;
 
     /// <summary>The state of <paramref name="document"/>, created on first use.</summary>
@@ -155,6 +162,25 @@ public sealed class DynamicMarkupInsertion
     {
         ArgumentNullException.ThrowIfNull(text);
         ThrowIfMarkupInsertionForbidden();
+        if (_callDepth >= MaxScriptNestingLevel)
+        {
+            return;
+        }
+
+        _callDepth++;
+        try
+        {
+            using var reactions = new CustomElementReactionScope(_document);
+            WriteCore(text);
+        }
+        finally
+        {
+            _callDepth--;
+        }
+    }
+
+    private void WriteCore(string text)
+    {
         if (!InsertionPointDefined)
         {
             if (IgnoreDestructiveWritesCounter > 0)
@@ -162,7 +188,7 @@ public sealed class DynamicMarkupInsertion
                 return;
             }
 
-            Open();
+            OpenCore();
             if (!InsertionPointDefined)
             {
                 return;
@@ -188,7 +214,25 @@ public sealed class DynamicMarkupInsertion
     public Document Open()
     {
         ThrowIfMarkupInsertionForbidden();
+        if (_callDepth >= MaxScriptNestingLevel)
+        {
+            return _document;
+        }
 
+        _callDepth++;
+        try
+        {
+            using var reactions = new CustomElementReactionScope(_document);
+            return OpenCore();
+        }
+        finally
+        {
+            _callDepth--;
+        }
+    }
+
+    private Document OpenCore()
+    {
         // Step 5: open() from a parser-executed script does nothing.
         if (_scriptNestingLevel > 0)
         {
@@ -248,6 +292,25 @@ public sealed class DynamicMarkupInsertion
     public void Close()
     {
         ThrowIfMarkupInsertionForbidden();
+        if (_callDepth >= MaxScriptNestingLevel)
+        {
+            return;
+        }
+
+        _callDepth++;
+        try
+        {
+            using var reactions = new CustomElementReactionScope(_document);
+            CloseCore();
+        }
+        finally
+        {
+            _callDepth--;
+        }
+    }
+
+    private void CloseCore()
+    {
         if (_parser is not { IsScriptCreated: true } parser)
         {
             return;

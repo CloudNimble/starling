@@ -322,6 +322,84 @@ public sealed class DocumentWriteBindingTests
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
     }
 
+    [SpecFact]
+    [Spec("html", OpenUrl, "8.4.1")]
+    public void Open_from_its_own_currententrychange_event_does_not_nest_without_bound()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var stop = false, depth = 0, maxDepth = 0;
+            navigation.addEventListener('currententrychange', function () {
+                if (stop) { return; }
+                maxDepth = Math.max(maxDepth, ++depth);
+                document.open();
+                document.write('<p>nested</p>');
+                depth--;
+            });
+            document.open();
+            stop = true;
+            document.open();
+            document.write('<body><p>after</p>');
+            log(maxDepth <= 32);
+            log(document.body.textContent);
+            """);
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("true", "after");
+    }
+
+    [SpecFact]
+    [Spec("html", OpenUrl, "8.4.1")]
+    public void Open_and_write_from_disconnectedCallback_do_not_nest_without_bound()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var calls = 0, depth = 0, maxDepth = 0;
+            customElements.define('x-a', class extends HTMLElement {
+                disconnectedCallback() {
+                    if (++calls > 100000) { return; }
+                    maxDepth = Math.max(maxDepth, ++depth);
+                    document.write('<x-a></x-a>');
+                    document.open();
+                    depth--;
+                }
+            });
+            document.body.innerHTML = '<x-a></x-a>';
+            document.open();
+            document.write('<body><p>done</p>');
+            log(maxDepth <= 32);
+            log(document.body.lastChild.textContent);
+            """);
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("true", "done");
+    }
+
+    [SpecFact]
+    [Spec("html", WriteUrl, "8.4.3")]
+    public void A_mutation_observer_that_writes_a_mutating_script_does_not_nest_without_bound()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var deliveries = 0, depth = 0, maxDepth = 0;
+            var observer = new MutationObserver(function () {
+                if (++deliveries > 2000) { return; }
+                maxDepth = Math.max(maxDepth, ++depth);
+                document.write('<script>document.body.appendChild(document.createElement("i"))<\/script>');
+                depth--;
+            });
+            document.open();
+            document.write('<body>');
+            observer.observe(document, { childList: true, subtree: true });
+            document.body.appendChild(document.createElement('i'));
+            """);
+        page.PumpUntilIdle();
+        page.Run("log(maxDepth <= 32); log(deliveries > 32)");
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("true", "true");
+    }
+
     // The session runs scripts on the calling thread.
     private static long AllocatedWhile(Action action)
     {

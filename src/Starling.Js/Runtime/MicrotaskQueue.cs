@@ -46,6 +46,11 @@ public sealed class MicrotaskQueue
     private readonly Queue<Action> _queue = new();
     private Action<Action>? _hostScheduler;
 
+    // HTML "performing a microtask checkpoint": a drain that a job starts on
+    // the draining thread returns at once, so a job that runs script cannot
+    // nest the next job on the native stack.
+    private int _drainingThreadId;
+
     /// <summary>Invoked when a microtask job throws an unhandled exception.
     /// Defaults to rethrow so test failures surface fast; <see cref="JsRuntime"/>
     /// installs a friendlier reporter once a console sink is available.</summary>
@@ -99,23 +104,38 @@ public sealed class MicrotaskQueue
     /// installed (the host pumps its own queue).</summary>
     public void DrainAll()
     {
-        while (true)
+        var thread = Environment.CurrentManagedThreadId;
+        if (_drainingThreadId == thread)
         {
-            Action? job;
-            lock (_lock)
-            {
-                if (_hostScheduler is not null)
-                {
-                    return;
-                }
+            return;
+        }
 
-                if (!_queue.TryDequeue(out job))
+        var outer = _drainingThreadId;
+        _drainingThreadId = thread;
+        try
+        {
+            while (true)
+            {
+                Action? job;
+                lock (_lock)
                 {
-                    return;
+                    if (_hostScheduler is not null)
+                    {
+                        return;
+                    }
+
+                    if (!_queue.TryDequeue(out job))
+                    {
+                        return;
+                    }
                 }
+                try { job(); }
+                catch (Exception ex) { UncaughtHandler(ex); }
             }
-            try { job(); }
-            catch (Exception ex) { UncaughtHandler(ex); }
+        }
+        finally
+        {
+            _drainingThreadId = outer;
         }
     }
 
