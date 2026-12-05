@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -125,22 +126,27 @@ internal static class ImageSharpFontLookup
         // the author's family.
         foreach (var candidate in EnumerateCandidates(spec.Families))
         {
-            if (TryResolveFamily(collection, aliases, candidate, style, out var family))
+            if (TryResolveFamily(collection, aliases, candidate, style, out var family)
+                && TryCreateInstance(family, style, spec, size, out var font))
             {
-                return CreateInstance(family, style, spec, size);
+                return font;
             }
         }
 
         // Last-resort fallback: prefer the bundled Open Sans (the documented
         // terminal fallback), then the first available family as a true last resort.
-        if (TryResolveFamily(collection, aliases, "Open Sans", style, out var openSans))
+        if (TryResolveFamily(collection, aliases, "Open Sans", style, out var openSans)
+            && TryCreateInstance(openSans, style, spec, size, out var openSansFont))
         {
-            return CreateInstance(openSans, style, spec, size);
+            return openSansFont;
         }
 
         foreach (var family in collection.Families)
         {
-            return CreateInstance(family, style, spec, size);
+            if (TryCreateInstance(family, style, spec, size, out var font))
+            {
+                return font;
+            }
         }
 
         throw new InvalidOperationException(
@@ -152,13 +158,22 @@ internal static class ImageSharpFontLookup
     /// variable font, moves it to the axis values in <paramref name="spec"/>.
     /// An axis the font lacks is ignored and a value outside the axis range is
     /// clamped, so <c>font-weight: 900</c> on a 100–700 font renders at 700.
+    /// Returns <c>false</c> when the font library cannot read the face, which
+    /// CSS font matching treats as a family that is not installed.
     /// </summary>
-    private static Font CreateInstance(FontFamily family, FontStyle requested, FontSpec spec, float size)
+    private static bool TryCreateInstance(FontFamily family, FontStyle requested, FontSpec spec, float size, [NotNullWhen(true)] out Font? font)
     {
-        var font = family.CreateFont(size, ResolveStyle(family, requested));
+        var style = ResolveStyle(family, requested);
+        if (!LoadableFontFaces.CanLoad(family, style))
+        {
+            font = null;
+            return false;
+        }
+
+        font = family.CreateFont(size, style);
         if (spec.Variations.Count == 0 || !font.FontMetrics.TryGetVariationAxes(out var axes))
         {
-            return font;
+            return true;
         }
 
         List<SixLabors.Fonts.FontVariation>? settings = null;
@@ -175,7 +190,12 @@ internal static class ImageSharpFontLookup
             }
         }
 
-        return settings is null ? font : new Font(font, [.. settings]);
+        if (settings is not null)
+        {
+            font = new Font(font, [.. settings]);
+        }
+
+        return true;
     }
 
     /// <summary>

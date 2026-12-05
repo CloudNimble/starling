@@ -960,7 +960,8 @@ public static class SvgImageDecoder
         ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans", "Segoe UI"];
 
     /// <summary>Resolve a font for a text run: the element's font-family (first
-    /// that the system has) at its font-size, else a common fallback.</summary>
+    /// that the system has and the font library can read) at its font-size,
+    /// else a common fallback.</summary>
     private static Font ResolveFont(XElement el, float size)
     {
         if (size <= 0)
@@ -968,30 +969,39 @@ public static class SvgImageDecoder
             size = 16f;
         }
 
-        FontFamily family = default;
-        bool found = false;
         var fam = ReadInlineProperty(el, "font-family");
         if (fam is not null)
         {
             foreach (var name in fam.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                if (SystemFonts.TryGet(name.Trim('\'', '"', ' '), out family)) { found = true; break; }
+                if (TryGetLoadableSystemFamily(name.Trim('\'', '"', ' '), out var family))
+                {
+                    return family.CreateFont(size, FontStyle.Regular);
+                }
             }
-        }
-        if (!found)
-        {
-            foreach (var name in FallbackFontFamilies)
-            {
-                if (SystemFonts.TryGet(name, out family)) { found = true; break; }
-            }
-        }
-        if (!found)
-        {
-            family = SystemFonts.Families.First();
         }
 
-        return family.CreateFont(size, FontStyle.Regular);
+        foreach (var name in FallbackFontFamilies)
+        {
+            if (TryGetLoadableSystemFamily(name, out var family))
+            {
+                return family.CreateFont(size, FontStyle.Regular);
+            }
+        }
+
+        foreach (var family in SystemFonts.Families)
+        {
+            if (LoadableFontFaces.CanLoad(family, FontStyle.Regular))
+            {
+                return family.CreateFont(size, FontStyle.Regular);
+            }
+        }
+
+        return SystemFonts.Families.First().CreateFont(size, FontStyle.Regular);
     }
+
+    private static bool TryGetLoadableSystemFamily(string name, out FontFamily family)
+        => SystemFonts.TryGet(name, out family) && LoadableFontFaces.CanLoad(family, FontStyle.Regular);
 
     /// <summary>
     /// Render a <c>&lt;text&gt;</c> element and its <c>&lt;tspan&gt;</c> runs.

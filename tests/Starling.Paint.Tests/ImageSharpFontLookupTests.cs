@@ -348,11 +348,100 @@ public sealed class ImageSharpFontLookupTests
             .Should().BeGreaterThan(0, "ASCII must shape to real glyphs once the Latin face is the representative");
     }
 
-    private static byte[] BundledOpenSansBytes()
+    /// <summary>
+    /// A family the font library lists but cannot load is unavailable, so
+    /// matching moves on to the next family. The broken family is Open Sans
+    /// with its <c>loca</c> table directory entry renamed; the collection
+    /// lists it by name and the face throws only when its tables load.
+    /// </summary>
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    public void Family_whose_face_cannot_load_is_skipped_for_the_next_family()
+    {
+        var collection = new FontCollection();
+        using (var broken = new MemoryStream(BundledOpenSansWithRenamedTable("loca"u8)))
+        {
+            collection.Add(broken);
+        }
+
+        using (var geist = new MemoryStream(BundledFontBytes("Geist-Variable.ttf")))
+        {
+            collection.Add(geist);
+        }
+
+        FontSpec[] specs =
+        [
+            new(["Open Sans", "Geist"], bold: false, italic: false),
+            new(["Open Sans", "Geist"], Bold: false, Italic: false, [new Starling.Layout.Text.FontVariation("wght", 700)]),
+        ];
+        foreach (var spec in specs)
+        {
+            var font = ImageSharpFontLookup.CreateFont(collection, spec, Size);
+
+            font.Family.Name.Should().Be("Geist");
+            TextMeasurer.MeasureAdvance("Hello", ImageSharpFontLookup.BaselineTextOptions(font)).Width
+                .Should().BeGreaterThan(0);
+        }
+    }
+
+    /// <summary>
+    /// macOS lists PingFang SC, but SixLabors.Fonts 3.2.1 cannot load
+    /// <c>PingFangUI.ttc</c>. Text that names it measures as the next family.
+    /// </summary>
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    public void Installed_family_that_cannot_load_measures_as_the_next_family()
+    {
+        if (!InstalledFamilyFailsToLoad("PingFang SC")) { Assert.Inconclusive("PingFang SC is not installed, or it loads on this host"); return; }
+
+        using var measurer = new ImageSharpTextMeasurer();
+        const string Text = "你好，世界 Hello";
+
+        measurer.MeasureWidth(Text, Size, new FontSpec(["PingFang SC", "Geist"], bold: false, italic: false))
+            .Should().Be(measurer.MeasureWidth(Text, Size, new FontSpec(["Geist"], bold: false, italic: false)));
+    }
+
+    internal static bool InstalledFamilyFailsToLoad(string name)
+    {
+        try
+        {
+            if (!SystemFonts.TryGet(name, out var family))
+            {
+                return false;
+            }
+
+            _ = family.CreateFont(Size, family.GetAvailableStyles().Span[0]).FontMetrics.UnitsPerEm;
+            return false;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return true;
+        }
+    }
+
+    private static byte[] BundledOpenSansWithRenamedTable(ReadOnlySpan<byte> table)
+    {
+        var bytes = BundledOpenSansBytes();
+        var tableCount = (bytes[4] << 8) | bytes[5];
+        for (var i = 0; i < tableCount; i++)
+        {
+            var tag = bytes.AsSpan(12 + (16 * i), 4);
+            if (tag.SequenceEqual(table))
+            {
+                "zzzz"u8.CopyTo(tag);
+            }
+        }
+
+        return bytes;
+    }
+
+    private static byte[] BundledOpenSansBytes() => BundledFontBytes("OpenSans-Regular.ttf");
+
+    private static byte[] BundledFontBytes(string fileName)
     {
         var asm = typeof(ImageSharpFontLookup).Assembly;
         var res = asm.GetManifestResourceNames()
-            .First(n => n.EndsWith("OpenSans-Regular.ttf", StringComparison.OrdinalIgnoreCase));
+            .First(n => n.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
         using var stream = asm.GetManifestResourceStream(res)!;
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
@@ -383,16 +472,7 @@ public sealed class ImageSharpFontLookupTests
     [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#src-desc")]
     public void Registry_rejects_font_whose_glyph_tables_cannot_be_read()
     {
-        var bytes = BundledOpenSansBytes();
-        var tableCount = (bytes[4] << 8) | bytes[5];
-        for (var i = 0; i < tableCount; i++)
-        {
-            var tag = bytes.AsSpan(12 + (16 * i), 4);
-            if (tag.SequenceEqual("glyf"u8))
-            {
-                "zzzz"u8.CopyTo(tag);
-            }
-        }
+        var bytes = BundledOpenSansWithRenamedTable("glyf"u8);
 
         using var registry = new FontFaceRegistry();
 

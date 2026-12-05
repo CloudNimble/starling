@@ -74,6 +74,18 @@ public sealed class SvgConformanceMaskingTextFiltersTests
         SvgRaster.AnyOpaque(img).Should().BeTrue("the text must produce glyph pixels");
     }
 
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-style-matching")]
+    [SpecFact]
+    public void Text_in_an_installed_family_that_cannot_load_draws_with_the_next_family()
+    {
+        if (!ImageSharpFontLookupTests.InstalledFamilyFailsToLoad("PingFang SC")) { Assert.Inconclusive("PingFang SC is not installed, or it loads on this host"); return; }
+
+        using var img = SvgRaster.Decode(
+            "<svg width='80' height='30' viewBox='0 0 80 30'>" +
+            "<text x='4' y='22' font-size='20' fill='black' style=\"font-family: 'PingFang SC', Arial\">Hi</text></svg>");
+        SvgRaster.AnyOpaque(img).Should().BeTrue("the text must draw with the next family");
+    }
+
     [Spec("svg11", U, section: "text.html#TSpanElement")]
     [SpecFact]
     public void Tspan_positions_a_run_within_text()

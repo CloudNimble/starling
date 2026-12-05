@@ -22,7 +22,6 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
     private readonly IFontFallbackResolver _system;
     private readonly IReadOnlyList<FontFamily> _installed;
     private readonly ConcurrentDictionary<(int CodePoint, FontStyle Style), FontFamily?> _resolved = new();
-    private readonly ConcurrentDictionary<(string Family, FontStyle Style), bool> _unloadable = new();
 
     // Families that resolved an earlier code point are tried before the full
     // list, so a run of one script stays in one face and skips the search.
@@ -114,7 +113,7 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
 
     private Coverage Check(FontFamily family, CodePoint codePoint, FontStyle requested)
     {
-        if (!TryPickStyle(family, requested, out var style) || _unloadable.ContainsKey((family.Name, style)))
+        if (!TryPickStyle(family, requested, out var style) || !LoadableFontFaces.CanLoad(family, style))
         {
             return Coverage.Unusable;
         }
@@ -135,7 +134,6 @@ internal sealed class SystemFontFallback : IFontFallbackResolver
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _unloadable.TryAdd((family.Name, style), true);
             return Coverage.Unusable;
         }
     }
