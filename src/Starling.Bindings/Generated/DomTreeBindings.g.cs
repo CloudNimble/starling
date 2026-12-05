@@ -174,6 +174,10 @@ internal static partial class DomTreeBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "className").ClassName), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "className").ClassName = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "classList", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "classList").ClassList), "value", value));
+        IdlInterfaces.Accessor(realm, prototype, "slot", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "slot").Slot = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>
+            ElementAssignedSlot(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "assignedSlot"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "attributes", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "attributes").Attributes));
         IdlInterfaces.Getter(realm, prototype, "children", thisValue =>
@@ -347,6 +351,15 @@ internal static partial class DomTreeBindings
             self.ReplaceChildren(arg0);
             return JsValue.Undefined;
         });
+        IdlInterfaces.Operation(realm, prototype, "moveBefore", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "moveBefore");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "moveBefore");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "moveBefore", "Node", 2);
+            var arg1 = IdlMarshal.NullableInterface<Node>(realm, args, 1, "moveBefore", "Node");
+            self.MoveBefore(arg0, arg1);
+            return JsValue.Undefined;
+        });
         IdlInterfaces.Operation(realm, prototype, "querySelector", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "querySelector");
@@ -489,6 +502,15 @@ internal static partial class DomTreeBindings
             self.ReplaceChildren(arg0);
             return JsValue.Undefined;
         });
+        IdlInterfaces.Operation(realm, prototype, "moveBefore", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "moveBefore");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "moveBefore");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "moveBefore", "Node", 2);
+            var arg1 = IdlMarshal.NullableInterface<Node>(realm, args, 1, "moveBefore", "Node");
+            self.MoveBefore(arg0, arg1);
+            return JsValue.Undefined;
+        });
         IdlInterfaces.Operation(realm, prototype, "querySelector", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "querySelector");
@@ -592,6 +614,8 @@ internal static partial class DomTreeBindings
     private static void InstallText(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Text");
+        IdlInterfaces.Getter(realm, prototype, "assignedSlot", thisValue =>
+            TextAssignedSlot(realm, IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "assignedSlot"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "wholeText", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Text>(realm, thisValue, "Text", "wholeText").WholeText));
         IdlInterfaces.Operation(realm, prototype, "splitText", 1, (thisValue, args) =>
@@ -643,6 +667,15 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "replaceChildren");
             var arg0 = IdlMarshal.NodeOrStringArgs(realm, self, args, 0);
             self.ReplaceChildren(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "moveBefore", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "moveBefore");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "moveBefore");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "moveBefore", "Node", 2);
+            var arg1 = IdlMarshal.NullableInterface<Node>(realm, args, 1, "moveBefore", "Node");
+            self.MoveBefore(arg0, arg1);
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, prototype, "querySelector", 1, (thisValue, args) =>
@@ -730,7 +763,11 @@ internal static partial class DomTreeBindings
         return new GetRootNodeOptions(Composed: composed);
     }
 
+    private static partial JsValue ElementAssignedSlot(JsRealm realm, Element self, JsObject wrapper);
+
     private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsObject wrapper, string @qualifiedName, string @value);
 
     private static partial JsValue ElementAttachShadow(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue TextAssignedSlot(JsRealm realm, Text self, JsObject wrapper);
 }

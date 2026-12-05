@@ -260,6 +260,7 @@ public static class WindowBinding
         GeometryBindings.InstallWindow(realm);
         SvgBindings.Install(realm);
         DomParsingBindings.Install(realm);
+        DomParsingBindings.InstallParseHtmlUnsafe(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
         CanvasBindings.Install(realm, options.CanvasHost);
 

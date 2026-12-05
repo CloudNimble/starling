@@ -20,6 +20,7 @@ internal static partial class IntersectionObservationBindings
         }
 
         InstallIntersectionObserver(realm);
+        InstallIntersectionObserverEntry(realm);
     }
 
     private static void InstallIntersectionObserver(JsRealm realm)
@@ -59,6 +60,27 @@ internal static partial class IntersectionObservationBindings
         });
     }
 
+    private static void InstallIntersectionObserverEntry(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<IntersectionObserverEntry>(realm, "IntersectionObserverEntry", null, 1, args => ConstructIntersectionObserverEntry(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "time", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "time").Time));
+        IdlInterfaces.Getter(realm, prototype, "rootBounds", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "rootBounds").RootBounds));
+        IdlInterfaces.Getter(realm, prototype, "boundingClientRect", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "boundingClientRect").BoundingClientRect));
+        IdlInterfaces.Getter(realm, prototype, "intersectionRect", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "intersectionRect").IntersectionRect));
+        IdlInterfaces.Getter(realm, prototype, "isIntersecting", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "isIntersecting").IsIntersecting));
+        IdlInterfaces.Getter(realm, prototype, "isVisible", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "isVisible").IsVisible));
+        IdlInterfaces.Getter(realm, prototype, "intersectionRatio", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "intersectionRatio").IntersectionRatio));
+        IdlInterfaces.Getter(realm, prototype, "target", thisValue =>
+            IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<IntersectionObserverEntry>(realm, thisValue, "IntersectionObserverEntry", "target").Target));
+    }
+
     internal sealed class IntersectionObserverCallbackAdapter(JsRealm context, JsValue value) : IdlCallbackFunction(context, value, "IntersectionObserverCallback")
     {
         internal void InvokeAndReport(JsValue thisValue, JsValue[] @entries, IntersectionObserver @observer)
@@ -77,4 +99,6 @@ internal static partial class IntersectionObservationBindings
     private static partial JsValue IntersectionObserverTakeRecords(JsRealm realm, IntersectionObserver self, JsObject wrapper);
 
     private static partial Func<IntersectionObserver> ConstructIntersectionObserver(JsRealm realm, IntersectionObserverCallbackAdapter @callback, JsValue @options);
+
+    private static partial Func<IntersectionObserverEntry> ConstructIntersectionObserverEntry(JsRealm realm, JsValue[] args);
 }

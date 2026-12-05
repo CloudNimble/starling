@@ -1706,9 +1706,23 @@ public sealed partial class StarlingEngine
         }
 
         var label = script.IsInline ? "<inline>" : (script.BaseUrl?.ToString() ?? "<unknown>");
+        var markup = Html.DynamicMarkupInsertion.For(s.Document);
         try
         {
-            s.Session.RunClassicScript(script.Source, label, script.Element);
+            // HTML §13.2.6.4.8: a parser-blocking script runs with the insertion
+            // point just after it. Async and defer scripts are external and run
+            // with no insertion point, where document.write does nothing.
+            if (script.Disposition == ScriptDisposition.None)
+            {
+                using var parserScript = markup.EnterPageParserScript(script.Element, external: !script.IsInline);
+                s.Session.RunClassicScript(script.Source, label, script.Element);
+            }
+            else
+            {
+                using var external = markup.EnterExternalScript();
+                s.Session.RunClassicScript(script.Source, label, script.Element);
+            }
+
             StarlingTelemetry.Counter("engine.script.ok", 1);
         }
         catch (ScriptThrow ex)

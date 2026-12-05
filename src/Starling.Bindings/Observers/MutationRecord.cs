@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Js.Runtime;
 
@@ -40,34 +41,61 @@ internal static partial class MutationObservationBindings
 
     private static JsValue[] WrapRecords(JsRealm realm, IReadOnlyList<MutationRecord> records)
     {
-        JsValue WrapNode(Node? n) => n is null ? JsValue.Null : JsValue.Object(DomWrappers.Wrap(realm, n));
         var batch = new JsValue[records.Count];
-        for (int i = 0; i < records.Count; i++)
+        for (var i = 0; i < records.Count; i++)
         {
-            var record = records[i];
-            var children = record as MutationRecord.Children;
-            var attribute = record as MutationRecord.Attribute;
-            var r = new JsObject(realm.MutationRecordPrototype);
-            void Set(string name, JsValue value) => r.DefineOwnProperty(name, PropertyDescriptor.Data(value, writable: false, enumerable: true, configurable: true));
-            Set("type", JsValue.String(record switch
-            {
-                MutationRecord.Children => "childList",
-                MutationRecord.Attribute => "attributes",
-                MutationRecord.Data => "characterData",
-                _ => throw new InvalidOperationException()
-            }));
-            Set("target", WrapNode(record.Target));
-            Set("addedNodes", IdlMarshal.WrapNodeArray(realm, children?.Added ?? []));
-            Set("removedNodes", IdlMarshal.WrapNodeArray(realm, children?.Removed ?? []));
-            Set("previousSibling", WrapNode(children?.Previous));
-            Set("nextSibling", WrapNode(children?.Next));
-            Set("attributeName", IdlMarshal.WrapString(attribute?.Name));
-            Set("attributeNamespace", JsValue.Null);
-            Set("oldValue", IdlMarshal.WrapString(attribute?.OldValue ?? (record as MutationRecord.Data)?.OldValue));
-            batch[i] = JsValue.Object(r);
+            batch[i] = IdlInterfaces.Wrap(realm, records[i]);
         }
+
         return batch;
     }
+
+    // [SameObject] NodeLists, created on first read. A record is wrapped in one realm only.
+    private static readonly ConditionalWeakTable<MutationRecord, NodeLists> RecordNodeLists = new();
+
+    private sealed record NodeLists(JsValue Added, JsValue Removed);
+
+    private static NodeLists ListsOf(JsRealm realm, MutationRecord record) =>
+        RecordNodeLists.GetValue(record, r =>
+        {
+            var children = r as MutationRecord.Children;
+            IReadOnlyList<Node> added = children?.Added ?? [];
+            IReadOnlyList<Node> removed = children?.Removed ?? [];
+            return new NodeLists(NodeBindings.BuildNodeList(realm, () => added), NodeBindings.BuildNodeList(realm, () => removed));
+        });
+
+    private static partial JsValue MutationRecordType(JsRealm realm, MutationRecord self, JsObject wrapper) => JsValue.String(self switch
+    {
+        MutationRecord.Children => "childList",
+        MutationRecord.Attribute => "attributes",
+        MutationRecord.Data => "characterData",
+        _ => throw new InvalidOperationException("Unknown mutation record."),
+    });
+
+    private static partial JsValue MutationRecordAddedNodes(JsRealm realm, MutationRecord self, JsObject wrapper) => ListsOf(realm, self).Added;
+
+    private static partial JsValue MutationRecordRemovedNodes(JsRealm realm, MutationRecord self, JsObject wrapper) => ListsOf(realm, self).Removed;
+
+    private static partial JsValue MutationRecordPreviousSibling(JsRealm realm, MutationRecord self, JsObject wrapper) =>
+        IdlMarshal.Wrap(realm, (self as MutationRecord.Children)?.Previous);
+
+    private static partial JsValue MutationRecordNextSibling(JsRealm realm, MutationRecord self, JsObject wrapper) =>
+        IdlMarshal.Wrap(realm, (self as MutationRecord.Children)?.Next);
+
+    private static partial JsValue MutationRecordAttributeName(JsRealm realm, MutationRecord self, JsObject wrapper) =>
+        IdlMarshal.WrapString((self as MutationRecord.Attribute)?.Name);
+
+    // The DOM reports attribute changes by local name only, so no record
+    // carries a namespace.
+    private static partial JsValue MutationRecordAttributeNamespace(JsRealm realm, MutationRecord self, JsObject wrapper) => JsValue.Null;
+
+    private static partial JsValue MutationRecordOldValue(JsRealm realm, MutationRecord self, JsObject wrapper) => IdlMarshal.WrapString(self switch
+    {
+        MutationRecord.Attribute attribute => attribute.OldValue,
+        MutationRecord.Data data => data.OldValue,
+        _ => null,
+    });
+
     private static MutationObserverInit ParseOptions(JsRealm realm, JsValue raw)
     {
         if (!raw.IsObject)

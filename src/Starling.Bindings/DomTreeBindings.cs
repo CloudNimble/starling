@@ -63,4 +63,24 @@ internal static partial class DomTreeBindings
             Serializable = serializable,
         }));
     }
+
+    /// <summary>CSS Shadow Parts §4.3 <c>Element.part</c>. Its setter is
+    /// [PutForwards=value], which the generator does not emit.</summary>
+    internal static void InstallPart(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        IdlInterfaces.Accessor(realm, prototype, "part",
+            thisValue => IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "part").Part),
+            (thisValue, value) =>
+            {
+                var part = IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "part").Part);
+                AbstractOperations.Set(realm.ActiveVm, part.AsObject, "value", value);
+            });
+    }
+
+    private static partial JsValue ElementAssignedSlot(JsRealm realm, Element self, JsObject wrapper) =>
+        IdlMarshal.Wrap(realm, self.AssignedSlot);
+
+    private static partial JsValue TextAssignedSlot(JsRealm realm, Text self, JsObject wrapper) =>
+        IdlMarshal.Wrap(realm, self.AssignedSlot);
 }

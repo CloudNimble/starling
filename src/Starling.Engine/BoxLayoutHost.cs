@@ -619,6 +619,38 @@ internal sealed class BoxLayoutHost : ILayoutHost
         _scrollState.WriteRoot(x, y);
     }
 
+    public IReadOnlyList<Element> HitTestAll(double x, double y)
+    {
+        EnsureFresh("elementsFromPoint");
+        if (_root is null)
+        {
+            return [];
+        }
+
+        var scroll = _scrollState?.Root ?? default;
+        var boxes = BoxHitTester.HitTestAll(_root, x + scroll.OffsetX, y + scroll.OffsetY, scroll.OffsetX, scroll.OffsetY,
+            _scrollState is null ? null : _scrollState.GetOffset, _scrollState is null ? null : _scrollState.GetStickyShift);
+        var elements = new List<Element>();
+        var seen = new HashSet<Element>(ReferenceEqualityComparer.Instance);
+        foreach (var hit in boxes)
+        {
+            for (var box = hit; box is not null; box = box.Parent)
+            {
+                if (box.Element is { } element)
+                {
+                    if (seen.Add(element))
+                    {
+                        elements.Add(element);
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return elements;
+    }
+
     public Element? HitTest(double x, double y)
     {
         EnsureFresh("elementFromPoint");
