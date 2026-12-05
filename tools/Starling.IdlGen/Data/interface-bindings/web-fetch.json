@@ -6,15 +6,13 @@
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
+  "namespaces": ["Starling.Net.Fetch"],
   "escapeHatches": [
-    "Request.constructor", "Request.signal", "Request.redirect", "Request.mode", "Request.credentials",
-    "Request.json",
-    "Response.constructor", "Response.type", "Response.body", "Response.clone",
-    "Response.json"
+    "Request.constructor", "Request.destination", "Request.referrerPolicy", "Request.mode", "Request.credentials", "Request.cache",
+    "Request.signal", "Request.duplex", "Request.clone",
+    "Request.body", "Request.bodyUsed", "Request.arrayBuffer", "Request.blob", "Request.bytes", "Request.formData", "Request.json", "Request.text",
+    "Response.constructor", "Response.static.error", "Response.static.redirect", "Response.static.json", "Response.type", "Response.clone",
+    "Response.body", "Response.bodyUsed", "Response.arrayBuffer", "Response.blob", "Response.bytes", "Response.formData", "Response.json", "Response.text"
   ],
-  "notImplemented": [
-    "Request.destination", "Request.referrer", "Request.referrerPolicy", "Request.cache", "Request.integrity",
-    "Request.keepalive", "Request.isReloadNavigation", "Request.isHistoryNavigation", "Request.duplex", "Request.clone", "Request.body", "Request.bytes",
-    "Response.static.error", "Response.static.redirect", "Response.static.json", "Response.bytes"
-  ]
+  "notImplemented": []
 }

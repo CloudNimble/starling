@@ -1,6 +1,19 @@
 using System.Collections;
+using Starling.Net.Fetch;
 
 namespace Starling.Net.Http;
+
+/// <summary>The guard of a <c>Headers</c> object (Fetch Standard §5.1). It
+/// limits what <see cref="HttpHeaders.Append"/>, <see cref="HttpHeaders.Set"/>
+/// and <see cref="HttpHeaders.Delete"/> may change.</summary>
+public enum HeadersGuard
+{
+    None,
+    Request,
+    RequestNoCors,
+    Response,
+    Immutable,
+}
 
 /// <summary>
 /// Order-preserving, case-insensitive HTTP header collection. A name may appear
@@ -18,6 +31,11 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
     private IReadOnlyList<KeyValuePair<string, string>>? _entries;
 
     public int Count => _items.Count;
+
+    /// <summary>The guard of the script <c>Headers</c> object. Only
+    /// <see cref="Append"/>, <see cref="Set"/> and <see cref="Delete"/> apply
+    /// it; <see cref="Clone"/> returns a copy with no guard.</summary>
+    public HeadersGuard Guard { get; set; }
 
     /// <summary>Fetch's sorted, combined view. Set-Cookie fields remain separate.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> Entries => _entries ??= SortedEntries().AsReadOnly();
@@ -48,12 +66,66 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
         return copy;
     }
 
-    public void Append(string name, string value) => Add(name, NormalizeValue(value));
+    /// <summary>Fetch "append" for a <c>Headers</c> object: the guard may
+    /// ignore the header, and an immutable guard throws.</summary>
+    public void Append(string name, string value)
+    {
+        ValidateName(name);
+        value = NormalizeValue(value);
+        if (!GuardAllows(name, value))
+        {
+            return;
+        }
+
+        if (Guard == HeadersGuard.RequestNoCors)
+        {
+            var current = Get(name);
+            if (!FetchHeaderRules.IsNoCorsSafelistedRequestHeader(name, current is null ? value : current + ", " + value))
+            {
+                return;
+            }
+        }
+
+        Add(name, value);
+        RemovePrivilegedNoCorsHeaders();
+    }
 
     public void Delete(string name)
     {
         ValidateName(name);
+        if (!GuardAllows(name, ""))
+        {
+            return;
+        }
+
+        if (Guard == HeadersGuard.RequestNoCors && !FetchHeaderRules.IsNoCorsSafelistedRequestHeaderName(name)
+            && !name.Equals("range", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         RemoveAll(name);
+        RemovePrivilegedNoCorsHeaders();
+    }
+
+    /// <summary>Fetch "validate" after the name and value checks: false when
+    /// the guard ignores the change.</summary>
+    private bool GuardAllows(string name, string value) => Guard switch
+    {
+        HeadersGuard.Immutable => throw new InvalidHeaderException("The headers are immutable."),
+        HeadersGuard.Request => !FetchHeaderRules.IsForbiddenRequestHeader(name, value),
+        HeadersGuard.Response => !FetchHeaderRules.IsForbiddenResponseHeaderName(name),
+        _ => true,
+    };
+
+    // Range is the only privileged no-CORS request-header, and script cannot
+    // add it to a no-cors request.
+    private void RemovePrivilegedNoCorsHeaders()
+    {
+        if (Guard == HeadersGuard.RequestNoCors)
+        {
+            RemoveAll("range");
+        }
     }
 
     public bool Has(string name)
@@ -91,12 +163,25 @@ public sealed class HttpHeaders : IEnumerable<KeyValuePair<string, string>>
         _entries = null;
     }
 
+    /// <summary>Fetch "set": replaces every field of <paramref name="name"/>.
+    /// The guard applies as for <see cref="Append"/>.</summary>
     public void Set(string name, string value)
     {
         ValidateName(name);
         value = NormalizeValue(value);
+        if (!GuardAllows(name, value))
+        {
+            return;
+        }
+
+        if (Guard == HeadersGuard.RequestNoCors && !FetchHeaderRules.IsNoCorsSafelistedRequestHeader(name, value))
+        {
+            return;
+        }
+
         RemoveAll(name);
         _items.Add(new(name, value));
+        RemovePrivilegedNoCorsHeaders();
     }
 
     public bool Contains(string name) => IndexOf(name) >= 0;

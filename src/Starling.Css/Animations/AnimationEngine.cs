@@ -216,14 +216,14 @@ public sealed class AnimationEngine
     /// <paramref name="element"/>; when it returns null, the keyframe declaration is
     /// invalid and is skipped.</summary>
     public CssValue? GetEffective(Element element, PropertyId property, Func<CssValue, CssValue?>? resolve)
-        => Document.Sample(element, property, underlying: null, resolve);
+        => Document.Sample(element, pseudoElement: null, property, underlying: null, resolve);
 
     /// <summary>Returns the value of <paramref name="property"/> after every
     /// CSS and script animation on <paramref name="element"/> composites over
     /// <paramref name="underlying"/>, or null if no animation affects it. A
     /// keyframe missing at offset 0 or 1 takes the underlying value.</summary>
     public CssValue? GetEffective(Element element, PropertyId property, CssValue underlying, Func<CssValue, CssValue?>? resolve)
-        => Document.Sample(element, property, underlying, resolve);
+        => Document.Sample(element, pseudoElement: null, property, underlying, resolve);
 
     /// <summary>
     /// Enumerate the distinct <see cref="PropertyId"/>s currently targeted by
@@ -231,7 +231,7 @@ public sealed class AnimationEngine
     /// sequence if the element has no animations or none of their
     /// keyframes touch a recognised property.
     /// </summary>
-    public IEnumerable<PropertyId> ActiveProperties(Element element) => Document.AnimatedProperties(element);
+    public IEnumerable<PropertyId> ActiveProperties(Element element) => Document.AnimatedProperties(element, pseudoElement: null);
 
     /// <summary>
     /// True when at least one animation on <paramref name="element"/>

@@ -1,0 +1,19 @@
+{
+  "name": "TrustedTypes",
+  "interfaces": [
+    { "name": "TrustedHTML", "implementation": "TrustedHtml" },
+    { "name": "TrustedScript", "implementation": "TrustedScript" },
+    { "name": "TrustedScriptURL", "implementation": "TrustedScriptUrl" },
+    { "name": "TrustedTypePolicyFactory", "implementation": "TrustedTypePolicyFactory" },
+    { "name": "TrustedTypePolicy", "implementation": "TrustedTypePolicy" }
+  ],
+  "extensions": [],
+  "implementedAs": { "TrustedTypePolicyFactory.emptyHTML": "EmptyHtml" },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "TrustedTypePolicyFactory.createPolicy", "TrustedTypePolicyFactory.isHTML", "TrustedTypePolicyFactory.isScript",
+    "TrustedTypePolicyFactory.isScriptURL", "TrustedTypePolicyFactory.getAttributeType", "TrustedTypePolicyFactory.getPropertyType",
+    "TrustedTypePolicy.createHTML", "TrustedTypePolicy.createScript", "TrustedTypePolicy.createScriptURL"
+  ],
+  "notImplemented": []
+}

@@ -129,7 +129,8 @@ internal sealed class BoxTreeBuilder
     private bool KeepsStaticStyle(Element element, CascadeCache cache, double nowMs, out ComputedStyle staticStyle)
     {
         staticStyle = _style.Compute(element, context: null, cache);
-        return ReferenceEquals(_style.Compositor.Compose(element, staticStyle, nowMs), staticStyle);
+        return ReferenceEquals(_style.Compositor.Compose(element, staticStyle, nowMs), staticStyle)
+            && !_style.Compositor.AnimatesPseudoElement(element);
     }
 
     // Visits the elements BuildChildren and BuildElementInto compute a style
@@ -1199,8 +1200,8 @@ internal sealed class BoxTreeBuilder
     /// <summary>
     /// Build a <c>&lt;canvas&gt;</c> as a replaced <see cref="ImageBox"/> whose
     /// natural size is its <c>width</c> and <c>height</c> attributes, 300 by
-    /// 150 by default (HTML §4.12.5). Its bitmap is not drawn and its
-    /// children are fallback content, so they get no boxes.
+    /// 150 by default (HTML §4.12.5). Paint reads its bitmap from the
+    /// element's context. Its children are fallback content, so they get no boxes.
     /// </summary>
     private void BuildCanvas(Element canvas, ComputedStyle style, Box.Box parentBox)
     {
@@ -1449,6 +1450,8 @@ internal sealed class BoxTreeBuilder
         {
             return;
         }
+
+        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
 
         // `display: none` on the pseudo suppresses it entirely.
         if (DisplayKeyword(pseudoStyle) == "none")

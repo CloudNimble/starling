@@ -8,34 +8,40 @@ namespace Starling.Js.Hosting;
 /// value owned by the bindings; this module never reads it.</summary>
 public class PerformanceEntry
 {
-    internal PerformanceEntry(string name, string entryType, double startTime, double duration, object? detail)
+    private readonly double _duration;
+
+    internal PerformanceEntry(string name, string entryType, double startTime, double duration, object? detail, long navigationId)
     {
         Name = name;
         EntryType = entryType;
         StartTime = startTime;
-        Duration = duration;
+        _duration = duration;
         Detail = detail;
+        NavigationId = navigationId;
     }
 
     public string Name { get; }
     public string EntryType { get; }
     public double StartTime { get; }
-    public double Duration { get; }
+    public virtual double Duration => _duration;
     public object? Detail { get; }
+
+    /// <summary>The current navigation id of the global when the entry was created.</summary>
+    public long NavigationId { get; }
 }
 
 public sealed class PerformanceMark : PerformanceEntry
 {
-    public PerformanceMark(string name, double startTime, object? detail)
-        : base(name, "mark", startTime, 0, detail)
+    internal PerformanceMark(string name, double startTime, object? detail, long navigationId)
+        : base(name, "mark", startTime, 0, detail, navigationId)
     {
     }
 }
 
 public sealed class PerformanceMeasure : PerformanceEntry
 {
-    internal PerformanceMeasure(string name, double startTime, double duration, object? detail)
-        : base(name, "measure", startTime, duration, detail)
+    internal PerformanceMeasure(string name, double startTime, double duration, object? detail, long navigationId)
+        : base(name, "measure", startTime, duration, detail, navigationId)
     {
     }
 }
@@ -121,23 +127,16 @@ public sealed class PerformanceObserver
 
 /// <summary>The performance entry buffer and registered observers of one
 /// global object (Performance Timeline 2 §2), with User Timing 3 marks and
-/// measures.</summary>
+/// measures and the Navigation Timing 2 entry.</summary>
 public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> queueTask)
 {
     /// <summary>The entry types the engine produces, in alphabetical order.</summary>
-    public static IReadOnlyList<string> SupportedEntryTypes { get; } = ["mark", "measure"];
+    public static IReadOnlyList<string> SupportedEntryTypes { get; } = ["mark", "measure", "navigation"];
 
     internal static readonly FrozenSet<string> SupportedEntryTypeSet = SupportedEntryTypes.ToFrozenSet(StringComparer.Ordinal);
 
     // User Timing 3 §4.1 step 1.1: the PerformanceTiming attribute names.
-    private static readonly FrozenSet<string> TimingAttributes = new[]
-    {
-        "navigationStart", "unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd",
-        "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart", "connectEnd",
-        "secureConnectionStart", "requestStart", "responseStart", "responseEnd",
-        "domLoading", "domInteractive", "domContentLoadedEventStart", "domContentLoadedEventEnd",
-        "domComplete", "loadEventStart", "loadEventEnd",
-    }.ToFrozenSet(StringComparer.Ordinal);
+    private static readonly FrozenSet<string> TimingAttributes = PerformanceTiming.AttributeNames.ToFrozenSet(StringComparer.Ordinal);
 
     private readonly List<PerformanceEntry> _entries = [];
     private readonly List<PerformanceObserver> _observers = [];
@@ -155,6 +154,10 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
 
     public double Now() => clock.Now();
 
+    /// <summary>Performance Timeline 2 §3: the current navigation id, a random
+    /// integer from 100 to 10000.</summary>
+    public long NavigationId { get; } = Random.Shared.Next(100, 10001);
+
     /// <summary>User Timing 3 §4.1: a mark that is not stored.</summary>
     /// <exception cref="DomException">SyntaxError: the name is a
     /// PerformanceTiming attribute.</exception>
@@ -171,7 +174,7 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
             throw new ArgumentOutOfRangeException(nameof(startTime), "PerformanceMark: startTime must not be negative.");
         }
 
-        return new PerformanceMark(name, startTime ?? clock.Now(), detail);
+        return new PerformanceMark(name, startTime ?? clock.Now(), detail, NavigationId);
     }
 
     /// <summary>User Timing 3 §3.1.1: create and queue a mark.</summary>
@@ -206,7 +209,7 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
         double startTime = start is { } s ? Convert(s)
             : duration is { } d && end is not null ? endTime - d
             : 0;
-        var measure = new PerformanceMeasure(name, startTime, endTime - startTime, detail);
+        var measure = new PerformanceMeasure(name, startTime, endTime - startTime, detail, NavigationId);
         Queue(measure);
         return measure;
     }
@@ -224,8 +227,14 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
         }
         if (TimingAttributes.Contains(markName))
         {
-            // Every legacy timing field reads the navigation start.
-            return 0;
+            var timing = clock.Timing;
+            var end = timing[markName]!.Value;
+            if (end == 0)
+            {
+                throw DomException.Create("InvalidAccessError", $"performance.measure: '{markName}' has not happened.");
+            }
+
+            return end - timing.NavigationStart;
         }
         for (var i = _entries.Count - 1; i >= 0; i--)
         {
@@ -245,6 +254,16 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
     public IReadOnlyList<PerformanceEntry> GetEntries() => Filter(_entries, null, null);
     public IReadOnlyList<PerformanceEntry> GetEntriesByType(string type) => Filter(_entries, null, type);
     public IReadOnlyList<PerformanceEntry> GetEntriesByName(string name, string? type) => Filter(_entries, name, type);
+
+    /// <summary>Navigation Timing 2 §3.1 "queue the navigation timing entry",
+    /// once the load event finished.</summary>
+    public void QueueNavigationEntry()
+    {
+        if (!_entries.Contains(clock.NavigationEntry))
+        {
+            Queue(clock.NavigationEntry);
+        }
+    }
 
     public void Disconnect(PerformanceObserver observer)
     {
@@ -278,7 +297,9 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
     // §5.3.
     internal void QueueObserverTask()
     {
-        if (_taskQueued)
+        // With no observer the task would do nothing, and queuing it would
+        // still hold the page's settling for a clock step.
+        if (_taskQueued || _observers.Count == 0)
         {
             return;
         }

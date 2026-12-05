@@ -333,21 +333,19 @@ public static class CalcEvaluator
         return left;
     }
 
+    // A run of signs is read in a loop because its length comes from the page.
+    // Two negations cancel, so the run reduces to at most one negate node.
     private static CalcNode ParseUnary(Stream s)
     {
-        var peek = s.Peek();
-        if (peek is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '-' } })
+        bool negate = false;
+        while (s.Peek() is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '-' or '+' } sign })
         {
             s.Read();
-            var operand = ParseUnary(s);
-            return new CalcNegate(operand);
+            negate ^= sign.Delimiter == '-';
         }
-        if (peek is CssTokenValue { Token: { Type: CssTokenType.Delim, Delimiter: '+' } })
-        {
-            s.Read();
-            return ParseUnary(s);
-        }
-        return ParsePrimary(s);
+
+        var operand = ParsePrimary(s);
+        return negate ? new CalcNegate(operand) : operand;
     }
 
     private static CalcNode ParsePrimary(Stream s)

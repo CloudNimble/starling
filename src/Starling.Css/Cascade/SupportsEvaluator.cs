@@ -167,6 +167,18 @@ public static class SupportsEvaluator
             return true;
         }
 
+        return IsSupportedValue(name, valueTokens);
+    }
+
+    /// <summary>Whether <paramref name="value"/> is a supported value of the
+    /// standard property <paramref name="name"/>. Whitespace between top-level
+    /// component values is ignored.</summary>
+    internal static bool IsSupportedDeclaration(string name, IReadOnlyList<CssComponentValue> value) =>
+        IsSupportedValue(name, StripWhitespace(value));
+
+    private static bool IsSupportedValue(string name, List<CssComponentValue> valueTokens)
+    {
+
         // Try the property registry — yields longhands for shorthands like `margin`.
         // CSS Conditional 5 §2.2: the declaration is "supported" only when the
         // value is actually valid for the property, not merely tokenizable.

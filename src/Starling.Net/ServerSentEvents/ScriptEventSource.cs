@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Common;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -36,8 +37,6 @@ public abstract record EventSourceEvent
 /// </summary>
 public sealed class ScriptEventSource
 {
-    private const int MaxRedirects = 20;
-
     // The standard leaves the initial reconnection time to the user agent and
     // suggests a few seconds.
     private const long DefaultReconnectionMs = 3000;
@@ -107,16 +106,17 @@ public sealed class ScriptEventSource
                 Opened? opened;
                 using (Interlocked.Exchange(ref firstRequest!, null) ?? host.TrackPending())
                 {
-                    opened = await OpenAsync(host.Client, origin, parser.LastEventId, ct).ConfigureAwait(false);
+                    var opening = await OpenAsync(host.Client, origin, parser.LastEventId, ct).ConfigureAwait(false);
+                    if (opening is Opening.Failed)
+                    {
+                        PostFail(host, dispatch);
+                        return;
+                    }
+
+                    opened = opening as Opened;
                     if (opened is null)
                     {
                         PostReestablish(host, dispatch);
-                    }
-                    else if (!opened.Accepted)
-                    {
-                        await opened.Response.DisposeAsync().ConfigureAwait(false);
-                        PostFail(host, dispatch);
-                        return;
                     }
                     else
                     {
@@ -156,7 +156,7 @@ public sealed class ScriptEventSource
             try
             {
                 int read;
-                while ((read = await opened.Response.Body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                while ((read = await opened.Body.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
                 {
                     parser.Feed(buffer.AsSpan(0, read), items);
                     foreach (var item in items)
@@ -221,71 +221,65 @@ public sealed class ScriptEventSource
         dispatch(new EventSourceEvent.Errored());
     });
 
-    /// <summary>A response to announce or, when not <paramref name="Accepted"/>,
-    /// to fail the connection on.</summary>
-    private sealed record Opened(HttpStreamResponse Response, string Origin, bool Accepted);
+    /// <summary>The result of one attempt to open the stream.</summary>
+    private abstract record Opening
+    {
+        /// <summary>The connection fails and is not reestablished.</summary>
+        public sealed record Failed : Opening;
 
-    /// <summary>Fetches the stream in CORS mode and follows redirects. Returns
-    /// null for a network error. A failed CORS check, a status other than 200
-    /// or another content type gives a response that is not accepted.</summary>
+        /// <summary>The transport failed; the connection is reestablished.</summary>
+        public sealed record Retry : Opening;
+    }
+
+    /// <summary>An accepted response to announce and read.</summary>
+    private sealed record Opened(NetworkResponse Response, Stream Body, string Origin) : Opening;
+
+    /// <summary>Fetches the stream in CORS mode and follows redirects. A
+    /// refused request, a status other than 200 or another content type fails
+    /// the connection.</summary>
     /// <remarks>The credentials mode is "include" with <see cref="WithCredentials"/>
     /// and "same-origin" otherwise, so a cross-origin request without it sends
     /// and stores no cookies.</remarks>
-    private async Task<Opened?> OpenAsync(StarlingHttpClient client, string documentOrigin, string lastEventId, CancellationToken ct)
+    private async Task<Opening> OpenAsync(StarlingHttpClient client, string documentOrigin, string lastEventId, CancellationToken ct)
     {
-        var url = _url;
-        var requestOrigin = documentOrigin;
-        for (var hop = 0; hop <= MaxRedirects; hop++)
+        var headers = new HttpHeaders();
+        headers.Set("Accept", "text/event-stream");
+        if (lastEventId.Length > 0)
         {
-            var urlOrigin = UrlComponents.Origin(url);
-            var crossOrigin = requestOrigin == "null" || urlOrigin != requestOrigin;
-            var credentials = WithCredentials || !crossOrigin;
-            var headers = new HttpHeaders();
-            headers.Set("Accept", "text/event-stream");
-            if (lastEventId.Length > 0)
-            {
-                headers.Set("Last-Event-ID", lastEventId);
-            }
-
-            if (crossOrigin)
-            {
-                headers.Set("Origin", requestOrigin);
-            }
-
-            var result = await client.OpenStreamAsync(HttpRequest.Get(url, headers), credentials, ct).ConfigureAwait(false);
-            if (result.IsErr)
-            {
-                return null;
-            }
-
-            var response = result.Value;
-            if (crossOrigin && !CorsCheck.Passes(response.Headers, requestOrigin, WithCredentials))
-            {
-                return new Opened(response, urlOrigin, Accepted: false);
-            }
-
-            if (response.StatusCode is 301 or 302 or 303 or 307 or 308
-                && response.Headers.Get("Location") is { } location
-                && UrlParser.Parse(location, url) is { IsOk: true } next)
-            {
-                await response.DisposeAsync().ConfigureAwait(false);
-
-                // Fetch "HTTP-redirect fetch": a cross-origin hop from a URL
-                // that is not the request's origin taints the origin.
-                if (UrlComponents.Origin(next.Value) != urlOrigin && requestOrigin != urlOrigin)
-                {
-                    requestOrigin = "null";
-                }
-
-                url = next.Value;
-                continue;
-            }
-
-            var accepted = response.StatusCode == 200 && IsEventStreamType(response.Headers.Get("Content-Type"));
-            return new Opened(response, urlOrigin, accepted);
+            headers.Set("Last-Event-ID", lastEventId);
         }
 
-        return null;
+        var result = await client.FetchAsync(new NetworkRequest
+        {
+            Method = "GET",
+            Url = _url,
+            BlobUrlEntry = null,
+            Headers = headers,
+            Body = null,
+            Origin = documentOrigin,
+            Referrer = null,
+            ReferrerPolicy = ReferrerPolicy.Unset,
+            Mode = RequestMode.Cors,
+            Credentials = WithCredentials ? RequestCredentials.Include : RequestCredentials.SameOrigin,
+            Redirect = RequestRedirect.Follow,
+            Cache = RequestCache.NoStore,
+            Integrity = "",
+            UnsafeRequest = false,
+        }, ct).ConfigureAwait(false);
+        if (result.IsErr)
+        {
+            return result.Error.Kind == FetchFailureKind.Transport ? new Opening.Retry() : new Opening.Failed();
+        }
+
+        var response = result.Value;
+        if (response.Status == 200 && response.Body is { } body && response.Url is { } url
+            && IsEventStreamType(response.Headers.Get("Content-Type")))
+        {
+            return new Opened(response, body, UrlComponents.Origin(url));
+        }
+
+        await response.DisposeAsync().ConfigureAwait(false);
+        return new Opening.Failed();
     }
 
     private static bool IsEventStreamType(string? contentType)

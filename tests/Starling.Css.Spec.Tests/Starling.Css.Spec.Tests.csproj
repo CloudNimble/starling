@@ -11,4 +11,8 @@
     <ProjectReference Include="..\..\src\Starling.Css\Starling.Css.csproj" />
     <ProjectReference Include="..\Starling.Spec.Common\Starling.Spec.Common.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Font loading tests check real font data against the font Starling.Paint bundles. -->
+    <None Include="..\..\src\Starling.Paint\Resources\Fonts\OpenSans-Regular.ttf" Link="Fonts\OpenSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

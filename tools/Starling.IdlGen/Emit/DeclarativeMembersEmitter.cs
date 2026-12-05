@@ -393,7 +393,7 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             ("HTMLImageElement" or "HTMLInputElement", "width" or "height") => $"m.RenderedDimension(\"{name}\", \"{name}\");",
             // HTML §4.10.5.3.2: size is limited to only positive numbers with the default 20.
             ("HTMLInputElement", "size") => "m.PositiveUnsignedLong(\"size\", \"size\", 20, fallback: false);",
-            ("HTMLIFrameElement", "srcdoc") => "m.Str(\"srcdoc\", \"srcdoc\");",
+            ("HTMLIFrameElement", "srcdoc") => "m.TrustedHtmlStr(\"srcdoc\", \"srcdoc\");",
             ("HTMLInputElement" or "HTMLSelectElement" or "HTMLTextAreaElement", "autocomplete") => "m.Autocomplete(\"autocomplete\", \"autocomplete\");",
             ("HTMLOptionElement", "label") => "m.OptionLabel(\"label\", \"label\");",
             ("HTMLOptionElement", "value") => "m.OptionValue(\"value\", \"value\");",

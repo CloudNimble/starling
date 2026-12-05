@@ -143,7 +143,7 @@ internal static partial class IndexedDbBindings
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             return IdlInterfaces.Wrap(realm, self.DeleteDatabase(arg0));
         });
-        IdlInterfaces.Operation(realm, prototype, "databases", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "databases", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<IdbFactory>(realm, thisValue, "IDBFactory", "databases");
             return IDBFactoryDatabases(realm, self, thisValue.AsObject);

@@ -92,6 +92,7 @@ public static class TimersBinding
         // Performance observer tasks run on this loop, so a pending delivery
         // keeps the page pump alive like any other task.
         PerformanceBinding.UseTaskQueue(realm, task => loop.SetTimeout(task, 0));
+        AbortBinding.UseTimers(realm, loop.SetTimeout);
     }
 
     private static void DefineGlobal(JsRealm realm, string name, JsNativeFunction fn)

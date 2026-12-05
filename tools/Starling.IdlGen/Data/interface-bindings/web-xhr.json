@@ -7,10 +7,10 @@
   ],
   "extensions": [],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["XMLHttpRequest.open", "XMLHttpRequest.send", "XMLHttpRequest.abort", "XMLHttpRequest.setRequestHeader", "XMLHttpRequest.response", "XMLHttpRequest.responseType", "XMLHttpRequest.responseXML", "XMLHttpRequest.timeout"],
+  "escapeHatches": ["XMLHttpRequest.open", "XMLHttpRequest.send", "XMLHttpRequest.abort", "XMLHttpRequest.setRequestHeader", "XMLHttpRequest.response", "XMLHttpRequest.responseType", "XMLHttpRequest.responseXML", "XMLHttpRequest.timeout", "XMLHttpRequest.withCredentials"],
   "notImplemented": [
     "XMLHttpRequestEventTarget.onloadstart", "XMLHttpRequestEventTarget.onprogress", "XMLHttpRequestEventTarget.onabort", "XMLHttpRequestEventTarget.onerror",
     "XMLHttpRequestEventTarget.onload", "XMLHttpRequestEventTarget.ontimeout", "XMLHttpRequestEventTarget.onloadend",
-    "XMLHttpRequest.onreadystatechange", "XMLHttpRequest.withCredentials"
+    "XMLHttpRequest.onreadystatechange"
   ]
 }

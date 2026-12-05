@@ -36,6 +36,7 @@ internal sealed class LoopbackPage : IDisposable
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
+            CanvasHost = null,
             WindowState = WindowState.Create(url),
             DevicePixelRatio = 1,
         });

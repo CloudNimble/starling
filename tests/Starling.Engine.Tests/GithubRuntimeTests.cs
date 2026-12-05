@@ -43,6 +43,49 @@ public sealed class GithubRuntimeTests
         return Path.Combine(dir.FullName, "testdata", "sites", "github");
     }
 
+    private static string DescribeException(Exception ex) =>
+        ex is JsThrow thrown ? DescribeThrown(thrown) : $"{ex.GetType().Name}: {ex.Message.Split('\n')[0]}";
+
+    // The engine's string form of a thrown object is "[object Object]", which
+    // hides which error a bundle hit, so read name and message directly.
+    private static string DescribeThrown(JsThrow thrown)
+    {
+        var description = thrown.Value.IsObject
+            ? DescribeErrorObject(thrown.Value.AsObject)
+            : $"throw {JsValue.ToStringValue(thrown.Value)}";
+        var frame = thrown.Location is { } at ? $"{at.Source}:{at.Line}:{at.Column}" : "no frame";
+        return $"{description} @ {frame}";
+    }
+
+    // GitHub's bundles take Math.random-sampled paths (React profiling loads a
+    // lazy chunk on 2% of page loads), and that changes which bundle throws.
+    // A fixed-seed generator (mulberry32) keeps the report the same on every run.
+    private const string SeededMathRandom = """
+        (() => {
+            let state = 0x2545f491;
+            Math.random = function random() {
+                state = (state + 0x6d2b79f5) | 0;
+                let t = Math.imul(state ^ (state >>> 15), 1 | state);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+        })();
+        """;
+
+    private static string DescribeErrorObject(JsObject error)
+    {
+        var name = error.Get("name");
+        var message = error.Get("message");
+        if (name.IsUndefined && message.IsUndefined)
+        {
+            return "object without name or message";
+        }
+
+        var n = name.IsUndefined ? "Error" : JsValue.ToStringValue(name);
+        var m = message.IsUndefined ? "" : JsValue.ToStringValue(message);
+        return m.Length == 0 ? n : $"{n}: {m}";
+    }
+
     [TestMethod]
     public void Github_classic_scripts_parse_compile_and_eval()
     {
@@ -55,6 +98,7 @@ public sealed class GithubRuntimeTests
 
         using var http = new StarlingHttpClient();
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("https://github.com/"), new WindowInstallOptions(HttpClient: http));
+        new JsVm(runtime).Run(JsCompiler.Compile(new JsParser(SeededMathRandom).ParseProgram(), "<harness>"));
 
         var parseCompileFailures = new List<string>();
         var runtimeThrows = new List<string>();
@@ -96,10 +140,10 @@ public sealed class GithubRuntimeTests
 
             ran++;
             try { new JsVm(runtime).Run(chunk); }
-            catch (Exception ex) { runtimeThrows.Add($"{name}: {ex.GetType().Name}: {ex.Message.Split('\n')[0]}"); }
+            catch (Exception ex) { runtimeThrows.Add($"{name}: {DescribeException(ex)}"); }
         }
 
-        try { runtime.DrainMicrotasks(); } catch (Exception ex) { runtimeThrows.Add($"<drain>: {ex.Message.Split('\n')[0]}"); }
+        try { runtime.DrainMicrotasks(); } catch (Exception ex) { runtimeThrows.Add($"<drain>: {DescribeException(ex)}"); }
 
         var report = new StringBuilder();
         report.AppendLine($"github runtime harness: {ran} scripts evaluated");

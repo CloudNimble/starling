@@ -927,7 +927,7 @@ internal static class DeclarativeMembersGenerated
         if (m.Interface("HTMLIFrameElement"))
         {
             m.Url("src", "src");
-            m.Str("srcdoc", "srcdoc");
+            m.TrustedHtmlStr("srcdoc", "srcdoc");
             m.Str("name", "name");
             m.TokenList("sandbox", "sandbox");
             m.Str("allow", "allow");

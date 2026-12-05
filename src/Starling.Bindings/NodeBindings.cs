@@ -2,7 +2,6 @@ using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using Starling.Css.Cssom;
 using Starling.Dom;
-using Starling.Html;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
@@ -826,41 +825,6 @@ public static class NodeBindings
         return AbstractOperations.Call(realm.ActiveVm, fn, thisV, args);
     }
 
-    /// <summary>A minimal CanvasRenderingContext2D supporting the text-metrics
-    /// path (<c>font</c> + <c>measureText</c>) plus no-op drawing methods so
-    /// code that grabs a 2d context doesn't crash. <c>measureText</c> width is
-    /// an approximation: average glyph advance ≈ 0.5em of the font's px size,
-    /// which is enough for column auto-sizing not to throw or collapse.</summary>
-    internal static JsObject BuildCanvas2dContext(JsRealm realm)
-    {
-        var ctx = new JsObject(realm.ObjectPrototype);
-        ctx.DefineOwnProperty("font",
-            PropertyDescriptor.Data(JsValue.String("10px sans-serif"),
-                writable: true, enumerable: true, configurable: true));
-
-        EventTargetBinding.DefineMethod(realm, ctx, "measureText", (thisV, args) =>
-        {
-            var text = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-            var metrics = new JsObject(realm.ObjectPrototype);
-            metrics.Set("width", JsValue.Number(CanvasTextMetrics.MeasureWidth(text, thisV.IsObject && thisV.AsObject.Get("font") is { IsString: true } font ? font.AsString : null)));
-            return JsValue.Object(metrics);
-        }, length: 1);
-
-        // No-op drawing surface: enough for feature-detection / incidental calls.
-        foreach (var noop in new[]
-        {
-            "save", "restore", "beginPath", "closePath", "moveTo", "lineTo",
-            "fill", "stroke", "fillRect", "clearRect", "strokeRect", "rect",
-            "scale", "rotate", "translate", "setTransform", "fillText", "strokeText",
-            "drawImage", "arc", "clip",
-        })
-        {
-            EventTargetBinding.DefineMethod(realm, ctx, noop, (_, _) => JsValue.Undefined, length: 0);
-        }
-
-        return ctx;
-    }
-
     /// <summary>Shared argument parsing for <c>scroll()</c>/<c>scrollTo()</c>/
     /// <c>scrollBy()</c> on elements and on the window. Accepts the
     /// <c>(x, y)</c> overload and the <c>ScrollToOptions</c> dictionary
@@ -1043,62 +1007,6 @@ public static class NodeBindings
     /// (CSSOM §6.7.1 ElementCSSInlineStyle).</summary>
     internal static JsObject BuildInlineStyleDecl(JsRealm realm, Element element) =>
         CssomBinding.BuildDeclaration(realm, new InlineStyleDeclaration(element));
-
-    /// <summary>CSS Typed OM 1 §6.3 — a mutable <c>StylePropertyMap</c> over the
-    /// element's inline <c>style</c> attribute. <c>get</c>/<c>getAll</c> return
-    /// CSSStyleValue objects (via <see cref="CssBinding"/>); <c>set</c>/<c>append</c>
-    /// accept a CSSStyleValue or a string and serialize back into the attribute.</summary>
-    internal static JsObject BuildInlineStyleMap(JsRealm realm, Element element)
-    {
-        var map = new JsObject(realm.ObjectPrototype);
-        HtmlDomBindings.InstallStylePropertyMap(realm, map, element);
-        InstallStyleMapForEach(realm, map, () => InlineStyleProperties.Entries(element));
-        return map;
-    }
-
-    /// <summary>CSS Typed OM 1 §6.2 — a read-only <c>StylePropertyMapReadOnly</c>
-    /// over the element's computed style, backed by the layout host. Enumeration
-    /// spans the known property set, filtered to properties with a resolved value.</summary>
-    internal static JsObject BuildComputedStyleMap(JsRealm realm, Element element)
-    {
-        var map = new JsObject(realm.ObjectPrototype);
-        var properties = new ComputedStyleProperties(WindowBinding.LayoutHostForRealm(realm), element, Starling.Css.Properties.PropertyRegistry.LonghandNames);
-        HtmlDomBindings.InstallStylePropertyMapReadOnly(realm, map, properties);
-        InstallStyleMapForEach(realm, map, properties.Entries);
-        return map;
-    }
-
-    private static void InstallStyleMapForEach(JsRealm realm, JsObject map, Func<IEnumerable<(string Name, string Value)>> entries) =>
-        EventTargetBinding.DefineMethod(realm, map, "forEach", (_, args) =>
-        {
-            if (args.Length == 0 || !AbstractOperations.IsCallable(args[0]))
-            {
-                return JsValue.Undefined;
-            }
-
-            foreach (var (prop, text) in entries())
-            {
-                AbstractOperations.Call(realm.ActiveVm, args[0], JsValue.Undefined,
-                    new[] { JsValue.Object(CssBinding.WrapDeclaredValue(realm, prop, text)), JsValue.String(prop), JsValue.Object(map) });
-            }
-            return JsValue.Undefined;
-        }, length: 1);
-
-    /// <summary>Coerce a JS argument (CSSStyleValue object or string/number) to
-    /// CSS text for writing into a declaration. Objects are serialized via their
-    /// <c>toString</c> method (CSSStyleValue defines one); primitives use ToString.</summary>
-    internal static string CoerceCssText(JsRealm realm, JsValue v)
-    {
-        if (v.IsObject)
-        {
-            var ts = v.AsObject.Get("toString");
-            if (AbstractOperations.IsCallable(ts))
-            {
-                return JsValue.ToStringValue(AbstractOperations.Call(realm.ActiveVm, ts, v, Array.Empty<JsValue>())).Trim();
-            }
-        }
-        return JsValue.ToStringValue(v).Trim();
-    }
 
     private static string KebabToCamel(string kebab)
     {

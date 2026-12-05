@@ -59,7 +59,7 @@ internal sealed class DedicatedWorkerScope
         _location = new WorkerLocation(_url);
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, thread.Termination);
+        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http);
         _modules = new ModuleLoader(_runtime, _moduleHost);
     }
 
@@ -127,9 +127,14 @@ internal sealed class DedicatedWorkerScope
         }
     }
 
-    /// <summary>Worker thread, after its last task: revoke the blob URLs that
-    /// the worker created (File API §8.3, the worker's environment is gone).</summary>
-    public void Exit() => FileApiBinding.Shutdown(_runtime);
+    /// <summary>Worker thread, after its last task: end the worker's in-flight
+    /// fetches and response bodies, and revoke the blob URLs that the worker
+    /// created (File API §8.3, the worker's environment is gone).</summary>
+    public void Exit()
+    {
+        WebSocketBinding.Shutdown(_runtime);
+        FileApiBinding.Shutdown(_runtime);
+    }
 
     /// <summary>A message from the page: fire <c>message</c> at the global.</summary>
     public void Receive(SerializedMessage message) => MessagingBinding.DispatchSerialized(Realm, _host, message);
@@ -160,8 +165,8 @@ internal sealed class DedicatedWorkerScope
         FetchBinding.Install(_runtime, _owner.Http, _clientDocument);
         TimersBinding.Install(_runtime, _thread.Loop);
         MessagingBinding.InstallChannel(_runtime);
-        PerformanceBinding.Install(_runtime,
-            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds);
+        PerformanceBinding.InstallWorker(_runtime,
+            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds, _url.ToString());
         CryptoBinding.Install(_runtime);
         FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _location.Origin);
         WebAssemblyBinding.Install(_runtime);

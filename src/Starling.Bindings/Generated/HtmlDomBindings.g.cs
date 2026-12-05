@@ -26,7 +26,6 @@ internal static partial class HtmlDomBindings
         InstallDocument(realm);
         InstallElement(realm);
         InstallShadowRoot(realm);
-        InstallHTMLElementOnElement(realm);
         InstallHTMLElement(realm);
         InstallSVGElement(realm);
         InstallMathMLElement(realm);
@@ -44,7 +43,6 @@ internal static partial class HtmlDomBindings
         InstallHTMLProgressElement(realm);
         InstallHTMLMeterElement(realm);
         InstallHTMLObjectElement(realm);
-        InstallHTMLCanvasElement(realm);
         InstallHTMLIFrameElement(realm);
         InstallHTMLTemplateElement(realm);
         InstallHTMLStyleElement(realm);
@@ -276,15 +274,15 @@ internal static partial class HtmlDomBindings
             return IdlMarshal.Wrap<Node>(realm, self.CloneNode(arg0));
         });
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
         IdlInterfaces.Accessor(realm, prototype, "outerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "outerHTML").OuterHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
         IdlInterfaces.Operation(realm, prototype, "insertAdjacentHTML", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "insertAdjacentHTML");
             IdlMarshal.RequireArguments(realm, args, 2, null, "insertAdjacentHTML");
             var arg0 = IdlMarshal.RequireString(realm, args, 0, "insertAdjacentHTML", 2);
-            var arg1 = IdlMarshal.RequireString(realm, args, 1, "insertAdjacentHTML", 2);
+            var arg1 = (IdlInterfaces.Unwrap<TrustedHtml>(IdlMarshal.Argument(args, 1))?.Data ?? IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
             self.InsertAdjacentHTML(arg0, arg1);
             return JsValue.Undefined;
         });
@@ -371,22 +369,22 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Accessor(realm, prototype, "scrollLeft", thisValue =>
             GetElementScrollLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollLeft"), thisValue.AsObject), (thisValue, value) =>
             SetElementScrollLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollLeft"), thisValue.AsObject, value));
-        IdlInterfaces.Operation(realm, prototype, "scroll", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scroll", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scroll");
             return ElementScroll(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollTo", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollTo", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollTo");
             return ElementScrollTo(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollBy", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollBy", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollBy");
             return ElementScrollBy(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollIntoView", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollIntoView", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollIntoView");
             return ElementScrollIntoView(realm, self, args);
@@ -425,14 +423,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Getter(realm, prototype, "host", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "host").Host));
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
-    }
-
-    private static void InstallHTMLElementOnElement(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
-        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
-            HTMLElementAttributeStyleMap(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "attributeStyleMap"), thisValue.AsObject));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "innerHTML").InnerHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
     }
 
     private static void InstallHTMLElement(JsRealm realm)
@@ -475,6 +466,8 @@ internal static partial class HtmlDomBindings
             SetHTMLElementOuterText(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "outerText"), thisValue.AsObject, value));
         IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
             HTMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "style"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
+            HTMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "attributeStyleMap"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "dataset", thisValue =>
             HTMLElementDataset(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "dataset"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "offsetParent", thisValue =>
@@ -509,6 +502,8 @@ internal static partial class HtmlDomBindings
         });
         IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
             SVGElementStyle(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "style"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
+            SVGElementAttributeStyleMap(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "attributeStyleMap"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "dataset", thisValue =>
             SVGElementDataset(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "dataset"), thisValue.AsObject));
     }
@@ -529,6 +524,8 @@ internal static partial class HtmlDomBindings
         });
         IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
             MathMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "style"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
+            MathMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "attributeStyleMap"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "dataset", thisValue =>
             MathMLElementDataset(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "dataset"), thisValue.AsObject));
     }
@@ -1005,20 +1002,6 @@ internal static partial class HtmlDomBindings
         });
     }
 
-    private static void InstallHTMLCanvasElement(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
-        IdlInterfaces.Operation(realm, prototype, "getContext", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLCanvasElement", "getContext");
-            IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "getContext");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? JsValue.Null : value1;
-            return HTMLCanvasElementGetContext(realm, self, thisValue.AsObject, arg0, arg1);
-        });
-    }
-
     private static void InstallHTMLIFrameElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
@@ -1089,86 +1072,6 @@ internal static partial class HtmlDomBindings
             var self = implementation;
             return JsValue.Boolean(self.HasFeature());
         });
-    }
-
-    internal static void InstallStylePropertyMap(JsRealm realm, JsObject prototype, Element implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "get", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "get");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapGet(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "getAll", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "getAll");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapGetAll(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "has", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "has");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return JsValue.Boolean(self.HasStyleProperty(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "set", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "set");
-            return StylePropertyMapSet(realm, self, prototype, args);
-        });
-        IdlInterfaces.Operation(realm, prototype, "append", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "append");
-            return StylePropertyMapAppend(realm, self, prototype, args);
-        });
-        IdlInterfaces.Operation(realm, prototype, "delete", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMap", "delete");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            self.DeleteStyleProperty(arg0);
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Operation(realm, prototype, "clear", 0, (thisValue, args) =>
-        {
-            var self = implementation;
-            self.ClearStyle();
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Getter(realm, prototype, "size", thisValue =>
-            JsValue.Number(unchecked((uint)implementation.InlinePropertyCount)));
-    }
-
-    internal static void InstallStylePropertyMapReadOnly(JsRealm realm, JsObject prototype, ComputedStyleProperties implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "get", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMapReadOnly", "get");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapReadOnlyGet(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "getAll", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMapReadOnly", "getAll");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return StylePropertyMapReadOnlyGetAll(realm, self, prototype, arg0);
-        });
-        IdlInterfaces.Operation(realm, prototype, "has", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StylePropertyMapReadOnly", "has");
-            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
-            return JsValue.Boolean(self.Has(arg0));
-        });
-        IdlInterfaces.Getter(realm, prototype, "size", thisValue =>
-            JsValue.Number(unchecked((uint)implementation.Size)));
     }
 
     private static CheckVisibilityOptions ToCheckVisibilityOptions(JsRealm realm, JsValue value)
@@ -1262,8 +1165,6 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args);
 
-    private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper);
-
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue GetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper);
@@ -1275,6 +1176,8 @@ internal static partial class HtmlDomBindings
     private static partial void SetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 
     private static partial JsValue HTMLElementStyle(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLElementDataset(JsRealm realm, Element self, JsObject wrapper);
 
@@ -1292,11 +1195,15 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue SVGElementStyle(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper);
 
+    private static partial JsValue SVGElementAttributeStyleMap(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper);
+
     private static partial JsValue SVGElementDataset(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper);
 
     private static partial JsValue MathMLElementFocus(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue MathMLElementStyle(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue MathMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue MathMLElementDataset(JsRealm realm, Element self, JsObject wrapper);
 
@@ -1346,8 +1253,6 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLMeterElementLabels(JsRealm realm, Element self, JsObject wrapper);
 
-    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string @contextId, JsValue @options);
-
     private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
@@ -1355,16 +1260,4 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper);
-
-    private static partial JsValue StylePropertyMapGet(JsRealm realm, Element self, JsObject wrapper, string @property);
-
-    private static partial JsValue StylePropertyMapGetAll(JsRealm realm, Element self, JsObject wrapper, string @property);
-
-    private static partial JsValue StylePropertyMapSet(JsRealm realm, Element self, JsObject wrapper, JsValue[] args);
-
-    private static partial JsValue StylePropertyMapAppend(JsRealm realm, Element self, JsObject wrapper, JsValue[] args);
-
-    private static partial JsValue StylePropertyMapReadOnlyGet(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string @property);
-
-    private static partial JsValue StylePropertyMapReadOnlyGetAll(JsRealm realm, ComputedStyleProperties self, JsObject wrapper, string @property);
 }

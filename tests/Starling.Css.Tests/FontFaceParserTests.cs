@@ -20,7 +20,7 @@ public sealed class FontFaceParserTests
             }
             """);
 
-        var rules = FontFaceParser.ParseAll(sheet).ToList();
+        var rules = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).ToList();
         var rule = rules.Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
         rule.Bold.Should().BeFalse();
@@ -42,7 +42,7 @@ public sealed class FontFaceParserTests
             }
             """);
 
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
         rule.Bold.Should().BeTrue();
         rule.Italic.Should().BeTrue();
     }
@@ -57,7 +57,7 @@ public sealed class FontFaceParserTests
             }
             """);
 
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
         rule.Sources.Should().HaveCount(2);
         rule.Sources[0].Should().BeOfType<LocalFontSource>().Which.Name.Should().Be("Foo Regular");
         rule.Sources[1].Should().BeOfType<UrlFontSource>().Which.Url.Should().Be("foo.ttf");
@@ -71,7 +71,7 @@ public sealed class FontFaceParserTests
             @font-face { src: url("orphan.ttf"); }
             """);
 
-        FontFaceParser.ParseAll(sheet).Should().BeEmpty();
+        FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().BeEmpty();
     }
 
     [TestMethod]
@@ -84,7 +84,7 @@ public sealed class FontFaceParserTests
             }
             """);
 
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
     }
 
@@ -149,7 +149,7 @@ public sealed class FontFaceParserTests
             }
             """);
 
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
         rule.Sources.Should().ContainSingle()
             .Which.Should().BeOfType<UrlFontSource>()
             .Which.Url.Should().Be("a.ttf");
@@ -184,6 +184,6 @@ public sealed class FontFaceParserTests
     private static FontFaceRule SingleRule(string src)
     {
         var sheet = CssParser.ParseStyleSheet($"@font-face {{ font-family: Foo; src: {src}; }}");
-        return FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        return FontFaceParser.ParseAll(sheet, Starling.Css.Media.MediaContext.Default).Should().ContainSingle().Subject;
     }
 }

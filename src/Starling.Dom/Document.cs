@@ -518,6 +518,11 @@ public sealed class Document : Node
     /// MutationRecords.</summary>
     internal Action<Node, string>? CharacterDataMutated { get; set; }
 
+    /// <summary>HTML iframe "removing steps": called once for each <c>iframe</c>
+    /// or <c>frame</c> element that leaves this document's tree, after it is
+    /// disconnected. Null when no frame of this document has a browsing context.</summary>
+    public Action<Element>? FrameElementRemoved { get; set; }
+
     /// <summary>The custom element registry and reaction queues of this
     /// document's realm. Null for a document without a browsing context.</summary>
     internal ICustomElementHost? CustomElementHost { get; set; }

@@ -581,10 +581,11 @@ public sealed class Painter
                 shadowSheets.Add((sheet, scope));
             }
         });
-        return style.HasSheets(NewMediaContext(viewport, colorScheme, resolution), fontMetrics, documentSheets, shadowSheets);
+        return style.HasSheets(CreateMediaContext(viewport, colorScheme, resolution), fontMetrics, documentSheets, shadowSheets);
     }
 
-    private static MediaContext NewMediaContext(LayoutSize viewport, ColorScheme colorScheme, double resolution) => MediaContext.Default with
+    /// <summary>The media features a layout of <paramref name="viewport"/> evaluates <c>@media</c> against.</summary>
+    public static MediaContext CreateMediaContext(LayoutSize viewport, ColorScheme colorScheme, double resolution) => MediaContext.Default with
     {
         ColorScheme = colorScheme,
         Resolution = resolution,
@@ -622,7 +623,7 @@ public sealed class Painter
         // MediaContext.Default (1024×768) and every page lays out for a fixed
         // screen regardless of the actual window size. Evaluated on every
         // Compute call.
-        style.MediaContext = NewMediaContext(viewport, colorScheme, resolution);
+        style.MediaContext = CreateMediaContext(viewport, colorScheme, resolution);
 
         if (defaultFontSize is > 0)
         {

@@ -9,6 +9,7 @@ using Starling.Common.Encoding;
 using Starling.Bindings;
 using Starling.Bindings.Backend;
 using Starling.Css;
+using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Js.Hosting;
@@ -39,10 +40,14 @@ public sealed partial class StarlingEngine
     private readonly Func<StarlingHttpClient> _httpFactory;
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
+    private readonly BroadcastChannelHub _broadcastChannels = new();
+    private readonly LockRegistry _locks = new();
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
     private readonly SessionClipboard _clipboard = new();
 
-    private WindowState OpenDocument(RenderOptions options, string documentUrl)
+    // A file document has no fetch timing: its page clock starts at zero when the
+    // session opens, so local pages run on a deterministic timeline.
+    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, DocumentFetchTiming? fetchTiming)
     {
         var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
         if (history.Current is null)
@@ -54,8 +59,17 @@ public sealed partial class StarlingEngine
             // Do not expose the previous response's state after a redirect.
             history.Redirect(documentUrl);
         }
-        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, _indexedDb, _clipboard);
+        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
+            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetchTiming });
     }
+
+    // Navigation Timing "navigation type": the Navigation API type of the activation, in the older vocabulary.
+    private static NavigationTimingType TimingType(SessionActivation? activation) => activation?.NavigationType switch
+    {
+        Js.Hosting.NavigationType.Reload => NavigationTimingType.Reload,
+        Js.Hosting.NavigationType.Traverse => NavigationTimingType.BackForward,
+        _ => NavigationTimingType.Navigate,
+    };
 
     // Per-box-tree marker: declarative @keyframes animations are primed
     // (registered from each element's static animation-* cascade) exactly once
@@ -147,6 +161,8 @@ public sealed partial class StarlingEngine
         // first use), so it is created even for file:// renders.
         using var http = _httpFactory();
         DecodedHtml html;
+        var navigationStart = Stopwatch.GetTimestamp();
+        DocumentFetchTiming? fetchTiming = null;
         try
         {
             if (u.IsFile)
@@ -159,14 +175,15 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "read_file"))
                 {
-                    html = HtmlEncodingSniffer.Decode(contentType: null, File.ReadAllBytes(path));
+                    var bytes = File.ReadAllBytes(path);
+                    html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
                     Activity.Current?.SetTag("file.path", path);
                     Activity.Current?.SetTag("html.bytes", html.Text.Length);
                 }
             }
             else if (u.IsHttp || u.IsHttps)
             {
-                Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
+                Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security, DocumentFetchTiming Timing), RenderError> fetched;
                 using (StarlingTelemetry.Span("engine", "fetch_html"))
                 {
                     fetched = await FetchHtmlAsync(u, post: null, http, ct).ConfigureAwait(false);
@@ -177,6 +194,7 @@ public sealed partial class StarlingEngine
                 }
 
                 html = fetched.Value.Html;
+                fetchTiming = fetched.Value.Timing;
                 // Resolve subsequent relative URLs (images, stylesheets, fonts)
                 // against the post-redirect host. Typing `https://google.com`
                 // 301s to `https://www.google.com/`, and the page's
@@ -198,7 +216,7 @@ public sealed partial class StarlingEngine
         // parse. Idempotent, so the progressive-paint path below can repeat it.
         HtmlBackendSelector.EnsureInstalled();
 
-        var windowState = OpenDocument(options, u.ToString());
+        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
@@ -236,6 +254,9 @@ public sealed partial class StarlingEngine
         var scriptsFetch = scripts.FetchAllAsync(doc, baseUrl: u, ct);
 
         using var webFonts = new FontFaceRegistry();
+        webFonts.Track(doc.Fonts);
+        doc.Fonts.Media = Painter.CreateMediaContext(
+            new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
 
         // Fonts are declared by @font-face in the author stylesheets, so the font
@@ -248,9 +269,10 @@ public sealed partial class StarlingEngine
             await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
-                await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), webFonts, ct)
+                var fontOutcomes = await fontFaceFetcher
+                    .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
                     .ConfigureAwait(false);
+                FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
         }
 
@@ -354,7 +376,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -642,6 +664,8 @@ public sealed partial class StarlingEngine
         {
             DecodedHtml html;
             Starling.Net.Http.ConnectionSecurity? security = null;
+            var navigationStart = Stopwatch.GetTimestamp();
+            DocumentFetchTiming? fetchTiming = null;
             try
             {
                 if (post is not null && !u.IsHttp && !u.IsHttps)
@@ -657,11 +681,12 @@ public sealed partial class StarlingEngine
                         return Result<LaidOutPage, RenderError>.Err(new RenderError($"File not found: {path}"));
                     }
 
-                    html = HtmlEncodingSniffer.Decode(contentType: null, File.ReadAllBytes(path));
+                    var bytes = File.ReadAllBytes(path);
+                    html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
                 }
                 else if (u.IsHttp || u.IsHttps)
                 {
-                    Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
+                    Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security, DocumentFetchTiming Timing), RenderError> fetched;
                     fetched = await FetchHtmlAsync(u, post, http, ct).ConfigureAwait(false);
                     if (fetched.IsErr)
                     {
@@ -670,6 +695,7 @@ public sealed partial class StarlingEngine
 
                     html = fetched.Value.Html;
                     security = fetched.Value.Security;
+                    fetchTiming = fetched.Value.Timing;
                     // Use the post-redirect URL as the base for relative resource
                     // resolution. See FetchHtmlAsync docstring.
                     u = fetched.Value.FinalUrl;
@@ -688,7 +714,7 @@ public sealed partial class StarlingEngine
             // Scripting flag ENABLED — the engine executes page JS, so <noscript>
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
-            var windowState = OpenDocument(options, u.ToString());
+            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
             var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
@@ -701,6 +727,9 @@ public sealed partial class StarlingEngine
             var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, (float)options.DeviceScaleFactor, http));
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
+            webFonts.Track(doc.Fonts);
+            doc.Fonts.Media = Painter.CreateMediaContext(
+                new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
             // The page's shared scroll store:
             // every layout pass for this document measures scrollports +
             // scrollable overflow into it, and the LaidOutPage hands it to
@@ -747,9 +776,10 @@ public sealed partial class StarlingEngine
                     async Task FetchSheetsThenFontsAsync()
                     {
                         await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
-                        await fontFaceFetcher
-                            .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), webFonts, ct)
+                        var fontOutcomes = await fontFaceFetcher
+                            .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
                             .ConfigureAwait(false);
+                        FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
                     }
 
                     if (interactive)
@@ -870,7 +900,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -924,7 +954,7 @@ public sealed partial class StarlingEngine
                             // Deferred scripts settle here, after first paint.
                             using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
                             {
-                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, ct).ConfigureAwait(false);
+                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
                             }
 
                             // Keep the realm LIVE past load: instead of tearing the
@@ -982,7 +1012,8 @@ public sealed partial class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                        var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1325,8 +1356,8 @@ public sealed partial class StarlingEngine
     /// </remarks>
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
-        ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CancellationToken ct)
+        ILayoutHost? layoutHost, UsedFontFaceLoads fonts, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
+        CanvasHost canvasHost, CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
         // DOMContentLoaded/load events, and the microtask/timer/dynamic-script
@@ -1342,17 +1373,19 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
 
-        var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, ct);
+        var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, ct);
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
-            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, ct).ConfigureAwait(false);
+            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, fonts, ct).ConfigureAwait(false);
         }
         finally
         {
             EndScripts(session);
         }
     }
+
+    private const int MaxFontLoadRounds = 4;
 
     /// <summary>
     /// Holds the live JS state shared across the critical and deferred script
@@ -1384,7 +1417,7 @@ public sealed partial class StarlingEngine
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CancellationToken ct)
+        CanvasHost canvasHost, CancellationToken ct)
     {
         var http = _httpFactory();
 
@@ -1411,6 +1444,7 @@ public sealed partial class StarlingEngine
             // synchronous script (e.g. a tight `while(true)` or heavy reflow
             // driven from JS) instead of waiting for it to return.
             AbortToken = ct,
+            CanvasHost = canvasHost,
         });
 
         var session = new ScriptSession
@@ -1515,6 +1549,7 @@ public sealed partial class StarlingEngine
         ScriptSession s,
         bool deferAsync,
         bool runParserDeferred,
+        UsedFontFaceLoads fonts,
         CancellationToken ct)
     {
         // DIAG (open-time investigation): time each sub-step of the deferred phase.
@@ -1547,6 +1582,15 @@ public sealed partial class StarlingEngine
         s.Session.FireLoad();
         var tFireLoad = sw.ElapsedMilliseconds;
         await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
+
+        // Faces of @font-face rules that script added load once text uses
+        // them; each load lets script settle its promises and may reveal text
+        // in further families. The rounds are bounded because each loads only
+        // faces that were still unloaded.
+        for (var round = 0; round < MaxFontLoadRounds && await fonts.LoadAsync(ct).ConfigureAwait(false); round++)
+        {
+            await PumpToQuiescenceAsync(s, clock, ct).ConfigureAwait(false);
+        }
 
         StarlingEngineLog.DeferredSummary(_log, tParserDeferred, tAsync - tParserDeferred,
             tPump1 - tAsync, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
@@ -2014,17 +2058,21 @@ public sealed partial class StarlingEngine
     /// and the page's `&lt;img src="/images/..."&gt;` must resolve against
     /// the www host; the original (pre-redirect) URL would 404.
     /// </summary>
-    private async Task<Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError>> FetchHtmlAsync(
+    private async Task<Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security, DocumentFetchTiming Timing), RenderError>> FetchHtmlAsync(
         StarlingUrl url, FormPost? post, StarlingHttpClient http, CancellationToken ct)
     {
         var current = url;
+        var firstFetchStart = Stopwatch.GetTimestamp();
+        var fetchStart = firstFetchStart;
+        long redirectEnd = 0;
+        var sameOriginRedirects = true;
 
         for (var redirects = 0; redirects <= MaxRedirects; redirects++)
         {
             var response = await http.SendAsync(DocumentRequest(current, post), ct).ConfigureAwait(false);
             if (response.IsErr)
             {
-                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
                     $"Network error fetching {current}: {response.Error}"));
             }
 
@@ -2033,17 +2081,21 @@ public sealed partial class StarlingEngine
             {
                 if (redirects == MaxRedirects)
                 {
-                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
                         $"Too many redirects fetching {url}"));
                 }
 
                 var redirected = ResolveRedirect(current, resp);
                 if (redirected.IsErr)
                 {
-                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(redirected.Error);
+                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(redirected.Error);
                 }
 
+                var previousOrigin = UrlComponents.Origin(current);
                 current = redirected.Value;
+                sameOriginRedirects &= previousOrigin == UrlComponents.Origin(current);
+                redirectEnd = resp.Timing.ResponseEnd;
+                fetchStart = Stopwatch.GetTimestamp();
 
                 // Fetch §4.4 HTTP-redirect fetch: only 307 and 308 keep a POST and its body.
                 if (resp.StatusCode is not (307 or 308))
@@ -2056,19 +2108,28 @@ public sealed partial class StarlingEngine
 
             if (resp.StatusCode is < 200 or >= 400)
             {
-                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
                     $"HTTP {resp.StatusCode} {resp.ReasonPhrase} from {current}"));
             }
 
             var contentType = resp.Headers.GetFirst("Content-Type");
-            return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Ok(
-                (HtmlEncodingSniffer.Decode(contentType, resp.Body.Span), current, resp.Security));
+            // Navigation Timing 2 §4: redirects through another origin are hidden.
+            var timing = new DocumentFetchTiming(fetchStart, resp.Timing)
+            {
+                Redirects = redirects > 0 && sameOriginRedirects
+                    ? new RedirectTiming(firstFetchStart, redirectEnd, redirects)
+                    : null,
+            };
+            return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Ok(
+                (HtmlEncodingSniffer.Decode(contentType, resp.Body.Span), current, resp.Security, timing));
         }
 
-        return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+        return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
             $"Too many redirects fetching {url}"));
     }
 
+    // A file read has no request phase of its own: the request starts with the
+    // read and the response arrives when it returns.
     private static Starling.Net.Http.HttpRequest DocumentRequest(StarlingUrl url, FormPost? post)
     {
         if (post is null)
