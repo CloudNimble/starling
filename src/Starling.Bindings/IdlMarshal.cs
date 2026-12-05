@@ -72,7 +72,7 @@ internal static class IdlMarshal
                 $"Failed to execute '{op}': {requiredCount} argument{(requiredCount == 1 ? "" : "s")} required, but only {args.Length} present."));
         }
 
-        if (index < args.Length && Unwrap<T>(args[index]) is { } value)
+        if (index < args.Length && Unwrap<T>(args[index]) is { } value && HasBrand(value, typeName))
         {
             return value;
         }
@@ -80,6 +80,13 @@ internal static class IdlMarshal
         throw new JsThrow(realm.NewTypeError(
             $"Failed to execute '{op}': parameter {index + 1} is not of type '{typeName}'."));
     }
+
+    // HTML and MathML element interfaces share the Element implementation type, so
+    // their brand is the element's interface rather than its C# type.
+    private static bool HasBrand(object value, string typeName) =>
+        value is not Element element
+        || !(typeName.StartsWith("HTML", StringComparison.Ordinal) || typeName == "MathMLElement")
+        || ElementInterfaces.Implements(element, typeName);
 
     /// <summary>Convert a nullable interface argument: a wrapped
     /// <typeparamref name="T"/>, or null when the argument is null/undefined, or a
@@ -92,7 +99,7 @@ internal static class IdlMarshal
             return null;
         }
 
-        if (Unwrap<T>(args[index]) is { } value)
+        if (Unwrap<T>(args[index]) is { } value && HasBrand(value, typeName))
         {
             return value;
         }
@@ -128,11 +135,8 @@ internal static class IdlMarshal
     public static T ToInterface<T>(JsRealm realm, JsValue value, string typeName)
         where T : class
     {
-        // HTML element interfaces share the Element implementation type, so
-        // their brand is the element's interface rather than its C# type.
         var result = Unwrap<T>(value);
-        return result is not null
-            && (result is not Element element || !typeName.StartsWith("HTML", StringComparison.Ordinal) || ElementInterfaces.Implements(element, typeName))
+        return result is not null && HasBrand(result, typeName)
             ? result
             : throw new JsThrow(realm.NewTypeError($"The value is not of type '{typeName}'."));
     }

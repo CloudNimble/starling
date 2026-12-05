@@ -641,6 +641,24 @@ public sealed class WorkerTests
     }
 
     [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#Exposed", "3.3.7")]
+    public async Task Window_only_members_are_absent_in_a_worker()
+    {
+        const string probe = "['timing' in performance, 'navigation' in performance, "
+            + "'setMatrixValue' in DOMMatrix.prototype, 'toJSON' in performance].join()";
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            log({{probe}});
+            var worker = new Worker({{DataWorker("postMessage(" + probe + ");")}});
+            worker.onmessage = function (e) { log(e.data); };
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().Equal("true,true,true,true", "false,false,false,true");
+    }
+
+    [SpecFact]
     [Spec("html", ScopeUrl, ScopeSection)]
     public async Task Fetch_in_a_worker_resolves_against_the_worker_script()
     {

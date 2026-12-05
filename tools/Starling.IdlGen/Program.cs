@@ -60,7 +60,16 @@ public static class Program
 
         Console.WriteLine($"  {"all members",-13} {members.Count,5}");
 
-        foreach (var (fileName, interfaceBindings, boundMembers) in EmitInterfaceBindings(idlDir, repoRoot))
+        var groupFiles = EmitInterfaceBindings(idlDir, repoRoot);
+        // A removed or renamed group leaves its old output behind, and that file would still compile.
+        foreach (string stale in Directory.EnumerateFiles(genDir, "*Bindings.g.cs")
+            .Where(p => !groupFiles.Any(f => f.FileName == Path.GetFileName(p))).ToList())
+        {
+            File.Delete(stale);
+            Console.WriteLine($"Deleted {stale}");
+        }
+
+        foreach (var (fileName, interfaceBindings, boundMembers) in groupFiles)
         {
             string interfaceBindingsPath = Path.Combine(genDir, fileName);
             File.WriteAllText(interfaceBindingsPath, interfaceBindings);
@@ -111,11 +120,17 @@ public static class Program
     public static List<(string FileName, string Code, List<BoundMember> Members)> EmitInterfaceBindings(string idlDir, string repoRoot)
     {
         var model = LoadModel(idlDir);
+        var docs = Directory.EnumerateFiles(idlDir, "*.idl")
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .Select(p => IdlParser.Parse(File.ReadAllText(p)))
+            .ToList();
+        var exposure = MemberExposure.From(Surface.WindowSurface.Build(docs),
+            Surface.WindowSurface.Build(docs, Surface.WindowSurface.DedicatedWorkerGlobals));
         var config = InterfaceBindingsConfig.Load(repoRoot);
         var files = new List<(string, string, List<BoundMember>)>();
         foreach (var group in config.Groups)
         {
-            string code = new InterfaceBindingsEmitter(model, config, group).Emit(out var members);
+            string code = new InterfaceBindingsEmitter(model, config, group) { Exposure = exposure }.Emit(out var members);
             files.Add(($"{group.Name}Bindings.g.cs", code, members));
         }
 

@@ -30,11 +30,14 @@ internal static partial class StorageManagerBindings
             var self = IdlMarshal.Receiver<StorageManager>(realm, thisValue, "StorageManager", "persisted");
             return StorageManagerPersisted(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.RejectingOperation(realm, prototype, "persist", 0, (thisValue, args) =>
+        if (!IdlInterfaces.IsWorker(realm))
         {
-            var self = IdlMarshal.Receiver<StorageManager>(realm, thisValue, "StorageManager", "persist");
-            return StorageManagerPersist(realm, self, thisValue.AsObject);
-        });
+            IdlInterfaces.RejectingOperation(realm, prototype, "persist", 0, (thisValue, args) =>
+            {
+                var self = IdlMarshal.Receiver<StorageManager>(realm, thisValue, "StorageManager", "persist");
+                return StorageManagerPersist(realm, self, thisValue.AsObject);
+            });
+        }
     }
 
     private static partial JsValue StorageManagerPersisted(JsRealm realm, StorageManager self, JsObject wrapper);

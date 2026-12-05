@@ -153,6 +153,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         {
             // Web IDL §3.7.6: a [LegacyUnforgeable] member is an own property of each instance.
             var body = member.ExtendedAttributes.Any(a => a.Name == "LegacyUnforgeable") ? unforgeableBody : prototypeBody;
+            int memberStart = body.Count;
             switch (member)
             {
                 case IdlConstant or IdlConstructor:
@@ -207,6 +208,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     break;
                 default:
                     throw new InvalidOperationException($"{bound.Name}: the generator has no binding for a member of kind {member.GetType().Name}.");
+            }
+
+            if (MemberName(member) is { } exposedName)
+            {
+                GuardExposure(body, memberStart, bound.Name, exposedName);
             }
         }
 
@@ -299,17 +305,45 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         bool global = Interface(target).ExtendedAttributes.Any(a => a.Name == "Global");
         string? implementation = Implementation(target);
         var body = new List<string>();
+        var unforgeableBody = new List<string>();
         _brandChecked = extension.Target is null && implementation == "Element" && extension.Interface != "Element" && IsElement(extension.Interface);
-        EmitSelectedMembers(body, extension.Interface, implementation, extension.Members, []);
+        // Web IDL §3.7.6: a [LegacyUnforgeable] member is an own property of each
+        // instance. A global object is its only instance, so its members stay where they are.
+        var iface = Interface(extension.Interface) with { Members = InheritedMembers(extension.Interface).ToList() };
+        var unforgeable = global
+            ? []
+            : extension.Members.Where(m => iface.Members.Any(x => MemberName(x) == m && x.ExtendedAttributes.Any(a => a.Name == "LegacyUnforgeable"))).ToList();
+        EmitSelectedMembers(body, extension.Interface, implementation, [.. extension.Members.Except(unforgeable)], [], guardExposure: !global);
+        EmitSelectedMembers(unforgeableBody, extension.Interface, implementation, unforgeable, [], guardExposure: !global);
         _brandChecked = false;
+        string installer = ExtensionInstaller(extension);
+        if (unforgeableBody.Count > 0)
+        {
+            body.Add($"        IdlInterfaces.RegisterUnforgeable<{implementation}>(realm, instance => Install{installer}Unforgeable(realm, instance));");
+        }
 
         Line();
-        Line($"    private static void Install{ExtensionInstaller(extension)}(JsRealm realm)");
+        Line($"    private static void Install{installer}(JsRealm realm)");
         Line("    {");
         Line(global
             ? "        var prototype = realm.GlobalObject;"
             : $"        var prototype = IdlInterfaces.ExistingPrototype(realm, \"{target}\");");
         foreach (string line in body)
+        {
+            Line(line);
+        }
+
+        Line("    }");
+        if (unforgeableBody.Count == 0)
+        {
+            return;
+        }
+
+        // The members target the new instance; the runtime then makes them non-configurable.
+        Line();
+        Line($"    private static void Install{installer}Unforgeable(JsRealm realm, JsObject prototype)");
+        Line("    {");
+        foreach (string line in unforgeableBody)
         {
             Line(line);
         }
@@ -334,7 +368,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         Line("    }");
     }
 
-    private void EmitSelectedMembers(List<string> body, string name, string? implementation, IReadOnlyList<string> members, IReadOnlyList<string> getterOnly)
+    private void EmitSelectedMembers(List<string> body, string name, string? implementation, IReadOnlyList<string> members, IReadOnlyList<string> getterOnly, bool guardExposure = false)
     {
         var iface = Interface(name) with { Members = InheritedMembers(name).ToList() };
         foreach (string member in getterOnly)
@@ -347,9 +381,15 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
         foreach (string member in members)
         {
+            int memberStart = body.Count;
             if (iface.Members.OfType<IdlAttribute>().FirstOrDefault(a => a.Name == member) is { } attribute && implementation is not null)
             {
                 EmitAttribute(body, new(name, implementation), getterOnly.Contains(member) ? attribute with { Readonly = true } : attribute);
+                if (guardExposure)
+                {
+                    GuardExposure(body, memberStart, name, member);
+                }
+
                 continue;
             }
 
@@ -359,7 +399,49 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             var operation = iface.Members.OfType<IdlOperation>().FirstOrDefault(o => o.Name == operationName && o.Static == isStatic)
                 ?? throw new InvalidOperationException($"{name}.{member}: the interface has no member of this name.");
             EmitOperation(body, name, implementation, iface, operationName, operation);
+            if (guardExposure && !isStatic)
+            {
+                GuardExposure(body, memberStart, name, operationName);
+            }
         }
+    }
+
+    /// <summary>Where each interface member is exposed: names per interface for Window and
+    /// for a dedicated worker. Null skips the check.</summary>
+    public MemberExposure? Exposure { get; init; }
+
+    // Web IDL §3.3.7 [Exposed]: a group binds for Window and workers alike. A member
+    // exposed in only one of them is installed only there, and a member exposed in
+    // neither is an error.
+    private void GuardExposure(List<string> body, int start, string iface, string member)
+    {
+        if (Exposure is not { } exposure || body.Count == start)
+        {
+            return;
+        }
+
+        bool onWindow = exposure.Window.TryGetValue(iface, out var windowMembers);
+        bool onWorker = exposure.Worker.TryGetValue(iface, out var workerMembers);
+        bool memberOnWindow = onWindow && windowMembers!.Contains(member);
+        bool memberOnWorker = onWorker && workerMembers!.Contains(member);
+        if ((onWindow || onWorker) && !memberOnWindow && !memberOnWorker)
+        {
+            throw new InvalidOperationException($"{iface}.{member}: the member is exposed in neither Window nor a dedicated worker.");
+        }
+
+        if (!onWindow || !onWorker || memberOnWindow == memberOnWorker)
+        {
+            return;
+        }
+
+        body.Insert(start, memberOnWindow ? "        if (!IdlInterfaces.IsWorker(realm))" : "        if (IdlInterfaces.IsWorker(realm))");
+        body.Insert(start + 1, "        {");
+        for (int i = start + 2; i < body.Count; i++)
+        {
+            body[i] = "    " + body[i];
+        }
+
+        body.Add("        }");
     }
 
     private IEnumerable<IdlMember> InheritedMembers(string name)
@@ -426,7 +508,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             if (attribute.Readonly)
             {
                 _escapeHatchDeclarations.Add($"private static partial JsValue {method}(JsRealm realm, {bound.Implementation} self, JsObject wrapper);");
-                EmitReadonly(body, attribute, $"{method}(realm, {self}, {Wrapper})", self);
+                string escapeGetter = $"{method}(realm, {self}, {Wrapper})";
+                if (!EmitPutForwards(body, attribute, escapeGetter))
+                {
+                    EmitReadonly(body, attribute, escapeGetter, self);
+                }
             }
             else
             {
@@ -448,11 +534,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
 
         Record(bound.Name, attribute.Name, BindingKind.Typed);
-        if (attribute.Readonly && attribute.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards") is { } forwards)
+        if (EmitPutForwards(body, attribute, getter))
         {
-            // Web IDL §3.7.6: assignment sets the named attribute of the attribute's value.
-            body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
-            body.Add($"            {getter}, (thisValue, value) => IdlInterfaces.PutForwards(realm, {getter}, \"{forwards.Identifier}\", value));");
             return;
         }
 
@@ -503,6 +586,19 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
             body.Add($"            {getter}, (thisValue, value) => {self}.{property} = {value});");
         }
+    }
+
+    // Web IDL §3.7.6: assignment sets the named attribute of the attribute's value.
+    private static bool EmitPutForwards(List<string> body, IdlAttribute attribute, string getter)
+    {
+        if (!attribute.Readonly || attribute.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards") is not { } forwards)
+        {
+            return false;
+        }
+
+        body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
+        body.Add($"            {getter}, (thisValue, value) => IdlInterfaces.PutForwards(realm, {getter}, \"{forwards.Identifier}\", value));");
+        return true;
     }
 
     private static bool LenientSetter(IdlAttribute attribute) =>
@@ -746,7 +842,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     return null;
                 }
 
-                if (fallback == "null" && argument.Type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double")
+                if (fallback == "null" && argument.Type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double" or "float" or "unrestricted float")
                 {
                     fallback = $"({ParameterType(ifaceName, argument)})null";
                 }
@@ -867,9 +963,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
         if (type.Nullable)
         {
-            if (type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double")
+            if (type.Name is "long" or "unsigned long" or "unsigned short" or "double" or "unrestricted double" or "float" or "unrestricted float")
             {
-                string numeric = type.Name is "double" or "unrestricted double" ? "double" : "int";
+                string numeric = type.Name switch
+                {
+                    "double" or "unrestricted double" => "double",
+                    "float" or "unrestricted float" => "float",
+                    _ => "int",
+                };
                 return $"({value}.IsNullish ? ({numeric}?)null : {Convert(type with { Nullable = false }, value)})";
             }
             return null;
@@ -1118,6 +1219,13 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             ? iface
             : throw new InvalidOperationException($"{name}: the Web IDL input has no interface of this name.");
 
+    private static string? MemberName(IdlMember member) => member switch
+    {
+        IdlAttribute attribute => attribute.Name,
+        IdlOperation operation => operation.Name,
+        _ => null,
+    };
+
     private static bool HasIndexedGetter(IdlInterface iface) =>
         iface.Members.Any(m => m is IdlOperation { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] });
 
@@ -1155,4 +1263,19 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         string.Concat(name.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
 
     private void Line(string text = "") => _sb.Append(text).Append('\n');
+}
+
+/// <summary>Member names per interface for each global a group binds for.</summary>
+public sealed record MemberExposure(
+    IReadOnlyDictionary<string, IReadOnlySet<string>> Window,
+    IReadOnlyDictionary<string, IReadOnlySet<string>> Worker)
+{
+    public static MemberExposure From(IReadOnlyList<Surface.SurfaceObject> window, IReadOnlyList<Surface.SurfaceObject> worker)
+    {
+        static IReadOnlyDictionary<string, IReadOnlySet<string>> Names(IReadOnlyList<Surface.SurfaceObject> surface) =>
+            surface.Where(o => !o.IsNamespace)
+                .ToDictionary(o => o.Name, o => (IReadOnlySet<string>)o.Members.Select(m => m.Name).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+
+        return new(Names(window), Names(worker));
+    }
 }
