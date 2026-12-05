@@ -169,6 +169,196 @@ public sealed class BoxHitTesterTests
         BoxHitTester.ResolveCursor(hit).Should().Be("text");
     }
 
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visufx.html#visibility", section: "11.2")]
+    public void Point_over_a_hidden_overlay_hits_the_box_painted_under_it()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="target" style="position:absolute;left:0;top:0;width:200px;height:40px"></div>
+              <div id="overlay" style="position:absolute;left:0;top:0;width:300px;height:60px;visibility:hidden;z-index:5"></div>
+            </body>
+            """, new Size(800, 600));
+
+        var hit = BoxHitTester.HitTest(root, 50, 20);
+
+        Target(hit).Should().Be("target");
+    }
+
+    [TestMethod]
+    [Spec("css2", "https://www.w3.org/TR/CSS22/visufx.html#visibility", section: "11.2")]
+    public void Visible_child_of_a_hidden_box_is_still_hit()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div style="position:absolute;left:0;top:0;width:300px;height:60px;visibility:hidden;z-index:5">
+                <div id="shown" style="visibility:visible;width:100px;height:30px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 50, 15)).Should().Be("shown");
+        Target(BoxHitTester.HitTest(root, 200, 45)).Should().Be("body");
+    }
+
+    [TestMethod]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#pointer-events-control")]
+    public void Point_over_a_pointer_events_none_overlay_hits_the_link_under_it()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <a id="link" href="#x" style="position:absolute;left:0;top:0;width:200px;height:40px">L</a>
+              <div id="overlay" style="position:absolute;left:0;top:0;width:300px;height:60px;pointer-events:none;z-index:5"></div>
+            </body>
+            """, new Size(800, 600));
+
+        var hit = BoxHitTester.HitTest(root, 50, 20);
+
+        (hit.LinkAnchor?.GetAttribute("id")).Should().Be("link");
+    }
+
+    [TestMethod]
+    [Spec("css-ui-4", "https://www.w3.org/TR/css-ui-4/#pointer-events-control")]
+    public void Pointer_events_auto_child_of_a_pointer_events_none_box_is_still_hit()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div style="position:absolute;left:0;top:0;width:300px;height:60px;pointer-events:none;z-index:5">
+                <div id="opted-in" style="pointer-events:auto;width:100px;height:30px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 50, 15)).Should().Be("opted-in");
+        Target(BoxHitTester.HitTest(root, 200, 45)).Should().Be("body");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-rendering")]
+    public void Translated_box_is_hit_where_it_paints_not_where_it_was_laid_out()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="moved" style="position:absolute;left:0;top:100px;width:100px;height:40px;transform:translateX(300px)">
+                <div id="inner" style="width:50px;height:20px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 380, 130)).Should().Be("moved");
+        Target(BoxHitTester.HitTest(root, 320, 110)).Should().Be("inner");
+        Target(BoxHitTester.HitTest(root, 50, 120)).Should().Be("body");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-rendering")]
+    public void Scaled_box_is_hit_around_its_transform_origin()
+    {
+        // scale(2) about the default 50% 50% origin grows the 100x100 box at
+        // (100,100) to cover (50,50)-(250,250).
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="scaled" style="position:absolute;left:100px;top:100px;width:100px;height:100px;transform:scale(2)"></div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 60, 60)).Should().Be("scaled");
+        Target(BoxHitTester.HitTest(root, 240, 240)).Should().Be("scaled");
+        Target(BoxHitTester.HitTest(root, 40, 40)).Should().Be("body");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-origin-property")]
+    public void Scaled_box_is_hit_around_a_corner_transform_origin()
+    {
+        // scale(2) about the top-left corner grows the 100x100 box at
+        // (100,100) to cover (100,100)-(300,300).
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="scaled" style="position:absolute;left:100px;top:100px;width:100px;height:100px;transform:scale(2);transform-origin:left top"></div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 290, 290)).Should().Be("scaled");
+        Target(BoxHitTester.HitTest(root, 90, 150)).Should().Be("body");
+    }
+
+    [TestMethod]
+    [Spec("css-transforms-1", "https://www.w3.org/TR/css-transforms-1/#transform-function-lists")]
+    public void Box_with_a_non_invertible_transform_is_not_hit()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="flat" style="position:absolute;left:0;top:0;width:200px;height:200px;transform:scale(0)"></div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 100, 100)).Should().Be("body");
+    }
+
+    [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-properties")]
+    public void Point_outside_an_overflow_hidden_box_does_not_hit_its_clipped_child()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="under" style="position:absolute;left:300px;top:0;width:100px;height:40px"></div>
+              <div id="clip" style="position:absolute;left:0;top:0;width:150px;height:40px;overflow:hidden;z-index:1">
+                <div id="wide" style="width:600px;height:40px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 350, 20)).Should().Be("under");
+        Target(BoxHitTester.HitTest(root, 100, 20)).Should().Be("wide");
+    }
+
+    [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#overflow-properties")]
+    public void Point_outside_an_overflow_hidden_ancestor_does_not_hit_its_positioned_descendant()
+    {
+        // The positioned child joins the root stacking context, but the
+        // painter still crops it to the non-context ancestor that clips.
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="under" style="position:absolute;left:300px;top:0;width:100px;height:40px"></div>
+              <div style="width:150px;height:40px;overflow:hidden">
+                <div id="wide" style="position:relative;z-index:2;width:600px;height:40px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        Target(BoxHitTester.HitTest(root, 350, 20)).Should().Be("under");
+        Target(BoxHitTester.HitTest(root, 100, 20)).Should().Be("wide");
+    }
+
+    [TestMethod]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#scrollport")]
+    public void Child_scrolled_out_of_the_scrollport_is_not_hit()
+    {
+        var root = Layout("""
+            <body style="margin:0;height:600px">
+              <div id="above" style="height:50px"></div>
+              <div id="scroller" style="width:200px;height:100px;overflow:auto">
+                <div id="s0" style="height:40px"></div><div id="s1" style="height:40px"></div>
+                <div id="s2" style="height:40px"></div><div id="s3" style="height:40px"></div>
+                <div id="s4" style="height:40px"></div><div id="s5" style="height:40px"></div>
+              </div>
+            </body>
+            """, new Size(800, 600));
+
+        (double X, double Y) Offsets(Starling.Dom.Element el) => el.GetAttribute("id") == "scroller" ? (0, 120) : (0, 0);
+
+        Target(BoxHitTester.HitTest(root, 20, 30, 0, 0, Offsets)).Should().Be("above");
+        Target(BoxHitTester.HitTest(root, 20, 60, 0, 0, Offsets)).Should().Be("s3");
+    }
+
+    /// <summary>The hit element's id, or its tag name when it has none.</summary>
+    private static string? Target(BoxHitTester.HitResult hit)
+        => hit.Box?.Element is { } element
+            ? element.GetAttribute("id") is { Length: > 0 } id ? id : element.LocalName
+            : null;
+
     private static IEnumerable<TextBox> FlattenTextBoxes(LayoutBox box)
     {
         if (box is TextBox tb) { yield return tb; yield break; }

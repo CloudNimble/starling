@@ -1,5 +1,7 @@
+using Starling.Css.Cascade;
 using Starling.Css.Properties;
 using Starling.Css.Values;
+using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Compositor;
 using Starling.Layout.Text;
@@ -58,7 +60,10 @@ public static class BoxHitTester
     /// (<paramref name="viewportX"/>, <paramref name="viewportY"/> = the page
     /// scroll offset), and <c>overflow: scroll | auto</c> containers translate
     /// their descendants by their per-element scroll offset from
-    /// <paramref name="scrollOffsets"/>. Both transformations match
+    /// <paramref name="scrollOffsets"/>. CSS transforms and overflow clips
+    /// apply as the painter applies them, and boxes with
+    /// <c>visibility: hidden | collapse</c> or <c>pointer-events: none</c> are
+    /// skipped while their descendants are still tested. These rules match
     /// <see cref="Starling.Paint.DisplayList.DisplayListBuilder"/> so a click
     /// on a painted pixel lands on the box that painted that pixel.
     /// </summary>
@@ -92,7 +97,8 @@ public static class BoxHitTester
     /// <summary>
     /// Tests the paint steps of a stacking context from the topmost down
     /// (CSS 2.2 Appendix E), then the context box itself, so the box that
-    /// painted the pixel under the point wins.
+    /// painted the pixel under the point wins. <paramref name="query"/> holds
+    /// the point in the coordinate space the context's parent paints in.
     /// </summary>
     private static Box? HitStackingContext(Box box, HitQuery query, double originX, double originY)
     {
@@ -120,21 +126,40 @@ public static class BoxHitTester
             frameY += shift.Y;
         }
 
+        // The painter draws this box and its subtree through its transform, so
+        // the point is mapped back into the untransformed layout space. A
+        // transform that collapses the box to a line or point paints no area.
+        if (BoxTransform.TryGetMatrix(box, box.Style, frameX, frameY) is { } transform)
+        {
+            if (!TryInvert(transform, out var inverse))
+            {
+                return null;
+            }
+
+            var (localX, localY) = inverse.Transform(query.X, query.Y);
+            query = query with { X = localX, Y = localY };
+        }
+
         if (box.Children.Count > 0)
         {
-            var steps = new List<PaintStep<(double X, double Y)>>();
+            var steps = new List<PaintStep<HitState>>();
             StackingOrder.Collect(
                 box,
-                ContentOrigin(box, frameX, frameY, query.ScrollOffsets),
+                ContentState(box, frameX, frameY, clip: null, query.ScrollOffsets),
                 b => b.Style,
-                (b, origin) => ContentOrigin(b, origin.X + b.Frame.X, origin.Y + b.Frame.Y, query.ScrollOffsets),
+                (b, state) => ContentState(b, state.OriginX + b.Frame.X, state.OriginY + b.Frame.Y, state.Clip, query.ScrollOffsets),
                 steps);
             for (var i = steps.Count - 1; i >= 0; i--)
             {
-                var (kind, stepBox, origin) = steps[i];
+                var (kind, stepBox, state) = steps[i];
+                if (state.Clip is { } clip && !Contains(clip, query.X, query.Y))
+                {
+                    continue;
+                }
+
                 var hit = kind is PaintStepKind.StackingContext
-                    ? HitStackingContext(stepBox, query, origin.X, origin.Y)
-                    : HitOwnContent(stepBox, query, origin.X + stepBox.Frame.X, origin.Y + stepBox.Frame.Y);
+                    ? HitStackingContext(stepBox, query, state.OriginX, state.OriginY)
+                    : HitOwnContent(stepBox, query, state.OriginX + stepBox.Frame.X, state.OriginY + stepBox.Frame.Y);
                 if (hit is not null)
                 {
                     return hit;
@@ -147,6 +172,11 @@ public static class BoxHitTester
 
     private static Box? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
     {
+        if (!IsHitTarget(box))
+        {
+            return null;
+        }
+
         // Text fragments are positioned in the enclosing block's content area;
         // a TextBox's own Frame may be zero-sized, so test its fragments too.
         if (box is TextBox tb)
@@ -170,43 +200,111 @@ public static class BoxHitTester
             }
         }
 
-        var insideSelf = query.X >= frameX && query.X < frameX + box.Frame.Width
-            && query.Y >= frameY && query.Y < frameY + box.Frame.Height;
-        return insideSelf ? box : null;
+        return Contains(new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height), query.X, query.Y) ? box : null;
     }
 
     /// <summary>
-    /// The origin of a box's content area. `overflow: scroll | auto`
-    /// containers translate their children by (-X, -Y) at paint time, and the
-    /// hit test does the same so the children stay clickable where they paint.
+    /// Where a box's children are tested: the origin of its content box, and
+    /// the overflow clip of its ancestors within the current stacking context.
+    /// Both are in the coordinate space of that context.
     /// </summary>
-    private static (double X, double Y) ContentOrigin(Box box, double frameX, double frameY, Func<DomElement, (double X, double Y)>? scrollOffsets)
+    private readonly record struct HitState(double OriginX, double OriginY, Rect? Clip);
+
+    /// <summary>
+    /// The state for a box's content area. `overflow` other than `visible`
+    /// clips descendants to the border box, as the painter's clip does, and
+    /// `overflow: scroll | auto` containers translate their children by
+    /// (-X, -Y) at paint time, so the children stay clickable where they paint.
+    /// A clip is a rectangle; the painter's rounded corners are not applied.
+    /// </summary>
+    private static HitState ContentState(Box box, double frameX, double frameY, Rect? clip, Func<DomElement, (double X, double Y)>? scrollOffsets)
     {
         var contentX = frameX + box.Border.Left + box.Padding.Left;
         var contentY = frameY + box.Border.Top + box.Padding.Top;
-        if (scrollOffsets is not null && box.Kind is not BoxKind.AnonymousBlock && box.Element is { } el && IsScrollContainer(box))
+        if (box.Kind is BoxKind.AnonymousBlock || box.Style is not { } style)
+        {
+            return new HitState(contentX, contentY, clip);
+        }
+
+        if (ClipsOverflow(style))
+        {
+            var border = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
+            clip = clip is { } outer ? Intersect(outer, border) : border;
+        }
+
+        if (scrollOffsets is not null && box.Element is { } el && IsScrollContainer(style))
         {
             var off = scrollOffsets(el);
             contentX -= off.X;
             contentY -= off.Y;
         }
 
-        return (contentX, contentY);
+        return new HitState(contentX, contentY, clip);
+    }
+
+    /// <summary>
+    /// Whether the box itself can be the target of a pointer event. CSS 2.2
+    /// §11.2 `visibility: hidden | collapse` and CSS UI 4 `pointer-events:
+    /// none` exclude only this box: both are inherited, so a descendant that
+    /// sets `visible` or `auto` is still a target.
+    /// </summary>
+    private static bool IsHitTarget(Box box)
+        => box.Style is not { } style
+           || ((style.Get(PropertyId.Visibility) is not CssKeyword visibility
+                || visibility.Name.Equals("visible", StringComparison.OrdinalIgnoreCase))
+               && !(style.Get(PropertyId.PointerEvents) is CssKeyword pointerEvents
+                    && pointerEvents.Name.Equals("none", StringComparison.OrdinalIgnoreCase)));
+
+    private static bool Contains(Rect rect, double x, double y)
+        => x >= rect.X && x < rect.Right && y >= rect.Y && y < rect.Bottom;
+
+    private static Rect Intersect(Rect a, Rect b)
+    {
+        var x = Math.Max(a.X, b.X);
+        var y = Math.Max(a.Y, b.Y);
+        return new Rect(x, y, Math.Max(0, Math.Min(a.Right, b.Right) - x), Math.Max(0, Math.Min(a.Bottom, b.Bottom) - y));
+    }
+
+    private static bool TryInvert(Matrix2D m, out Matrix2D inverse)
+    {
+        var det = (m.A * m.D) - (m.B * m.C);
+        if (det == 0 || !double.IsFinite(det))
+        {
+            inverse = default;
+            return false;
+        }
+
+        inverse = new Matrix2D(
+            m.D / det,
+            -m.B / det,
+            -m.C / det,
+            m.A / det,
+            ((m.C * m.F) - (m.D * m.E)) / det,
+            ((m.B * m.E) - (m.A * m.F)) / det);
+        return true;
     }
 
     private static bool IsStickyPositioned(Box box)
         => box.Style?.Get(PropertyId.Position) is CssKeyword k
            && k.Name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsScrollContainer(Box box)
-        => box.Style is { } style
-           && (IsScrollKeyword(style.Get(PropertyId.OverflowX))
-            || IsScrollKeyword(style.Get(PropertyId.OverflowY)));
+    private static bool IsScrollContainer(ComputedStyle style)
+        => IsScrollKeyword(style.Get(PropertyId.OverflowX))
+           || IsScrollKeyword(style.Get(PropertyId.OverflowY));
 
     private static bool IsScrollKeyword(CssValue? value)
         => value is CssKeyword { Name: var n }
            && (n.Equals("scroll", StringComparison.OrdinalIgnoreCase)
             || n.Equals("auto", StringComparison.OrdinalIgnoreCase));
+
+    private static bool ClipsOverflow(ComputedStyle style)
+        => IsScrollKeyword(style.Get(PropertyId.OverflowX)) || IsClipKeyword(style.Get(PropertyId.OverflowX))
+           || IsScrollKeyword(style.Get(PropertyId.OverflowY)) || IsClipKeyword(style.Get(PropertyId.OverflowY));
+
+    private static bool IsClipKeyword(CssValue? value)
+        => value is CssKeyword { Name: var n }
+           && (n.Equals("hidden", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("clip", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Walks a box's ancestors looking for an enclosing <c>&lt;a&gt;</c>. The
