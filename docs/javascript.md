@@ -34,6 +34,7 @@ Other recent library additions are present: `Array.fromAsync`, the iterator help
 - Set `CanBlock` only for an agent that may block its thread, such as a worker. A page's main agent must not block.
 - Set `EnqueueTimeoutJob` to run positive finite `Atomics.waitAsync` timeouts on the host's event loop.
 - Supply the IANA time zone data that `TimeZoneInfo` reads. Temporal sees only the zones that the host has.
+- Call `DisableInlineCache` in the constructor of a `JsObject` subclass that overrides string-keyed property lookup (`GetOwnPropertyDescriptor`, `Get` or `HasOwn`). Named reads otherwise use the object's stored properties and skip the override. A subclass whose override only adds names, and never a name that a stored or inherited property has, can call `ExposeOnlyUnshadowedNames` instead and keep cached reads.
 
 ## Next work
 

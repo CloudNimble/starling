@@ -1023,7 +1023,7 @@ public class InlineCacheProtoHazardTests
     [TestMethod]
     public void Write_add_cache_proto_change_on_receiver_invalidates_transition()
     {
-        // The add-transition cache checks o.Prototype == ic.Holder. Changing the
+        // The add-transition cache checks o.Prototype == ic.Proto. Changing the
         // receiver's prototype must invalidate the cached transition.
         Eval(@"
             var protoA = {};
