@@ -145,6 +145,18 @@ public sealed partial class PageSession : IAsyncDisposable
     public Task<IReadOnlyList<PageNetworkEntry>> GetNetworkAsync(CancellationToken ct = default)
         => ReadAsync(_diagnostics.NetworkSnapshot, ct);
 
+    /// <summary>
+    /// Completes when every image, CSS image and <c>&lt;link&gt;</c> fetch the
+    /// page has started so far has finished, and the inserted scripts being
+    /// fetched have run. The next <see cref="AdvanceAsync"/> runs the image and
+    /// link events. A deferred lazy image is not in flight until it nears the viewport.
+    /// </summary>
+    public async Task WaitForResourceFetchesAsync(CancellationToken ct = default)
+    {
+        var fetches = await ReadAsync(() => _page?.Scripting?.WhenFetchesSettle() ?? Task.CompletedTask, ct).ConfigureAwait(false);
+        await fetches.WaitAsync(ct).ConfigureAwait(false);
+    }
+
     private Task<Result<PageState, RenderError>> TraverseAsync(int delta, CancellationToken ct)
     {
         if (delta < 0 ? !_history.CanGoBack : !_history.CanGoForward)

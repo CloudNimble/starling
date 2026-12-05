@@ -1108,6 +1108,24 @@ internal sealed class BoxTreeBuilder
             return;
         }
 
+        if (HtmlImageElements.HasRequests(img) && !HtmlImageElements.IsBroken(img))
+        {
+            // HTML §15.4.4: an image that may still load is a replaced element
+            // with no content, sized by its width and height attributes.
+            var width = ParseDimensionAttribute(img.GetAttribute("width"));
+            var height = ParseDimensionAttribute(img.GetAttribute("height"));
+            var natural = width is not null && height is not null ? NaturalDimensions.Size : NaturalDimensions.None;
+            var loading = new ImageBox(style, img, width ?? 0, height ?? 0, source: null, natural);
+            loading.Hints = StackingContextResolver.Resolve(loading, style);
+            if (_elementMap is not null)
+            {
+                _elementMap[img] = loading;
+            }
+
+            parentBox.AppendChild(loading);
+            return;
+        }
+
         if (string.IsNullOrEmpty(label))
         {
             return;

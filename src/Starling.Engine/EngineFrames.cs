@@ -199,7 +199,7 @@ public sealed partial class StarlingEngine
                 Document = document;
                 _baseUrl = baseUrl;
                 var engine = owner._engine;
-                _images = new ImageFetcher(engine._loggerFactory, owner._http,
+                _images = new ImageFetcher(engine._loggerFactory, owner._http, ImageLoadLimits.Default,
                     engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1));
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http);
                 _webFonts = new FontFaceRegistry();

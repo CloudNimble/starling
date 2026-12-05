@@ -241,7 +241,7 @@ public sealed partial class StarlingEngine
         }
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
-        using var images = new ImageFetcher(_loggerFactory, http, CreateLiveFrames(options, rasterScale: 1, http, depth: 0));
+        using var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0));
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
         using var scripts = new ScriptFetcher(_loggerFactory, http);
 
@@ -380,7 +380,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -407,7 +407,7 @@ public sealed partial class StarlingEngine
                 // post-script fetch. If that fetch pulls in anything new, a late
                 // image intrinsic size or a new sheet's cascade can change
                 // layout — so we must NOT reuse the pre-script box tree.
-                var imagesBefore = images.LoadedCount;
+                var imagesBefore = images.Version;
                 var sheetsBefore = stylesheets.LoadedCount;
 
                 // Scripts may have added <img> or new stylesheet links;
@@ -422,7 +422,7 @@ public sealed partial class StarlingEngine
                     ).ConfigureAwait(false);
                 }
 
-                if (images.LoadedCount != imagesBefore || stylesheets.LoadedCount != sheetsBefore)
+                if (images.Version != imagesBefore || stylesheets.LoadedCount != sheetsBefore)
                 {
                     // A late resource arrived — its intrinsic size / cascade may
                     // shift layout. Discard the cached tree and re-layout.
@@ -728,7 +728,7 @@ public sealed partial class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0));
+            var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0));
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
@@ -906,7 +906,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: true), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -943,7 +943,7 @@ public sealed partial class StarlingEngine
                             resourcesHandedToPage = true;
 
                             var versionAtPaint = doc.MutationVersion;
-                            var imagesAtPaint = images.LoadedCount;
+                            var imagesAtPaint = images.Version;
                             var sheetsAtPaint = stylesheets.LoadedCount;
                             onFirstPaint(page1);
 
@@ -975,7 +975,7 @@ public sealed partial class StarlingEngine
                             LaidOutPage HandOff(LaidOutPage page)
                             {
                                 var live = new PageScripting(
-                                    session.Session, session.Http, session.Fetcher, session.Links, doc, scrollState, progressiveHost);
+                                    session.Session, session.Http, session.Fetcher, session.Links, session.Images, doc, scrollState, progressiveHost);
                                 sessionEnded = true;  // page.Dispose() tears the session down now
                                 scriptsDisposed = true;
                                 page.AttachScripting(live);
@@ -986,7 +986,7 @@ public sealed partial class StarlingEngine
                             // DOM and no late layout-affecting resources arrived, so
                             // page1 is still correct — return it (now live).
                             if (doc.MutationVersion == versionAtPaint
-                                && images.LoadedCount == imagesAtPaint
+                                && images.Version == imagesAtPaint
                                 && stylesheets.LoadedCount == sheetsAtPaint)
                             {
                                 return Result<LaidOutPage, RenderError>.Ok(HandOff(page1));
@@ -1019,7 +1019,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1363,7 +1363,7 @@ public sealed partial class StarlingEngine
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, UsedFontFaceLoads fonts, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
         // DOMContentLoaded/load events, and the microtask/timer/dynamic-script
@@ -1379,7 +1379,7 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
 
-        var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, ct);
+        var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, ct);
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
@@ -1392,6 +1392,25 @@ public sealed partial class StarlingEngine
     }
 
     private const int MaxFontLoadRounds = 4;
+
+    private ImageFetcher.LiveImages AttachImages(
+        ImageFetcher images, StylesheetFetcher stylesheets, Document document, StarlingUrl documentUrl, RenderOptions options, bool honorLazy) =>
+        images.AttachLive(document, documentUrl,
+            () => new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
+            () => EnumerateAuthorSheets(document, documentUrl, stylesheets),
+            honorLazy);
+
+    // While loading, the page is at its initial scroll position.
+    private static Func<Element, bool>? NearInitialViewport(ScriptSession s)
+    {
+        if (!s.Images.HasDeferred || s.LayoutHost is not { } layout)
+        {
+            return null;
+        }
+
+        return image => layout.TryGetBoundingClientRect(image, out var rect)
+            && ImageFetcher.LiveImages.IsNear(rect.Y, rect.Y + rect.Height, 0, s.ViewportHeight);
+    }
 
     /// <summary>
     /// Holds the live JS state shared across the critical and deferred script
@@ -1411,6 +1430,10 @@ public sealed partial class StarlingEngine
         public required Document Document { get; init; }
         public required StarlingUrl BaseUrl { get; init; }
         public required ScriptFetcher Fetcher { get; init; }
+        public required ImageFetcher.LiveImages Images { get; init; }
+        public required ILayoutHost? LayoutHost { get; init; }
+        public required double ViewportHeight { get; init; }
+        public required Action<Element, string> FireImageEvent { get; init; }
         public int ConsoleErrors;
     }
 
@@ -1423,7 +1446,7 @@ public sealed partial class StarlingEngine
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CanvasHost canvasHost, CancellationToken ct)
+        CanvasHost canvasHost, ImageFetcher.LiveImages images, CancellationToken ct)
     {
         var http = _httpFactory();
 
@@ -1456,12 +1479,16 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, baseUrl, inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
             Executed = new HashSet<Element>(ReferenceEqualityComparer.Instance),
             Http = http,
+            Images = images,
+            LayoutHost = layoutHost,
+            ViewportHeight = viewport.Height,
+            FireImageEvent = (image, type) => inner.DispatchEvent(image, new Starling.Dom.Events.Event(type)),
         };
 
         // Route the backend console through the dedicated JS console logger,
@@ -1611,6 +1638,8 @@ public sealed partial class StarlingEngine
     {
         s.Document.NodeConnected = null;
         s.Document.ResourceAttributeChanged = null;
+        s.Images.Detach();
+        s.Links.Stop();
         // Disposing the session detaches the src-set hook so the document is
         // inert again (and releases any backend-held realm state).
         s.Session.Dispose();
@@ -1833,9 +1862,15 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
+            // Image loads count as host work: the load event waits for them.
+            if (s.Images.Pump(s.FireImageEvent, NearInitialViewport(s)))
+            {
+                continue;
+            }
+
             if (s.Session.OnlyClockWorkPending)
             {
-                if (!s.Session.HasPendingHostAsyncWork)
+                if (!s.Session.HasPendingHostAsyncWork && !s.Images.HasPendingWork)
                 {
                     if (clock.FreeRunMs >= clock.BudgetMs)
                     {
@@ -1863,7 +1898,7 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
-            if (s.Session.HasPendingHostAsyncWork)
+            if (s.Session.HasPendingHostAsyncWork || s.Images.HasPendingWork)
             {
                 await Task.Delay(20, ct).ConfigureAwait(false);
                 continue;
