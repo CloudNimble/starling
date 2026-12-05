@@ -6,8 +6,8 @@ using Starling.Js.Hosting;
 using Starling.Js.Hosting.Workers;
 using Starling.Js.Runtime;
 using Starling.Net;
-using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 using Starling.Url;
+using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
 
 namespace Starling.Bindings;
 

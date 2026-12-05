@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Starling.Bindings.Backend;
 using Starling.Dom;
@@ -35,8 +34,6 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl,
 /// </summary>
 internal sealed class DedicatedWorkerScope
 {
-    private static readonly ConditionalWeakTable<JsRealm, DedicatedWorkerScope> Scopes = [];
-
     private readonly JsRuntime _runtime;
     private readonly WorkerThread _thread;
     private readonly DedicatedWorkerHandle _owner;
@@ -46,6 +43,7 @@ internal sealed class DedicatedWorkerScope
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _modules;
     private StarlingUrl _url;
+    private WorkerLocation _location;
 
     private DedicatedWorkerScope(WorkerThread thread, DedicatedWorkerHandle owner, WorkerStart start)
     {
@@ -53,6 +51,7 @@ internal sealed class DedicatedWorkerScope
         _owner = owner;
         _start = start;
         _url = start.ScriptUrl;
+        _location = new WorkerLocation(_url);
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
         _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, thread.Termination);
@@ -98,9 +97,7 @@ internal sealed class DedicatedWorkerScope
         var script = fetched.Value;
         _url = script.Url;
         WindowBinding.SetParsedDocumentUrl(_clientDocument, _url.ToString());
-        var location = new WorkerLocation(_url);
-        IdlInterfaces.Getter(Realm, IdlInterfaces.ExistingPrototype(Realm, "WorkerGlobalScope"), "location",
-            thisValue => IdlInterfaces.Wrap(Realm, RequireGlobal(thisValue, "location") is { } ? location : null));
+        _location = new WorkerLocation(_url);
         if (_start.IsModule)
         {
             RunModule(script);
@@ -132,7 +129,6 @@ internal sealed class DedicatedWorkerScope
     {
         var realm = Realm;
         WindowBinding.RegisterRuntime(_runtime);
-        Scopes.Add(realm, this);
         realm.Microtasks.Enqueued = _thread.Wake;
         var uncaught = realm.Microtasks.UncaughtHandler;
         realm.Microtasks.UncaughtHandler = ex =>
@@ -177,8 +173,17 @@ internal sealed class DedicatedWorkerScope
 
         // WorkerGlobalScope is not [Global], so its members are on its prototype.
         IdlInterfaces.Getter(realm, scopeProto, "self", thisValue => RequireGlobal(thisValue, "self"));
+        IdlInterfaces.Getter(realm, scopeProto, "location", thisValue =>
+        {
+            RequireGlobal(thisValue, "location");
+            return IdlInterfaces.Wrap(realm, _location);
+        });
         var navigator = IdlInterfaces.Wrap(realm, new WindowNavigator(null));
-        IdlInterfaces.Getter(realm, scopeProto, "navigator", thisValue => RequireGlobal(thisValue, "navigator") is { } ? navigator : default);
+        IdlInterfaces.Getter(realm, scopeProto, "navigator", thisValue =>
+        {
+            RequireGlobal(thisValue, "navigator");
+            return navigator;
+        });
         IdlInterfaces.Operation(realm, scopeProto, "importScripts", 0, (thisValue, args) =>
         {
             RequireGlobal(thisValue, "importScripts");
@@ -188,7 +193,11 @@ internal sealed class DedicatedWorkerScope
 
         // DedicatedWorkerGlobalScope is [Global], so its members are on the global object.
         var name = _start.Name;
-        IdlInterfaces.ReplaceableGetter(realm, global, "name", thisValue => RequireGlobal(thisValue, "name") is { } ? JsValue.String(name) : default);
+        IdlInterfaces.ReplaceableGetter(realm, global, "name", thisValue =>
+        {
+            RequireGlobal(thisValue, "name");
+            return JsValue.String(name);
+        });
         IdlInterfaces.Operation(realm, global, "postMessage", 1, (thisValue, args) =>
         {
             RequireGlobal(thisValue, "postMessage");
