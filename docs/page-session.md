@@ -75,7 +75,9 @@ This API exposes the engine's current behavior, not full browser compatibility. 
 
 Root and nested scroll offsets affect paint and hit testing, not layout. A device scale change also needs only paint. `AdvanceAsync` still runs scroll listeners, intersection observers and animation callbacks. It rebuilds layout if they change layout inputs.
 
-After a scroll, `AdvanceAsync` checks the last position supplied by `MoveAsync`. When a different element moves under the pointer, the session sends `mouseout` and `mouseover`, without sending `mousemove`. Both scroll and pointer moves skip layout when the changed hover state cannot affect a selector and event handlers leave layout inputs unchanged. For example, if only `.menu a:hover` reads hover, moving between children of the same menu link does not rebuild layout. Entering or leaving that link does. Complex selectors can trigger extra layout.
+After a scroll, `AdvanceAsync` checks the last position supplied by `MoveAsync`. When a different element moves under the pointer, the session sends `mouseout` and `mouseover`, without sending `mousemove`. Scroll and pointer moves skip layout when no selector can distinguish the old and new hover states and event handlers leave layout inputs unchanged.
+
+Entering or leaving a text-only inline link styled with `.menu a:hover { text-decoration: underline }` can repaint the underline using the existing layout. `NeedsRenderAsync` still marks the frame dirty. The session rebuilds layout if hover changes geometry, affects another element, or a handler changes layout inputs. More complex decoration rules can also trigger layout.
 
 Focus, mouse button and key input rebuild layout. The first advance after a load also rebuilds layout unless input already did so. The load's own layout samples no animation and applies no focus styles. The load records each element's style as the value transitions start from, so a style change before the first advance can transition.
 

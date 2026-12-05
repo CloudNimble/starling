@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using Starling.Common;
+using Starling.Css.Cascade;
 using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Dom.Events;
@@ -11,6 +12,7 @@ namespace Starling.Engine;
 public sealed partial class PageSession
 {
     private Element? _hoverStyleTarget;
+    private readonly Dictionary<Box, ComputedStyle> _hoverPaintStyles = [];
     private (double X, double Y, int ScrollVersion)? _lastPointerHit;
     private Element? _pressTarget;
     private ushort _heldButtons;
@@ -88,6 +90,60 @@ public sealed partial class PageSession
         _hoverStyleTarget = page.Style.HoverStyleTarget(target);
         return true;
     }
+
+    private bool TryRepaintHover(LaidOutPage page, Element? target)
+    {
+        if (target is null)
+        {
+            return true;
+        }
+
+        // A generated block can split the inline, leaving the generated content outside its children.
+        if (FindBox(page.Root) is not InlineBox { IsInlineSplitPiece: false, Style: { } original, Children.Count: > 0 } box)
+        {
+            return false;
+        }
+        foreach (var child in box.Children)
+        {
+            if (child is not TextBox { TextNode: { } text } || text.ParentElement != target || child.Style != original)
+            {
+                return false;
+            }
+        }
+        if (page.Style.ComputeHoverDecoration(target, original, _frameTimeMs) is not { } decoration)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(decoration, original))
+        {
+            _hoverPaintStyles.Remove(box);
+        }
+        else
+        {
+            _hoverPaintStyles[box] = decoration;
+        }
+        return true;
+
+        Box? FindBox(Box current)
+        {
+            if (current.Element == target)
+            {
+                return current;
+            }
+            foreach (var child in current.Children)
+            {
+                if (FindBox(child) is { } found)
+                {
+                    return found;
+                }
+            }
+            return null;
+        }
+    }
+
+    private ComputedStyle? HoverPaintStyle(Box box)
+        => _hoverPaintStyles.GetValueOrDefault(box is TextBox { Parent: { } parent } ? parent : box);
 
     public Task<Result<PageState, RenderError>> ClickAsync(double x, double y, CancellationToken ct = default)
         => RunAsync(() => ClickElementAsync(Target(Hit(x, y).Box), x, y, ct), ct);

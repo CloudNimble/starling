@@ -162,10 +162,17 @@ public sealed class Painter
         IImageResolver? images = null,
         FontFaceRegistry? webFonts = null,
         Starling.Layout.Scroll.ScrollStateStore? scrollState = null)
+        => PaintCpuViewport(root, viewport, scale, images, webFonts, scrollState, styleOverride: null);
+
+    /// <summary>A null override for a box preserves its laid-out style. Overrides must preserve geometry.</summary>
+    public RenderedBitmap PaintCpuViewport(
+        Starling.Layout.Box.BlockBox root, LayoutRect viewport, float scale, IImageResolver? images,
+        FontFaceRegistry? webFonts, Starling.Layout.Scroll.ScrollStateStore? scrollState,
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride)
     {
         ArgumentNullException.ThrowIfNull(root);
         var list = new DisplayListBuilder().Build(
-            root, viewport, images: images,
+            root, viewport, styleOverride, images,
             scrollOffsets: scrollState is null ? null : scrollState.GetOffset,
             canvasRect: viewport,
             stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
@@ -173,7 +180,7 @@ public sealed class Painter
         return backend.Render(list, viewport, scale);
     }
 
-    /// <summary>Width and height in device pixels of a <see cref="PaintCpuViewport"/> bitmap, without painting.</summary>
+    /// <summary>Width and height in device pixels of a CPU viewport bitmap, without painting.</summary>
     public static (int Width, int Height) CpuViewportPixelSize(double width, double height, float scale)
         => (ImageSharpBackend.DeviceExtent(width, scale), ImageSharpBackend.DeviceExtent(height, scale));
 

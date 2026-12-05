@@ -140,6 +140,39 @@ public sealed class StyleEngine
     public Element? HoverStyleTarget(Element? pointerTarget)
         => pointerTarget is null ? null : Dependencies.HoverStyleTarget(pointerTarget);
 
+    /// <summary>Re-cascade a hover target's text decoration. Null requires layout; otherwise only
+    /// the decoration line can differ from the laid-out style.</summary>
+    public ComputedStyle? ComputeHoverDecoration(Element element, ComputedStyle laidOutStyle, double nowMs)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(laidOutStyle);
+        if (_shadowScopes.Count != 0 || element.ShadowRoot is not null || element.FirstElementChild is not null
+            || element.GetRootNode(default) is not Document || !Dependencies.CanRepaintHoverDecoration(element))
+        {
+            return null;
+        }
+
+        var style = Compute(element);
+        if (!Equals(style.Get(PropertyId.TransitionDuration), PropertyRegistry.InitialValue(PropertyId.TransitionDuration))
+            || !Equals(style.Get(PropertyId.TransitionDelay), PropertyRegistry.InitialValue(PropertyId.TransitionDelay))
+            || !Equals(style.Get(PropertyId.AnimationName), PropertyRegistry.InitialValue(PropertyId.AnimationName)))
+        {
+            return null;
+        }
+
+        style = Compositor.Compose(element, style, nowMs);
+        if (laidOutStyle.ValuesEqual(style))
+        {
+            return laidOutStyle;
+        }
+
+        var decoration = laidOutStyle.WithOverrides(new Dictionary<PropertyId, CssValue>
+        {
+            [PropertyId.TextDecorationLine] = style.Get(PropertyId.TextDecorationLine),
+        });
+        return decoration.ValuesEqual(style) ? decoration : null;
+    }
+
     /// <summary>Resolver built from every <c>@counter-style</c> rule in the
     /// attached stylesheets (CSS Counter Styles 3 §3). Holds the predefined
     /// styles plus any author-defined ones. Use
@@ -823,7 +856,7 @@ public sealed class StyleEngine
 
         public IReadOnlyCollection<string> ReferencedAttributes { get; set; } = [];
 
-        public SelectorDependencies Dependencies { get; set; } = new();
+        public SelectorDependencies Dependencies { get; } = new();
 
         /// <summary>A declaration of the sheet calls <c>attr()</c>.</summary>
         public bool UsesAttr { get; set; }
@@ -870,7 +903,6 @@ public sealed class StyleEngine
         CollectReferencedAttributes(index, attributes);
         CollectAttrFunctionNames(sheet.Rules, attributes);
         index.ReferencedAttributes = attributes;
-        index.Dependencies = SelectorDependencies.Of(index.SelectorLists);
         index.UsesAttr = UsesAttr(sheet.Rules);
         return index;
     }
@@ -951,6 +983,7 @@ public sealed class StyleEngine
                         break;
                     }
                     index.SelectorLists.Add(parsed);
+                    index.Dependencies.AddRule(parsed, styleRule.Declarations);
                     if (styleRule.Declarations.Count > 0)
                     {
                         var indexedRule = new IndexedStyleRule(

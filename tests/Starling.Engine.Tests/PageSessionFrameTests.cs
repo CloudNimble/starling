@@ -202,6 +202,67 @@ public sealed class PageSessionFrameTests
     }
 
     [TestMethod]
+    [Spec("css-text-decor-3", "https://www.w3.org/TR/css-text-decor-3/#text-decoration-line-property", "2.1")]
+    [DataRow("")]
+    [DataRow("a::after{content:'more';display:block;text-decoration-line:inherit}")]
+    public async Task Hover_decoration_matches_a_fresh_layout_on_enter_and_leave(string extraRule)
+    {
+        using var files = new Pages();
+        var url = files.Write("underline.html", $$"""
+            <style>body{margin:0}a{text-decoration:none}a:hover{text-decoration:underline}{{extraRule}}</style><a>author</a>
+            """);
+        var viewport = new ViewportSize(96, 60);
+        await using var session = new PageSession(new RenderOptions(viewport, 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        using var plain = await session.RenderAsync();
+
+        await session.MoveAsync(5, 8);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var entered = await session.RenderAsync();
+        entered.Rgba.AsSpan().SequenceEqual(plain.Rgba).Should().BeFalse();
+        (await session.NeedsRenderAsync()).Should().BeFalse();
+
+        await session.ResizeAsync(viewport);
+        using var laidOutHovered = await session.RenderAsync();
+        entered.Rgba.AsSpan().SequenceEqual(laidOutHovered.Rgba).Should().BeTrue();
+        await session.MoveAsync(90, 50);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var left = await session.RenderAsync();
+        left.Rgba.AsSpan().SequenceEqual(plain.Rgba).Should().BeTrue();
+    }
+
+    [TestMethod]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    [DataRow("<style>a:hover{line-height:44px}</style>")]
+    [DataRow("<style>a:hover + i{display:block;height:24px}</style>")]
+    [DataRow("<style>main:has(a:hover) > i{display:block;height:24px}</style>")]
+    [DataRow("<style>main:hover{padding-top:24px}</style>")]
+    [DataRow("<script>const m=document.querySelector('main'); m.onmouseover=()=>m.style.paddingTop='24px'; m.onmouseout=()=>m.style.paddingTop='0px';</script>")]
+    public async Task Hover_decoration_does_not_hide_geometry_changes(string change)
+    {
+        using var files = new Pages();
+        var url = files.Write("hover-geometry.html", $$"""
+            <style>body{margin:0;background:white;line-height:20px}main{width:70px}a{text-decoration:none}
+            a:hover{text-decoration:underline}i{display:none}#marker{height:14px;background:blue}</style>
+            <main><a>author</a><i></i></main><div id=marker></div>{{change}}
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(96, 80), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        using var before = await session.RenderAsync();
+        before.GetPixel(50, 26).Should().Be(Blue);
+
+        await session.MoveAsync(5, 8);
+        using var entered = await session.RenderAsync();
+        entered.GetPixel(50, 26).Should().NotBe(Blue);
+        entered.GetPixel(50, 50).Should().Be(Blue);
+        await session.MoveAsync(90, 74);
+        using var left = await session.RenderAsync();
+        left.Rgba.AsSpan().SequenceEqual(before.Rgba).Should().BeTrue();
+    }
+
+    [TestMethod]
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
     [DataRow(".hit:hover + #indicator::before")]
     [DataRow(".hit:has(> i:hover) + #indicator")]

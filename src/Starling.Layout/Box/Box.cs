@@ -47,7 +47,7 @@ public abstract class Box
     /// (CSS 2.1 §9.2.1.1). The pieces share one element, so the incremental
     /// path rebuilds the whole tree instead of one piece.
     /// </summary>
-    internal bool IsInlineSplitPiece;
+    public bool IsInlineSplitPiece { get; internal set; }
 
     /// <summary>
     /// True for a <c>position: fixed</c> box whose containing block is the

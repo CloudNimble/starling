@@ -9,9 +9,9 @@ public sealed partial class PageSession
 {
     private FrameInputs? _renderedInputs;
 
-    // The inputs of the last layout this session ran. A load's own layout does not count: it samples
-    // no animation and applies no focus styles, so the first advance on a new document lays it out again.
-    private LayoutInputs? _laidOutInputs;
+    // Includes hover changes applied to paint alone. A load's own layout samples no
+    // animation or focus styles, so the first advance must still lay it out.
+    private LayoutInputs? _styledInputs;
 
     /// <summary>
     /// Sets device pixels per CSS pixel. Layout and input stay in CSS pixels. Works before the first
@@ -48,7 +48,8 @@ public sealed partial class PageSession
         var scroll = page.ScrollState.Root;
         var frame = _painter.PaintCpuViewport(page.Root,
             new Starling.Layout.Rect(scroll.OffsetX, scroll.OffsetY, page.Viewport.Width, page.Viewport.Height),
-            (float)_options.DeviceScaleFactor, page.Images, page.WebFonts, page.ScrollState);
+            (float)_options.DeviceScaleFactor, page.Images, page.WebFonts, page.ScrollState,
+            _hoverPaintStyles.Count == 0 ? null : HoverPaintStyle);
         _renderedInputs = CurrentFrameInputs();
         return frame;
     }

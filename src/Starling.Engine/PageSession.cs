@@ -220,10 +220,21 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private void RelayoutIfNeeded()
     {
-        if (CurrentLayoutInputs(RequirePage()) != _laidOutInputs)
+        var page = RequirePage();
+        var current = CurrentLayoutInputs(page);
+        if (current == _styledInputs)
         {
-            Relayout();
+            return;
         }
+
+        if (_styledInputs is { } previous && current.AnimationTimeMs is null
+            && current == (previous with { Hovered = current.Hovered })
+            && TryRepaintHover(page, previous.Hovered) && TryRepaintHover(page, current.Hovered))
+        {
+            _styledInputs = current;
+            return;
+        }
+        Relayout();
     }
 
     private void Relayout()
@@ -247,12 +258,13 @@ public sealed partial class PageSession : IAsyncDisposable
         old.Dispose();
         // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
         _hoverStyleTarget = _page.Style.HoverStyleTarget(_page.Style.InteractionContext?.HoveredElement);
-        _laidOutInputs = CurrentLayoutInputs(_page);
+        _styledInputs = CurrentLayoutInputs(_page);
     }
 
     private void AdoptScriptLayout()
     {
         var page = RequirePage();
+        _hoverPaintStyles.Clear();
         // Capture this document, not the session's next page: unload handlers
         // may still read geometry after navigation replaces the current page.
         page.Scripting?.LayoutHost?.AdoptLayout(page.Root, page.Style, _ =>
