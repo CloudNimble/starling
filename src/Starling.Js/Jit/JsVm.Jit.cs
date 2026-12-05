@@ -281,8 +281,10 @@ public sealed partial class JsVm
     /// global lexical binding shadows, and says whether compiled code may keep
     /// it in a local: until its next helper call for a writable property, and
     /// for good for a non-writable, non-configurable one, which no script can
-    /// change or shadow (§9.1.1.4.14). Like the interpreter's first read, this
-    /// installs a deferred intrinsic.</summary>
+    /// change or shadow (§9.1.1.4.14). A non-configurable accessor whose native
+    /// getter holds its result is kept, read-only, until the next helper call,
+    /// since only host code clears the held result. Like the interpreter's first
+    /// read, this installs a deferred intrinsic.</summary>
     internal CachedGlobalKind JitReadGlobalBinding(CallFrame frame, int nameIdx, out JsValue value)
     {
         var name = (string)frame.Constants[nameIdx]!;
@@ -290,8 +292,21 @@ public sealed partial class JsVm
         if (frame.FrameVarStore is null
             && (realm.GlobalLexicals.Count == 0 || !realm.GlobalLexicals.ContainsKey(name))
             && realm.GlobalObject is JsGlobalObject global
-            && global.GetOwnPropertyDescriptor(name) is { IsData: true } descriptor)
+            && global.GetOwnPropertyDescriptor(name) is { } descriptor)
         {
+            if (descriptor.IsAccessor)
+            {
+                if (!descriptor.Configurable
+                    && descriptor.Getter is JsNativeFunction { Result: { } result }
+                    && result.TryGet(out value))
+                {
+                    return CachedGlobalKind.HeldAccessor;
+                }
+
+                value = default;
+                return CachedGlobalKind.Unavailable;
+            }
+
             value = descriptor.Value;
             if (descriptor.Writable)
             {

@@ -94,14 +94,14 @@ public sealed class SlotChangeTests
             var host = document.body.appendChild(document.createElement('div'));
             host.appendChild(document.createElement('p'));
             var root = host.attachShadow({ mode: 'open' });
-            var top = document.createElement('div');
-            var node = top;
+            var deep = document.createElement('div');
+            var node = deep;
             for (var i = 0; i < 5000; i++) { node = node.appendChild(document.createElement('div')); }
             var slot = node.appendChild(document.createElement('slot'));
             watch(slot, 'deep');
             """,
-            "root.appendChild(top);",
-            "top.remove();")
+            "root.appendChild(deep);",
+            "deep.remove();")
             .Should().Equal("deep:true:true:false", "deep:true:true:false");
     }
 

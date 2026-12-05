@@ -76,9 +76,9 @@ public sealed class BroadcastChannelTests
                 log('frame got ' + e.data.n + ':' + (e.data instanceof child.Object) + ':' + e.origin);
                 inFrame.postMessage('pong');
             };
-            var top = new BroadcastChannel('c');
-            top.onmessage = function (e) { log('top got ' + e.data); };
-            top.postMessage({ n: 1 });
+            var outer = new BroadcastChannel('c');
+            outer.onmessage = function (e) { log('top got ' + e.data); };
+            outer.postMessage({ n: 1 });
             """);
 
         SharedHostWindow.Pump(a);

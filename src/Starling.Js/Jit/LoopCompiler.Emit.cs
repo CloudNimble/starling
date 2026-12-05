@@ -983,7 +983,7 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldc_I4, (int)binding);
                 _il.Emit(OpCodes.Bne_Un, bail);
                 EmitUnpack(kind, local, bail);
-                if (binding == CachedGlobalKind.Writable)
+                if (binding is CachedGlobalKind.Writable or CachedGlobalKind.HeldAccessor)
                 {
                     _writableGlobals.Add(index);
                     if (_storedGlobals.Contains(index))
@@ -1145,14 +1145,14 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Call, JitMembers.ReadGlobalBinding);
     }
 
-    /// <summary>Reads the writable cached global at <paramref name="index"/>
-    /// again, or with <paramref name="readValue"/> false only checks its
-    /// binding. A binding that is no longer a writable data property, or a
+    /// <summary>Reads the writable or held-accessor cached global at
+    /// <paramref name="index"/> again, or with <paramref name="readValue"/> false
+    /// only checks its binding. A binding of another kind than at entry, or a
     /// value its local cannot hold, branches to <paramref name="changed"/>.</summary>
     private void EmitRefreshGlobal(int index, bool readValue, Label changed)
     {
         EmitReadGlobalBinding(index);
-        _il.Emit(OpCodes.Ldc_I4, (int)CachedGlobalKind.Writable);
+        _il.Emit(OpCodes.Ldc_I4, (int)_globalBindings[index]);
         _il.Emit(OpCodes.Bne_Un, changed);
         if (readValue)
         {

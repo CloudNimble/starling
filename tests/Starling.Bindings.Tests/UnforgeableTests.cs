@@ -41,6 +41,31 @@ public sealed class UnforgeableTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-window-object", "7.2.2")]
+    public void A_script_cannot_redefine_or_delete_the_window_unforgeables()
+    {
+        Results("""
+            var shape = n => {
+              var d = Object.getOwnPropertyDescriptor(window, n);
+              return d ? [typeof d.get, typeof d.set, d.enumerable, d.configurable].join(' ') : 'none';
+            };
+            out(['window', 'document', 'location', 'top'].map(shape).join('|'));
+            var tries = [];
+            var attempt = (name, f) => { try { f(); tries.push(name + ':ok'); } catch (e) { tries.push(name + ':' + e.name); } };
+            attempt('location', () => Object.defineProperty(window, 'location', { value: 1 }));
+            attempt('top', () => Object.defineProperty(window, 'top', { get() { return 1; } }));
+            attempt('document', () => { 'use strict'; delete window.document; });
+            window.top = 5;
+            out(tries.join() + '|' + [delete window.window, window.window === window, top === window, typeof document.title, location.href].join());
+            location = '#moved';
+            out(location.hash);
+            """).Should().Equal(
+                "function undefined true false|function undefined true false|function function true false|function undefined true false",
+                "location:TypeError,top:TypeError,document:TypeError|false,true,true,string,https://example.test/app/index.html",
+                "#moved");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-document-location", "3.1.3")]
     public void Document_location_is_an_own_property_of_each_document()
     {

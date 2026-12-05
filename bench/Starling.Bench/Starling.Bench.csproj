@@ -10,8 +10,8 @@
     <!--
       Benchmarks reference subsystem projects directly rather than going
       through Starling.Engine. This keeps each bench scoped to the layer it
-      measures, and avoids dragging in the JS/DOM bindings layer (which is
-      irrelevant to the parser/cascade/layout/paint/net measurements here).
+      measures. Starling.Bindings is here only for WindowGlobalReadBench,
+      which reads the members of a real Window global.
 
     -->
     <ProjectReference Include="..\..\src\Starling.Common\Starling.Common.csproj" />
@@ -23,5 +23,6 @@
     <ProjectReference Include="..\..\src\Starling.Layout\Starling.Layout.csproj" />
     <ProjectReference Include="..\..\src\Starling.Paint\Starling.Paint.csproj" />
     <ProjectReference Include="..\..\src\Starling.Js\Starling.Js.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Bindings\Starling.Bindings.csproj" />
   </ItemGroup>
 </Project>
