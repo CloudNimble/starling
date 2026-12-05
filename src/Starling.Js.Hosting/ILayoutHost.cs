@@ -172,11 +172,13 @@ public readonly record struct ScrollMetrics(
     double ClientLeft = 0,
     double ClientTop = 0);
 
-/// <summary>HTMLElement-shaped offset / client metrics in CSS px.</summary>
+/// <summary>HTMLElement-shaped offset / client metrics in CSS px. <see cref="OffsetParent"/> is
+/// null when the element has no offset parent.</summary>
 public readonly record struct OffsetMetrics(
     double OffsetWidth,
     double OffsetHeight,
     double OffsetTop,
     double OffsetLeft,
     double ClientWidth,
-    double ClientHeight);
+    double ClientHeight,
+    Element? OffsetParent);

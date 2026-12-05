@@ -106,8 +106,8 @@ internal static partial class TypedOmBindings
         _ => throw new InvalidOperationException(),
     };
 
-    private static partial void CSSUnparsedValueIndexedSetter(JsRealm realm, CssUnparsedValue self, uint index, JsValue value) =>
-        self.SetItem(index, Segment(realm, value));
+    private static partial void CSSUnparsedValueIndexedSetter(JsRealm realm, CssUnparsedValue self, int index, JsValue value) =>
+        self.SetItem((uint)index, Segment(realm, value));
 
     // CSSUnparsedSegment = (USVString or CSSVariableReferenceValue).
     private static CssUnparsedSegment Segment(JsRealm realm, JsValue value) =>

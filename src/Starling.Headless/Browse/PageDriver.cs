@@ -239,7 +239,11 @@ internal sealed class PageDriver : IDisposable
             return new DriveResult.Failed($"Row {row} is disabled.");
         }
 
-        var click = new MouseEvent("click", new EventInit(Bubbles: true, Cancelable: true)) { Button = 0 };
+        // [Pointer Events] a click that no pointing device caused has pointerId -1 and an empty pointerType.
+        var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
+        {
+            PointerId = PointerEvent.NonPointerId,
+        };
         var domChanged = DispatchClick(open.Page, target.Element, click);
         return await AfterClickAsync(open, target.Element, click, domChanged, ct).ConfigureAwait(false);
     }
@@ -313,15 +317,22 @@ internal sealed class PageDriver : IDisposable
             return new ClickResult.Done(Loaded(open));
         }
 
-        var down = PointerEvent("mousedown", point, relatedTarget: null);
+        var down = MouseInput("mousedown", point, relatedTarget: null);
         var domChanged = Dispatch(page, target, down);
         if (!down.DefaultPrevented && (HtmlFormControls.IsFormControl(target) || target.HasAttribute("tabindex")))
         {
             domChanged |= Focus(page, target);
         }
 
-        domChanged |= Dispatch(page, target, PointerEvent("mouseup", point, relatedTarget: null));
-        var click = PointerEvent("click", point, relatedTarget: null);
+        domChanged |= Dispatch(page, target, MouseInput("mouseup", point, relatedTarget: null));
+        var click = new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
+        {
+            ClientX = point.X,
+            ClientY = point.Y,
+            PointerId = PointerEvent.MousePointerId,
+            PointerType = "mouse",
+            IsPrimary = true,
+        };
         domChanged |= DispatchClick(page, target, click);
         if (_pendingNavigation is not null || click.DefaultPrevented || ActionRow(open.Outline, target) is not { } row
             || row.Row.Kind is not RowKind.Field)
@@ -350,12 +361,12 @@ internal sealed class PageDriver : IDisposable
         {
             if (open.Hovered is { } left)
             {
-                domChanged |= Dispatch(page, left, PointerEvent("mouseout", point, relatedTarget: target));
+                domChanged |= Dispatch(page, left, MouseInput("mouseout", point, relatedTarget: target));
             }
 
             if (target is not null)
             {
-                domChanged |= Dispatch(page, target, PointerEvent("mouseover", point, relatedTarget: open.Hovered));
+                domChanged |= Dispatch(page, target, MouseInput("mouseover", point, relatedTarget: open.Hovered));
             }
 
             open = _open = open with { Hovered = target };
@@ -363,7 +374,7 @@ internal sealed class PageDriver : IDisposable
 
         if (target is not null)
         {
-            domChanged |= Dispatch(page, target, PointerEvent("mousemove", point, relatedTarget: null));
+            domChanged |= Dispatch(page, target, MouseInput("mousemove", point, relatedTarget: null));
         }
 
         // Pointer moves arrive many times a second, so they skip the settle frames.
@@ -407,7 +418,7 @@ internal sealed class PageDriver : IDisposable
         return null;
     }
 
-    private static MouseEvent PointerEvent(string type, ViewportPoint point, Element? relatedTarget) =>
+    private static MouseEvent MouseInput(string type, ViewportPoint point, Element? relatedTarget) =>
         new(type, new EventInit(Bubbles: true, Cancelable: true))
         {
             Button = 0,
@@ -524,7 +535,7 @@ internal sealed class PageDriver : IDisposable
         }
 
         Focus(open.Page, field.Element);
-        HtmlFormControls.SetValue(field.Element, text);
+        HtmlFormControls.SetValueFromUser(field.Element, text);
         Dispatch(open.Page, field.Element, new InputEvent("input", new EventInit(Bubbles: true))
         {
             Data = text,

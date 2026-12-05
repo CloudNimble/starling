@@ -14,6 +14,11 @@ public sealed class HttpRequest
     public HttpHeaders Headers { get; }
     public ReadOnlyMemory<byte> Body { get; }
 
+    /// <summary>The blob URL entry of a <c>blob:</c> <see cref="Url"/>,
+    /// resolved when the page made the request so a later revoke does not
+    /// affect it. Null for other URLs, or to resolve when sent.</summary>
+    public BlobUrlEntry? BlobUrlEntry { get; init; }
+
     public HttpRequest(
         string method,
         StarlingUrl url,
@@ -32,6 +37,9 @@ public sealed class HttpRequest
         Headers = headers ?? new HttpHeaders();
         Body = body;
     }
+
+    /// <summary>A copy of this request that carries <paramref name="entry"/> as its URL's blob URL entry.</summary>
+    public HttpRequest WithBlobUrlEntry(BlobUrlEntry entry) => new(Method, Url, Headers, Body) { BlobUrlEntry = entry };
 
     public static HttpRequest Get(StarlingUrl url, HttpHeaders? headers = null)
         => new("GET", url, headers);

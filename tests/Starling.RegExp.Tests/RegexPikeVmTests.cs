@@ -421,4 +421,16 @@ public class RegexPikeVmTests
         Run("^[\\q{a|}--\\q{}]$", "v", "").Should().BeNull();
         Run("[\\q{a|}]", "v", "a")!.Group(0).Should().Be("a");
     }
+
+    [TestMethod]
+    public void Step_budget_stops_exponential_backtracking_and_leaves_later_runs_unbounded()
+    {
+        var re = CompiledRegex.Compile("^(?:(?=(a+)+$)a+)$", RegexFlags.UnicodeSets);
+        var hostile = new string('a', 40) + "!";
+
+        var act = () => re.Exec(hostile, 0, 100_000);
+
+        act.Should().Throw<RegexStepLimitException>();
+        re.Exec("aaaa", 0)!.Group(0).Should().Be("aaaa");
+    }
 }

@@ -309,10 +309,10 @@ public class InterfaceBindingsEmitterTests
         var config = new InterfaceBindingsConfig(Shared, [group]);
         string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
 
-        code.Should().Contain("internal static readonly IdlLegacyObject<ItemsImpl>.WritableIndexed ItemsProperties = new(");
-        code.Should().Contain("(realm, self, index, value) => self.Put(index, IdlMarshal.ToInterface<ItemImpl>(realm, value, \"Item\")));");
+        code.Should().Contain("internal static readonly IdlLegacyObject<ItemsImpl>.Indexed ItemsProperties = new(");
+        code.Should().Contain("SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => self.Put((uint)index, IdlMarshal.ToInterface<ItemImpl>(realm, value, \"Item\"))),");
         code.Should().Contain("? PartsIndexedGetter(realm, self, index) : JsValue.Null");
-        code.Should().Contain("private static partial void PartsIndexedSetter(JsRealm realm, PartsImpl self, uint index, JsValue value);");
+        code.Should().Contain("private static partial void PartsIndexedSetter(JsRealm realm, PartsImpl self, int index, JsValue value);");
         members.Should().Contain(new BoundMember("Parts", "indexedSetter", BindingKind.EscapeHatch));
 
         var unlisted = () => new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), new(Shared, [group with { EscapeHatches = [] }]), group with { EscapeHatches = [] }).Emit(out _);
@@ -331,6 +331,25 @@ public class InterfaceBindingsEmitterTests
         var plain = group with { EscapeHatches = [] };
         var act = () => new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), new(Shared, [plain]), plain).Emit(out _);
         act.Should().Throw<InvalidOperationException>().WithMessage("*overloaded constructors*");
+    }
+
+    [TestMethod]
+    public void An_anonymous_indexed_getter_binds_only_through_a_named_exotic_member()
+    {
+        const string idl = "interface Items { readonly attribute unsigned long length; getter Marker (unsigned long index); }; interface Marker {};";
+        var model = IdlMerger.Merge([IdlParser.Parse(idl)]);
+        var group = Labels with
+        {
+            Interfaces = [new("Items", "ItemsImpl"), new("Marker", "MarkerImpl")],
+            Exotics = [new("Items", "ItemsImpl") { IndexedGetter = "ItemAt" }],
+        };
+        string code = new InterfaceBindingsEmitter(model, new(Shared, [group]), group).Emit(out _);
+        code.Should().Contain("(uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.ItemAt(index)) : JsValue.Null");
+        code.Should().Contain("IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+
+        var unnamed = group with { Exotics = [new("Items", "ItemsImpl")] };
+        var act = () => new InterfaceBindingsEmitter(model, new(Shared, [unnamed]), unnamed).Emit(out _);
+        act.Should().Throw<InvalidOperationException>();
     }
 
     private static string FindRepoRoot()

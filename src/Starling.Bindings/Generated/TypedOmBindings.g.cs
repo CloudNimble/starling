@@ -457,13 +457,17 @@ internal static partial class TypedOmBindings
     internal static readonly IdlLegacyObject<CssNumericArray>.Indexed CSSNumericArrayProperties = new(
         self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
 
-    internal static readonly IdlLegacyObject<CssUnparsedValue>.WritableIndexed CSSUnparsedValueProperties = new(
-        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? CSSUnparsedValueIndexedGetter(realm, self, index) : JsValue.Null,
-        (realm, self, index, value) => CSSUnparsedValueIndexedSetter(realm, self, index, value));
+    internal static readonly IdlLegacyObject<CssUnparsedValue>.Indexed CSSUnparsedValueProperties = new(
+        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? CSSUnparsedValueIndexedGetter(realm, self, index) : JsValue.Null, null)
+    {
+        SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => CSSUnparsedValueIndexedSetter(realm, self, index, value)),
+    };
 
-    internal static readonly IdlLegacyObject<CssTransformValue>.WritableIndexed CSSTransformValueProperties = new(
-        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null,
-        (realm, self, index, value) => self.SetItem(index, IdlMarshal.ToInterface<CssTransformComponent>(realm, value, "CSSTransformComponent")));
+    internal static readonly IdlLegacyObject<CssTransformValue>.Indexed CSSTransformValueProperties = new(
+        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null)
+    {
+        SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => self.SetItem((uint)index, IdlMarshal.ToInterface<CssTransformComponent>(realm, value, "CSSTransformComponent"))),
+    };
 
     private static partial JsValue CSSStyleValueStaticParse(JsRealm realm, string @property, string @cssText);
 
@@ -561,5 +565,5 @@ internal static partial class TypedOmBindings
 
     private static partial JsValue CSSUnparsedValueIndexedGetter(JsRealm realm, CssUnparsedValue self, int index);
 
-    private static partial void CSSUnparsedValueIndexedSetter(JsRealm realm, CssUnparsedValue self, uint index, JsValue value);
+    private static partial void CSSUnparsedValueIndexedSetter(JsRealm realm, CssUnparsedValue self, int index, JsValue value);
 }

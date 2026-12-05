@@ -53,9 +53,11 @@ public sealed partial class InterfaceBindingsEmitter
             if (indexSetter is not null)
             {
                 string length = MemberName(iface.Name, "length");
-                Line($"    internal static readonly {wrapper}.WritableIndexed {iface.Name}Properties = new(");
-                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index!, Identifier(exotic.IndexedGetter!), length, iface.Name, type)},");
-                Line($"        (realm, self, index, value) => {IndexedAssignment(indexSetter, Identifier(exotic.IndexedSetter!), iface.Name, type)});");
+                Line($"    internal static readonly {wrapper}.Indexed {iface.Name}Properties = new(");
+                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index!, Identifier(exotic.IndexedGetter!), length, iface.Name, type)}, null)");
+                Line("    {");
+                Line($"        SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => {IndexedAssignment(indexSetter, Identifier(exotic.IndexedSetter!), iface.Name, type)}),");
+                Line("    };");
             }
             else if (index is not null && setter is null && deleter is null)
             {
@@ -114,7 +116,7 @@ public sealed partial class InterfaceBindingsEmitter
     {
         if (Convert(op.Arguments[1].Type, "value") is { } converted)
         {
-            return $"self.{member}(index, {converted})";
+            return $"self.{member}((uint)index, {converted})";
         }
 
         if (!Listed(group.EscapeHatches, $"{ifaceName}.indexedSetter"))
@@ -123,7 +125,7 @@ public sealed partial class InterfaceBindingsEmitter
         }
 
         Record(ifaceName, "indexedSetter", BindingKind.EscapeHatch);
-        _escapeHatchDeclarations.Add($"private static partial void {ifaceName}IndexedSetter(JsRealm realm, {type} self, uint index, JsValue value);");
+        _escapeHatchDeclarations.Add($"private static partial void {ifaceName}IndexedSetter(JsRealm realm, {type} self, int index, JsValue value);");
         return $"{ifaceName}IndexedSetter(realm, self, index, value)";
     }
 

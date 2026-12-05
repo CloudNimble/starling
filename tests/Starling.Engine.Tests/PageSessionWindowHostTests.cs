@@ -91,11 +91,54 @@ public sealed class PageSessionWindowHostTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event", "activation triggering input event")]
+    public async Task A_mouse_pointerdown_activates_before_its_listeners_even_when_cancelled()
+    {
+        using var files = new Pages();
+        var url = files.Write("pointer-activation.html", """
+            <div style="height:100px"></div>
+            <script>
+            var log = [];
+            document.addEventListener('pointerdown', function (e) {
+              log.push('pointerdown:' + navigator.userActivation.isActive);
+              e.preventDefault();
+            });
+            document.addEventListener('mousedown', function () { log.push('mousedown'); });
+            document.addEventListener('pointerup', function () { document.title = log.join(); });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync(10, 10)).Value.Title.Should().Be("pointerdown:true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event", "activation triggering input event")]
+    public async Task A_session_keydown_gives_the_page_transient_activation()
+    {
+        using var files = new Pages();
+        var url = files.Write("key-activation.html", """
+            <script>
+            document.addEventListener('keydown', function (e) {
+              document.title = [e.isTrusted, navigator.userActivation.isActive].join();
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.PressKeyAsync("a")).Title.Should().Be("true,true");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event", "activation triggering input event")]
     public async Task Script_dispatched_input_does_not_activate_a_live_page()
     {
         using var files = new Pages();
         var url = files.Write("synthetic.html", """
             <script>
+            document.body.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', bubbles: true }));
+            document.body.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true }));
             document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
             document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
             document.body.click();

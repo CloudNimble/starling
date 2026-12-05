@@ -54,6 +54,7 @@ internal static partial class HistoryBindings
         var target = EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject));
         target?.DispatchEvent(new PopStateEvent("popstate")
         {
+            IsTrusted = true,
             State = HistoryState(realm, history, IdlInterfaces.Wrap(realm, history).AsObject),
         });
         return true;
