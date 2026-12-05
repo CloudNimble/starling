@@ -119,4 +119,22 @@ public sealed class PageSessionFrameRenderTests
         frame.GetPixel(1, 1).Should().Be(Red);
         frame.GetPixel(2, 2).Should().Be(Blue);
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/rendering.html#the-iframe-element-2", "15.4.4")]
+    public async Task A_hidden_or_empty_frame_paints_nothing()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/child.html", "<style>body { margin: 0; background: blue }</style>");
+        var parent = origins.OnA("/parent.html", Parent + """
+            <iframe src="/child.html" style="display: none"></iframe>
+            <iframe src="/child.html" style="height: 0"></iframe>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 100), 16));
+        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(50, 25).Should().Be(White);
+    }
 }
