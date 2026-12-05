@@ -28,8 +28,10 @@ internal sealed class LinkResourceLoader
 {
     /// <summary>One fetch for one link. <see cref="Complete"/> runs on the
     /// script thread after <see cref="Fetch"/> finishes and returns true for
-    /// <c>load</c>, false for <c>error</c>.</summary>
-    private sealed record Request(Element Link, Task Fetch, Func<bool> Complete);
+    /// <c>load</c>, false for <c>error</c>. <see cref="Cancel"/>, when set,
+    /// aborts the fetch once the request is replaced or its link leaves the
+    /// document.</summary>
+    private sealed record Request(Element Link, Task Fetch, Func<bool> Complete, CancellationTokenSource? Cancel);
 
     /// <summary>The imports a sheet gained after it loaded, from an inserted
     /// <c>&lt;style&gt;</c>, new text or <c>insertRule</c>. <see cref="Cancel"/>
@@ -241,16 +243,52 @@ internal sealed class LinkResourceLoader
 
     private void Process(Element link)
     {
+        Request? replaced;
         lock (_pending)
         {
-            _current.Remove(link);
-            if (CreateRequest(link) is not { } request)
+            _current.Remove(link, out replaced);
+            if (CreateRequest(link) is { } request)
             {
-                return;
+                _current[link] = request;
+                _pending.Add(request);
+            }
+        }
+
+        Abort(replaced);
+    }
+
+    // HTML §4.6.7: a link that left the document no longer processes its
+    // resource, so its fetches stop.
+    private void AbortDisconnectedLinks()
+    {
+        List<Request>? gone = null;
+        lock (_pending)
+        {
+            foreach (var (link, request) in _current)
+            {
+                if (!link.IsConnected)
+                {
+                    (gone ??= []).Add(request);
+                }
             }
 
-            _current[link] = request;
-            _pending.Add(request);
+            foreach (var request in gone ?? [])
+            {
+                _current.Remove(request.Link);
+            }
+        }
+
+        foreach (var request in gone ?? [])
+        {
+            Abort(request);
+        }
+    }
+
+    private static void Abort(Request? request)
+    {
+        if (request?.Cancel is { } cancel)
+        {
+            cancel.Cancel();
         }
     }
 
@@ -261,7 +299,8 @@ internal sealed class LinkResourceLoader
             // HTML §4.6.7.17: the link's load waits for its critical
             // subresources, the imported sheets. A failed import does not fail
             // the link, as CSSOM gives it no effect on the importing sheet.
-            var sheetFetch = LoadLinkSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link));
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var sheetFetch = LoadLinkSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link), cancel.Token);
             return new Request(link, sheetFetch, () =>
             {
                 var loaded = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
@@ -273,7 +312,7 @@ internal sealed class LinkResourceLoader
                 }
 
                 return loaded is not null;
-            });
+            }, cancel);
         }
 
         DocumentStyleSheets.SetLinkSheet(link, null, null, originClean: true);
@@ -292,7 +331,7 @@ internal sealed class LinkResourceLoader
         var asValue = link.GetAttribute("as");
         if (asValue is not null && Destinations.Contains(asValue) && !ScriptLikeDestinations.Contains(asValue))
         {
-            return new Request(link, Task.CompletedTask, static () => false);
+            return new Request(link, Task.CompletedTask, static () => false, null);
         }
 
         var parsed = UrlParser.Parse(href, _baseUrl);
@@ -305,7 +344,7 @@ internal sealed class LinkResourceLoader
         var moduleFetch = _scripts.FetchSourceAsync(
             url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous, _ct);
         return new Request(link, moduleFetch, () =>
-            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is not null && _session.PreloadModule(url));
+            moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is not null && _session.PreloadModule(url), null);
     }
 
     // HTML §4.6.7.15: a preload with a valid destination fetches its resource.
@@ -326,7 +365,7 @@ internal sealed class LinkResourceLoader
             "script" => Succeeded(_scripts.FetchSourceAsync(url, SubresourceFetch.ModeOf(link), _ct)),
             var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link)),
         };
-        return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result);
+        return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result, null);
 
         static async Task<bool> Succeeded<T>(Task<T?> fetch) where T : class =>
             await fetch.ConfigureAwait(false) is not null;
@@ -345,15 +384,15 @@ internal sealed class LinkResourceLoader
         return fetched.IsOk;
     }
 
-    private async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl sheetUrl, CorsSettings mode)
+    private async Task<LoadedLinkSheet?> LoadLinkSheetAsync(StarlingUrl sheetUrl, CorsSettings mode, CancellationToken ct)
     {
-        var fetched = await _stylesheets.FetchSheetAsync(sheetUrl, mode, _ct).ConfigureAwait(false);
+        var fetched = await _stylesheets.FetchSheetAsync(sheetUrl, mode, ct).ConfigureAwait(false);
         if (fetched is null)
         {
             return null;
         }
 
-        var imports = await _stylesheets.Imports.LoadAsync(fetched.Sheet, fetched.Url, _ct).ConfigureAwait(false);
+        var imports = await _stylesheets.Imports.LoadAsync(fetched.Sheet, fetched.Url, ct).ConfigureAwait(false);
         return new LoadedLinkSheet(fetched, imports);
     }
 
@@ -367,6 +406,7 @@ internal sealed class LinkResourceLoader
         }
 
         _scannedVersion = document.MutationVersion;
+        AbortDisconnectedLinks();
         var rules = CssImportLoader.ImportRules(document.StyleSheets).ToList();
         CancelDetachedImports([.. document.StyleSheets, .. rules.Select(static r => r.Sheet)]);
         foreach (var (sheet, rule) in rules)
@@ -459,6 +499,7 @@ internal sealed class LinkResourceLoader
 
     private void Complete(Request request)
     {
+        request.Cancel?.Dispose();
         lock (_pending)
         {
             if (!_current.TryGetValue(request.Link, out var current) || !ReferenceEquals(current, request))
