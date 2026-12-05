@@ -181,7 +181,7 @@ public sealed class ModuleGraphFetchTests
             _http.Dispose();
         }
 
-        private async Task<string?> FetchAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
+        private async Task<string?> FetchAsync(StarlingUrl url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
         {
             var key = url.ToString();
             var first = false;

@@ -55,7 +55,7 @@ public sealed class ViewportInnerSizeTests
         var url = global::Starling.Url.UrlParser.Parse("https://example.com/").Value!;
         var http = new global::Starling.Net.StarlingHttpClient();
 
-        static Task<string?> Fetch(global::Starling.Url.Url url, CorsSettings cors, CancellationToken ct)
+        static Task<string?> Fetch(global::Starling.Url.Url url, CorsSettings cors, Starling.Net.Csp.RequestMetadata metadata, Starling.Net.Csp.CspList csp, CancellationToken ct)
             => Task.FromResult<string?>(null);
 
         var options = new ScriptSessionOptions(

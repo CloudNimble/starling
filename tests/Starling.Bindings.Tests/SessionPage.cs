@@ -58,7 +58,7 @@ internal sealed class SessionPage : IDisposable
         Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(Url).Value,
-            Fetcher: static (_, _, _) => Task.FromResult<string?>(null),
+            Fetcher: static (_, _, _, _, _) => Task.FromResult<string?>(null),
             Http: _http,
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)

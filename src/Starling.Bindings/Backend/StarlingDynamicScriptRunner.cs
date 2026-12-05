@@ -34,14 +34,16 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ILogger _jsConsoleLog;
     private readonly JsRuntime _runtime;
     private readonly StarlingUrl _baseUrl;
-    private readonly Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> _fetch;
+    private readonly ScriptFetcherDelegate _fetch;
+    private readonly Func<Net.Csp.CspList> _documentCsp;
     private readonly Func<StarlingUrl, string, Element, CancellationToken, Task> _runModule;
 
     private readonly Queue<Element> _pending = new();
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
-        Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> fetch,
+        ScriptFetcherDelegate fetch,
+        Func<Net.Csp.CspList> documentCsp,
         Func<StarlingUrl, string, Element, CancellationToken, Task> runModule)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
@@ -50,6 +52,7 @@ internal sealed class StarlingDynamicScriptRunner
         _runtime = runtime;
         _baseUrl = baseUrl;
         _fetch = fetch;
+        _documentCsp = documentCsp;
         _runModule = runModule;
     }
 
@@ -133,7 +136,7 @@ internal sealed class StarlingDynamicScriptRunner
         string? source;
         try
         {
-            source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), ct).ConfigureAwait(false);
+            source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), Metadata(script), CspFor(script), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -235,7 +238,7 @@ internal sealed class StarlingDynamicScriptRunner
         string? source;
         try
         {
-            source = await _fetch(absolute, cors, ct).ConfigureAwait(false);
+            source = await _fetch(absolute, cors, Metadata(script), CspFor(script), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -283,6 +286,12 @@ internal sealed class StarlingDynamicScriptRunner
             }
         });
     }
+
+    // HTML "prepare the script element": a script-inserted element's request carries its nonce.
+    private static Net.Csp.RequestMetadata Metadata(Element script) =>
+        new(Net.Csp.RequestDestination.Script, ReflectedAttributes.GetNonce(script), Net.Csp.ParserMetadata.NotParserInserted);
+
+    private Net.Csp.CspList CspFor(Element script) => DocumentCsp.ForElement(script) ?? _documentCsp();
 
     private static StarlingUrl? ResolveAbsolute(string href, StarlingUrl? baseUrl)
     {

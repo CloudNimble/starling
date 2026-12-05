@@ -111,6 +111,7 @@ internal static class FontFaceBinding
             : WebSocketBinding.BaseUrl(realm, page.Document);
         var allowFiles = UrlParser.Parse(WindowBinding.UrlFor(realm, page.Document)) is { IsOk: true, Value.IsFile: true };
         var origin = EnvironmentOrigins.Of(realm, page.Document);
+        var csp = EnvironmentPolicies.Of(realm, page.Document);
         var requests = new List<Net.Http.HttpRequest>();
         foreach (var source in face.Sources)
         {
@@ -134,7 +135,7 @@ internal static class FontFaceBinding
             {
                 foreach (var request in requests)
                 {
-                    if (await FetchAsync(request, page.Http, allowFiles, origin).ConfigureAwait(false) is { } bytes && accepts(bytes))
+                    if (await FetchAsync(request, page.Http, allowFiles, origin, csp).ConfigureAwait(false) is { } bytes && accepts(bytes))
                     {
                         font = bytes;
                         break;
@@ -157,7 +158,7 @@ internal static class FontFaceBinding
 
     private const int MaxFontBytes = 64 * 1024 * 1024;
 
-    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, Origin origin)
+    private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, Origin origin, Net.Csp.CspList csp)
     {
         var url = request.Url;
         try
@@ -194,6 +195,8 @@ internal static class FontFaceBinding
                         Cache = Net.Fetch.RequestCache.Default,
                         Integrity = "",
                         UnsafeRequest = false,
+                        Metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font),
+                        Csp = csp,
                     },
                     MaxFontBytes,
                     CancellationToken.None).ConfigureAwait(false);

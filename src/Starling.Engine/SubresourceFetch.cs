@@ -2,6 +2,7 @@
 using Starling.Common;
 using Starling.Dom;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
@@ -12,7 +13,8 @@ namespace Starling.Engine;
 /// <summary>The document a subresource is fetched for.</summary>
 /// <param name="Url">The document's URL. Only a <c>file:</c> document reads <c>file:</c> URLs.</param>
 /// <param name="Origin">The document's one origin record, so an opaque origin matches only itself.</param>
-internal sealed record FetchClient(StarlingUrl Url, Origin Origin);
+/// <param name="Csp">The document's CSP list, which every fetch checks.</param>
+internal sealed record FetchClient(StarlingUrl Url, Origin Origin, CspList Csp);
 
 /// <summary>A subresource response body.</summary>
 /// <param name="Bytes">The body, at most <see cref="SubresourceFetch.MaxResponseBytes"/> long.</param>
@@ -31,13 +33,37 @@ internal static class SubresourceFetch
 {
     public const int MaxResponseBytes = 64 * 1024 * 1024;
 
+    public const string CspBlocked = "Content Security Policy blocked the request.";
+
+    /// <summary>The metadata of a request an element starts: its nonce, and
+    /// <see cref="ParserMetadata.None"/>, which only scripts read.</summary>
+    public static RequestMetadata MetadataOf(Element element, RequestDestination destination) =>
+        new(destination, ReflectedAttributes.GetNonce(element), ParserMetadata.None);
+
+    /// <summary>The policies that govern a request <paramref name="element"/> starts.</summary>
+    public static FetchClient ClientFor(FetchClient client, Element element) =>
+        Js.Hosting.DocumentCsp.ForElement(element) is { } csp && !ReferenceEquals(csp, client.Csp) ? client with { Csp = csp } : client;
+
     /// <summary>The state of an element's <c>crossorigin</c> attribute.</summary>
     public static CorsSettings ModeOf(Element element) => CorsSettingsAttribute.Parse(element.GetAttribute("crossorigin"));
 
+    /// <summary>The Content Security Policy request check for a response that
+    /// a fetcher's cache already holds: the request URL, then the cached
+    /// response URL as the target of a redirect.</summary>
+    public static bool BlockedForCachedResponse(FetchClient client, RequestMetadata metadata, StarlingUrl url, StarlingUrl responseUrl) =>
+        client.Csp.BlocksRequest(metadata, "", url, url, 0)
+        || (responseUrl != url && client.Csp.BlocksRequest(metadata, "", url, responseUrl, 1));
+
     public static async Task<Result<SubresourceBody, string>> FetchAsync(
         Func<StarlingHttpClient> http, StarlingUrl url, FetchClient client, CorsSettings mode, string accept,
-        CancellationToken ct)
+        RequestMetadata metadata, CancellationToken ct)
     {
+        // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
+        if ((url.IsData || url.IsFile) && client.Csp.BlocksRequest(metadata, "", url, url, 0))
+        {
+            return Result<SubresourceBody, string>.Err(CspBlocked);
+        }
+
         if (url.IsData)
         {
             return DataUrl.TryDecode(url, out var payload) && payload.Bytes.Length <= MaxResponseBytes
@@ -73,6 +99,8 @@ internal static class SubresourceFetch
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            Metadata = metadata,
+            Csp = client.Csp,
         };
         var response = await http().FetchSubresourceAsync(request, MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests.Csp;
+
+/// <summary>A page's Content Security Policy keeps its loads from reaching another origin.</summary>
+[TestClass]
+public sealed class CspFetchDirectiveTests
+{
+    private const string Spec = "csp3";
+    private const string FetchUrl = "https://w3c.github.io/webappsec-csp/#should-block-request";
+    private const string FetchSection = "4.1.2 Should request be blocked by Content Security Policy?";
+    private const string MetaUrl = "https://html.spec.whatwg.org/multipage/semantics.html#attr-meta-http-equiv-content-security-policy";
+    private const string MetaSection = "Content security policy state";
+
+    private static readonly RenderOptions Options = new(new ViewportSize(800, 600), 16f);
+
+    [SpecFact]
+    [Spec(Spec, FetchUrl, FetchSection)]
+    public async Task Img_src_self_keeps_an_injected_image_from_another_origin()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        page.Page("/", $"<!doctype html><body><img src='{other.Origin}/beacon.png'><img src='/own.png'>",
+            ("Content-Security-Policy", "img-src 'self'"));
+        page.Serve("/own.png", new CspTestServer.Route("image/png", "x"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.Hits("/beacon.png").Should().Be(0);
+        page.Hits("/own.png").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec(Spec, FetchUrl, FetchSection)]
+    public async Task Script_src_self_keeps_an_injected_external_script_from_loading_or_running()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        other.Serve("/evil.js", new CspTestServer.Route("text/javascript", "document.body.dataset.pwned = 'yes';"));
+        page.Page("/", $"<!doctype html><body><script src='{other.Origin}/evil.js'></script>",
+            ("Content-Security-Policy", "script-src 'self'"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.Hits("/evil.js").Should().Be(0);
+        laidOut.Document.Body!.GetAttribute("data-pwned").Should().BeNull();
+    }
+
+    [SpecFact]
+    [Spec(Spec, FetchUrl, FetchSection)]
+    public async Task Connect_src_keeps_fetch_and_xhr_from_exfiltrating_to_another_origin()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        page.Page("/", $$"""
+            <!doctype html><body><script>
+            fetch('{{other.Origin}}/fetch').catch(() => document.body.dataset.fetch = 'blocked');
+            var x = new XMLHttpRequest(); x.open('GET', '{{other.Origin}}/xhr'); x.send();
+            new EventSource('{{other.Origin}}/sse');
+            </script>
+            """,
+            ("Content-Security-Policy", "connect-src 'self'"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.TotalHits.Should().Be(0);
+        laidOut.Document.Body!.GetAttribute("data-fetch").Should().Be("blocked");
+    }
+
+    [SpecFact]
+    [Spec(Spec, FetchUrl, FetchSection)]
+    public async Task Default_src_none_blocks_a_stylesheet_and_a_report_only_policy_blocks_nothing()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        other.Serve("/a.css", new CspTestServer.Route("text/css", "body { color: red }"));
+        other.Serve("/b.png", new CspTestServer.Route("image/png", "x"));
+        page.Page("/", $"<!doctype html><link rel=stylesheet href='{other.Origin}/a.css'><body><img src='{other.Origin}/b.png'>",
+            ("Content-Security-Policy", "default-src 'none'; img-src *"),
+            ("Content-Security-Policy-Report-Only", "img-src 'none'"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.Hits("/a.css").Should().Be(0);
+        other.Hits("/b.png").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec(Spec, MetaUrl, MetaSection)]
+    public async Task A_meta_policy_governs_only_the_content_after_it()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        other.Serve("/before.css", new CspTestServer.Route("text/css", "p { color: red }"));
+        other.Serve("/after.css", new CspTestServer.Route("text/css", "p { color: blue }"));
+        page.Page("/", $"""
+            <!doctype html><head>
+            <link rel=stylesheet href='{other.Origin}/before.css'>
+            <meta http-equiv="Content-Security-Policy" content="style-src 'self'; img-src 'none'">
+            <link rel=stylesheet href='{other.Origin}/after.css'>
+            </head><body><img src='{other.Origin}/late.png'>
+            """);
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.Hits("/before.css").Should().Be(1);
+        other.Hits("/after.css").Should().Be(0);
+        other.Hits("/late.png").Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec(Spec, MetaUrl, MetaSection)]
+    public async Task A_meta_policy_outside_head_and_frame_ancestors_in_meta_are_ignored()
+    {
+        await using var page = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        other.Serve("/x.png", new CspTestServer.Route("image/png", "x"));
+        page.Page("/", $"""
+            <!doctype html><head></head><body>
+            <meta http-equiv="Content-Security-Policy" content="img-src 'none'">
+            <img src='{other.Origin}/x.png'>
+            """);
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        other.Hits("/x.png").Should().Be(1);
+    }
+
+    private static async Task<LaidOutPage> LoadAsync(string url)
+    {
+        var result = await new StarlingEngine().LayoutPageAsync(url, Options, CancellationToken.None);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        return result.Value;
+    }
+}

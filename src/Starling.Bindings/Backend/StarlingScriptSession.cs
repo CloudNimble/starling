@@ -167,12 +167,17 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime, _baseUrl,
-            (url, cors, token) => _fetcher(url, cors, token),
+            (url, cors, metadata, csp, token) => _fetcher(url, cors, metadata, csp, token),
+            () => EnvironmentPolicies.Of(_runtime.Realm, _document),
             RunModuleScriptAsync);
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, CorsSettings.Anonymous, token), options.Http);
+        // A module's imports carry no nonce here, so a nonce alone does not allow them.
+        _moduleHost = new StarlingModuleHost(_baseUrl,
+            (url, token) => _fetcher(url, CorsSettings.Anonymous, new Net.Csp.RequestMetadata(Net.Csp.RequestDestination.Script, "", Net.Csp.ParserMetadata.NotParserInserted),
+                EnvironmentPolicies.Of(_runtime.Realm, _document), token),
+            options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();

@@ -9,6 +9,7 @@ using Starling.Css.Properties;
 using Starling.Dom;
 using Starling.Layout.Tree;
 using Starling.Net;
+using Starling.Net.Csp;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Paint.Svg;
@@ -499,6 +500,12 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         var key = cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
         if (_fetched.TryGetValue(key, out var cached))
         {
+            // A meta policy can arrive after the first fetch, so a cached image is checked again.
+            if (SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, url))
+            {
+                return null;
+            }
+
             Touch(cached.Image, fromCss: false);
             return cached;
         }
@@ -567,9 +574,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
     }
 
+    private static readonly RequestMetadata ImageRequest = RequestMetadata.ScriptApi(RequestDestination.Image);
+
     private async Task<(byte[] Bytes, bool CorsSameOrigin)?> ReadAsync(
         StarlingUrl url, ImageCorsMode cors, CancellationToken ct)
     {
+        // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
+        if ((url.IsFile || url.IsData) && _client.Csp.BlocksRequest(ImageRequest, "", url, url, 0))
+        {
+            return null;
+        }
+
         if (url.IsFile)
         {
             // A page from the network never reads the local file system.
@@ -630,6 +645,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Cache = RequestCache.Default,
             Integrity = "",
             UnsafeRequest = false,
+            Metadata = ImageRequest,
+            Csp = _client.Csp,
         };
         var response = await _sharedHttp.FetchSubresourceAsync(request, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)

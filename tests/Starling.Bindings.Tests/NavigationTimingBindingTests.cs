@@ -144,7 +144,7 @@ public sealed class NavigationTimingBindingTests
         var session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(Url).Value,
-            Fetcher: static (_, _, _) => Task.FromResult<string?>(null),
+            Fetcher: static (_, _, _, _, _) => Task.FromResult<string?>(null),
             Http: new StarlingHttpClient(),
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)

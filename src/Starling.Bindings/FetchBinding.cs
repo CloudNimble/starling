@@ -5,6 +5,7 @@ using Starling.Bindings.Streams;
 using Starling.Common;
 using Starling.Dom;
 using Starling.Js.Runtime;
+using Starling.Net.Csp;
 using Starling.Net;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
@@ -142,6 +143,8 @@ public static class FetchBinding
             Cache = request.Cache,
             Integrity = request.Integrity,
             UnsafeRequest = true,
+            Metadata = RequestMetadata.ScriptApi(RequestDestination.Empty),
+            Csp = EnvironmentPolicies.Of(realm, document),
         };
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(WebSocketBinding.Lifetime(runtime));

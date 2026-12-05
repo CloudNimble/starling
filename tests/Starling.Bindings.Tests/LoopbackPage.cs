@@ -37,7 +37,7 @@ internal sealed class LoopbackPage : IDisposable
         Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(url).Value,
-            Fetcher: static (_, _, _) => Task.FromResult<string?>(null),
+            Fetcher: static (_, _, _, _, _) => Task.FromResult<string?>(null),
             Http: Http,
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)

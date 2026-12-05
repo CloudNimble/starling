@@ -17,7 +17,7 @@ public sealed class ImageLoadLimitTests
         using var client = new StarlingHttpClient();
         var document = HtmlParser.Parse("<body>" + string.Concat(paths.Select(p => $"<img src=\"{p}\">")) + "</body>");
         var page = UrlParser.Parse(server.Origin + "/").Value;
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), limits);
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, TestFetchClients.Create(page, Origin.Of(page)), limits);
 
         await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 
@@ -65,7 +65,7 @@ public sealed class ImageLoadLimitTests
         using var client = new StarlingHttpClient();
         var document = HtmlParser.Parse("<body>" + string.Concat(paths.Select(p => $"<img src=\"{p}\">")) + "</body>");
         var page = UrlParser.Parse($"http://127.0.0.1:{server.Port}/").Value;
-        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, new FetchClient(page, Origin.Of(page)), new ImageLoadLimits(2, 1 << 20, 1 << 30));
+        using var fetcher = new ImageFetcher(NullLoggerFactory.Instance, client, TestFetchClients.Create(page, Origin.Of(page)), new ImageLoadLimits(2, 1 << 20, 1 << 30));
 
         await fetcher.FetchAllAsync(document, page, CancellationToken.None);
 

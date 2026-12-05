@@ -16,7 +16,7 @@ internal static class EngineCanvasHost
 {
     public static CanvasHost Create(ImageFetcher images, FontFaceRegistry webFonts, Document document, FetchClient client)
     {
-        var (documentUrl, documentOrigin) = client;
+        var (documentUrl, documentOrigin, _) = client;
         return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
             HtmlImageElements.HasRequests(element) ? RequestState(images, element)
             : images.TryResolve(element, out var resolved)

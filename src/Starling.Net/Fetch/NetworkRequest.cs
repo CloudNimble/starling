@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Net.Csp;
 using Starling.Net.Http;
 using Origin = global::Starling.Url.Origin;
 using StarlingUrl = global::Starling.Url.Url;
@@ -49,6 +50,13 @@ public sealed record NetworkRequest
     /// <summary>The unsafe-request flag: set by <c>fetch()</c> and
     /// <c>XMLHttpRequest</c>, which may need a CORS preflight.</summary>
     public required bool UnsafeRequest { get; init; }
+
+    /// <summary>The destination, nonce and parser metadata the Content Security Policy checks read.</summary>
+    public required RequestMetadata Metadata { get; init; }
+
+    /// <summary>The CSP list of the request's policy container. Every hop,
+    /// redirects included, is checked against it before it reaches the network.</summary>
+    public required CspList Csp { get; init; }
 }
 
 /// <summary>Why a fetch returned a network error.</summary>
