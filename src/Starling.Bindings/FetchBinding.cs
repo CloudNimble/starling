@@ -38,6 +38,7 @@ public static class FetchBinding
 {
     private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingFetches = new();
     private static readonly ConditionalWeakTable<FetchRequest, AbortSignalObject> Signals = new();
+    private static readonly ConditionalWeakTable<JsRealm, Document> ClientDocuments = new();
     private static readonly ILogger Log = NullLoggerFactory.Instance.CreateLogger(typeof(FetchBinding));
 
     /// <summary>Install fetch + Headers + Request + Response + AbortController.
@@ -54,6 +55,7 @@ public static class FetchBinding
             return;
         }
 
+        ClientDocuments.AddOrUpdate(realm, document);
         HeadersBindings.Install(realm);
         realm.HeadersConstructor = realm.GlobalObject.Get("Headers").AsObject;
         realm.HeadersPrototype = realm.HeadersConstructor.Get("prototype").AsObject;
@@ -65,6 +67,13 @@ public static class FetchBinding
         realm.ResponsePrototype = realm.ResponseConstructor.Get("prototype").AsObject;
         InstallFetch(runtime, client, document);
     }
+
+    /// <summary>The document whose URL is the base and the origin of this
+    /// realm's requests: the page's document, or a worker's stand-in.</summary>
+    internal static Document ClientDocument(JsRealm realm) =>
+        ClientDocuments.TryGetValue(realm, out var document)
+            ? document
+            : throw new InvalidOperationException("FetchBinding.Install has not run for this realm.");
 
     /// <summary>True while fetch, XMLHttpRequest, or an iframe load can still
     /// enqueue a completion in this runtime. A request stays counted until its
@@ -79,8 +88,14 @@ public static class FetchBinding
     // AbortController / AbortSignal
     // =====================================================================
 
-    private static void InstallAbort(JsRealm realm)
+    /// <summary>Install <c>AbortController</c> and <c>AbortSignal</c>. Idempotent per realm.</summary>
+    internal static void InstallAbort(JsRealm realm)
     {
+        if (realm.AbortSignalPrototype is not null)
+        {
+            return;
+        }
+
         // AbortSignal.prototype inherits EventTarget so addEventListener('abort', fn) works.
         var signalProto = new JsObject(realm.EventTargetPrototype ?? realm.ObjectPrototype);
         realm.AbortSignalPrototype = signalProto;
@@ -259,6 +274,15 @@ public static class FetchBinding
                     AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, [realm.NewTypeError($"Invalid URL: {req.Url}")])));
                 return;
             }
+
+            if (FileApiBinding.WithBlobUrlEntry(realm, wire) is not { } blobChecked)
+            {
+                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+                    AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, [realm.NewTypeError($"Failed to fetch: {req.Url} names no blob this page may read")])));
+                return;
+            }
+
+            wire = blobChecked;
 
             // Wire AbortSignal -> CTS.
             var cts = new CancellationTokenSource();

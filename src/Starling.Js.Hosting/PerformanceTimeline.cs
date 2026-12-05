@@ -297,7 +297,9 @@ public sealed class PerformanceTimeline(WindowPerformance clock, Action<Action> 
     // §5.3.
     internal void QueueObserverTask()
     {
-        if (_taskQueued)
+        // With no observer the task would do nothing, and queuing it would
+        // still hold the page's settling for a clock step.
+        if (_taskQueued || _observers.Count == 0)
         {
             return;
         }

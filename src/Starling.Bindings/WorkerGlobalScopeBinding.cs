@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.ExceptionServices;
+using Starling.Bindings.Backend;
+using Starling.Dom;
+using Starling.Dom.Events;
+using Starling.Js.Bytecode;
+using Starling.Js.Hosting.Workers;
+using Starling.Js.Modules;
+using Starling.Js.Parse;
+using Starling.Js.Runtime;
+using Starling.Net;
+using Starling.Url;
+using ConsoleLevel = Starling.Js.Runtime.ConsoleLevel;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Bindings;
+
+/// <summary>Host <see cref="EventTarget"/> behind a worker's global object.</summary>
+internal abstract class WorkerGlobalScopeHost : EventTarget;
+
+/// <summary>Host <see cref="EventTarget"/> behind a dedicated worker's global object.</summary>
+internal sealed class DedicatedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
+
+/// <summary>What the page decided when it created a worker (HTML §10.2.6.3
+/// <c>new Worker()</c> steps): the parsed URL, the options and the client
+/// URL that the worker's same-origin fetch compares with.</summary>
+internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl, string Name, bool IsModule, WorkerNavigator Navigator)
+{
+    /// <summary>The entry a <c>blob:</c> script URL resolved to when the
+    /// constructor parsed it, so revoking the URL afterwards does not stop the worker.</summary>
+    public BlobUrlEntry? ScriptBlob { get; init; }
+}
+
+/// <summary>
+/// One dedicated worker's realm (HTML §10.2): a <c>DedicatedWorkerGlobalScope</c>
+/// with the realm-only web APIs and no DOM. Every member runs on the worker's
+/// thread. The page reaches it only through <see cref="DedicatedWorkerHandle"/>,
+/// which posts tasks and serialized messages.
+/// </summary>
+internal sealed class DedicatedWorkerScope
+{
+    private readonly JsRuntime _runtime;
+    private readonly WorkerThread _thread;
+    private readonly DedicatedWorkerHandle _owner;
+    private readonly WorkerStart _start;
+    private readonly DedicatedWorkerGlobalScopeHost _host = new();
+    private readonly Document _clientDocument = new();
+    private readonly StarlingModuleHost _moduleHost;
+    private readonly ModuleLoader _modules;
+    private StarlingUrl _url;
+    private WorkerLocation _location;
+
+    private DedicatedWorkerScope(WorkerThread thread, DedicatedWorkerHandle owner, WorkerStart start)
+    {
+        _thread = thread;
+        _owner = owner;
+        _start = start;
+        _url = start.ScriptUrl;
+        _location = new WorkerLocation(_url);
+        _runtime = new JsRuntime { AbortToken = thread.Termination };
+        Realm = _runtime.Realm;
+        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, thread.Termination);
+        _modules = new ModuleLoader(_runtime, _moduleHost);
+    }
+
+    public JsRealm Realm { get; }
+
+    /// <summary>Runs first on the worker thread: create the realm and return
+    /// the steps of the worker's event loop.</summary>
+    public static (DedicatedWorkerScope Scope, WorkerThreadSteps Steps) Create(WorkerThread thread, DedicatedWorkerHandle owner, WorkerStart start)
+    {
+        var scope = new DedicatedWorkerScope(thread, owner, start);
+        scope.Install();
+        var realm = scope.Realm;
+        var runtime = scope._runtime;
+        return (scope, new WorkerThreadSteps(
+            RunTask: task => runtime.WithActiveVm(() => scope.Guard(task)),
+            HasPendingJobs: () => realm.Microtasks.PendingCount > 0 || MessagingBinding.HasPendingTasks(realm),
+            RunPendingJobs: () =>
+            {
+                runtime.WithActiveVm(static () => { });
+                MessagingBinding.RunPendingTasks(runtime);
+            }));
+    }
+
+    /// <summary>HTML "run a worker" steps 12 to 24: fetch the script, then run
+    /// it. A fetch failure fires <c>error</c> at the <c>Worker</c> object and
+    /// ends the worker.</summary>
+    public void Boot()
+    {
+        var kind = _start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
+        var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, kind, _thread.Termination)
+            .GetAwaiter().GetResult();
+        if (fetched.IsErr)
+        {
+            _owner.Console(ConsoleLevel.Error, $"Worker script failed to load: {fetched.Error}");
+            _owner.FireFetchError();
+            _thread.Close();
+            return;
+        }
+
+        var script = fetched.Value;
+        _url = script.Url;
+        WindowBinding.SetParsedDocumentUrl(_clientDocument, _url.ToString());
+        _location = new WorkerLocation(_url);
+        if (_start.IsModule)
+        {
+            RunModule(script);
+        }
+        else
+        {
+            RunClassic(script.Source, _url.ToString(), rethrow: false);
+        }
+    }
+
+    // A task's own errors are reported where they happen. One that still
+    // escapes is reported here, so it cannot end the worker's thread.
+    private void Guard(Action task)
+    {
+        try
+        {
+            task();
+        }
+        catch (JsThrow ex)
+        {
+            ErrorReporting.Report(Realm, ex.Value, ex, "Uncaught");
+        }
+    }
+
+    /// <summary>Worker thread, after its last task: revoke the blob URLs that
+    /// the worker created (File API §8.3, the worker's environment is gone).</summary>
+    public void Exit() => FileApiBinding.Shutdown(_runtime);
+
+    /// <summary>A message from the page: fire <c>message</c> at the global.</summary>
+    public void Receive(SerializedMessage message) => MessagingBinding.DispatchSerialized(Realm, _host, message);
+
+    private void Install()
+    {
+        var realm = Realm;
+        WindowBinding.RegisterRuntime(_runtime);
+        realm.Microtasks.Enqueued = _thread.Wake;
+        var uncaught = realm.Microtasks.UncaughtHandler;
+        realm.Microtasks.UncaughtHandler = ex =>
+        {
+            // Termination must leave the microtask drain and end the thread.
+            if (ex is OperationCanceledException)
+            {
+                ExceptionDispatchInfo.Throw(ex);
+            }
+
+            uncaught(ex);
+        };
+        realm.ConsoleSink = _owner.Console;
+        ErrorReporting.ForwardUnhandledErrors(realm, _owner.ForwardError);
+        WindowBinding.SetParsedDocumentUrl(_clientDocument, _url.ToString());
+
+        EventTargetBinding.Install(realm);
+        DomExceptionBinding.Install(realm);
+        CoreWebApiBinding.Install(_runtime);
+        FetchBinding.Install(_runtime, _owner.Http, _clientDocument);
+        TimersBinding.Install(_runtime, _thread.Loop);
+        MessagingBinding.InstallChannel(_runtime);
+        PerformanceBinding.InstallWorker(_runtime,
+            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds, _url.ToString());
+        CryptoBinding.Install(_runtime);
+        FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _location.Origin);
+        WebAssemblyBinding.Install(_runtime);
+        GeometryBindings.Install(realm);
+
+        InstallGlobalScope();
+        RemoveWindowOnlyInterfaces();
+        Generated.DeclarativeMembersGenerated.InstallDedicatedWorker(realm);
+    }
+
+    private void InstallGlobalScope()
+    {
+        var realm = Realm;
+        var global = realm.GlobalObject;
+        var scopeProto = IdlInterfaces.Define<WorkerGlobalScopeHost>(realm, "WorkerGlobalScope", "EventTarget");
+        var dedicatedProto = IdlInterfaces.Define<DedicatedWorkerGlobalScopeHost>(realm, "DedicatedWorkerGlobalScope", "WorkerGlobalScope");
+        global.SetPrototypeOf(dedicatedProto);
+        EventTargetBinding.BindWrapper(global, _host);
+        WorkerScopeBindings.Install(realm);
+
+        // WorkerGlobalScope is not [Global], so its members are on its prototype.
+        IdlInterfaces.Getter(realm, scopeProto, "self", thisValue => RequireGlobal(thisValue, "self"));
+        IdlInterfaces.Getter(realm, scopeProto, "location", thisValue =>
+        {
+            RequireGlobal(thisValue, "location");
+            return IdlInterfaces.Wrap(realm, _location);
+        });
+        var navigator = IdlInterfaces.Wrap(realm, _start.Navigator);
+        IdlInterfaces.Getter(realm, scopeProto, "navigator", thisValue =>
+        {
+            RequireGlobal(thisValue, "navigator");
+            return navigator;
+        });
+        IdlInterfaces.Operation(realm, scopeProto, "importScripts", 0, (thisValue, args) =>
+        {
+            RequireGlobal(thisValue, "importScripts");
+            ImportScripts(args);
+            return JsValue.Undefined;
+        });
+
+        // DedicatedWorkerGlobalScope is [Global], so its members are on the global object.
+        var name = _start.Name;
+        IdlInterfaces.ReplaceableGetter(realm, global, "name", thisValue =>
+        {
+            RequireGlobal(thisValue, "name");
+            return JsValue.String(name);
+        });
+        IdlInterfaces.Operation(realm, global, "postMessage", 1, (thisValue, args) =>
+        {
+            RequireGlobal(thisValue, "postMessage");
+            IdlMarshal.RequireArguments(realm, args, 1, "DedicatedWorkerGlobalScope", "postMessage");
+            _owner.PostToPage(MessagingBinding.Serialize(realm, args[0], MessagingBinding.ReadTransfer(realm, IdlMarshal.Argument(args, 1)), source: null));
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, global, "close", 0, (thisValue, _) =>
+        {
+            RequireGlobal(thisValue, "close");
+            _thread.Close();
+            return JsValue.Undefined;
+        });
+
+        // HTML §8.1.4.6 reportError(e).
+        EventTargetBinding.DefineMethod(realm, global, "reportError", (_, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, null, "reportError");
+            ErrorReporting.Report(realm, args[0], thrown: null, "Uncaught");
+            return JsValue.Undefined;
+        }, length: 1);
+    }
+
+    // Web IDL "this" rule for a global's members: undefined or null means the
+    // global object itself.
+    private JsValue RequireGlobal(JsValue thisValue, string member)
+    {
+        if (thisValue.IsNullish || (thisValue.IsObject && ReferenceEquals(thisValue.AsObject, Realm.GlobalObject)))
+        {
+            return JsValue.Object(Realm.GlobalObject);
+        }
+
+        throw new JsThrow(Realm.NewTypeError($"Illegal invocation: '{member}' called on an object that is not the worker global scope."));
+    }
+
+    // The bindings above share installers with the page. A worker exposes only
+    // what Web IDL exposes in it, so the Window-only interfaces go.
+    private void RemoveWindowOnlyInterfaces()
+    {
+        var global = Realm.GlobalObject;
+        foreach (var name in Generated.DeclarativeMembersGenerated.WindowOnlyNames)
+        {
+            if (global.GetOwnPropertyDescriptor(name) is not null)
+            {
+                global.Delete(name);
+            }
+        }
+    }
+
+    /// <summary>HTML §10.3.1 <c>importScripts(...urls)</c>.</summary>
+    private void ImportScripts(JsValue[] args)
+    {
+        var realm = Realm;
+        if (_start.IsModule)
+        {
+            throw new JsThrow(realm.NewTypeError("importScripts() is not available in module workers."));
+        }
+
+        var urls = new List<(StarlingUrl Url, BlobUrlEntry? Blob)>(args.Length);
+        foreach (var arg in args)
+        {
+            var text = IdlMarshal.ToUsvString(realm, arg);
+            var parsed = UrlParser.Parse(text, _url);
+            if (parsed.IsErr)
+            {
+                throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Failed to execute 'importScripts': The URL '{text}' is invalid.");
+            }
+
+            urls.Add((parsed.Value, parsed.Value.IsBlob ? FileApiBinding.Resolve(realm, parsed.Value) : null));
+        }
+
+        foreach (var (url, blob) in urls)
+        {
+            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, WorkerScriptKind.ImportedScript, _thread.Termination)
+                .GetAwaiter().GetResult();
+            if (fetched.IsErr)
+            {
+                throw DomExceptionBinding.Throw(realm, "NetworkError", $"Failed to execute 'importScripts': {fetched.Error}");
+            }
+
+            RunClassic(fetched.Value.Source, fetched.Value.Url.ToString(), rethrow: true);
+        }
+    }
+
+    /// <summary>HTML "run a classic script". With <paramref name="rethrow"/>,
+    /// an exception propagates to the caller; otherwise it is reported.</summary>
+    private void RunClassic(string source, string label, bool rethrow)
+    {
+        var realm = Realm;
+        Chunk chunk;
+        try
+        {
+            chunk = JsCompiler.Compile(new JsParser(source).ParseProgram(), label);
+        }
+        catch (JsParseException ex)
+        {
+            var error = realm.NewSyntaxError(ex.Message);
+            if (rethrow)
+            {
+                throw new JsThrow(error);
+            }
+
+            ErrorReporting.ReportError(realm, new ErrorInfo("Uncaught SyntaxError: " + ex.Message, label,
+                (uint)Math.Max(ex.Position.Line, 0), (uint)Math.Max(ex.Position.Column, 0)));
+            return;
+        }
+
+        if (rethrow)
+        {
+            // importScripts() runs inside the caller's script, so the
+            // microtask checkpoint waits until that script ends.
+            new JsVm(_runtime).RunEval(chunk);
+            return;
+        }
+
+        try
+        {
+            new JsVm(_runtime).Run(chunk);
+        }
+        catch (JsThrow ex)
+        {
+            ErrorReporting.Report(realm, ex.Value, ex, "Uncaught");
+        }
+    }
+
+    private void RunModule(WorkerScript script)
+    {
+        try
+        {
+            _moduleHost.PrimeSource(script.Url.ToString(), script.Source);
+            _modules.LoadAndEvaluate(script.Url.ToString());
+        }
+        catch (JsThrow ex)
+        {
+            ErrorReporting.Report(Realm, ex.Value, ex, "Uncaught");
+        }
+        catch (JsParseException ex)
+        {
+            ErrorReporting.ReportError(Realm, new ErrorInfo("Uncaught SyntaxError: " + ex.Message, script.Url.ToString(),
+                (uint)Math.Max(ex.Position.Line, 0), (uint)Math.Max(ex.Position.Column, 0)));
+        }
+    }
+
+    // A module that a module worker imports is fetched in CORS mode and must
+    // have a JavaScript MIME type.
+    private async Task<string?> FetchModule(StarlingUrl url, CancellationToken ct)
+    {
+        var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
+        return fetched.IsOk ? fetched.Value.Source : null;
+    }
+}

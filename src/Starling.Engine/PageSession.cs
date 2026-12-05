@@ -42,9 +42,11 @@ public sealed partial class PageSession : IAsyncDisposable
         ValidateFrame(_options.Viewport, _options.DeviceScaleFactor);
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
         var cookies = new CookieJar();
+        var blobUrls = new BlobUrlStore();
         StarlingHttpClient NewClient() => new(new StarlingHttpClientOptions
         {
             CookieJar = cookies,
+            BlobUrls = blobUrls,
             LoggerFactory = _diagnostics,
         });
         _http = NewClient();
@@ -62,7 +64,7 @@ public sealed partial class PageSession : IAsyncDisposable
         => RunAsync(() => TraverseAsync(1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ReloadAsync(CancellationToken ct = default)
-        => RunAsync(() => LoadAsync(_history.Fork(), Js.Hosting.NavigationTimingType.Reload, ct), ct);
+        => RunAsync(() => LoadAsync(_history.Fork(), ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
@@ -103,7 +105,7 @@ public sealed partial class PageSession : IAsyncDisposable
             page.Scripting?.UpdateIntersectionObservations(scroll.OffsetX, scroll.OffsetY,
                 page.Viewport.Width, page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
-            _engine.PrepareAnimationFrame(page, _frameTimeMs);
+            _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
             RelayoutIfNeeded();
 
             // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
@@ -149,17 +151,17 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         var pending = _history.Fork();
         _ = delta < 0 ? pending.Back() : pending.Forward();
-        return LoadAsync(pending, Js.Hosting.NavigationTimingType.BackForward, ct);
+        return LoadAsync(pending, ct);
     }
 
     private Task<Result<PageState, RenderError>> NavigateToAsync(string url, CancellationToken ct)
     {
         var pending = _history.Fork();
         pending.Navigate(url);
-        return LoadAsync(pending, Js.Hosting.NavigationTimingType.Navigate, ct);
+        return LoadAsync(pending, ct);
     }
 
-    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, Js.Hosting.NavigationTimingType type, CancellationToken ct)
+    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, CancellationToken ct)
     {
         var url = pending.Reload();
         LaidOutPage? firstPaint = null;
@@ -169,7 +171,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = await _engine.LayoutPageAsync(url, _options with { HistoryForDocument = _ => pending, NavigationType = type }, navigation.Token, _http,
+            var result = await _engine.LayoutPageAsync(url, _options with { HistoryForDocument = _ => pending }, navigation.Token, _http,
                 page => firstPaint = page).ConfigureAwait(false);
             if (result.IsErr)
             {
@@ -186,7 +188,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _hoverStyleTarget = null;
             _lastPointerHit = null;
             _pressTargets.Clear();
-            _engine.PrepareAnimationFrame(_page, 0);
+            _engine.PrepareAnimationFrame(_page, 0, advanceClock: _page.Scripting is null);
             AdoptScriptLayout();
             old?.Dispose();
             return Result<PageState, RenderError>.Ok(State());
@@ -246,7 +248,7 @@ public sealed partial class PageSession : IAsyncDisposable
             HoveredElement = old.Style.InteractionContext?.HoveredElement,
             FocusedElement = old.Document.FocusedElement,
         };
-        _engine.PrepareAnimationFrame(old, _frameTimeMs);
+        _engine.PrepareAnimationFrame(old, _frameTimeMs, advanceClock: old.Scripting is null);
         var viewport = new Starling.Layout.Size(_options.Viewport.Width, _options.Viewport.Height);
         var root = _engine.LayoutWithPageStyle(old, viewport, _frameTimeMs);
         _page = old.Relayout(root, old.Style, viewport);

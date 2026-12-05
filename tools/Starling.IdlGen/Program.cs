@@ -102,7 +102,8 @@ public static class Program
             Path.Combine(repoRoot, "testdata", "webref", "elements", "html.json"),
             Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Data", "html-obsolete-elements.json"));
         using var enumerated = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "tools", "Starling.IdlGen", "Data", "html-enumerated.json")));
-        return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), Surface.WindowSurface.Build(docs))
+        return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), Surface.WindowSurface.Build(docs),
+                Surface.WindowSurface.Build(docs, Surface.WindowSurface.DedicatedWorkerGlobals))
             .Emit(tags, enumerated.RootElement.EnumerateArray(), out members);
     }
 

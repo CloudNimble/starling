@@ -42,8 +42,11 @@ public sealed partial class StarlingEngine
     private readonly BroadcastChannelHub _broadcastChannels = new();
     private readonly LockRegistry _locks = new();
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
+    private readonly SessionClipboard _clipboard = new();
 
-    private WindowState OpenDocument(RenderOptions options, string documentUrl, NavigationTiming navigation)
+    // A file document has no fetch timing: its page clock starts at zero when the
+    // session opens, so local pages run on a deterministic timeline.
+    private WindowState OpenDocument(RenderOptions options, string documentUrl, long navigationStart, DocumentFetchTiming? fetchTiming)
     {
         var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
         if (history.Current is null)
@@ -56,8 +59,16 @@ public sealed partial class StarlingEngine
             history.Redirect(documentUrl);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            _locks, history, _indexedDb, navigation);
+            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetchTiming });
     }
+
+    // Navigation Timing "navigation type": the Navigation API type of the activation, in the older vocabulary.
+    private static NavigationTimingType TimingType(SessionActivation? activation) => activation?.NavigationType switch
+    {
+        Js.Hosting.NavigationType.Reload => NavigationTimingType.Reload,
+        Js.Hosting.NavigationType.Traverse => NavigationTimingType.BackForward,
+        _ => NavigationTimingType.Navigate,
+    };
 
     // Per-box-tree marker: declarative @keyframes animations are primed
     // (registered from each element's static animation-* cascade) exactly once
@@ -65,8 +76,8 @@ public sealed partial class StarlingEngine
     // running a full RenderWithStyle cascade. Keyed on the box-tree root (rebuilt
     // every layout) so a relayout re-primes against the fresh cascade — picking
     // up any animation-* changes — while frame-to-frame ticks on the same tree
-    // skip the walk. The AnimationEngine itself now persists per document (see
-    // Painter.GetAnimationTimeline), so playback survives the re-prime via
+    // skip the walk. The AnimationEngine itself persists per document (see
+    // AnimationTimeline.For), so playback survives the re-prime via
     // OnAnimationsCascaded's match-by-name.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Starling.Layout.Box.Box, object> _primedTrees = new();
 
@@ -97,9 +108,11 @@ public sealed partial class StarlingEngine
         // McMaster's tokenauthorization.aspx → ProdPageWebPart.aspx), which 403s
         // without the cookie. Also forward logger so net spans/logs surface.
         var sharedCookies = new Starling.Net.Http.Cookies.CookieJar();
+        var sharedBlobUrls = new BlobUrlStore();
         _httpFactory = httpFactory ?? (() => new StarlingHttpClient(new StarlingHttpClientOptions
         {
             CookieJar = sharedCookies,
+            BlobUrls = sharedBlobUrls,
             LoggerFactory = _loggerFactory,
         }));
     }
@@ -148,7 +161,7 @@ public sealed partial class StarlingEngine
         using var http = _httpFactory();
         DecodedHtml html;
         var navigationStart = Stopwatch.GetTimestamp();
-        DocumentFetchTiming fetchTiming;
+        DocumentFetchTiming? fetchTiming = null;
         try
         {
             if (u.IsFile)
@@ -161,7 +174,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "read_file"))
                 {
-                    (var bytes, fetchTiming) = ReadDocumentFile(path);
+                    var bytes = File.ReadAllBytes(path);
                     html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
                     Activity.Current?.SetTag("file.path", path);
                     Activity.Current?.SetTag("html.bytes", html.Text.Length);
@@ -202,8 +215,7 @@ public sealed partial class StarlingEngine
         // parse. Idempotent, so the progressive-paint path below can repeat it.
         HtmlBackendSelector.EnsureInstalled();
 
-        var windowState = OpenDocument(options, u.ToString(),
-            new NavigationTiming(navigationStart, options.NavigationType) { Fetch = fetchTiming });
+        var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
@@ -648,7 +660,7 @@ public sealed partial class StarlingEngine
             DecodedHtml html;
             Starling.Net.Http.ConnectionSecurity? security = null;
             var navigationStart = Stopwatch.GetTimestamp();
-            DocumentFetchTiming fetchTiming;
+            DocumentFetchTiming? fetchTiming = null;
             try
             {
                 if (post is not null && !u.IsHttp && !u.IsHttps)
@@ -664,7 +676,7 @@ public sealed partial class StarlingEngine
                         return Result<LaidOutPage, RenderError>.Err(new RenderError($"File not found: {path}"));
                     }
 
-                    (var bytes, fetchTiming) = ReadDocumentFile(path);
+                    var bytes = File.ReadAllBytes(path);
                     html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
                 }
                 else if (u.IsHttp || u.IsHttps)
@@ -697,8 +709,7 @@ public sealed partial class StarlingEngine
             // Scripting flag ENABLED — the engine executes page JS, so <noscript>
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
-            var windowState = OpenDocument(options, u.ToString(),
-                new NavigationTiming(navigationStart, options.NavigationType) { Fetch = fetchTiming });
+            var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
             var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
@@ -1169,7 +1180,7 @@ public sealed partial class StarlingEngine
     /// <summary>
     /// Whether a layout of <paramref name="page"/> at its own viewport and
     /// <paramref name="nowMs"/> would rebuild the tree the page already holds.
-    /// Call after <see cref="PrepareAnimationFrame"/>, whose event listeners
+    /// Call after <see cref="PrepareAnimationFrame(LaidOutPage, long)"/>, whose event listeners
     /// can mutate the DOM. False after any DOM mutation, late image or web
     /// font, media or interaction context change, and whenever an animation
     /// or transition changes a style at <paramref name="nowMs"/>.
@@ -1181,30 +1192,34 @@ public sealed partial class StarlingEngine
             && Starling.Layout.LayoutEngine.StaticTreeHoldsAt(page.Style, page.Document, page.Root, nowMs);
 
     /// <summary>
-    /// Advance the page's animation/transition clocks to <paramref name="nowMs"/>,
+    /// Advance the page's animation clock to <paramref name="nowMs"/>,
     /// priming declarative animations if this box tree has not been primed yet,
     /// so a subsequent render samples the animated values. Public so a host's
     /// animation loop can drive the same path used by <see cref="RenderFrame"/>.
-    /// Script (WAAPI) animations already live in the document's persistent
-    /// <see cref="Css.Animations.AnimationEngine"/>, so there is nothing to
-    /// re-import here.
+    /// Script animations live in the document's persistent animation state, so
+    /// there is nothing to re-import here.
     /// </summary>
     public void PrepareAnimationFrame(LaidOutPage page, long nowMs)
+        => PrepareAnimationFrame(page, nowMs, advanceClock: true);
+
+    /// <summary>The frame's "update animations and send events" step. A page
+    /// session whose event loop already advanced the clock passes
+    /// <paramref name="advanceClock"/> false.</summary>
+    internal void PrepareAnimationFrame(LaidOutPage page, long nowMs, bool advanceClock)
     {
         ArgumentNullException.ThrowIfNull(page);
         RefreshStyleSheets(page);
         PrimeDeclarativeAnimations(page);
-        page.Style.AnimationEngine.Tick(nowMs);
-        page.Style.TransitionEngine.Tick(nowMs);
-        // Dispatch the animation/transition DOM events the engines queued —
-        // boundary facts from the ticks above plus transitionrun facts the
-        // previous frame's style pass recorded. This runs before this frame's
-        // style/paint work, matching the HTML event-loop's "update animations
-        // and send events" step, and never from inside Compose (listeners
-        // mutate the DOM). JS listeners are bridged onto the host EventTarget,
-        // so they run on this thread — the same one that pumps rAF callbacks.
-        Css.Animations.AnimationEventDispatcher.DispatchPending(
-            page.Style.AnimationEngine, page.Style.TransitionEngine);
+        var timeline = Css.Animations.AnimationTimeline.For(page.Document);
+        if (advanceClock)
+        {
+            timeline.Document.AdvanceClock(Css.WebAnimations.FrameClockSource.Host, nowMs);
+        }
+
+        // The events include those queued by the previous frame's style pass.
+        // This runs before this frame's style and paint work and never from
+        // inside Compose, because listeners mutate the DOM.
+        timeline.UpdateAnimationsAndSendEvents();
     }
 
     // The page's style engine outlives layouts, so a CSSOM edit must reach it
@@ -1409,11 +1424,6 @@ public sealed partial class StarlingEngine
             LoggerFactory: _loggerFactory)
         {
             WindowState = windowState,
-            // Register element.animate() animations straight into the document's
-            // persistent AnimationEngine (held by its timeline), so they outlive
-            // the per-layout StyleEngine without a per-frame re-import.
-            AnimationHost = new EngineAnimationHost(
-                _painter.GetAnimationTimeline(document).Animations),
             ViewportWidth = (int)viewport.Width,
             ViewportHeight = (int)viewport.Height,
             DevicePixelRatio = devicePixelRatio,
@@ -2097,14 +2107,6 @@ public sealed partial class StarlingEngine
 
     // A file read has no request phase of its own: the request starts with the
     // read and the response arrives when it returns.
-    private static (byte[] Bytes, DocumentFetchTiming Timing) ReadDocumentFile(string path)
-    {
-        var start = Stopwatch.GetTimestamp();
-        var bytes = File.ReadAllBytes(path);
-        var end = Stopwatch.GetTimestamp();
-        return (bytes, new DocumentFetchTiming(start, new Starling.Net.Http.ResponseTiming(start, end, end)));
-    }
-
     private static Starling.Net.Http.HttpRequest DocumentRequest(StarlingUrl url, FormPost? post)
     {
         if (post is null)
@@ -2290,9 +2292,6 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public const float DefaultFontSize = 16f;
 
     internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
-
-    /// <summary>How the session reached the document: a new navigation, a reload or a history traversal.</summary>
-    internal NavigationTimingType NavigationType { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 

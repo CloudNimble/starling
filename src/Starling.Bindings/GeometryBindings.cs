@@ -267,6 +267,41 @@ internal static partial class GeometryBindings
             : throw new JsThrow(realm.NewTypeError($"Invalid DOMMatrixInit: {error}"));
     }
 
+    /// <summary>Converts a <c>DOMMatrix2DInit</c> and runs Geometry § 6.1
+    /// "validate and fixup (2D)".</summary>
+    internal static AbstractMatrix ToMatrix2D(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "DOMMatrix2DInit");
+        var init = new DomMatrixInit
+        {
+            A = Member(realm, dictionary, "a"),
+            B = Member(realm, dictionary, "b"),
+            C = Member(realm, dictionary, "c"),
+            D = Member(realm, dictionary, "d"),
+            E = Member(realm, dictionary, "e"),
+            F = Member(realm, dictionary, "f"),
+            M11 = Member(realm, dictionary, "m11"),
+            M12 = Member(realm, dictionary, "m12"),
+            M21 = Member(realm, dictionary, "m21"),
+            M22 = Member(realm, dictionary, "m22"),
+            M41 = Member(realm, dictionary, "m41"),
+            M42 = Member(realm, dictionary, "m42"),
+            M13 = 0,
+            M14 = 0,
+            M23 = 0,
+            M24 = 0,
+            M31 = 0,
+            M32 = 0,
+            M33 = 1,
+            M34 = 0,
+            M43 = 0,
+            M44 = 1,
+        };
+        return init.TryValidateAndFixup(out var matrix, out string? error)
+            ? matrix
+            : throw new JsThrow(realm.NewTypeError($"Invalid DOMMatrix2DInit: {error}"));
+    }
+
     // An absent unrestricted double member is null.
     private static double? Member(JsRealm realm, JsObject? dictionary, string name) =>
         IdlMarshal.DictionaryMember(realm, dictionary, name) is { IsUndefined: false } value

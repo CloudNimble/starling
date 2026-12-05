@@ -22,6 +22,8 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
+    <!-- The pattern attribute compiles as an ECMAScript regular expression with the v flag. -->
+    <ProjectReference Include="..\Starling.RegExp\Starling.RegExp.csproj" />
     <ProjectReference Include="..\Starling.Url\Starling.Url.csproj" />
   </ItemGroup>
 </Project>

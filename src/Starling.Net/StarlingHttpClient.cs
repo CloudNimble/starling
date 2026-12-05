@@ -78,6 +78,9 @@ public sealed partial class StarlingHttpClient : IDisposable
     /// <summary>The jar this client reads and fills, or null when it sends no cookies.</summary>
     public CookieJar? CookieJar => _options.CookieJar;
 
+    /// <summary>The blob URL store this client resolves <c>blob:</c> URLs from.</summary>
+    public BlobUrlStore BlobUrls => _options.BlobUrls;
+
     public Task<Result<HttpResponse, NetworkError>> GetAsync(string url, CancellationToken ct = default)
     {
         var parsed = global::Starling.Url.UrlParser.Parse(url);
@@ -98,6 +101,11 @@ public sealed partial class StarlingHttpClient : IDisposable
         ArgumentNullException.ThrowIfNull(request);
 
         var url = request.Url;
+
+        if (url.IsBlob)
+        {
+            return BlobResponse(request);
+        }
 
         if (!url.IsHttp && !url.IsHttps)
         {
@@ -317,6 +325,24 @@ public sealed partial class StarlingHttpClient : IDisposable
         }
     }
 
+    // Fetch "scheme fetch" for blob: GET only, from the entry resolved when
+    // the request was made or else from the store now.
+    private Result<HttpResponse, NetworkError> BlobResponse(HttpRequest request)
+    {
+        var blob = request.BlobUrlEntry ?? _options.BlobUrls.Resolve(request.Url);
+        if (blob is null || request.Method != "GET")
+        {
+            return Result<HttpResponse, NetworkError>.Err(NetworkError.BlobUnavailable);
+        }
+
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var headers = new HttpHeaders();
+        headers.Set("Content-Length", blob.Blob.Size.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        headers.Set("Content-Type", blob.Blob.Type);
+        return Result<HttpResponse, NetworkError>.Ok(new HttpResponse("HTTP/1.1", 200, "OK", headers, blob.Blob.Bytes,
+            new ResponseTiming(start, start, System.Diagnostics.Stopwatch.GetTimestamp())));
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -349,6 +375,10 @@ public sealed class StarlingHttpClientOptions
     public IReadOnlyList<string> AlpnProtocols { get; init; } = ["h2", "http/1.1"];
     public CookieJar? CookieJar { get; init; }
 
+    /// <summary>The session's blob URL store. Share one store among every
+    /// client of a session so that loaders see the page's blob URLs.</summary>
+    public BlobUrlStore BlobUrls { get; init; } = new();
+
     /// <summary>
     /// Optional logger factory. When set, the client emits per-request log
     /// messages. Tracing spans and metrics are always emitted via
@@ -370,4 +400,6 @@ public enum NetworkError
     TlsCertificateRejected,
     TransportFailure,
     ProtocolError,
+    /// <summary>A <c>blob:</c> URL with no entry, or a method other than GET.</summary>
+    BlobUnavailable,
 }

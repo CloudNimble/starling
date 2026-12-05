@@ -1,436 +1,865 @@
+// SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Bindings.Streams;
+using Starling.Loop;
+using Starling.Css.Cascade;
+using Starling.Css.Cssom;
+using Starling.Css.Properties;
+using Starling.Css.Selectors;
+using Starling.Css.WebAnimations;
 using Starling.Dom;
-using Starling.Js.Hosting;
+using Starling.Dom.Events;
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
+using CssAnimationTimeline = Starling.Css.Animations.AnimationTimeline;
 
 namespace Starling.Bindings;
 
 /// <summary>
-/// Web Animations API §4 JS surface: <c>element.animate(keyframes, options)</c>
-/// returning an <c>Animation</c> with an associated <c>KeyframeEffect</c>.
-/// Keyframes + timing are translated into the neutral <see cref="IAnimationHost"/>
-/// payloads and registered with the engine, which renders them through the same
-/// compositor the declarative <c>@keyframes</c> path uses. With no host installed
-/// the Animation object is still returned with inert (no-op) controls.
+/// Binds the Web Animations API to the document's animation model in
+/// <see cref="DocumentAnimations"/>: script and CSS animations are the same
+/// <see cref="WebAnimation"/> objects that style sampling composites, so
+/// controlling one from script changes what paints. Converts the Web IDL
+/// dictionaries and keyframe arguments at this boundary.
 /// </summary>
 internal static class WebAnimationsBinding
 {
-    // Per-realm registry of script-created Animation objects — backs
-    // element.getAnimations() / document.getAnimations(). Entries live for the
-    // realm's lifetime (canceled ones are filtered out on read); growth is
-    // bounded by the page's animate() calls.
-    private static readonly ConditionalWeakTable<JsRealm, ScriptAnimationSet> Registry = new();
-    private static readonly ConditionalWeakTable<ScriptAnimation, JsObject> Wrappers = new();
+    private static readonly ConditionalWeakTable<AnimationPromise, JsPromise> Promises = [];
 
-    /// <summary>Binding-side state for one Animation object: playback handles
-    /// plus the lazily created <c>finished</c> promise. The promise is only
-    /// materialised on first <c>finished</c> access so a page that cancels an
-    /// untouched animation never sees a spurious unhandled rejection.</summary>
-    internal sealed class AnimationState(ScriptAnimation playback, JsRealm realm) : JsObject(realm.ObjectPrototype)
+    // Web Animations 1 §6.6.4: the animatable properties by IDL attribute
+    // name. Animation, transition and writing-direction properties are not
+    // animatable.
+    private static readonly Dictionary<string, string> CssNameByIdlName = BuildIdlNames();
+
+    /// <summary>Installs the interfaces and connects the document's animation
+    /// model to the realm's microtask queue and event dispatch.</summary>
+    public static void Install(JsRuntime runtime, Document document)
     {
-        public ScriptAnimation Playback { get; } = playback;
-        public JsValue FinishedPromise = JsValue.Undefined;
-        public JsValue ResolveFinished = JsValue.Undefined;
-        public JsValue RejectFinished = JsValue.Undefined;
-        public bool PromiseSettled;
-    }
-
-    /// <summary>Implements <c>element.animate(keyframes, options)</c>.</summary>
-    public static JsValue Animate(JsRealm realm, Element element, JsValue[] args)
-    {
-        var keyframes = ParseKeyframes(realm, args.Length > 0 ? args[0] : JsValue.Undefined);
-        var timing = ParseTiming(args.Length > 1 ? args[1] : JsValue.Undefined);
-
-        var host = WindowBinding.AnimationHostForRealm(realm);
-        var playback = Registry.GetOrCreateValue(realm).Animate(host, element, keyframes, timing);
-        var state = new AnimationState(playback, realm);
-        BindAnimation(realm, state, keyframes, timing);
-        Wrappers.Add(playback, state);
-        // Surface engine-side completion/cancel on the JS object. The engine
-        // invokes these from its tick (or an explicit Finish/Cancel); delivery
-        // is deferred to a microtask so onfinish/oncancel and the finished
-        // promise never run by synchronous re-entry.
-        playback.Observe(() => QueueDelivery(realm, () => DeliverFinish(realm, state)),
-            () => QueueDelivery(realm, () => DeliverCancel(realm, state)));
-        return JsValue.Object(state);
-    }
-
-    /// <summary>Web Animations 1 §5.3/§6: the live (not canceled) script
-    /// animations for <paramref name="element"/>, or for the whole document when
-    /// <paramref name="element"/> is null. Declarative CSS animations are not
-    /// surfaced here yet — only <c>element.animate()</c> ones.</summary>
-    internal static JsValue GetAnimations(JsRealm realm, Element? element)
-    {
-        var items = new List<JsValue>();
-        if (Registry.TryGetValue(realm, out var reg))
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(document);
+        var realm = runtime.Realm;
+        AnimationBindings.Install(realm);
+        IdlInterfaces.RegisterWrapper<WebAnimation>(realm, (prototype, animation) =>
         {
-            foreach (var animation in reg.GetAnimations(element))
-            {
-                if (Wrappers.TryGetValue(animation, out var wrapper))
-                {
-                    items.Add(JsValue.Object(wrapper));
-                }
-            }
-        }
-        return JsValue.Object(new JsArray(realm, items));
-    }
-
-    // ----- keyframe parsing --------------------------------------------------
-
-    private static IReadOnlyList<AnimationKeyframeSpec> ParseKeyframes(JsRealm realm, JsValue value)
-    {
-        if (!value.IsObject)
-        {
-            return Array.Empty<AnimationKeyframeSpec>();
-        }
-
-        // Array form: [{opacity:0, offset:0}, {opacity:1}].
-        if (JsArray.IsArray(value))
-        {
-            var arr = (JsArray)value.AsObject;
-            var frames = new List<(double? Offset, List<KeyValuePair<string, string>> Decls)>(arr.Length);
-            for (var i = 0; i < arr.Length; i++)
-            {
-                var item = arr[i];
-                if (!item.IsObject)
-                {
-                    continue;
-                }
-
-                var obj = item.AsObject;
-                double? offset = null;
-                var off = obj.Get("offset");
-                if (off.IsNumber)
-                {
-                    offset = off.AsNumber;
-                }
-
-                var decls = new List<KeyValuePair<string, string>>();
-                foreach (var key in obj.EnumerableKeys())
-                {
-                    if (key is "offset" or "easing" or "composite")
-                    {
-                        continue;
-                    }
-
-                    decls.Add(new(CamelToKebab(key), CssText(realm, obj.Get(key))));
-                }
-                frames.Add((offset, decls));
-            }
-            return AnimationKeyframeSpec.FromFrames(frames);
-        }
-
-        // Property-indexed form: {opacity:[0,1], transform:['none','scale(2)']}.
-        var src = value.AsObject;
-        var props = new List<(string Name, List<string> Values)>();
-        foreach (var key in src.EnumerableKeys())
-        {
-            if (key is "offset" or "easing" or "composite")
-            {
-                continue;
-            }
-
-            var v = src.Get(key);
-            var values = new List<string>();
-            if (JsArray.IsArray(v))
-            {
-                var a = (JsArray)v.AsObject;
-                for (var i = 0; i < a.Length; i++)
-                {
-                    values.Add(CssText(realm, a[i]));
-                }
-            }
-            else
-            {
-                values.Add(CssText(realm, v));
-            }
-            props.Add((CamelToKebab(key), values));
-        }
-
-        return AnimationKeyframeSpec.FromProperties(props);
-    }
-
-    // ----- timing parsing ----------------------------------------------------
-
-    private static AnimationEffectTimingSpec ParseTiming(JsValue value)
-    {
-        double duration = 0, delay = 0, iterations = 1;
-        string direction = "normal", fill = "none", easing = "linear";
-
-        if (value.IsNumber)
-        {
-            duration = value.AsNumber;
-        }
-        else if (value.IsObject)
-        {
-            var o = value.AsObject;
-            var dur = o.Get("duration");
-            if (dur.IsNumber)
-            {
-                duration = dur.AsNumber;
-            }
-
-            var del = o.Get("delay");
-            if (del.IsNumber)
-            {
-                delay = del.AsNumber;
-            }
-
-            var iter = o.Get("iterations");
-            if (iter.IsNumber)
-            {
-                iterations = iter.AsNumber;
-            }
-
-            var dir = o.Get("direction"); if (!dir.IsNullish)
-            {
-                direction = JsValue.ToStringValue(dir);
-            }
-
-            var fl = o.Get("fill"); if (!fl.IsNullish)
-            {
-                fill = JsValue.ToStringValue(fl);
-            }
-
-            var ea = o.Get("easing"); if (!ea.IsNullish)
-            {
-                easing = JsValue.ToStringValue(ea);
-            }
-        }
-
-        return new AnimationEffectTimingSpec(duration, delay, iterations, direction, fill, easing);
-    }
-
-    // ----- Animation / KeyframeEffect objects --------------------------------
-
-    private static void BindAnimation(
-        JsRealm realm, AnimationState anim,
-        IReadOnlyList<AnimationKeyframeSpec> keyframes, AnimationEffectTimingSpec timing)
-    {
-        AnimationBindings.InstallAnimation(realm, anim, anim.Playback);
-        anim.DefineOwnProperty("onfinish", PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
-        anim.DefineOwnProperty("oncancel", PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
-
-        anim.DefineOwnProperty("effect",
-            PropertyDescriptor.Data(JsValue.Object(BuildKeyframeEffect(realm, keyframes, timing)),
-                writable: true, enumerable: true, configurable: true));
-
-        // EventTarget surface — still inert: finish/cancel are delivered via
-        // the onfinish/oncancel handler properties; addEventListener-based
-        // listeners are a follow-up.
-        foreach (var m in new[] { "addEventListener", "removeEventListener" })
-        {
-            EventTargetBinding.DefineMethod(realm, anim, m, (_, _) => JsValue.Undefined, length: 2);
-        }
-
-    }
-
-    // ----- finished promise + finish/cancel delivery --------------------------
-
-    /// <summary>Lazily create the <c>finished</c> promise. If the animation has
-    /// already finished or been canceled, the new promise settles immediately —
-    /// settlement only schedules reaction jobs on the microtask queue, so no
-    /// user code runs synchronously here.</summary>
-    internal static JsValue GetFinishedPromise(JsRealm realm, AnimationState state)
-    {
-        if (!state.FinishedPromise.IsUndefined)
-        {
-            return state.FinishedPromise;
-        }
-
-        state.FinishedPromise = FetchBinding.MakePromise(realm, (resolve, reject) =>
-        {
-            state.ResolveFinished = resolve;
-            state.RejectFinished = reject;
+            var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, animation);
+            EventTargetBinding.BindWrapper(wrapper, new InMemoryEventTarget());
+            return wrapper;
         });
-        if (state.Playback.Canceled && !state.PromiseSettled)
-        {
-            state.PromiseSettled = true;
-            AbstractOperations.Call(realm.ActiveVm, state.RejectFinished, JsValue.Undefined,
-                new[] { FetchBinding.MakeAbortError(realm, JsValue.Undefined) });
-        }
-        else if (state.Playback.Finished && !state.PromiseSettled)
-        {
-            state.PromiseSettled = true;
-            AbstractOperations.Call(realm.ActiveVm, state.ResolveFinished, JsValue.Undefined,
-                new[] { JsValue.Object(state) });
-        }
-        return state.FinishedPromise;
-    }
+        Generated.DeclarativeMembersGenerated.Install(realm, "Animation");
 
-    /// <summary>Queue finish delivery on the realm's microtask queue. Safe to
-    /// call from the engine tick thread — the queue is thread-safe and the JS
-    /// work happens when the host drains it.</summary>
-    private static void QueueDelivery(JsRealm realm, Action deliver)
-    {
-        var runtime = WindowBinding.RuntimeForRealm(realm);
-        realm.Microtasks.Enqueue(() =>
+        var animations = CssAnimationTimeline.For(document).Document;
+        animations.MicrotaskQueue = task => realm.Microtasks.Enqueue(task);
+        animations.TaskQueue = task =>
         {
-            if (runtime is null)
+            if (!MessagingBinding.TryQueueTask(realm, task))
             {
-                deliver();
+                realm.Microtasks.Enqueue(task);
             }
-            else
+        };
+        animations.EventDispatcher = record => Dispatch(realm, record);
+        animations.ScriptScope = step => runtime.WithActiveVm(step);
+    }
+
+    /// <summary>Makes <paramref name="loop"/> the document's animation clock:
+    /// each frame runs "update animations and send events" before the
+    /// animation frame callbacks, so <c>document.timeline.currentTime</c>
+    /// equals their timestamp. Disposing detaches the clock.</summary>
+    public static IDisposable AttachFrameClock(JsRuntime runtime, Document document, WebEventLoop loop)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(loop);
+        var timeline = CssAnimationTimeline.For(document);
+        void Update(double now)
+        {
+            timeline.Document.AdvanceClock(FrameClockSource.Script, now);
+            timeline.UpdateAnimationsAndSendEvents();
+        }
+
+        loop.UpdateAnimations = Update;
+        return new FrameClock(loop, Update);
+    }
+
+    private sealed class FrameClock(WebEventLoop loop, Action<double> update) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (loop.UpdateAnimations == update)
             {
-                runtime.WithActiveVm(deliver);
+                loop.UpdateAnimations = null;
             }
-        });
-    }
-
-    private static void DeliverFinish(JsRealm realm, AnimationState state)
-    {
-        state.Playback.MarkFinished();
-        if (!state.PromiseSettled && !state.ResolveFinished.IsUndefined)
-        {
-            state.PromiseSettled = true;
-            AbstractOperations.Call(realm.ActiveVm, state.ResolveFinished, JsValue.Undefined,
-                new[] { JsValue.Object(state) });
-        }
-        var handler = state.Get("onfinish");
-        if (AbstractOperations.IsCallable(handler))
-        {
-            AbstractOperations.Call(realm.ActiveVm, handler, JsValue.Object(state),
-                new[] { BuildPlaybackEvent(realm, state, "finish") });
         }
     }
 
-    private static void DeliverCancel(JsRealm realm, AnimationState state)
+    private static void Dispatch(JsRealm realm, AnimationPlaybackEventRecord record)
     {
-        if (!state.Playback.TryMarkCanceled())
+        if (EventTargetBinding.ResolveHost(IdlInterfaces.Wrap(realm, record.Animation)) is not { } target)
         {
             return;
         }
 
-        if (!state.PromiseSettled && !state.RejectFinished.IsUndefined)
+        var ev = new AnimationPlaybackEvent(record.Type)
         {
-            state.PromiseSettled = true;
-            AbstractOperations.Call(realm.ActiveVm, state.RejectFinished, JsValue.Undefined,
-                new[] { FetchBinding.MakeAbortError(realm, JsValue.Undefined) });
-        }
-        var handler = state.Get("oncancel");
-        if (AbstractOperations.IsCallable(handler))
-        {
-            AbstractOperations.Call(realm.ActiveVm, handler, JsValue.Object(state),
-                new[] { BuildPlaybackEvent(realm, state, "cancel") });
-        }
+            CurrentTime = record.CurrentTime,
+            TimelineTime = record.TimelineTime,
+        };
+        ev.IsTrusted = true;
+        target.DispatchEvent(ev);
     }
 
-    /// <summary>Minimal AnimationPlaybackEvent-shaped payload for the
-    /// onfinish/oncancel handlers.</summary>
-    private static JsValue BuildPlaybackEvent(JsRealm realm, AnimationState state, string type)
-    {
-        var o = new JsObject(realm.ObjectPrototype);
-        o.DefineOwnProperty("type", PropertyDescriptor.Data(JsValue.String(type), writable: true, enumerable: true, configurable: true));
-        o.DefineOwnProperty("target", PropertyDescriptor.Data(JsValue.Object(state), writable: true, enumerable: true, configurable: true));
-        o.DefineOwnProperty("currentTime", PropertyDescriptor.Data(
-            JsValue.Number(state.Playback.CurrentTime), writable: true, enumerable: true, configurable: true));
-        o.DefineOwnProperty("timelineTime", PropertyDescriptor.Data(
-            JsValue.Number(state.Playback.StartTime), writable: true, enumerable: true, configurable: true));
-        return JsValue.Object(o);
-    }
+    private static DocumentAnimations Home(JsRealm realm) =>
+        CssAnimationTimeline.For(WindowBinding.AssociatedDocument(realm)).Document;
 
-    private static JsObject BuildKeyframeEffect(
-        JsRealm realm, IReadOnlyList<AnimationKeyframeSpec> keyframes, AnimationEffectTimingSpec timing)
-    {
-        var effect = new JsObject(realm.ObjectPrototype);
-        AnimationBindings.InstallKeyframeEffect(realm, effect, keyframes);
-        AnimationBindings.InstallAnimationEffect(realm, effect, timing);
-        return effect;
-    }
+    // ----- Element.animate / getAnimations -------------------------------------
 
-    internal static JsObject BuildTiming(JsRealm realm, AnimationEffectTimingSpec t, bool computed)
+    /// <summary><c>element.animate(keyframes, options)</c> (Web Animations 1 §6.3).</summary>
+    public static JsValue Animate(JsRealm realm, Element element, JsValue[] args)
     {
-        var o = new JsObject(realm.ObjectPrototype);
-        void Num(string k, double v) => o.DefineOwnProperty(k, PropertyDescriptor.Data(JsValue.Number(v), writable: true, enumerable: true, configurable: true));
-        void Str(string k, string v) => o.DefineOwnProperty(k, PropertyDescriptor.Data(JsValue.String(v), writable: true, enumerable: true, configurable: true));
-        Num("delay", t.DelayMs);
-        Num("endDelay", 0);
-        Num("duration", t.DurationMs);
-        Num("iterations", t.Iterations);
-        Num("iterationStart", 0);
-        Str("direction", t.Direction);
-        Str("fill", t.Fill);
-        Str("easing", t.Easing);
-        if (computed)
+        IdlMarshal.RequireArguments(realm, args, 1, "Element", "animate");
+        var keyframes = ProcessKeyframes(realm, args[0]);
+        var options = IdlMarshal.Argument(args, 1);
+        var (timing, composite, pseudoElement, dictionary) = ReadEffectOptions(realm, options);
+        string id = string.Empty;
+        WebTimeline? timeline = Home(realm).Timeline;
+        if (dictionary is not null)
         {
-            Num("activeDuration", t.ActiveDuration);
-            Num("endTime", t.EndTime);
-        }
-        return o;
-    }
-
-    // ----- helpers -----------------------------------------------------------
-
-    private static string CssText(JsRealm realm, JsValue v)
-    {
-        if (v.IsObject)
-        {
-            var ts = v.AsObject.Get("toString");
-            if (AbstractOperations.IsCallable(ts))
+            var idValue = IdlMarshal.DictionaryMember(realm, dictionary, "id");
+            if (!idValue.IsUndefined)
             {
-                return JsValue.ToStringValue(AbstractOperations.Call(realm.ActiveVm, ts, v, Array.Empty<JsValue>())).Trim();
-            }
-        }
-        return JsValue.ToStringValue(v).Trim();
-    }
-
-    private static string CamelToKebab(string s)
-    {
-        var sb = new System.Text.StringBuilder(s.Length + 4);
-        for (var i = 0; i < s.Length; i++)
-        {
-            var c = s[i];
-            if (char.IsUpper(c)) { if (i > 0) { sb.Append('-'); } sb.Append(char.ToLowerInvariant(c)); }
-            else
-            {
-                sb.Append(c);
-            }
-        }
-        return sb.ToString();
-    }
-
-}
-
-internal static partial class AnimationBindings
-{
-    private static partial JsValue AnimationPlayState(JsRealm realm, ScriptAnimation self, JsObject wrapper) => JsValue.String(self.PlayState);
-    private static partial JsValue AnimationStartTime(JsRealm realm, ScriptAnimation self, JsObject wrapper) => JsValue.Number(self.StartTime);
-    private static partial JsValue GetAnimationCurrentTime(JsRealm realm, ScriptAnimation self, JsObject wrapper) => JsValue.Number(self.CurrentTime);
-    private static partial void SetAnimationCurrentTime(JsRealm realm, ScriptAnimation self, JsObject wrapper, JsValue value)
-    {
-        if (value.IsNumber)
-        {
-            self.CurrentTime = value.AsNumber;
-        }
-    }
-
-    private static partial JsValue AnimationFinished(JsRealm realm, ScriptAnimation self, JsObject wrapper) =>
-        WebAnimationsBinding.GetFinishedPromise(realm, (WebAnimationsBinding.AnimationState)wrapper);
-
-    private static partial JsValue AnimationReady(JsRealm realm, ScriptAnimation self, JsObject wrapper) =>
-        FetchBinding.ResolvedPromise(realm, JsValue.Object(wrapper));
-
-    private static partial JsValue AnimationEffectGetTiming(JsRealm realm, AnimationEffectTimingSpec self, JsObject wrapper) =>
-        JsValue.Object(WebAnimationsBinding.BuildTiming(realm, self, computed: false));
-
-    private static partial JsValue AnimationEffectGetComputedTiming(JsRealm realm, AnimationEffectTimingSpec self, JsObject wrapper) =>
-        JsValue.Object(WebAnimationsBinding.BuildTiming(realm, self, computed: true));
-
-    private static partial JsValue KeyframeEffectGetKeyframes(JsRealm realm, IReadOnlyList<AnimationKeyframeSpec> self, JsObject wrapper)
-    {
-        var items = new List<JsValue>(self.Count);
-        foreach (var frame in self)
-        {
-            var obj = new JsObject(realm.ObjectPrototype);
-            obj.DefineOwnProperty("offset", PropertyDescriptor.Data(JsValue.Number(frame.Offset), writable: true, enumerable: true, configurable: true));
-            foreach (var (name, value) in frame.Declarations)
-            {
-                obj.DefineOwnProperty(NodeBindings.KebabToCamelPublic(name), PropertyDescriptor.Data(JsValue.String(value), writable: true, enumerable: true, configurable: true));
+                id = IdlMarshal.ToDomString(realm, idValue);
             }
 
-            items.Add(JsValue.Object(obj));
+            var timelineValue = IdlMarshal.DictionaryMember(realm, dictionary, "timeline");
+            if (!timelineValue.IsUndefined)
+            {
+                timeline = IdlMarshal.ToNullableInterface<WebTimeline>(realm, timelineValue, "AnimationTimeline");
+            }
+        }
+
+        var effect = new KeyframeEffect(element, keyframes, timing) { Composite = composite, PseudoElement = pseudoElement };
+        var animation = new WebAnimation(Home(realm), effect, timeline) { Id = id };
+        animation.Play();
+        return IdlInterfaces.Wrap(realm, animation);
+    }
+
+    /// <summary><c>element.getAnimations(options)</c>: the relevant animations
+    /// of the element, or of its subtree with <c>subtree: true</c>.</summary>
+    public static JsValue GetElementAnimations(JsRealm realm, Element element, JsValue[] args)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "GetAnimationsOptions");
+        var pseudoValue = IdlMarshal.DictionaryMember(realm, dictionary, "pseudoElement");
+        var pseudo = pseudoValue.IsNullish ? null : ParsePseudoElement(realm, IdlMarshal.ToDomString(realm, pseudoValue));
+        var subtreeValue = IdlMarshal.DictionaryMember(realm, dictionary, "subtree");
+        var subtree = !subtreeValue.IsUndefined && JsValue.ToBoolean(subtreeValue);
+        return WrapAll(realm, Home(realm).GetAnimations((target, targetPseudo) =>
+        {
+            if (pseudo is not null)
+            {
+                return ReferenceEquals(target, element) && targetPseudo == pseudo;
+            }
+
+            return subtree ? element.Contains(target) : ReferenceEquals(target, element) && targetPseudo is null;
+        }));
+    }
+
+    /// <summary><c>getAnimations()</c> on a document or shadow root: the
+    /// relevant animations whose target is in that tree.</summary>
+    public static JsValue GetTreeAnimations(JsRealm realm, Node root) =>
+        WrapAll(realm, Home(realm).GetAnimations((target, _) => ReferenceEquals(target.GetRootNode(default), root)));
+
+    private static JsValue WrapAll(JsRealm realm, IReadOnlyList<WebAnimation> animations)
+    {
+        var items = new List<JsValue>(animations.Count);
+        foreach (var animation in animations)
+        {
+            items.Add(IdlInterfaces.Wrap(realm, animation));
         }
 
         return JsValue.Object(new JsArray(realm, items));
     }
+
+    // ----- promises ----------------------------------------------------------
+
+    /// <summary>The script promise of <paramref name="promise"/>, created on
+    /// first access. Rejections are marked handled, as Web Animations 1 requires.</summary>
+    internal static JsValue Promise(JsRealm realm, AnimationPromise promise, JsObject wrapper)
+    {
+        if (Promises.TryGetValue(promise, out var existing))
+        {
+            return JsValue.Object(existing);
+        }
+
+        var created = StreamPromises.New(realm);
+        Promises.Add(promise, created);
+        promise.WhenSettled(settled =>
+        {
+            if (settled.State == AnimationPromiseState.Fulfilled)
+            {
+                StreamPromises.Resolve(realm, created, JsValue.Object(wrapper));
+            }
+            else
+            {
+                StreamPromises.MarkAsHandled(created);
+                StreamPromises.Reject(realm, created, DomExceptionBinding.Make(realm, "AbortError", "The animation was canceled."));
+            }
+        });
+        return JsValue.Object(created);
+    }
+
+    // ----- timing dictionaries ----------------------------------------------
+
+    /// <summary>Reads <c>(unrestricted double or KeyframeEffectOptions)</c>.
+    /// Returns the dictionary object for callers that read derived members.</summary>
+    internal static (EffectTiming Timing, CompositeOperation Composite, string? PseudoElement, JsObject? Dictionary) ReadEffectOptions(JsRealm realm, JsValue value)
+    {
+        if (!value.IsNullish && !value.IsObject)
+        {
+            var duration = AbstractOperations.ToNumber(realm, value);
+            return (ApplyTiming(realm, EffectTiming.Default, new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(duration) }), CompositeOperation.Replace, null, null);
+        }
+
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "KeyframeEffectOptions");
+        var timing = ApplyTiming(realm, EffectTiming.Default, ReadTiming(realm, dictionary));
+        var compositeValue = IdlMarshal.DictionaryMember(realm, dictionary, "composite");
+        var composite = compositeValue.IsUndefined ? CompositeOperation.Replace : IdlMarshal.ToDomString(realm, compositeValue) switch
+        {
+            "replace" => CompositeOperation.Replace,
+            "add" => CompositeOperation.Add,
+            "accumulate" => CompositeOperation.Accumulate,
+            var other => throw new JsThrow(realm.NewTypeError($"'{other}' is not a valid CompositeOperation.")),
+        };
+
+        var pseudoValue = IdlMarshal.DictionaryMember(realm, dictionary, "pseudoElement");
+        var pseudo = pseudoValue.IsNullish ? null : ParsePseudoElement(realm, IdlMarshal.ToDomString(realm, pseudoValue));
+        return (timing, composite, pseudo, dictionary);
+    }
+
+    // Web IDL converts the EffectTiming members in lexicographic order.
+    private static OptionalEffectTiming ReadTiming(JsRealm realm, JsObject? dictionary)
+    {
+        double? delay = null;
+        PlaybackDirection? direction = null;
+        IterationDuration? duration = null;
+        string? easingText = null;
+        double? endDelay = null;
+        FillMode? fill = null;
+        double? iterationStart = null;
+        double? iterations = null;
+
+        var value = IdlMarshal.DictionaryMember(realm, dictionary, "delay");
+        if (!value.IsUndefined)
+        {
+            delay = IdlMarshal.ToDouble(realm, value);
+        }
+
+        value = IdlMarshal.DictionaryMember(realm, dictionary, "direction");
+        if (!value.IsUndefined)
+        {
+            direction = IdlMarshal.ToDomString(realm, value) switch
+            {
+                "normal" => PlaybackDirection.Normal,
+                "reverse" => PlaybackDirection.Reverse,
+                "alternate" => PlaybackDirection.Alternate,
+                "alternate-reverse" => PlaybackDirection.AlternateReverse,
+                var other => throw new JsThrow(realm.NewTypeError($"'{other}' is not a valid PlaybackDirection.")),
+            };
+        }
+
+        value = IdlMarshal.DictionaryMember(realm, dictionary, "duration");
+        if (!value.IsUndefined)
+        {
+            if (value.IsNumber)
+            {
+                duration = new IterationDuration.Milliseconds(value.AsNumber);
+            }
+            else
+            {
+                var text = IdlMarshal.ToDomString(realm, value);
+                duration = text == "auto"
+                    ? IterationDuration.Auto.Value
+                    : throw new JsThrow(realm.NewTypeError($"'{text}' is not a valid duration."));
+            }
+        }
+
+        value = IdlMarshal.DictionaryMember(realm, dictionary, "easing");
+        if (!value.IsUndefined)
+        {
+            easingText = IdlMarshal.ToDomString(realm, value);
+        }
+
+        value = IdlMarshal.DictionaryMember(realm, dictionary, "endDelay");
+        if (!value.IsUndefined)
+        {
+            endDelay = IdlMarshal.ToDouble(realm, value);
+        }
+
+        value = IdlMarshal.DictionaryMember(realm, dictionary, "fill");
+        if (!value.IsUndefined)
+        {
+            fill = IdlMarshal.ToDomString(realm, value) switch
+            {
+                "none" => FillMode.None,
+                "forwards" => FillMode.Forwards,
+                "backwards" => FillMode.Backwards,
+                "both" => FillMode.Both,
+                "auto" => FillMode.Auto,
+                var other => throw new JsThrow(realm.NewTypeError($"'{other}' is not a valid FillMode.")),
+            };
+        }
+
+        value = IdlMarshal.DictionaryMember(realm, dictionary, "iterationStart");
+        if (!value.IsUndefined)
+        {
+            iterationStart = IdlMarshal.ToDouble(realm, value);
+        }
+
+        value = IdlMarshal.DictionaryMember(realm, dictionary, "iterations");
+        if (!value.IsUndefined)
+        {
+            iterations = AbstractOperations.ToNumber(realm, value);
+        }
+
+        Easing? easing = null;
+        if (easingText is not null)
+        {
+            easing = Easing.TryParse(easingText, out var parsed)
+                ? parsed
+                : throw new JsThrow(realm.NewTypeError($"'{easingText}' is not a valid easing."));
+        }
+
+        return new OptionalEffectTiming
+        {
+            Delay = delay,
+            Direction = direction,
+            Duration = duration,
+            Easing = easing,
+            EndDelay = endDelay,
+            Fill = fill,
+            IterationStart = iterationStart,
+            Iterations = iterations,
+        };
+    }
+
+    private static EffectTiming ApplyTiming(JsRealm realm, EffectTiming timing, OptionalEffectTiming update)
+    {
+        var result = timing.With(update, out var error);
+        return error is null ? result : throw new JsThrow(realm.NewTypeError(error));
+    }
+
+    private static JsObject TimingObject(JsRealm realm, EffectTiming timing, bool computed)
+    {
+        var o = new JsObject(realm.ObjectPrototype);
+        Set(o, "delay", JsValue.Number(timing.Delay));
+        Set(o, "direction", JsValue.String(timing.Direction switch
+        {
+            PlaybackDirection.Reverse => "reverse",
+            PlaybackDirection.Alternate => "alternate",
+            PlaybackDirection.AlternateReverse => "alternate-reverse",
+            _ => "normal",
+        }));
+        Set(o, "duration", computed || timing.Duration is IterationDuration.Milliseconds
+            ? JsValue.Number(timing.IterationDurationMs)
+            : JsValue.String("auto"));
+        Set(o, "easing", JsValue.String(timing.Easing.Text));
+        Set(o, "endDelay", JsValue.Number(timing.EndDelay));
+        Set(o, "fill", JsValue.String((computed ? timing.ResolvedFill : timing.Fill) switch
+        {
+            FillMode.None => "none",
+            FillMode.Forwards => "forwards",
+            FillMode.Backwards => "backwards",
+            FillMode.Both => "both",
+            _ => "auto",
+        }));
+        Set(o, "iterationStart", JsValue.Number(timing.IterationStart));
+        Set(o, "iterations", JsValue.Number(timing.Iterations));
+        return o;
+    }
+
+    internal static JsValue GetTiming(JsRealm realm, AnimationEffect effect) =>
+        JsValue.Object(TimingObject(realm, effect.Timing, computed: false));
+
+    internal static JsValue GetComputedTiming(JsRealm realm, AnimationEffect effect)
+    {
+        var computed = effect.ComputedTiming;
+        var o = TimingObject(realm, effect.Timing, computed: true);
+        Set(o, "activeDuration", JsValue.Number(effect.Timing.ActiveDuration));
+        Set(o, "currentIteration", Nullable(computed.CurrentIteration));
+        Set(o, "endTime", JsValue.Number(effect.Timing.EndTime));
+        Set(o, "localTime", Nullable(computed.LocalTime));
+        Set(o, "progress", Nullable(computed.Progress));
+        return JsValue.Object(o);
+    }
+
+    internal static JsValue UpdateTiming(JsRealm realm, AnimationEffect effect, JsValue[] args)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "OptionalEffectTiming");
+        var update = ReadTiming(realm, dictionary);
+        if (effect.UpdateTiming(update) is { } error)
+        {
+            throw new JsThrow(realm.NewTypeError(error));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    // ----- keyframes ---------------------------------------------------------
+
+    /// <summary>Web Animations 1 §6.6.4 "process a keyframes argument".</summary>
+    internal static IReadOnlyList<EffectKeyframe> ProcessKeyframes(JsRealm realm, JsValue value)
+    {
+        if (value.IsNullish)
+        {
+            return [];
+        }
+
+        if (!value.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Keyframes must be an object or null."));
+        }
+
+        var vm = realm.ActiveVm;
+        IReadOnlyList<KeyframeInput> inputs;
+        var method = AbstractOperations.GetMethod(vm, value, SymbolCtor.Iterator);
+        if (!method.IsUndefined)
+        {
+            var iterator = AbstractOperations.Call(vm, method, value, []);
+            if (!iterator.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("The keyframes iterator is not an object."));
+            }
+
+            var record = new IteratorRecord(iterator, AbstractOperations.Get(vm, iterator.AsObject, "next"), Done: false);
+            var list = new List<KeyframeInput>();
+            while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
+            {
+                var item = AbstractOperations.IteratorValue(vm, step);
+                if (!item.IsNullish && !item.IsObject)
+                {
+                    throw new JsThrow(realm.NewTypeError("A keyframe must be an object."));
+                }
+
+                list.Add(ReadKeyframe(realm, item));
+            }
+
+            inputs = list;
+        }
+        else
+        {
+            inputs = ReadPropertyIndexed(realm, value.AsObject);
+        }
+
+        var keyframes = KeyframeList.Create(inputs, out var error);
+        return error is null ? keyframes : throw new JsThrow(realm.NewTypeError(error));
+    }
+
+    private static KeyframeInput ReadKeyframe(JsRealm realm, JsValue item)
+    {
+        var dictionary = item.IsObject ? item.AsObject : null;
+        var compositeValue = IdlMarshal.DictionaryMember(realm, dictionary, "composite");
+        var composite = compositeValue.IsUndefined ? null : ParseComposite(realm, compositeValue);
+        var easingValue = IdlMarshal.DictionaryMember(realm, dictionary, "easing");
+        var easingText = easingValue.IsUndefined ? "linear" : IdlMarshal.ToDomString(realm, easingValue);
+        var offsetValue = IdlMarshal.DictionaryMember(realm, dictionary, "offset");
+        double? offset = offsetValue.IsNullish ? null : IdlMarshal.ToDouble(realm, offsetValue);
+        var properties = new List<KeyframeProperty>();
+        if (dictionary is not null)
+        {
+            foreach (var (idlName, cssName) in AnimationProperties(dictionary))
+            {
+                var text = IdlMarshal.ToDomString(realm, AbstractOperations.Get(realm.ActiveVm, dictionary, idlName));
+                properties.Add(KeyframeProperty.Parse(cssName, text));
+            }
+        }
+
+        return new KeyframeInput(offset, ParseEasing(realm, easingText), composite, properties);
+    }
+
+    private static IReadOnlyList<KeyframeInput> ReadPropertyIndexed(JsRealm realm, JsObject dictionary)
+    {
+        var compositeValue = IdlMarshal.DictionaryMember(realm, dictionary, "composite");
+        var composites = new List<CompositeOperation?>();
+        foreach (var item in StringOrSequence(realm, compositeValue))
+        {
+            composites.Add(ParseComposite(realm, JsValue.String(item)));
+        }
+
+        var easingValue = IdlMarshal.DictionaryMember(realm, dictionary, "easing");
+        var easingTexts = StringOrSequence(realm, easingValue);
+        var offsetValue = IdlMarshal.DictionaryMember(realm, dictionary, "offset");
+        var offsets = new List<double?>();
+        if (IsSequence(realm, offsetValue, out var offsetItems))
+        {
+            foreach (var item in offsetItems)
+            {
+                offsets.Add(item.IsNull ? null : IdlMarshal.ToDouble(realm, item));
+            }
+        }
+        else if (!offsetValue.IsNullish)
+        {
+            offsets.Add(IdlMarshal.ToDouble(realm, offsetValue));
+        }
+
+        var properties = new List<(string Name, IReadOnlyList<string> Values)>();
+        foreach (var (idlName, cssName) in AnimationProperties(dictionary))
+        {
+            properties.Add((cssName, StringOrSequence(realm, AbstractOperations.Get(realm.ActiveVm, dictionary, idlName))));
+        }
+
+        // Every easing is validated, including the ones past the last keyframe.
+        var easings = new List<Easing>(easingTexts.Count);
+        foreach (var text in easingTexts)
+        {
+            easings.Add(ParseEasing(realm, text));
+        }
+
+        return KeyframeList.FromPropertyIndexed(properties, offsets, easings, composites);
+    }
+
+    // Undefined gives an empty list, as the BasePropertyIndexedKeyframe
+    // defaults are empty sequences.
+    private static List<string> StringOrSequence(JsRealm realm, JsValue value)
+    {
+        if (value.IsUndefined)
+        {
+            return [];
+        }
+
+        if (IsSequence(realm, value, out var items))
+        {
+            var strings = new List<string>(items.Count);
+            foreach (var item in items)
+            {
+                strings.Add(IdlMarshal.ToDomString(realm, item));
+            }
+
+            return strings;
+        }
+
+        return [IdlMarshal.ToDomString(realm, value)];
+    }
+
+    private static bool IsSequence(JsRealm realm, JsValue value, out List<JsValue> items)
+    {
+        items = [];
+        if (!value.IsObject)
+        {
+            return false;
+        }
+
+        var vm = realm.ActiveVm;
+        var method = AbstractOperations.GetMethod(vm, value, SymbolCtor.Iterator);
+        if (method.IsUndefined)
+        {
+            return false;
+        }
+
+        var iterator = AbstractOperations.Call(vm, method, value, []);
+        if (!iterator.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("The iterator method did not return an object."));
+        }
+
+        var record = new IteratorRecord(iterator, AbstractOperations.Get(vm, iterator.AsObject, "next"), Done: false);
+        while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
+        {
+            items.Add(AbstractOperations.IteratorValue(vm, step));
+        }
+
+        return true;
+    }
+
+    // The animatable properties and custom properties among the object's own
+    // enumerable keys, in code point order of their IDL names.
+    private static List<(string IdlName, string CssName)> AnimationProperties(JsObject dictionary)
+    {
+        var result = new List<(string IdlName, string CssName)>();
+        foreach (var key in dictionary.EnumerableKeys())
+        {
+            if (key.StartsWith("--", StringComparison.Ordinal))
+            {
+                result.Add((key, key));
+            }
+            else if (CssNameByIdlName.TryGetValue(key, out var cssName))
+            {
+                result.Add((key, cssName));
+            }
+        }
+
+        result.Sort((a, b) => string.CompareOrdinal(a.IdlName, b.IdlName));
+        return result;
+    }
+
+    internal static JsValue GetKeyframes(JsRealm realm, KeyframeEffect effect)
+    {
+        var frames = effect.Keyframes;
+        var items = new List<JsValue>(frames.Count);
+        foreach (var frame in frames)
+        {
+            var o = new JsObject(realm.ObjectPrototype);
+            Set(o, "composite", JsValue.String(frame.Composite switch
+            {
+                CompositeOperation.Replace => "replace",
+                CompositeOperation.Add => "add",
+                CompositeOperation.Accumulate => "accumulate",
+                _ => "auto",
+            }));
+            Set(o, "computedOffset", JsValue.Number(frame.ComputedOffset));
+            Set(o, "easing", JsValue.String(frame.Easing.Text));
+            Set(o, "offset", Nullable(frame.Offset));
+            foreach (var property in frame.Properties)
+            {
+                Set(o, IdlName(property.Name), JsValue.String(property.Text));
+            }
+
+            items.Add(JsValue.Object(o));
+        }
+
+        return JsValue.Object(new JsArray(realm, items));
+    }
+
+    // Web Animations 1 §6.6.4 "animation property name to IDL attribute name".
+    private static string IdlName(string cssName) => cssName switch
+    {
+        "float" => "cssFloat",
+        "offset" => "cssOffset",
+        _ when cssName.StartsWith("--", StringComparison.Ordinal) => cssName,
+        _ => NodeBindings.KebabToCamelPublic(cssName),
+    };
+
+    private static Dictionary<string, string> BuildIdlNames()
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var cssName in PropertyRegistry.SupportedNames)
+        {
+            if (cssName.StartsWith("-webkit-", StringComparison.Ordinal)
+                || cssName.StartsWith("animation", StringComparison.Ordinal)
+                || cssName.StartsWith("transition", StringComparison.Ordinal)
+                || cssName is "direction" or "unicode-bidi" or "writing-mode" or "text-orientation" or "will-change" or "all")
+            {
+                continue;
+            }
+
+            names.TryAdd(IdlName(cssName), cssName);
+        }
+
+        return names;
+    }
+
+    private static CompositeOperation? ParseComposite(JsRealm realm, JsValue value) => IdlMarshal.ToDomString(realm, value) switch
+    {
+        "replace" => CompositeOperation.Replace,
+        "add" => CompositeOperation.Add,
+        "accumulate" => CompositeOperation.Accumulate,
+        "auto" => null,
+        var other => throw new JsThrow(realm.NewTypeError($"'{other}' is not a valid composite operation.")),
+    };
+
+    private static Easing ParseEasing(JsRealm realm, string text) =>
+        Easing.TryParse(text, out var easing) ? easing : throw new JsThrow(realm.NewTypeError($"'{text}' is not a valid easing."));
+
+    /// <summary>A <c>&lt;pseudo-element-selector&gt;</c> in its two-colon
+    /// form. The legacy one-colon forms are accepted. Throws a
+    /// <c>SyntaxError</c> DOMException for anything else.</summary>
+    internal static string ParsePseudoElement(JsRealm realm, string text)
+    {
+        string? name = null;
+        if (text.StartsWith("::", StringComparison.Ordinal))
+        {
+            name = text[2..];
+        }
+        else if (text is ":before" or ":after" or ":first-line" or ":first-letter")
+        {
+            name = text[1..];
+        }
+
+        if (name is null || PseudoElementHelpers.FromName(name) is PseudoElement.Unknown or PseudoElement.Part or PseudoElement.Slotted)
+        {
+            throw DomExceptionBinding.Throw(realm, "SyntaxError", $"'{text}' is not a valid pseudo-element selector.");
+        }
+
+        return "::" + name.ToLowerInvariant();
+    }
+
+    // ----- commitStyles ------------------------------------------------------
+
+    /// <summary>Web Animations 1 <c>commitStyles()</c>: writes the effect
+    /// stack's value up to this animation into the target's inline style.</summary>
+    internal static void CommitStyles(JsRealm realm, WebAnimation animation)
+    {
+        if (animation.Effect is not KeyframeEffect { Target: { } target } effect)
+        {
+            return;
+        }
+
+        if (effect.PseudoElement is not null)
+        {
+            throw DomExceptionBinding.Throw(realm, "NoModificationAllowedError", "Cannot commit the styles of a pseudo-element.");
+        }
+
+        if (WindowBinding.LayoutHostForRealm(realm) is not { } host || !host.TryGetBoundingClientRect(target, out _))
+        {
+            throw DomExceptionBinding.Throw(realm, "InvalidStateError", "Cannot commit the styles of an element that is not rendered.");
+        }
+
+        var inline = new InlineStyleDeclaration(target);
+        foreach (var property in effect.TargetProperties().ToArray())
+        {
+            var name = PropertyRegistry.Name(property);
+            var baseText = host.GetBaseComputedProperty(target, name);
+            var underlying = baseText.Length > 0 && KeyframeProperty.Parse(name, baseText).Longhands is [var parsed, ..] && parsed.Property == property
+                ? parsed.Value
+                : PropertyRegistry.InitialValue(property);
+            if (animation.Home.SampleThrough(animation, target, property, underlying) is { } value)
+            {
+                inline.SetProperty(name, ComputedStyle.ToCssText(value), string.Empty);
+            }
+        }
+    }
+
+    // ----- helpers -----------------------------------------------------------
+
+    internal static double? ToNullableDouble(JsRealm realm, JsValue value) =>
+        value.IsNull ? null : IdlMarshal.ToDouble(realm, value);
+
+    internal static JsValue Nullable(double? value) => value is { } v ? JsValue.Number(v) : JsValue.Null;
+
+    private static void Set(JsObject o, string key, JsValue value) =>
+        o.DefineOwnProperty(key, PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
+}
+
+internal static partial class AnimationBindings
+{
+    private static partial JsValue AnimationTimelineCurrentTime(JsRealm realm, WebTimeline self, JsObject wrapper) =>
+        WebAnimationsBinding.Nullable(self.CurrentTime);
+
+    // Document timelines are monotonic: they have no duration.
+    private static partial JsValue AnimationTimelineDuration(JsRealm realm, WebTimeline self, JsObject wrapper) => JsValue.Null;
+
+    private static partial JsValue AnimationTimelinePlay(JsRealm realm, WebTimeline self, JsObject wrapper, AnimationEffect? effect)
+    {
+        var animation = new WebAnimation(Home(realm, self), effect, self);
+        animation.Play();
+        return IdlInterfaces.Wrap(realm, animation);
+    }
+
+    private static partial Func<Starling.Css.WebAnimations.DocumentTimeline> ConstructDocumentTimeline(JsRealm realm, JsValue[] args)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "DocumentTimelineOptions");
+        var originValue = IdlMarshal.DictionaryMember(realm, dictionary, "originTime");
+        var originTime = originValue.IsUndefined ? 0 : IdlMarshal.ToDouble(realm, originValue);
+        var home = CssAnimationTimeline.For(WindowBinding.AssociatedDocument(realm)).Document;
+        return () => new Starling.Css.WebAnimations.DocumentTimeline(home, originTime);
+    }
+
+    private static partial JsValue AnimationEffectGetTiming(JsRealm realm, AnimationEffect self, JsObject wrapper) =>
+        WebAnimationsBinding.GetTiming(realm, self);
+
+    private static partial JsValue AnimationEffectGetComputedTiming(JsRealm realm, AnimationEffect self, JsObject wrapper) =>
+        WebAnimationsBinding.GetComputedTiming(realm, self);
+
+    private static partial JsValue AnimationEffectUpdateTiming(JsRealm realm, AnimationEffect self, JsValue[] args) =>
+        WebAnimationsBinding.UpdateTiming(realm, self, args);
+
+    private static partial JsValue GetKeyframeEffectPseudoElement(JsRealm realm, KeyframeEffect self, JsObject wrapper) =>
+        IdlMarshal.WrapString(self.PseudoElement);
+
+    private static partial void SetKeyframeEffectPseudoElement(JsRealm realm, KeyframeEffect self, JsObject wrapper, JsValue value) =>
+        self.PseudoElement = value.IsNull ? null : WebAnimationsBinding.ParsePseudoElement(realm, IdlMarshal.ToDomString(realm, value));
+
+    private static partial JsValue KeyframeEffectGetKeyframes(JsRealm realm, KeyframeEffect self, JsObject wrapper) =>
+        WebAnimationsBinding.GetKeyframes(realm, self);
+
+    private static partial JsValue KeyframeEffectSetKeyframes(JsRealm realm, KeyframeEffect self, JsValue[] args)
+    {
+        self.SetKeyframes(WebAnimationsBinding.ProcessKeyframes(realm, args[0]));
+        return JsValue.Undefined;
+    }
+
+    // Overloads: (KeyframeEffect source) with one argument, otherwise
+    // (Element? target, object? keyframes, optional options).
+    private static partial Func<KeyframeEffect> ConstructKeyframeEffect(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 1, "KeyframeEffect", "constructor");
+        if (args.Length == 1)
+        {
+            var source = IdlMarshal.ToInterface<KeyframeEffect>(realm, args[0], "KeyframeEffect");
+            return () => new KeyframeEffect(source);
+        }
+
+        var target = IdlMarshal.ToNullableInterface<Element>(realm, args[0], "Element");
+        var keyframes = WebAnimationsBinding.ProcessKeyframes(realm, args[1]);
+        var (timing, composite, pseudoElement, _) = WebAnimationsBinding.ReadEffectOptions(realm, IdlMarshal.Argument(args, 2));
+        return () => new KeyframeEffect(target, keyframes, timing) { Composite = composite, PseudoElement = pseudoElement };
+    }
+
+    private static partial JsValue GetAnimationEffect(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        IdlInterfaces.Wrap(realm, self.Effect);
+
+    private static partial void SetAnimationEffect(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value) =>
+        self.SetEffect(IdlMarshal.ToNullableInterface<AnimationEffect>(realm, value, "AnimationEffect"));
+
+    private static partial JsValue GetAnimationTimeline(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        IdlInterfaces.Wrap(realm, self.Timeline);
+
+    private static partial void SetAnimationTimeline(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value) =>
+        self.SetTimeline(IdlMarshal.ToNullableInterface<WebTimeline>(realm, value, "AnimationTimeline"));
+
+    private static partial JsValue GetAnimationStartTime(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        WebAnimationsBinding.Nullable(self.StartTime);
+
+    private static partial void SetAnimationStartTime(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value) =>
+        self.SetStartTime(WebAnimationsBinding.ToNullableDouble(realm, value));
+
+    private static partial JsValue GetAnimationCurrentTime(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        WebAnimationsBinding.Nullable(self.CurrentTime);
+
+    private static partial void SetAnimationCurrentTime(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value)
+    {
+        if (!self.TrySetCurrentTime(WebAnimationsBinding.ToNullableDouble(realm, value)))
+        {
+            throw new JsThrow(realm.NewTypeError("Cannot set the current time of a playing animation to null."));
+        }
+    }
+
+    private static partial JsValue GetAnimationPlaybackRate(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        JsValue.Number(self.PlaybackRate);
+
+    private static partial void SetAnimationPlaybackRate(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value) =>
+        self.SetPlaybackRate(IdlMarshal.ToDouble(realm, value));
+
+    private static partial JsValue AnimationReady(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        WebAnimationsBinding.Promise(realm, self.Ready, wrapper);
+
+    private static partial JsValue AnimationFinished(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        WebAnimationsBinding.Promise(realm, self.Finished, wrapper);
+
+    private static partial JsValue AnimationCommitStyles(JsRealm realm, WebAnimation self, JsObject wrapper)
+    {
+        WebAnimationsBinding.CommitStyles(realm, self);
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue AnimationOverallProgress(JsRealm realm, WebAnimation self, JsObject wrapper) =>
+        WebAnimationsBinding.Nullable(self.OverallProgress);
+
+    private static partial Func<WebAnimation> ConstructAnimation(JsRealm realm, JsValue[] args)
+    {
+        var effectValue = IdlMarshal.Argument(args, 0);
+        var effect = IdlMarshal.ToNullableInterface<AnimationEffect>(realm, effectValue, "AnimationEffect");
+        var timelineValue = IdlMarshal.Argument(args, 1);
+        var home = CssAnimationTimeline.For(WindowBinding.AssociatedDocument(realm)).Document;
+        var timeline = timelineValue.IsUndefined
+            ? home.Timeline
+            : IdlMarshal.ToNullableInterface<WebTimeline>(realm, timelineValue, "AnimationTimeline");
+        return () => new WebAnimation(home, effect, timeline);
+    }
+
+    private static partial JsValue DocumentTimeline(JsRealm realm, Document self, JsObject wrapper) =>
+        IdlInterfaces.Wrap(realm, CssAnimationTimeline.For(self).Document.Timeline);
+
+    private static partial JsValue ShadowRootGetAnimations(JsRealm realm, ShadowRoot self, JsObject wrapper) =>
+        WebAnimationsBinding.GetTreeAnimations(realm, self);
+
+    private static DocumentAnimations Home(JsRealm realm, WebTimeline timeline) =>
+        timeline.Document ?? CssAnimationTimeline.For(WindowBinding.AssociatedDocument(realm)).Document;
 }

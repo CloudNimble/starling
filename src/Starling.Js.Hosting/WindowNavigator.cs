@@ -10,7 +10,8 @@ public enum NavigatorCompatibility
     WebKit,
 }
 
-public sealed class WindowNavigator(string? userAgent, UserActivation userActivation, LockManager locks, StorageManager storage)
+public sealed class WindowNavigator(string? userAgent, UserActivation userActivation, SessionClipboard clipboard, LockManager locks,
+    StorageManager storage)
 {
     public string UserAgent { get; } = userAgent ?? "Mozilla/5.0 (Starling) StarlingBrowser/0.1";
 
@@ -58,6 +59,8 @@ public sealed class WindowNavigator(string? userAgent, UserActivation userActiva
     public MimeTypeArray MimeTypes { get; } = new([]);
 
     public UserActivation UserActivation { get; } = userActivation;
+
+    public WindowClipboard Clipboard { get; } = new(clipboard, userActivation);
 
     public LockManager Locks { get; } = locks;
 

@@ -203,8 +203,12 @@ internal static partial class PerformanceTimelineBindings
     {
         var json = new JsObject(realm.ObjectPrototype);
         json.Set("timeOrigin", JsValue.Number(self.TimeOrigin));
-        json.Set("timing", IdlInterfaces.Wrap(realm, self.Timing));
-        json.Set("navigation", IdlInterfaces.Wrap(realm, self.Navigation));
+        // Web IDL default toJSON: only the attributes exposed in this realm.
+        if (!PerformanceBinding.IsWorker(realm))
+        {
+            json.Set("timing", IdlInterfaces.Wrap(realm, self.Timing));
+            json.Set("navigation", IdlInterfaces.Wrap(realm, self.Navigation));
+        }
         return JsValue.Object(json);
     }
 

@@ -73,4 +73,24 @@ public static class PerformanceBinding
         realm.GlobalObject.DefineOwnProperty("performance",
             PropertyDescriptor.Data(IdlInterfaces.Wrap(realm, performance), writable: true, enumerable: true, configurable: true));
     }
+
+    /// <summary>Installs <c>performance</c> in a worker. The time origin is the
+    /// worker's start, and the window-only <c>timing</c> and <c>navigation</c>
+    /// attributes are absent.</summary>
+    /// <param name="runtime">The worker's runtime.</param>
+    /// <param name="wallClockMs">The wall clock, in milliseconds since the Unix epoch.</param>
+    /// <param name="monotonicNowMs">The worker clock in milliseconds after its start.</param>
+    /// <param name="workerUrl">The worker's script address.</param>
+    public static void InstallWorker(JsRuntime runtime, Func<double> wallClockMs, Func<double> monotonicNowMs, string workerUrl)
+    {
+        Install(runtime, wallClockMs, monotonicNowMs, NavigationTiming.StartNow(NavigationTimingType.Navigate), workerUrl);
+        var prototype = IdlInterfaces.ExistingPrototype(runtime.Realm, "Performance");
+        prototype.Delete("timing");
+        prototype.Delete("navigation");
+        WorkerRealms.AddOrUpdate(runtime.Realm, new object());
+    }
+
+    private static readonly ConditionalWeakTable<JsRealm, object> WorkerRealms = new();
+
+    internal static bool IsWorker(JsRealm realm) => WorkerRealms.TryGetValue(realm, out _);
 }

@@ -535,7 +535,7 @@ internal sealed class PageDriver : IDisposable
         }
 
         Focus(open.Page, field.Element);
-        HtmlFormControls.SetValue(field.Element, text);
+        HtmlFormControls.SetValueFromUser(field.Element, text);
         Dispatch(open.Page, field.Element, new InputEvent("input", new EventInit(Bubbles: true))
         {
             Data = text,
@@ -662,9 +662,9 @@ internal sealed class PageDriver : IDisposable
 
         _activationDocument = document;
         var scripted = HtmlActivation.GetHyperlinkHandler(document);
-        HtmlActivation.SetHyperlinkHandler(document, (anchor, href) =>
+        HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
         {
-            if (scripted?.Invoke(anchor, href) == true)
+            if (scripted?.Invoke(anchor, href, userInvolved) == true)
             {
                 return true;
             }
@@ -672,8 +672,17 @@ internal sealed class PageDriver : IDisposable
             _pendingNavigation = new Navigation.Link(href);
             return true;
         });
-        HtmlActivation.SetFormSubmissionHandler(document,
-            (form, submitter) => _pendingNavigation = new Navigation.Submit(form, submitter));
+        var scriptedSubmission = HtmlActivation.GetFormSubmissionHandler(document);
+        HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
+        {
+            if (scriptedSubmission?.Invoke(form, submitter, userInvolved) == true)
+            {
+                return true;
+            }
+
+            _pendingNavigation = new Navigation.Submit(form, submitter);
+            return true;
+        });
     }
 
     private abstract record Navigation

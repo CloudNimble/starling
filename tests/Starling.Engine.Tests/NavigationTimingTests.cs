@@ -98,4 +98,33 @@ public sealed class NavigationTimingTests
         legacy[2].Should().Be(0, "redirectEnd");
         legacy.Where((_, i) => i is not (1 or 2)).Should().BeInAscendingOrder();
     }
+
+    [SpecFact]
+    [Spec("navigation-timing", "https://w3c.github.io/navigation-timing/#dom-performancenavigationtiming-type", "type")]
+    public async Task Navigation_timing_type_agrees_with_the_navigation_activation()
+    {
+        var html = Encoding.UTF8.GetBytes("""
+            <!doctype html><p id=out></p><script>
+            var out = document.getElementById('out');
+            out.textContent = [performance.navigation.type, navigation.activation.navigationType].join(' ');
+            window.addEventListener('load', function () {
+                setTimeout(function () { out.textContent += ' ' + performance.getEntriesByType('navigation')[0].type; }, 0);
+            });
+            </script>
+            """);
+        using var server = await StubHttpServer.StartAsync(_ =>
+            [.. Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {html.Length}\r\nConnection: close\r\n\r\n"), .. html]);
+        await using var session = new PageSession();
+        async Task<string> Out() => (await session.QueryAsync("#out")).Single().Text;
+
+        (await session.NavigateAsync($"http://localhost:{server.Port}/one")).IsOk.Should().BeTrue();
+        var navigated = await Out();
+        (await session.ReloadAsync()).IsOk.Should().BeTrue();
+        var reloaded = await Out();
+        (await session.NavigateAsync($"http://localhost:{server.Port}/two")).IsOk.Should().BeTrue();
+        (await session.BackAsync()).IsOk.Should().BeTrue();
+        var traversed = await Out();
+
+        new[] { navigated, reloaded, traversed }.Should().Equal("0 push navigate", "1 reload reload", "2 traverse back_forward");
+    }
 }

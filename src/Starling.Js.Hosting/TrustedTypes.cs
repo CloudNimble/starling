@@ -104,8 +104,8 @@ public sealed class TrustedTypePolicyFactory
         Func<string, string, bool> isEventHandler)
     {
         ArgumentNullException.ThrowIfNull(isEventHandler);
-        var localName = tagName.ToLowerInvariantAscii();
-        var name = attribute.ToLowerInvariantAscii();
+        var localName = tagName.AsciiLowercase();
+        var name = attribute.AsciiLowercase();
         var elementNs = string.IsNullOrEmpty(elementNamespace) ? HtmlNamespace : elementNamespace;
         var attributeNs = attributeNamespace == "" ? null : attributeNamespace;
         if (attributeNs is null && (elementNs is HtmlNamespace or SvgNamespace or MathMlNamespace) && isEventHandler(elementNs, name))
@@ -125,7 +125,7 @@ public sealed class TrustedTypePolicyFactory
     /// <summary>Trusted Types getPropertyType(). Property names are case-sensitive.</summary>
     public static TrustedTypeKind? PropertyType(string tagName, string property, string? elementNamespace)
     {
-        var localName = tagName.ToLowerInvariantAscii();
+        var localName = tagName.AsciiLowercase();
         var elementNs = string.IsNullOrEmpty(elementNamespace) ? HtmlNamespace : elementNamespace;
         return (elementNs, localName, property) switch
         {
@@ -136,17 +136,4 @@ public sealed class TrustedTypePolicyFactory
             _ => null,
         };
     }
-}
-
-internal static class AsciiCase
-{
-    public static string ToLowerInvariantAscii(this string value) =>
-        string.Create(value.Length, value, static (span, source) =>
-        {
-            for (var i = 0; i < source.Length; i++)
-            {
-                var c = source[i];
-                span[i] = c is >= 'A' and <= 'Z' ? (char)(c + 32) : c;
-            }
-        });
 }

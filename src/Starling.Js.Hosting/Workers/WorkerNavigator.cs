@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace Starling.Js.Hosting.Workers;
+
+/// <summary>A worker's <c>navigator</c> (HTML §10.3.3). It reports the same
+/// identity as its page's <see cref="WindowNavigator"/>, and holds no page state.</summary>
+public sealed class WorkerNavigator(WindowNavigator page)
+{
+    public string UserAgent { get; } = page.UserAgent;
+    public string AppCodeName { get; } = page.AppCodeName;
+    public string AppName { get; } = page.AppName;
+    public string AppVersion { get; } = page.AppVersion;
+    public string Platform { get; } = page.Platform;
+    public string Product { get; } = page.Product;
+    public string Language { get; } = page.Language;
+    public bool OnLine { get; } = page.OnLine;
+    public int HardwareConcurrency { get; } = page.HardwareConcurrency;
+}

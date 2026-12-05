@@ -494,9 +494,9 @@ public sealed partial class PageSession
 
         _linkDocument = document;
         var scripted = HtmlActivation.GetHyperlinkHandler(document);
-        HtmlActivation.SetHyperlinkHandler(document, (anchor, href) =>
+        HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
         {
-            if (scripted?.Invoke(anchor, href) == true)
+            if (scripted?.Invoke(anchor, href, userInvolved) == true)
             {
                 return true;
             }
@@ -655,7 +655,7 @@ public sealed partial class PageSession
                 end++;
             }
         }
-        HtmlFormControls.SetValue(target, string.Concat(value.AsSpan(0, start), text, value.AsSpan(end)));
+        HtmlFormControls.SetValueFromUser(target, string.Concat(value.AsSpan(0, start), text, value.AsSpan(end)));
         HtmlFormControls.SetSelectionRange(target, start + text.Length, start + text.Length, "none");
         Dispatch(target, new InputEvent("input", new EventInit(Bubbles: true)) { Data = before.Data, InputType = inputType });
     }
