@@ -376,7 +376,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -900,7 +900,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, doc, u, options, honorLazy: true), ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: true), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -1013,7 +1013,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1387,9 +1387,11 @@ public sealed partial class StarlingEngine
 
     private const int MaxFontLoadRounds = 4;
 
-    private static ImageFetcher.LiveImages AttachImages(ImageFetcher images, Document document, StarlingUrl documentUrl, RenderOptions options, bool honorLazy) =>
+    private ImageFetcher.LiveImages AttachImages(
+        ImageFetcher images, StylesheetFetcher stylesheets, Document document, StarlingUrl documentUrl, RenderOptions options, bool honorLazy) =>
         images.AttachLive(document, documentUrl,
             () => new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
+            () => EnumerateAuthorSheets(document, documentUrl, stylesheets),
             honorLazy);
 
     // While loading, the page is at its initial scroll position.

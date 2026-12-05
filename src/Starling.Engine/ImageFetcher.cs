@@ -70,6 +70,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     // Each fetched image by request mode and absolute URL, with its tainting.
     private readonly ConcurrentDictionary<string, FetchedImage> _fetched = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly ConcurrentQueue<string> _missedCssUrls = new();
+    private readonly ConcurrentDictionary<string, byte> _requestedCssUrls = new(StringComparer.Ordinal);
     private long _decodedBytes;
     private volatile bool _disposed;
 
@@ -198,6 +200,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             image = cached;
             return true;
         }
+
+        // A scripted page fetches a CSS image the first time layout or paint asks for it.
+        if (_live is not null && _requestedCssUrls.TryAdd(url, 0))
+        {
+            _missedCssUrls.Enqueue(url);
+        }
+
         image = null!;
         return false;
     }

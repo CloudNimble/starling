@@ -2,6 +2,7 @@
 using Starling.Common.Image;
 using Starling.Css.Media;
 using Starling.Css.Parser;
+using StyleSheet = Starling.Css.Parser.StyleSheet;
 using Starling.Dom;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -41,9 +42,11 @@ internal sealed partial class ImageFetcher
     /// parsed. <paramref name="honorLazy"/> defers <c>loading=lazy</c> images
     /// until they near the viewport; a one-shot render loads them at once.
     /// </summary>
-    public LiveImages AttachLive(Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context, bool honorLazy)
+    public LiveImages AttachLive(
+        Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context,
+        Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
     {
-        _live = new LiveImages(this, document, documentUrl, context, honorLazy);
+        _live = new LiveImages(this, document, documentUrl, context, sheets, honorLazy);
         HtmlImageElements.Attach(document, _live.Schedule);
         foreach (var image in document.GetElementsByTagName("img"))
         {
@@ -66,7 +69,9 @@ internal sealed partial class ImageFetcher
         private readonly Document _document;
         private readonly StarlingUrl _documentUrl;
         private readonly Func<ImageSourceContext> _context;
+        private readonly Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> _sheets;
         private readonly bool _honorLazy;
+        private readonly List<(string Raw, Task<FetchedImage?> Fetch)> _cssInFlight = [];
         private readonly ImageEnvironment _environment;
         private readonly List<Element> _scheduled = [];
         private readonly HashSet<Element> _scheduledSet = new(ReferenceEqualityComparer.Instance);
@@ -74,19 +79,23 @@ internal sealed partial class ImageFetcher
         private readonly List<ImageUpdate.Fetch> _lazy = [];
         private bool _detached;
 
-        public LiveImages(ImageFetcher owner, Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context, bool honorLazy)
+        public LiveImages(
+            ImageFetcher owner, Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context,
+            Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
         {
             _owner = owner;
             _document = document;
             _documentUrl = documentUrl;
             _context = context;
+            _sheets = sheets;
             _honorLazy = honorLazy;
             _environment = new ImageEnvironment(SelectSource, ResolveUrl);
         }
 
         /// <summary>True while an update waits to run or a fetch that holds the
         /// load event is in flight. Deferred lazy images do not count.</summary>
-        public bool HasPendingWork => !_detached && (_scheduled.Count > 0 || _inFlight.Count > 0);
+        public bool HasPendingWork => !_detached
+            && (_scheduled.Count > 0 || _inFlight.Count > 0 || _cssInFlight.Count > 0 || !_owner._missedCssUrls.IsEmpty);
 
         public void Schedule(Element image)
         {
@@ -111,6 +120,7 @@ internal sealed partial class ImageFetcher
 
             var changed = RunScheduled(fire);
             changed |= ResumeLazy(nearViewport);
+            changed |= PumpCssImages();
             for (var i = 0; i < _inFlight.Count;)
             {
                 var (request, fetch, density) = _inFlight[i];
@@ -146,6 +156,65 @@ internal sealed partial class ImageFetcher
             _scheduledSet.Clear();
             _inFlight.Clear();
             _lazy.Clear();
+            _cssInFlight.Clear();
+        }
+
+        // Starts the CSS images layout asked for and stores the ones that arrived
+        // under their url() text, which is how layout and paint look them up.
+        private bool PumpCssImages()
+        {
+            if (!_owner._missedCssUrls.IsEmpty)
+            {
+                Dictionary<string, StarlingUrl?>? bases = null;
+                while (_owner._missedCssUrls.TryDequeue(out var raw))
+                {
+                    bases ??= SheetBases();
+                    var baseUrl = bases.TryGetValue(raw, out var sheetBase) ? sheetBase ?? _documentUrl : _documentUrl;
+                    if (ResolveAbsolute(raw, baseUrl) is { } absolute)
+                    {
+                        _cssInFlight.Add((raw, _owner.FetchAndDecodeAsync(absolute, _documentUrl, ImageCorsMode.NoCors, _owner._lifetime.Token)));
+                    }
+                }
+            }
+
+            var arrived = false;
+            for (var i = 0; i < _cssInFlight.Count;)
+            {
+                var (raw, fetch) = _cssInFlight[i];
+                if (!fetch.IsCompleted)
+                {
+                    i++;
+                    continue;
+                }
+
+                _cssInFlight.RemoveAt(i);
+                if (fetch.IsCompletedSuccessfully && fetch.Result is { } fetched)
+                {
+                    _owner._byUrl[raw] = fetched.Image;
+                    Interlocked.Increment(ref _owner._version);
+                    arrived = true;
+                }
+            }
+
+            return arrived;
+        }
+
+        // A url() in an external sheet resolves against that sheet; any other
+        // resolves against the document.
+        private Dictionary<string, StarlingUrl?> SheetBases()
+        {
+            var bases = new Dictionary<string, StarlingUrl?>(StringComparer.Ordinal);
+            foreach (var (sheet, sheetBase) in _sheets())
+            {
+                var urls = new HashSet<string>(StringComparer.Ordinal);
+                CollectBackgroundUrls(sheet, urls);
+                foreach (var raw in urls)
+                {
+                    bases.TryAdd(raw, sheetBase);
+                }
+            }
+
+            return bases;
         }
 
         private bool RunScheduled(Action<Element, string> fire)
