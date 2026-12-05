@@ -539,4 +539,55 @@ public sealed class DynamicImageLoadTests
 
         (await TextAsync(session, "#out")).Should().Be("bounce=SecurityError stay=clean");
     }
+
+    [TestMethod]
+    public async Task Swapping_through_more_images_than_the_budget_holds_keeps_loading()
+    {
+        const int Count = 500;
+        const int Side = 640;
+        ((long)Side * Side * 4 * Count).Should().BeGreaterThan(ImageLoadLimits.Default.MaxDecodedBytes);
+        using var server = await ImageRouteServer.StartAsync();
+        for (var i = 0; i < Count; i++)
+        {
+            server.Svg($"/big{i}.svg", Side, Side, "rgb(255,0,0)");
+        }
+
+        server.Svg("/keep.svg", 20, 20, "rgb(0,0,255)");
+        server.Page("/page", """
+            <style>body{margin:0;background:#fff} #keep{width:20px;height:20px;background:url(/keep.svg)} img{display:block;width:20px;height:20px}</style>
+            <div id=keep></div><img id=i><p id=out>pending</p>
+            <script>
+              var img = document.getElementById('i');
+              var next = 0, failed = 0;
+              function step() {
+                if (next === 500) { document.getElementById('out').textContent = 'done:' + failed + ':' + img.naturalWidth; return; }
+                img.src = '/big' + (next++) + '.svg';
+              }
+              img.onload = step;
+              img.onerror = function () { failed++; step(); };
+              document.addEventListener('click', step);
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await session.ClickAsync("#out");
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var text = "";
+        for (var step = 0; step < Count * 4 && !text.StartsWith("done", StringComparison.Ordinal); step++)
+        {
+            await session.WaitForResourceFetchesAsync(deadline.Token);
+            await session.AdvanceAsync(ct: deadline.Token);
+            using (await session.RenderAsync(deadline.Token))
+            {
+                text = await TextAsync(session, "#out");
+            }
+        }
+
+        text.Should().Be($"done:0:{Side}");
+        using var frame = await session.RenderAsync();
+        Pixel(frame, 10, 10).Should().Be("0,0,255", "the displayed background stays");
+        Pixel(frame, 10, 30).Should().Be("255,0,0", "the displayed image stays");
+        server.Hits("/keep.svg").Should().Be(1, "a displayed image is never released and fetched again");
+    }
 }

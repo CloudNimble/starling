@@ -135,6 +135,11 @@ internal sealed partial class ImageFetcher
                 _inFlight.RemoveAt(i);
                 var fetched = fetch.IsCompletedSuccessfully ? fetch.Result : null;
                 var loaded = fetched is null ? null : new LoadedImage(fetched.Image, density, fetched.CorsSameOrigin);
+                if (fetched is not null)
+                {
+                    _owner.Claim(fetched.Image, request.Element);
+                }
+
                 if (HtmlImageElements.Finish(request, loaded) is { } type)
                 {
                     Interlocked.Increment(ref _owner._version);
@@ -193,6 +198,7 @@ internal sealed partial class ImageFetcher
                 if (fetch.IsCompletedSuccessfully && fetch.Result is { } fetched)
                 {
                     _owner._byUrl[raw] = fetched.Image;
+                    _owner.Touch(fetched.Image, fromCss: true);
                     Interlocked.Increment(ref _owner._version);
                     arrived = true;
                 }

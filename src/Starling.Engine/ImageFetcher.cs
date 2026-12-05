@@ -200,6 +200,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         // we look up by the same key the resolver code stored.
         if (_byUrl.TryGetValue(url, out var cached))
         {
+            Touch(cached, fromCss: true);
             image = cached;
             return true;
         }
@@ -316,6 +317,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             // Intrinsic dims are the true image size even when the decode was
             // resolution-clamped and the pixel buffer is smaller.
             _byElement[img] = new ResolvedImage(decoded.IntrinsicWidth / density, decoded.IntrinsicHeight / density, decoded);
+            Pin(decoded);
             Interlocked.Increment(ref _version);
         }
     }
@@ -486,6 +488,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             }
 
             _byUrl[raw] = decoded;
+            Settle(decoded);
             Interlocked.Increment(ref _version);
         }
     }
@@ -564,6 +567,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         var key = cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
         if (_fetched.TryGetValue(key, out var cached))
         {
+            Touch(cached.Image, fromCss: false);
             return cached;
         }
 
@@ -600,9 +604,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return null;
             }
 
-            if (Interlocked.Add(ref _decodedBytes, size) > _limits.MaxDecodedBytes)
+            if (!Admit(decoded, size))
             {
-                Interlocked.Add(ref _decodedBytes, -size);
                 decoded.Dispose();
                 ImageFetcherLog.DecodedBudgetExceeded(_log, url.ToString(), _limits.MaxDecodedBytes);
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
