@@ -250,7 +250,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     {
         if (CanvasCompositor.IsUnbounded(state.Composite))
         {
-            Composite(CanvasLayer.Empty(Rectangle.Empty), state);
+            Composite(CanvasLayer.Empty, state);
         }
     }
 
@@ -263,7 +263,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         }
 
         var area = CanvasCoverage.PixelArea(deviceBounds, Bounds);
-        CanvasLayer? layer = null;
+        CoverageLayer? layer = null;
         if (ActiveShadow(state.Shadow) is { } shadow)
         {
             // The shadow lands on the bitmap only from shape pixels within its
@@ -279,80 +279,40 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             var shadowArea = CanvasCoverage.PixelArea(deviceBounds, reach);
             if (!shadowArea.IsEmpty)
             {
-                var source = Fill(rasterize(shadowArea), sampler);
-                if (shadowArea == area)
-                {
-                    layer = source;
-                }
-
-                Composite(ShadowLayer(source, shadow.Color, dx, dy, sigma, extent), state);
+                // One coverage serves the shadow and the shape when the two
+                // areas overlap enough that their union costs no more than both.
+                // Pixels of it outside the bitmap composite to nothing.
+                var union = Rectangle.Union(area, shadowArea);
+                var shared = !area.IsEmpty && (long)union.Width * union.Height <= (long)area.Width * area.Height + (long)shadowArea.Width * shadowArea.Height;
+                var source = new CoverageLayer(rasterize(shared ? union : shadowArea), sampler);
+                layer = shared ? source : null;
+                Composite(ShadowLayer(source, shadowArea, shadow.Color, dx, dy, sigma, extent), state);
             }
         }
 
-        layer ??= area.IsEmpty ? CanvasLayer.Empty(Rectangle.Empty) : Fill(rasterize(area), sampler);
-        Composite(layer, state);
+        Composite(layer ?? (area.IsEmpty ? CanvasLayer.Empty : new CoverageLayer(rasterize(area), sampler)), state);
     }
 
     private static CanvasShadow? ActiveShadow(CanvasShadow? shadow) =>
         shadow is { Color.Alpha: > 0 } && (shadow.Blur > 0 || shadow.OffsetX != 0 || shadow.OffsetY != 0) ? shadow : null;
 
-    private static CanvasLayer Fill(CanvasCoverage coverage, CanvasSampler sampler)
-    {
-        var area = coverage.Area;
-        var layer = CanvasLayer.Empty(area);
-        var pixels = layer.Pixels;
-        for (var y = 0; y < area.Height; y++)
-        {
-            for (var x = 0; x < area.Width; x++)
-            {
-                var i = y * area.Width + x;
-                var cover = coverage.Alpha[i];
-                if (cover == 0)
-                {
-                    continue;
-                }
-
-                sampler.Sample(area.X + x + 0.5, area.Y + y + 0.5, out var r, out var g, out var b, out var a);
-                var k = cover / 255f;
-                pixels[i * 4] = r * k;
-                pixels[i * 4 + 1] = g * k;
-                pixels[i * 4 + 2] = b * k;
-                pixels[i * 4 + 3] = a * k;
-            }
-        }
-
-        return layer;
-    }
-
     // HTML §4.12.5.1.19: the shadow is the source alpha, blurred, offset and
     // colored with the shadow color.
-    private static CanvasLayer ShadowLayer(CanvasLayer source, CanvasColor color, int dx, int dy, double sigma, int extent)
+    private static MaskLayer ShadowLayer(CoverageLayer source, Rectangle sourceArea, CanvasColor color, int dx, int dy, double sigma, int extent)
     {
-        var area = Rectangle.Inflate(source.Area, extent, extent);
-        var alpha = new float[area.Width * area.Height];
-        for (var y = 0; y < source.Area.Height; y++)
+        var area = Rectangle.Inflate(sourceArea, extent, extent);
+        var alpha = new byte[area.Width * area.Height];
+        for (var y = 0; y < sourceArea.Height; y++)
         {
-            for (var x = 0; x < source.Area.Width; x++)
+            for (var x = 0; x < sourceArea.Width; x++)
             {
-                alpha[(y + extent) * area.Width + x + extent] = source.Pixels[(y * source.Area.Width + x) * 4 + 3];
+                alpha[(y + extent) * area.Width + x + extent] = source.Alpha(sourceArea.X + x, sourceArea.Y + y);
             }
         }
 
         CanvasBlur.Blur(alpha, area.Width, area.Height, sigma);
-        var ca = (float)color.Alpha;
-        float cr = color.R / 255f * ca, cg = color.G / 255f * ca, cb = color.B / 255f * ca;
-        var pixels = new float[alpha.Length * 4];
-        for (var i = 0; i < alpha.Length; i++)
-        {
-            var a = alpha[i];
-            pixels[i * 4] = cr * a;
-            pixels[i * 4 + 1] = cg * a;
-            pixels[i * 4 + 2] = cb * a;
-            pixels[i * 4 + 3] = ca * a;
-        }
-
         area.Offset(dx, dy);
-        return new CanvasLayer(area, pixels);
+        return new MaskLayer(area, alpha, color);
     }
 
     private void Composite(CanvasLayer layer, CanvasDrawState state)

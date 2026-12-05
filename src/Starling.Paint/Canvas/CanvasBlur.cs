@@ -9,14 +9,14 @@ internal static class CanvasBlur
     /// shadow layer extends past its shape.</summary>
     public const double MaxSigma = 128;
 
-    public static void Blur(float[] channel, int width, int height, double sigma)
+    public static void Blur(byte[] channel, int width, int height, double sigma)
     {
         if (!(sigma > 0) || width == 0 || height == 0)
         {
             return;
         }
 
-        var scratch = new float[channel.Length];
+        var scratch = new byte[channel.Length];
         foreach (var radius in BoxRadii(Math.Min(sigma, MaxSigma)))
         {
             if (radius == 0)
@@ -53,13 +53,13 @@ internal static class CanvasBlur
         return radii;
     }
 
-    private static void BoxHorizontal(float[] source, float[] target, int width, int height, int radius)
+    private static void BoxHorizontal(byte[] source, byte[] target, int width, int height, int radius)
     {
-        var scale = 1f / (2 * radius + 1);
+        var window = 2 * radius + 1;
         for (var y = 0; y < height; y++)
         {
             var row = y * width;
-            var sum = 0f;
+            var sum = 0;
             for (var x = -radius; x <= radius; x++)
             {
                 sum += At(source, row, width, x);
@@ -67,18 +67,18 @@ internal static class CanvasBlur
 
             for (var x = 0; x < width; x++)
             {
-                target[row + x] = sum * scale;
+                target[row + x] = (byte)((sum + window / 2) / window);
                 sum += At(source, row, width, x + radius + 1) - At(source, row, width, x - radius);
             }
         }
     }
 
-    private static void BoxVertical(float[] source, float[] target, int width, int height, int radius)
+    private static void BoxVertical(byte[] source, byte[] target, int width, int height, int radius)
     {
-        var scale = 1f / (2 * radius + 1);
+        var window = 2 * radius + 1;
         for (var x = 0; x < width; x++)
         {
-            var sum = 0f;
+            var sum = 0;
             for (var y = -radius; y <= radius; y++)
             {
                 sum += AtColumn(source, x, width, height, y);
@@ -86,13 +86,13 @@ internal static class CanvasBlur
 
             for (var y = 0; y < height; y++)
             {
-                target[y * width + x] = sum * scale;
+                target[y * width + x] = (byte)((sum + window / 2) / window);
                 sum += AtColumn(source, x, width, height, y + radius + 1) - AtColumn(source, x, width, height, y - radius);
             }
         }
     }
 
-    private static float At(float[] source, int row, int width, int x) => x >= 0 && x < width ? source[row + x] : 0f;
+    private static int At(byte[] source, int row, int width, int x) => x >= 0 && x < width ? source[row + x] : 0;
 
-    private static float AtColumn(float[] source, int x, int width, int height, int y) => y >= 0 && y < height ? source[y * width + x] : 0f;
+    private static int AtColumn(byte[] source, int x, int width, int height, int y) => y >= 0 && y < height ? source[y * width + x] : 0;
 }

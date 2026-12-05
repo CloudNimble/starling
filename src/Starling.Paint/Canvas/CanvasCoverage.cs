@@ -33,7 +33,7 @@ internal sealed class CanvasCoverage
             return new CanvasCoverage(area, alpha);
         }
 
-        using var mask = new Image<L8>(area.Width, area.Height);
+        using var mask = Image.WrapMemory<L8>(alpha.AsMemory(), area.Width, area.Height);
         var options = new DrawingOptions
         {
             Transform = toDevice * Matrix4x4.CreateTranslation(-area.X, -area.Y, 0),
@@ -45,7 +45,6 @@ internal sealed class CanvasCoverage
             draw(canvas);
             canvas.Restore();
         }));
-        mask.CopyPixelDataTo(alpha);
         return new CanvasCoverage(area, alpha);
     }
 

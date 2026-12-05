@@ -5,14 +5,71 @@ using Starling.Common.Canvas;
 namespace Starling.Paint.Canvas;
 
 /// <summary>Premultiplied RGBA source pixels over a device-pixel rectangle,
-/// four floats in 0..1 per pixel.</summary>
-internal sealed class CanvasLayer(Rectangle area, float[] pixels)
+/// in 0..1. A layer computes each pixel when the compositor reads it, so a
+/// draw holds no full-size color buffer.</summary>
+internal abstract class CanvasLayer(Rectangle area)
 {
     public Rectangle Area { get; } = area;
 
-    public float[] Pixels { get; } = pixels;
+    public static CanvasLayer Empty { get; } = new EmptyLayer();
 
-    public static CanvasLayer Empty(Rectangle area) => new(area, new float[area.Width * area.Height * 4]);
+    /// <summary>The pixel at device <paramref name="x"/>, <paramref name="y"/>
+    /// inside <see cref="Area"/>.</summary>
+    public abstract void Sample(int x, int y, out float r, out float g, out float b, out float a);
+
+    private sealed class EmptyLayer() : CanvasLayer(Rectangle.Empty)
+    {
+        public override void Sample(int x, int y, out float r, out float g, out float b, out float a) => r = g = b = a = 0;
+    }
+}
+
+/// <summary>A paint sampled where a shape covers the pixels.</summary>
+internal sealed class CoverageLayer(CanvasCoverage coverage, CanvasSampler sampler) : CanvasLayer(coverage.Area)
+{
+    /// <summary>The source alpha as a byte, for the shadow of the layer.</summary>
+    public byte Alpha(int x, int y)
+    {
+        var cover = coverage.Alpha[(y - Area.Y) * Area.Width + x - Area.X];
+        if (cover == 0)
+        {
+            return 0;
+        }
+
+        sampler.Sample(x + 0.5, y + 0.5, out _, out _, out _, out var a);
+        return (byte)MathF.Round(Math.Clamp(a * cover / 255f, 0f, 1f) * 255f);
+    }
+
+    public override void Sample(int x, int y, out float r, out float g, out float b, out float a)
+    {
+        var cover = coverage.Alpha[(y - Area.Y) * Area.Width + x - Area.X];
+        if (cover == 0)
+        {
+            r = g = b = a = 0;
+            return;
+        }
+
+        sampler.Sample(x + 0.5, y + 0.5, out r, out g, out b, out a);
+        var k = cover / 255f;
+        r *= k;
+        g *= k;
+        b *= k;
+        a *= k;
+    }
+}
+
+/// <summary>One color shown through a byte alpha mask.</summary>
+internal sealed class MaskLayer(Rectangle area, byte[] alpha, CanvasColor color) : CanvasLayer(area)
+{
+    private readonly float _a = (float)color.Alpha;
+
+    public override void Sample(int x, int y, out float r, out float g, out float b, out float a)
+    {
+        var k = alpha[(y - Area.Y) * Area.Width + x - Area.X] / 255f * _a;
+        r = color.R / 255f * k;
+        g = color.G / 255f * k;
+        b = color.B / 255f * k;
+        a = k;
+    }
 }
 
 /// <summary>
@@ -38,7 +95,6 @@ internal static class CanvasCompositor
 
         var ga = (float)globalAlpha;
         var clipCoverage = clip is null ? default : clip.Coverage.Span;
-        var src = layer.Pixels;
         var la = layer.Area;
         for (var y = area.Top; y < area.Bottom; y++)
         {
@@ -53,11 +109,11 @@ internal static class CanvasCompositor
                 float sr = 0, sg = 0, sb = 0, sa = 0;
                 if (la.Contains(x, y))
                 {
-                    var s = ((y - la.Y) * la.Width + (x - la.X)) * 4;
-                    sr = src[s] * ga;
-                    sg = src[s + 1] * ga;
-                    sb = src[s + 2] * ga;
-                    sa = src[s + 3] * ga;
+                    layer.Sample(x, y, out sr, out sg, out sb, out sa);
+                    sr *= ga;
+                    sg *= ga;
+                    sb *= ga;
+                    sa *= ga;
                 }
 
                 var d = (y * width + x) * 4;

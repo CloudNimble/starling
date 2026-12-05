@@ -248,4 +248,28 @@ public sealed class CanvasRasterizerTests
         inked.Should().BeGreaterThan(20);
         Pixel(surface, 39, 0).Should().Equal(0, 0, 0, 0);
     }
+
+    [TestMethod]
+    [Spec("html", Html + "#dom-context-2d-fillrect", section: "4.12.5.1.13")]
+    public void A_full_surface_fill_allocates_far_less_than_the_bitmap()
+    {
+        const int Side = 4096;
+        var surface = Rasterizer.CreateSurface(Side, Side, opaque: false);
+        surface.Fill(Rect(0, 0, 1, 1), CanvasFillRule.Nonzero, Solid(0, 0, 0), State());
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        surface.Fill(Rect(0, 0, Side, Side), CanvasFillRule.Nonzero, Solid(255, 0, 0), State());
+        var plain = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        surface.Fill(Rect(0, 0, Side, Side), CanvasFillRule.Nonzero, Solid(0, 255, 0),
+            State() with { Shadow = new CanvasShadow(new CanvasColor(0, 0, 255, 1), 3, 3, 8) });
+        var shadowed = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Pixel(surface, Side - 1, Side - 1).Should().Equal(0, 255, 0, 255);
+        // The bitmap itself is 64 MiB. A fill holds one byte of coverage per
+        // pixel, and a shadow adds a byte mask and the blur's scratch copy.
+        plain.Should().BeLessThan(24L << 20);
+        shadowed.Should().BeLessThan(64L << 20);
+    }
 }
