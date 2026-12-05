@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 345 of 492
-# members: 2997 of 4214
+# objects: 346 of 492
+# members: 3003 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -1978,6 +1978,7 @@ MessageChannel.prototype.port1
 MessageChannel.prototype.port2
 MessageEvent
 MessageEvent.prototype.data
+MessageEvent.prototype.initMessageEvent
 MessageEvent.prototype.lastEventId
 MessageEvent.prototype.origin
 MessageEvent.prototype.ports
@@ -3250,6 +3251,12 @@ Window#toolbar
 Window#top
 Window#visualViewport
 Window#window
+Worker
+Worker.prototype.onerror
+Worker.prototype.onmessage
+Worker.prototype.onmessageerror
+Worker.prototype.postMessage
+Worker.prototype.terminate
 WritableStream
 WritableStream.prototype.abort
 WritableStream.prototype.close
