@@ -274,6 +274,30 @@ public sealed class DomPropertyReadHazardTests
         """).Should().Be("3000|3000");
     }
 
+    [TestMethod]
+    public void Storage_write_at_a_site_that_added_the_property_to_plain_objects_stores_the_key()
+    {
+        Eval("""
+            function setToken(s, v) { s.token = v; }
+            for (var i = 0; i < 100; i++) { setToken(Object.create(Storage.prototype), 'plain'); }
+            setToken(localStorage, 'abc');
+            result = localStorage.getItem('token') + '|' + localStorage.length;
+        """).Should().Be("abc|1");
+    }
+
+    [TestMethod]
+    public void Storage_write_inside_a_hot_loop_that_added_the_property_to_plain_objects_stores_the_key()
+    {
+        Eval("""
+            var proto = Storage.prototype, target;
+            for (var i = 0; i < 6000; i++) {
+                target = i === 5999 ? localStorage : Object.create(proto);
+                target.token = 'v' + i;
+            }
+            result = localStorage.getItem('token') + '|' + localStorage.length;
+        """).Should().Be("v5999|1");
+    }
+
     private static string Eval(string source)
     {
         var doc = new Document();

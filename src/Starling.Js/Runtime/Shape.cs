@@ -315,7 +315,9 @@ internal enum InlineCacheKind : byte
 
     /// <summary>Write that adds an own data property:
     /// <see cref="InlineCache.NextShape"/> is the shape after the add and
-    /// <see cref="InlineCache.Slot"/> the new slot.</summary>
+    /// <see cref="InlineCache.Slot"/> the new slot. It never hits for a
+    /// receiver with <see cref="JsObject.HasUnshadowedNames"/>, which may
+    /// already expose the name outside its storage.</summary>
     StoreAdd,
 }
 

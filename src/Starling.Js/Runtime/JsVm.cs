@@ -1644,9 +1644,12 @@ public sealed partial class JsVm
                                         // Add a new property via the cached transition.
                                         // Valid only for the same direct prototype (same
                                         // chain) with an unchanged epoch (no inherited
-                                        // setter / non-writable data appeared for this name).
+                                        // setter / non-writable data appeared for this name),
+                                        // and for a receiver whose shape proves the name is
+                                        // not one of its own.
                                         if (ic.Kind == InlineCacheKind.StoreAdd
-                                            && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch)
+                                            && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
+                                            && !o.HasUnshadowedNames)
                                         {
                                             o.FastAdd(ic.NextShape!, ic.Slot, value);
                                             Push(frame, ref stack, ref sp, ref maxSp, value);

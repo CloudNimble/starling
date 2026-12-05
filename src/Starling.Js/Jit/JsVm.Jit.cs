@@ -401,7 +401,8 @@ public sealed partial class JsVm
                     }
 
                     if (ic.Kind == InlineCacheKind.StoreAdd
-                        && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch)
+                        && ReferenceEquals(o.Prototype, ic.Proto) && ic.Epoch == JsObject.ProtoEpoch
+                        && !o.HasUnshadowedNames)
                     {
                         o.FastAdd(ic.NextShape!, ic.Slot, value);
                         return;

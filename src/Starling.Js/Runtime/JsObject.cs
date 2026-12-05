@@ -164,8 +164,8 @@ public class JsObject
     /// lookup only to expose extra own names, and never exposes a name that
     /// is a stored own property or a property of any object on its prototype
     /// chain. Inline caches then stay valid for names found in storage, and
-    /// a name found nowhere goes through the property methods. A subclass
-    /// calls it from its constructor.</summary>
+    /// a read or an add of a name found nowhere goes through the property
+    /// methods. A subclass calls it from its constructor.</summary>
     protected void ExposeOnlyUnshadowedNames() => _ownLookup = OwnLookup.StorageThenUnshadowedNames;
 
     /// <summary>Own string-keyed descriptor of a dictionary-mode object, read
