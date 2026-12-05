@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 241 of 492
-# members: 2310 of 4214
+# objects: 256 of 492
+# members: 2392 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -25,6 +25,9 @@ AnimationEvent
 AnimationEvent.prototype.animationName
 AnimationEvent.prototype.elapsedTime
 AnimationEvent.prototype.pseudoElement
+AnimationPlaybackEvent
+AnimationPlaybackEvent.prototype.currentTime
+AnimationPlaybackEvent.prototype.timelineTime
 Attr
 Attr.prototype.localName
 Attr.prototype.name
@@ -36,6 +39,7 @@ Attr.prototype.value
 BarProp
 BarProp.prototype.visible
 BeforeUnloadEvent
+BeforeUnloadEvent.prototype.returnValue
 Blob
 Blob.prototype.arrayBuffer
 Blob.prototype.size
@@ -243,9 +247,15 @@ CloseEvent
 CloseEvent.prototype.code
 CloseEvent.prototype.reason
 CloseEvent.prototype.wasClean
+CommandEvent
+CommandEvent.prototype.command
+CommandEvent.prototype.source
 Comment
 CompositionEvent
 CompositionEvent.prototype.data
+CompositionEvent.prototype.initCompositionEvent
+ContentVisibilityAutoStateChangeEvent
+ContentVisibilityAutoStateChangeEvent.prototype.skipped
 CountQueuingStrategy
 CountQueuingStrategy.prototype.highWaterMark
 CountQueuingStrategy.prototype.size
@@ -719,6 +729,7 @@ Element.prototype.getElementsByTagNameNS
 Element.prototype.hasAttribute
 Element.prototype.hasAttributeNS
 Element.prototype.hasAttributes
+Element.prototype.hasPointerCapture
 Element.prototype.id
 Element.prototype.innerHTML
 Element.prototype.insertAdjacentElement
@@ -737,6 +748,7 @@ Element.prototype.prepend
 Element.prototype.previousElementSibling
 Element.prototype.querySelector
 Element.prototype.querySelectorAll
+Element.prototype.releasePointerCapture
 Element.prototype.remove
 Element.prototype.removeAttribute
 Element.prototype.removeAttributeNS
@@ -756,6 +768,7 @@ Element.prototype.setAttribute
 Element.prototype.setAttributeNS
 Element.prototype.setAttributeNode
 Element.prototype.setAttributeNodeNS
+Element.prototype.setPointerCapture
 Element.prototype.shadowRoot
 Element.prototype.tagName
 Element.prototype.toggleAttribute
@@ -1421,6 +1434,8 @@ HTMLVideoElement.prototype.playsInline
 HTMLVideoElement.prototype.poster
 HTMLVideoElement.prototype.width
 HashChangeEvent
+HashChangeEvent.prototype.newURL
+HashChangeEvent.prototype.oldURL
 Headers
 Headers.prototype.append
 Headers.prototype.delete
@@ -1548,6 +1563,7 @@ IdleDeadline.prototype.timeRemaining
 InputEvent
 InputEvent.prototype.data
 InputEvent.prototype.inputType
+InputEvent.prototype.isComposing
 IntersectionObserver
 IntersectionObserver.prototype.disconnect
 IntersectionObserver.prototype.observe
@@ -1565,6 +1581,8 @@ KeyboardEvent.prototype.altKey
 KeyboardEvent.prototype.charCode
 KeyboardEvent.prototype.code
 KeyboardEvent.prototype.ctrlKey
+KeyboardEvent.prototype.getModifierState
+KeyboardEvent.prototype.initKeyboardEvent
 KeyboardEvent.prototype.isComposing
 KeyboardEvent.prototype.key
 KeyboardEvent.prototype.keyCode
@@ -1736,7 +1754,11 @@ MouseEvent.prototype.buttons
 MouseEvent.prototype.clientX
 MouseEvent.prototype.clientY
 MouseEvent.prototype.ctrlKey
+MouseEvent.prototype.getModifierState
+MouseEvent.prototype.initMouseEvent
 MouseEvent.prototype.metaKey
+MouseEvent.prototype.offsetX
+MouseEvent.prototype.offsetY
 MouseEvent.prototype.pageX
 MouseEvent.prototype.pageY
 MouseEvent.prototype.relatedTarget
@@ -1839,6 +1861,13 @@ NodeIterator.prototype.referenceNode
 NodeIterator.prototype.root
 NodeIterator.prototype.whatToShow
 NodeList
+PageRevealEvent
+PageRevealEvent.prototype.viewTransition
+PageSwapEvent
+PageSwapEvent.prototype.activation
+PageSwapEvent.prototype.viewTransition
+PageTransitionEvent
+PageTransitionEvent.prototype.persisted
 PerformanceEntry
 PerformanceEntry.prototype.duration
 PerformanceEntry.prototype.entryType
@@ -1870,8 +1899,31 @@ PluginArray.prototype.item
 PluginArray.prototype.length
 PluginArray.prototype.namedItem
 PluginArray.prototype.refresh
+PointerEvent
+PointerEvent.prototype.altitudeAngle
+PointerEvent.prototype.azimuthAngle
+PointerEvent.prototype.getCoalescedEvents
+PointerEvent.prototype.getPredictedEvents
+PointerEvent.prototype.height
+PointerEvent.prototype.isPrimary
+PointerEvent.prototype.persistentDeviceId
+PointerEvent.prototype.pointerId
+PointerEvent.prototype.pointerType
+PointerEvent.prototype.pressure
+PointerEvent.prototype.tangentialPressure
+PointerEvent.prototype.tiltX
+PointerEvent.prototype.tiltY
+PointerEvent.prototype.twist
+PointerEvent.prototype.width
+PopStateEvent
+PopStateEvent.prototype.hasUAVisualTransition
+PopStateEvent.prototype.state
 ProcessingInstruction
 ProcessingInstruction.prototype.target
+ProgressEvent
+ProgressEvent.prototype.lengthComputable
+ProgressEvent.prototype.loaded
+ProgressEvent.prototype.total
 PromiseRejectionEvent
 PromiseRejectionEvent.prototype.promise
 PromiseRejectionEvent.prototype.reason
@@ -2181,6 +2233,38 @@ TextEncoderStream.prototype.encoding
 TextEncoderStream.prototype.readable
 TextEncoderStream.prototype.writable
 TextEvent
+ToggleEvent
+ToggleEvent.prototype.newState
+ToggleEvent.prototype.oldState
+ToggleEvent.prototype.source
+Touch
+Touch.prototype.altitudeAngle
+Touch.prototype.azimuthAngle
+Touch.prototype.clientX
+Touch.prototype.clientY
+Touch.prototype.force
+Touch.prototype.identifier
+Touch.prototype.pageX
+Touch.prototype.pageY
+Touch.prototype.radiusX
+Touch.prototype.radiusY
+Touch.prototype.rotationAngle
+Touch.prototype.screenX
+Touch.prototype.screenY
+Touch.prototype.target
+Touch.prototype.touchType
+TouchEvent
+TouchEvent.prototype.altKey
+TouchEvent.prototype.changedTouches
+TouchEvent.prototype.ctrlKey
+TouchEvent.prototype.getModifierState
+TouchEvent.prototype.metaKey
+TouchEvent.prototype.shiftKey
+TouchEvent.prototype.targetTouches
+TouchEvent.prototype.touches
+TouchList
+TouchList.prototype.item
+TouchList.prototype.length
 TransformStream
 TransformStream.prototype.readable
 TransformStream.prototype.writable
@@ -2207,7 +2291,9 @@ TreeWalker.prototype.root
 TreeWalker.prototype.whatToShow
 UIEvent
 UIEvent.prototype.detail
+UIEvent.prototype.initUIEvent
 UIEvent.prototype.view
+UIEvent.prototype.which
 URL
 URL.canParse
 URL.parse
@@ -2509,6 +2595,17 @@ XMLHttpRequest.prototype.send
 XMLHttpRequest.prototype.setRequestHeader
 XMLHttpRequest.prototype.status
 XMLHttpRequest.prototype.statusText
+XMLHttpRequest.prototype.timeout
+XMLHttpRequest.prototype.upload
+XMLHttpRequestEventTarget
+XMLHttpRequestEventTarget.prototype.onabort
+XMLHttpRequestEventTarget.prototype.onerror
+XMLHttpRequestEventTarget.prototype.onload
+XMLHttpRequestEventTarget.prototype.onloadend
+XMLHttpRequestEventTarget.prototype.onloadstart
+XMLHttpRequestEventTarget.prototype.onprogress
+XMLHttpRequestEventTarget.prototype.ontimeout
+XMLHttpRequestUpload
 XMLSerializer
 XMLSerializer.prototype.serializeToString
 XPathEvaluator
