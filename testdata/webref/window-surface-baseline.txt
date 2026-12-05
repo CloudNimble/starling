@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 373 of 492
-# members: 3118 of 4214
+# objects: 375 of 492
+# members: 3143 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -1051,6 +1051,33 @@ FileReader.prototype.result
 FocusEvent
 FocusEvent.prototype.relatedTarget
 FontFace
+FontFace.prototype.ascentOverride
+FontFace.prototype.descentOverride
+FontFace.prototype.display
+FontFace.prototype.family
+FontFace.prototype.featureSettings
+FontFace.prototype.lineGapOverride
+FontFace.prototype.load
+FontFace.prototype.loaded
+FontFace.prototype.status
+FontFace.prototype.stretch
+FontFace.prototype.style
+FontFace.prototype.unicodeRange
+FontFace.prototype.variationSettings
+FontFace.prototype.weight
+FontFaceSet
+FontFaceSet.prototype.add
+FontFaceSet.prototype.check
+FontFaceSet.prototype.clear
+FontFaceSet.prototype.delete
+FontFaceSet.prototype.load
+FontFaceSet.prototype.onloading
+FontFaceSet.prototype.onloadingdone
+FontFaceSet.prototype.onloadingerror
+FontFaceSet.prototype.ready
+FontFaceSet.prototype.status
+FontFaceSetLoadEvent
+FontFaceSetLoadEvent.prototype.fontfaces
 FormData
 FormData.prototype.append
 FormData.prototype.delete
