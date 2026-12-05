@@ -10,10 +10,12 @@ internal sealed partial class ImageFetcher
     // The decoded images the fetch cache holds, charged against MaxDecodedBytes.
     // An image no element, CSS reference or recent request uses is released in
     // least-recently-used order when a new one needs room. Release drops the
-    // cache's references and charge. It does not dispose the pixels, because a
-    // display list or canvas source may still draw them. The garbage collector
-    // frees them once nothing does.
+    // cache's references but not the pixels, because an ImageBitmap, a canvas
+    // pattern or a display list may still draw them. The charge stays until the
+    // garbage collector frees them, so script that keeps released images alive
+    // still runs out of budget.
     private readonly ConcurrentDictionary<DecodedImage, CacheEntry> _entries = new(ReferenceEqualityComparer.Instance);
+    private readonly List<(WeakReference<DecodedImage> Image, long Bytes)> _released = [];
     private readonly Lock _cacheLock = new();
     private long _useClock;
 
@@ -48,7 +50,16 @@ internal sealed partial class ImageFetcher
         {
             if (_decodedBytes + bytes > _limits.MaxDecodedBytes)
             {
+                PruneReleased();
+            }
+
+            if (_decodedBytes + bytes > _limits.MaxDecodedBytes)
+            {
                 Sweep(bytes);
+
+                // The released images may only be waiting for a collection.
+                GC.Collect();
+                PruneReleased();
             }
 
             if (_decodedBytes + bytes > _limits.MaxDecodedBytes)
@@ -138,23 +149,39 @@ internal sealed partial class ImageFetcher
     private void Sweep(long needed)
     {
         var unused = _entries.Values.Where(entry => !InUse(entry)).OrderBy(static entry => entry.LastUse).ToList();
+        var freed = 0L;
         foreach (var entry in unused)
         {
-            if (_decodedBytes + needed <= _limits.MaxDecodedBytes)
+            if (_decodedBytes - freed + needed <= _limits.MaxDecodedBytes)
             {
                 break;
             }
 
             Release(entry);
+            freed += entry.Bytes;
         }
 
         _cssEpoch++;
     }
 
+    private void PruneReleased()
+    {
+        _released.RemoveAll(released =>
+        {
+            if (released.Image.TryGetTarget(out _))
+            {
+                return false;
+            }
+
+            _decodedBytes -= released.Bytes;
+            return true;
+        });
+    }
+
     private void Release(CacheEntry entry)
     {
         _entries.TryRemove(entry.Image, out _);
-        _decodedBytes -= entry.Bytes;
+        _released.Add((new WeakReference<DecodedImage>(entry.Image), entry.Bytes));
         foreach (var (key, fetched) in _fetched)
         {
             if (ReferenceEquals(fetched.Image, entry.Image))
