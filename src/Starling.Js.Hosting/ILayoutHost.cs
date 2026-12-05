@@ -63,6 +63,13 @@ public interface ILayoutHost
     /// empty, meaning unknown.</summary>
     string GetBaseComputedProperty(Element element, string propertyName) => string.Empty;
 
+    /// <summary>Applies pending style changes the way a computed-style read
+    /// does, which starts, updates and cancels CSS animations and transitions.
+    /// Default: nothing to apply.</summary>
+    void FlushStyle()
+    {
+    }
+
     /// <summary>Computed value of <paramref name="propertyName"/> on the
     /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
     /// <c>"marker"</c>) of <paramref name="element"/>, formatted as

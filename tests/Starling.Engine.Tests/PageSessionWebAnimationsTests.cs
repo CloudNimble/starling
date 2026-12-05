@@ -220,6 +220,116 @@ public sealed class PageSessionWebAnimationsTests
             "the commit takes the stack up to the first animation, without the later additive one");
     }
 
+    [Spec("css-transitions-2", "https://drafts.csswg.org/css-transitions-2/#requirements-on-pending-style-changes", "6.2")]
+    [SpecFact]
+    public async Task GetAnimations_sees_a_style_change_made_in_the_same_task()
+    {
+        using var files = new Pages();
+        var url = files.Write("flush.html", Steps + """
+            <style>
+            body{margin:0}
+            div{width:20px;height:20px;background-color:rgb(255,0,0);transition:background-color 1s linear}
+            div.on{background-color:rgb(0,0,255)}
+            </style>
+            <div id=box></div>
+            <script>
+            var box = document.getElementById('box');
+            var steps = [
+              () => {
+                box.className = 'on';
+                var list = box.getAnimations();
+                var started = list.length + ':' + (list[0] instanceof CSSTransition) + ':' + document.getAnimations().length;
+                box.className = '';
+                return started + ',' + box.getAnimations().length + ':' + document.getAnimations().length + ':' + list[0].playState;
+              },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be("1:true:1,0:0:idle", "reverting the class before the transition moves cancels it");
+    }
+
+    [Spec("css-animations-2", "https://drafts.csswg.org/css-animations-2/#requirements-on-pending-style-changes", "4.2")]
+    [SpecFact]
+    public async Task CSSAnimation_state_and_commitStyles_see_a_style_change_made_in_the_same_task()
+    {
+        using var files = new Pages();
+        var url = files.Write("flush-animation.html", Steps + """
+            <style>
+            body{margin:0}
+            @keyframes fade{from{opacity:0}to{opacity:1}}
+            div{width:20px;height:20px;background:red}
+            </style>
+            <div id=box></div>
+            <script>
+            var box = document.getElementById('box');
+            var steps = [
+              () => {
+                box.style.animation = 'fade 1000ms linear -500ms paused';
+                var a = box.getAnimations()[0];
+                var first = a.animationName + ':' + a.playState + ':' + a.currentTime;
+                box.style.animationPlayState = 'running';
+                var running = a.playState;
+                box.style.animationPlayState = 'paused';
+                box.style.animationDelay = '-250ms';
+                a.commitStyles();
+                return [first, running, a.playState, box.style.opacity].join(',');
+              },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 40), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(5, 5);
+
+        (await session.GetStateAsync()).Title.Should().Be("fade:paused:0,running,paused,0.25");
+    }
+
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-keyframeeffect-pseudoelement", "6.6")]
+    [SpecFact]
+    public async Task Pseudo_element_effect_changes_the_pseudo_element_style_and_paint()
+    {
+        using var files = new Pages();
+        var url = files.Write("pseudo.html", Steps + """
+            <style>
+            body{margin:0}
+            #box{width:40px;height:20px;background-color:rgb(0,255,0)}
+            #box::before{content:'';display:block;width:20px;height:20px;background-color:rgb(0,0,255)}
+            </style>
+            <div id=box></div><ul><li id=item>x</li></ul>
+            <script>
+            var box = document.getElementById('box'), item = document.getElementById('item');
+            var steps = [
+              () => {
+                box.animate({ backgroundColor: ['rgb(255, 0, 0)', 'rgb(255, 0, 0)'] }, { duration: 10000, pseudoElement: '::before' });
+                item.animate({ color: ['rgb(255, 0, 0)', 'rgb(255, 0, 0)'] }, { duration: 10000, pseudoElement: '::marker' });
+              },
+              () => {
+                return [getComputedStyle(box, '::before').backgroundColor, getComputedStyle(box).backgroundColor,
+                        getComputedStyle(item, '::marker').color, getComputedStyle(item).color].join('|');
+              },
+            ];
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 80), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(50);
+        await session.ClickAsync(30, 5);
+        await session.AdvanceAsync(100);
+        await session.AdvanceAsync(150);
+        await session.ClickAsync(30, 5);
+        using var frame = await session.RenderAsync();
+
+        (await session.GetStateAsync()).Title.Should().Be("rgb(255, 0, 0)|rgb(0, 255, 0)|rgb(255, 0, 0)|rgb(0, 0, 0)");
+        frame.GetPixel(5, 5).Should().Be(Red, "the ::before box paints the animated colour");
+        frame.GetPixel(30, 5).Should().Be(((byte)0, (byte)255, (byte)0, (byte)255), "the element itself is not animated");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-web-animations-" + Guid.NewGuid());

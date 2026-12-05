@@ -179,7 +179,7 @@ public class KeyframeEffect : AnimationEffect
     /// </summary>
     public CssValue? Sample(PropertyId property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
-        if (PseudoElement is not null || ComputedTiming.Progress is not { } progress)
+        if (ComputedTiming.Progress is not { } progress)
         {
             return null;
         }

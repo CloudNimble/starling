@@ -193,11 +193,13 @@ public sealed class DocumentAnimations
 
     /// <summary>
     /// Composites the effects of the script animations and CSS animations
-    /// that target <paramref name="element"/> over <paramref name="underlying"/>,
-    /// in composite order. Returns null when none sets <paramref name="property"/>.
-    /// CSS transitions are left out: they apply at the transition origin.
+    /// that target <paramref name="element"/>, or its
+    /// <paramref name="pseudoElement"/> (a two-colon selector) when given, over
+    /// <paramref name="underlying"/>, in composite order. Returns null when
+    /// none sets <paramref name="property"/>. CSS transitions are left out:
+    /// they apply at the transition origin.
     /// </summary>
-    public CssValue? Sample(Element element, PropertyId property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
+    public CssValue? Sample(Element element, string? pseudoElement, PropertyId property, CssValue? underlying, Func<CssValue, CssValue?>? resolve)
     {
         if (!_byTarget.TryGetValue(element, out var list))
         {
@@ -208,7 +210,7 @@ public sealed class DocumentAnimations
         var current = underlying;
         foreach (var animation in AnimationsTargeting(element))
         {
-            if (animation is CssTransition || animation.Effect is not KeyframeEffect effect)
+            if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
             {
                 continue;
             }
@@ -247,7 +249,7 @@ public sealed class DocumentAnimations
         var current = underlying;
         foreach (var animation in stack)
         {
-            if (animation is not CssTransition && animation.Effect is KeyframeEffect effect
+            if (animation is not CssTransition && animation.Effect is KeyframeEffect { PseudoElement: null } effect
                 && effect.Sample(property, current, resolve: null) is { } value)
             {
                 result = current = value;
@@ -263,8 +265,9 @@ public sealed class DocumentAnimations
     }
 
     /// <summary>The longhands that the effects of non-transition animations on
-    /// <paramref name="element"/> set.</summary>
-    public IEnumerable<PropertyId> AnimatedProperties(Element element)
+    /// <paramref name="element"/>, or on its <paramref name="pseudoElement"/>
+    /// when given, set.</summary>
+    public IEnumerable<PropertyId> AnimatedProperties(Element element, string? pseudoElement)
     {
         if (!_byTarget.TryGetValue(element, out var list))
         {
@@ -274,7 +277,7 @@ public sealed class DocumentAnimations
         var seen = new HashSet<PropertyId>();
         foreach (var animation in list.ToArray())
         {
-            if (animation is CssTransition || animation.Effect is not KeyframeEffect effect)
+            if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
             {
                 continue;
             }
@@ -287,6 +290,26 @@ public sealed class DocumentAnimations
                 }
             }
         }
+    }
+
+    /// <summary>True when an animation in effect targets a pseudo-element of
+    /// <paramref name="element"/>.</summary>
+    public bool AnimatesPseudoElement(Element element)
+    {
+        if (!_byTarget.TryGetValue(element, out var list))
+        {
+            return false;
+        }
+
+        foreach (var animation in list)
+        {
+            if (animation.Effect is KeyframeEffect { PseudoElement: not null } effect && effect.IsInEffect)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

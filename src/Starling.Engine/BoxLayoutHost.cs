@@ -664,6 +664,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public string GetBaseComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: false);
 
+    // The relayout's box-tree build composes every element's style, which is
+    // where CSS animations and transitions observe style changes.
+    public void FlushStyle() => EnsureFresh("flushStyle");
+
     private string ComputedProperty(Element element, string propertyName, bool includeAnimations)
     {
         if (string.IsNullOrEmpty(propertyName))
@@ -772,7 +776,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
         try
         {
             var elementStyle = _style.Compute(element, context: null, _cascadeCache);
-            var pseudo = _style.ComputePseudoElement(element, PseudoElementHelpers.FromName(pseudoElement), elementStyle);
+            var kind = PseudoElementHelpers.FromName(pseudoElement);
+            var pseudo = _style.ComputePseudoElement(element, kind, elementStyle);
+            if (pseudo is not null && element.OwnerDocument is { } document)
+            {
+                pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
+            }
+
             return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle) ?? string.Empty;
         }
         catch
