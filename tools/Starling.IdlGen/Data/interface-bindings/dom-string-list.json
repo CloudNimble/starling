@@ -1,0 +1,9 @@
+{
+  "name": "DomStringList",
+  "exotics": [{ "interface": "DOMStringList", "implementation": "DomStringList" }],
+  "interfaces": [{ "name": "DOMStringList", "implementation": "DomStringList" }],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [],
+  "notImplemented": []
+}

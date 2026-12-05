@@ -1,5 +1,5 @@
 using AwesomeAssertions;
-using Starling.Css.CssomView;
+using Starling.Css.Geometry;
 
 namespace Starling.Css.Spec.Tests.CssomView1;
 
@@ -149,13 +149,13 @@ public sealed class DomRectTests
     }
 
     /// <summary>
-    /// §DOMRect: default constructor (no args) yields a zero rect.
+    /// §DOMRect: a zero rect has zero edges. Script-level defaults are in GeometryBindingTests.
     /// </summary>
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#domrect")]
     [SpecFact]
-    public void Mutable_DefaultConstructor_AllZero()
+    public void Mutable_ZeroRect_AllEdgesZero()
     {
-        var r = new DomRect();
+        var r = new DomRect(0, 0, 0, 0);
 
         r.X.Should().Be(0);
         r.Y.Should().Be(0);
@@ -172,14 +172,14 @@ public sealed class DomRectTests
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// Round-trip: DomRectReadOnly.ToMutable() produces a DomRect with the same values.
+    /// Round-trip: DOMRect.fromRect() of a read-only rect's values gives a DomRect with the same values.
     /// </summary>
-    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#domrect")]
+    [Spec("geometry", "https://drafts.csswg.org/geometry/#create-a-domrect-from-the-dictionary")]
     [SpecFact]
-    public void ReadOnly_ToMutable_PreservesValues()
+    public void ReadOnly_FromRect_PreservesValues()
     {
         var ro = new DomRectReadOnly(x: 3, y: 7, width: 99, height: -5);
-        var m = ro.ToMutable();
+        var m = DomRect.FromRect(new DomRectInit(ro.X, ro.Y, ro.Width, ro.Height));
 
         m.X.Should().Be(ro.X);
         m.Y.Should().Be(ro.Y);
@@ -190,14 +190,14 @@ public sealed class DomRectTests
     }
 
     /// <summary>
-    /// Round-trip: DomRect.ToReadOnly() produces a DomRectReadOnly snapshot.
+    /// Round-trip: DOMRectReadOnly.fromRect() of a DomRect's values gives an independent snapshot.
     /// </summary>
-    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#domrect")]
+    [Spec("geometry", "https://drafts.csswg.org/geometry/#create-a-domrectreadonly-from-the-dictionary")]
     [SpecFact]
-    public void Mutable_ToReadOnly_SnapshotIsIndependent()
+    public void Mutable_FromRect_SnapshotIsIndependent()
     {
         var r = new DomRect(x: 1, y: 2, width: 10, height: 20);
-        var snap = r.ToReadOnly();
+        var snap = DomRectReadOnly.FromRect(new DomRectInit(r.X, r.Y, r.Width, r.Height));
 
         // Mutate the source.
         r.Width = 999;

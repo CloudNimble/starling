@@ -20,13 +20,76 @@ internal static partial class CssomBindings
             return;
         }
 
+        InstallMediaList(realm);
         InstallStyleSheet(realm);
         InstallCSSStyleSheet(realm);
+        InstallStyleSheetList(realm);
+        InstallCSSRuleList(realm);
+        InstallCSSRule(realm);
+        InstallCSSGroupingRule(realm);
+        InstallCSSStyleRule(realm);
+        InstallCSSConditionRule(realm);
+        InstallCSSMediaRule(realm);
+        InstallCSSSupportsRule(realm);
+        InstallCSSContainerRule(realm);
+        InstallCSSLayerBlockRule(realm);
+        InstallCSSLayerStatementRule(realm);
+        InstallCSSStartingStyleRule(realm);
+        InstallCSSImportRule(realm);
+        InstallCSSNamespaceRule(realm);
+        InstallCSSPageRule(realm);
+        InstallCSSKeyframesRule(realm);
+        InstallCSSKeyframeRule(realm);
+        InstallCSSFontFaceRule(realm);
+        InstallCSSCounterStyleRule(realm);
+        InstallCSSPropertyRule(realm);
+        InstallCSSNestedDeclarations(realm);
         InstallCSSStyleDeclaration(realm);
         InstallCSSStyleProperties(realm);
+        InstallCSSFontFaceDescriptors(realm);
+        InstallCSSPageDescriptors(realm);
         InstallDocument(realm);
         InstallShadowRoot(realm);
         IdlInterfaces.RegisterWrapper<CssStyleDeclaration>(realm, (proto, self) => CSSStyleDeclarationProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<CssomMediaList>(realm, (proto, self) => MediaListProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<CssomStyleSheetList>(realm, (proto, self) => StyleSheetListProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<CssomRuleList>(realm, (proto, self) => CSSRuleListProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<CssomKeyframesRule>(realm, (proto, self) => CSSKeyframesRuleProperties.Wrap(realm, proto, self));
+    }
+
+    private static void InstallMediaList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomMediaList>(realm, "MediaList", null);
+        IdlInterfaces.Accessor(realm, prototype, "mediaText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomMediaList>(realm, thisValue, "MediaList", "mediaText").MediaText), (thisValue, value) => IdlMarshal.Receiver<CssomMediaList>(realm, thisValue, "MediaList", "mediaText").MediaText = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomMediaList>(realm, thisValue, "MediaList", "toString").MediaText));
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssomMediaList>(realm, thisValue, "MediaList", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomMediaList>(realm, thisValue, "MediaList", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "MediaList", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlMarshal.WrapString(self.Item(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "appendMedium", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomMediaList>(realm, thisValue, "MediaList", "appendMedium");
+            IdlMarshal.RequireArguments(realm, args, 1, "MediaList", "appendMedium");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            self.AppendMedium(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "deleteMedium", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomMediaList>(realm, thisValue, "MediaList", "deleteMedium");
+            IdlMarshal.RequireArguments(realm, args, 1, "MediaList", "deleteMedium");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            self.DeleteMedium(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
     }
 
     private static void InstallStyleSheet(JsRealm realm)
@@ -38,8 +101,12 @@ internal static partial class CssomBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "href").Href));
         IdlInterfaces.Getter(realm, prototype, "ownerNode", thisValue =>
             StyleSheetOwnerNode(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "ownerNode"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "parentStyleSheet", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "parentStyleSheet").ParentStyleSheet));
         IdlInterfaces.Getter(realm, prototype, "title", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "title").Title));
+        IdlInterfaces.Accessor(realm, prototype, "media", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "media").Media), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "media").Media), "mediaText", value));
         IdlInterfaces.Accessor(realm, prototype, "disabled", thisValue =>
             JsValue.Boolean(IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "disabled").Disabled), (thisValue, value) => IdlMarshal.Receiver<IStyleSheet>(realm, thisValue, "StyleSheet", "disabled").Disabled = JsValue.ToBoolean(value));
     }
@@ -47,8 +114,10 @@ internal static partial class CssomBindings
     private static void InstallCSSStyleSheet(JsRealm realm)
     {
         var prototype = IdlInterfaces.DefineConstructible<CssomStyleSheet>(realm, "CSSStyleSheet", "StyleSheet", 0, args => ConstructCSSStyleSheet(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "ownerRule", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "ownerRule").OwnerRule));
         IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
-            CSSStyleSheetCssRules(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "cssRules"), thisValue.AsObject));
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "cssRules").CssRules));
         IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "insertRule");
@@ -82,7 +151,7 @@ internal static partial class CssomBindings
             return JsValue.Undefined;
         });
         IdlInterfaces.Getter(realm, prototype, "rules", thisValue =>
-            CSSStyleSheetRules(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "rules"), thisValue.AsObject));
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "rules").CssRules));
         IdlInterfaces.Operation(realm, prototype, "addRule", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "addRule");
@@ -102,6 +171,264 @@ internal static partial class CssomBindings
             self.RemoveRule(arg0);
             return JsValue.Undefined;
         });
+    }
+
+    private static void InstallStyleSheetList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomStyleSheetList>(realm, "StyleSheetList", null);
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomStyleSheetList>(realm, thisValue, "StyleSheetList", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "StyleSheetList", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.Item(arg0));
+        });
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssomStyleSheetList>(realm, thisValue, "StyleSheetList", "length").Length)));
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallCSSRuleList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomRuleList>(realm, "CSSRuleList", null);
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomRuleList>(realm, thisValue, "CSSRuleList", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSRuleList", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.Item(arg0));
+        });
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssomRuleList>(realm, thisValue, "CSSRuleList", "length").Length)));
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallCSSRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomRule>(realm, "CSSRule", null);
+        IdlInterfaces.Accessor(realm, prototype, "cssText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomRule>(realm, thisValue, "CSSRule", "cssText").CssText), (thisValue, value) => IdlMarshal.Receiver<CssomRule>(realm, thisValue, "CSSRule", "cssText").CssText = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Getter(realm, prototype, "parentRule", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomRule>(realm, thisValue, "CSSRule", "parentRule").ParentRule));
+        IdlInterfaces.Getter(realm, prototype, "parentStyleSheet", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomRule>(realm, thisValue, "CSSRule", "parentStyleSheet").ParentStyleSheet));
+        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<CssomRule>(realm, thisValue, "CSSRule", "type").Type));
+    }
+
+    private static void InstallCSSGroupingRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomGroupingRule>(realm, "CSSGroupingRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomGroupingRule>(realm, thisValue, "CSSGroupingRule", "cssRules").CssRules));
+        IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomGroupingRule>(realm, thisValue, "CSSGroupingRule", "insertRule");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSGroupingRule", "insertRule");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
+            return JsValue.Number(unchecked((uint)self.InsertRule(arg0, arg1)));
+        });
+        IdlInterfaces.Operation(realm, prototype, "deleteRule", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomGroupingRule>(realm, thisValue, "CSSGroupingRule", "deleteRule");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSGroupingRule", "deleteRule");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            self.DeleteRule(arg0);
+            return JsValue.Undefined;
+        });
+    }
+
+    private static void InstallCSSStyleRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomStyleRule>(realm, "CSSStyleRule", "CSSGroupingRule");
+        IdlInterfaces.Accessor(realm, prototype, "selectorText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "selectorText").SelectorText), (thisValue, value) => IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "selectorText").SelectorText = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomStyleRule>(realm, thisValue, "CSSStyleRule", "style").Style), "cssText", value));
+    }
+
+    private static void InstallCSSConditionRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomConditionRule>(realm, "CSSConditionRule", "CSSGroupingRule");
+        IdlInterfaces.Getter(realm, prototype, "conditionText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomConditionRule>(realm, thisValue, "CSSConditionRule", "conditionText").ConditionText));
+    }
+
+    private static void InstallCSSMediaRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomMediaRule>(realm, "CSSMediaRule", "CSSConditionRule");
+        IdlInterfaces.Accessor(realm, prototype, "media", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media), "mediaText", value));
+    }
+
+    private static void InstallCSSSupportsRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomSupportsRule>(realm, "CSSSupportsRule", "CSSConditionRule");
+        IdlInterfaces.Getter(realm, prototype, "matches", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<CssomSupportsRule>(realm, thisValue, "CSSSupportsRule", "matches").Matches));
+    }
+
+    private static void InstallCSSContainerRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomContainerRule>(realm, "CSSContainerRule", "CSSConditionRule");
+        IdlInterfaces.Getter(realm, prototype, "containerName", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomContainerRule>(realm, thisValue, "CSSContainerRule", "containerName").ContainerName));
+        IdlInterfaces.Getter(realm, prototype, "containerQuery", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomContainerRule>(realm, thisValue, "CSSContainerRule", "containerQuery").ContainerQuery));
+    }
+
+    private static void InstallCSSLayerBlockRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomLayerBlockRule>(realm, "CSSLayerBlockRule", "CSSGroupingRule");
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomLayerBlockRule>(realm, thisValue, "CSSLayerBlockRule", "name").Name));
+    }
+
+    private static void InstallCSSLayerStatementRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomLayerStatementRule>(realm, "CSSLayerStatementRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "nameList", thisValue =>
+            CSSLayerStatementRuleNameList(realm, IdlMarshal.Receiver<CssomLayerStatementRule>(realm, thisValue, "CSSLayerStatementRule", "nameList"), thisValue.AsObject));
+    }
+
+    private static void InstallCSSStartingStyleRule(JsRealm realm)
+    {
+        IdlInterfaces.Define<CssomStartingStyleRule>(realm, "CSSStartingStyleRule", "CSSGroupingRule");
+    }
+
+    private static void InstallCSSImportRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomImportRule>(realm, "CSSImportRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "href", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "href").Href));
+        IdlInterfaces.Accessor(realm, prototype, "media", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "media").Media), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "media").Media), "mediaText", value));
+        IdlInterfaces.Getter(realm, prototype, "styleSheet", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "styleSheet").StyleSheet));
+        IdlInterfaces.Getter(realm, prototype, "layerName", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "layerName").LayerName));
+        IdlInterfaces.Getter(realm, prototype, "supportsText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomImportRule>(realm, thisValue, "CSSImportRule", "supportsText").SupportsText));
+    }
+
+    private static void InstallCSSNamespaceRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomNamespaceRule>(realm, "CSSNamespaceRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "namespaceURI", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomNamespaceRule>(realm, thisValue, "CSSNamespaceRule", "namespaceURI").NamespaceURI));
+        IdlInterfaces.Getter(realm, prototype, "prefix", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomNamespaceRule>(realm, thisValue, "CSSNamespaceRule", "prefix").Prefix));
+    }
+
+    private static void InstallCSSPageRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomPageRule>(realm, "CSSPageRule", "CSSGroupingRule");
+        IdlInterfaces.Accessor(realm, prototype, "selectorText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "selectorText").SelectorText), (thisValue, value) => IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "selectorText").SelectorText = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomPageRule>(realm, thisValue, "CSSPageRule", "style").Style), "cssText", value));
+    }
+
+    private static void InstallCSSKeyframesRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomKeyframesRule>(realm, "CSSKeyframesRule", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomKeyframesRule>(realm, thisValue, "CSSKeyframesRule", "name").Name), (thisValue, value) => IdlMarshal.Receiver<CssomKeyframesRule>(realm, thisValue, "CSSKeyframesRule", "name").Name = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomKeyframesRule>(realm, thisValue, "CSSKeyframesRule", "cssRules").CssRules));
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<CssomKeyframesRule>(realm, thisValue, "CSSKeyframesRule", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "appendRule", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomKeyframesRule>(realm, thisValue, "CSSKeyframesRule", "appendRule");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSKeyframesRule", "appendRule");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            self.AppendRule(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "deleteRule", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomKeyframesRule>(realm, thisValue, "CSSKeyframesRule", "deleteRule");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSKeyframesRule", "deleteRule");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            self.DeleteRule(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "findRule", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<CssomKeyframesRule>(realm, thisValue, "CSSKeyframesRule", "findRule");
+            IdlMarshal.RequireArguments(realm, args, 1, "CSSKeyframesRule", "findRule");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.FindRule(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallCSSKeyframeRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomKeyframeRule>(realm, "CSSKeyframeRule", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "keyText", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "keyText").KeyText), (thisValue, value) => IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "keyText").KeyText = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomKeyframeRule>(realm, thisValue, "CSSKeyframeRule", "style").Style), "cssText", value));
+    }
+
+    private static void InstallCSSFontFaceRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontFaceRule>(realm, "CSSFontFaceRule", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), "cssText", value));
+        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomFontFaceRule>(realm, thisValue, "CSSFontFaceRule", "style").Style), "cssText", value));
+    }
+
+    private static void InstallCSSCounterStyleRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomCounterStyleRule>(realm, "CSSCounterStyleRule", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "name").Name), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "name").Name = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "system", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "system").System), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "system").System = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "symbols", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "symbols").Symbols), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "symbols").Symbols = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "additiveSymbols", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "additiveSymbols").AdditiveSymbols), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "additiveSymbols").AdditiveSymbols = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "negative", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "negative").Negative), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "negative").Negative = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "prefix", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "prefix").Prefix), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "prefix").Prefix = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "suffix", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "suffix").Suffix), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "suffix").Suffix = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "range", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "range").Range), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "range").Range = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "pad", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "pad").Pad), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "pad").Pad = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "speakAs", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "speakAs").SpeakAs), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "speakAs").SpeakAs = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "fallback", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "fallback").Fallback), (thisValue, value) => IdlMarshal.Receiver<CssomCounterStyleRule>(realm, thisValue, "CSSCounterStyleRule", "fallback").Fallback = IdlMarshal.ToDomString(realm, value));
+    }
+
+    private static void InstallCSSPropertyRule(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomPropertyRule>(realm, "CSSPropertyRule", "CSSRule");
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPropertyRule>(realm, thisValue, "CSSPropertyRule", "name").Name));
+        IdlInterfaces.Getter(realm, prototype, "syntax", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPropertyRule>(realm, thisValue, "CSSPropertyRule", "syntax").Syntax));
+        IdlInterfaces.Getter(realm, prototype, "inherits", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<CssomPropertyRule>(realm, thisValue, "CSSPropertyRule", "inherits").Inherits));
+        IdlInterfaces.Getter(realm, prototype, "initialValue", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPropertyRule>(realm, thisValue, "CSSPropertyRule", "initialValue").InitialValue));
+    }
+
+    private static void InstallCSSNestedDeclarations(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomNestedDeclarations>(realm, "CSSNestedDeclarations", "CSSRule");
+        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomNestedDeclarations>(realm, thisValue, "CSSNestedDeclarations", "style").Style), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomNestedDeclarations>(realm, thisValue, "CSSNestedDeclarations", "style").Style), "cssText", value));
     }
 
     private static void InstallCSSStyleDeclaration(JsRealm realm)
@@ -151,7 +478,7 @@ internal static partial class CssomBindings
             return IdlMarshal.WrapString(self.RemoveProperty(arg0));
         });
         IdlInterfaces.Getter(realm, prototype, "parentRule", thisValue =>
-            CSSStyleDeclarationParentRule(realm, IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "parentRule"), thisValue.AsObject));
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssStyleDeclaration>(realm, thisValue, "CSSStyleDeclaration", "parentRule").ParentRule));
         IdlInterfaces.ArrayValuesIterator(realm, prototype);
     }
 
@@ -160,6 +487,184 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.Define<CssStyleProperties>(realm, "CSSStyleProperties", "CSSStyleDeclaration");
         IdlInterfaces.Accessor(realm, prototype, "cssFloat", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<CssStyleProperties>(realm, thisValue, "CSSStyleProperties", "cssFloat").CssFloat), (thisValue, value) => IdlMarshal.Receiver<CssStyleProperties>(realm, thisValue, "CSSStyleProperties", "cssFloat").CssFloat = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+    }
+
+    private static void InstallCSSFontFaceDescriptors(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomFontFaceDescriptors>(realm, "CSSFontFaceDescriptors", "CSSStyleDeclaration");
+        IdlInterfaces.Accessor(realm, prototype, "src", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "src").Src), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "src").Src = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontFamily", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFamily").FontFamily), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFamily").FontFamily = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-family", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-family").FontFamily), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-family").FontFamily = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontStyle", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStyle").FontStyle), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStyle").FontStyle = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-style", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-style").FontStyle), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-style").FontStyle = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontWeight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWeight").FontWeight), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWeight").FontWeight = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-weight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-weight").FontWeight), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-weight").FontWeight = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontStretch", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStretch").FontStretch), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStretch").FontStretch = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-stretch", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-stretch").FontStretch), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-stretch").FontStretch = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontWidth", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWidth").FontWidth), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWidth").FontWidth = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-width", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-width").FontWidth), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-width").FontWidth = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontSize", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontSize").FontSize), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontSize").FontSize = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-size").FontSize), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-size").FontSize = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "sizeAdjust", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "sizeAdjust").SizeAdjust), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "sizeAdjust").SizeAdjust = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "size-adjust", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "size-adjust").SizeAdjust), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "size-adjust").SizeAdjust = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "unicodeRange", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicodeRange").UnicodeRange), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicodeRange").UnicodeRange = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "unicode-range", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicode-range").UnicodeRange), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicode-range").UnicodeRange = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontFeatureSettings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFeatureSettings").FontFeatureSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFeatureSettings").FontFeatureSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-feature-settings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-feature-settings").FontFeatureSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-feature-settings").FontFeatureSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontVariationSettings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontVariationSettings").FontVariationSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontVariationSettings").FontVariationSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-variation-settings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-variation-settings").FontVariationSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-variation-settings").FontVariationSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontNamedInstance", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontNamedInstance").FontNamedInstance), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontNamedInstance").FontNamedInstance = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-named-instance", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-named-instance").FontNamedInstance), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-named-instance").FontNamedInstance = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontDisplay", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontDisplay").FontDisplay), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontDisplay").FontDisplay = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-display", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-display").FontDisplay), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-display").FontDisplay = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontLanguageOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontLanguageOverride").FontLanguageOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontLanguageOverride").FontLanguageOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-language-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-language-override").FontLanguageOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-language-override").FontLanguageOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "ascentOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascentOverride").AscentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascentOverride").AscentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "ascent-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascent-override").AscentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascent-override").AscentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "descentOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descentOverride").DescentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descentOverride").DescentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "descent-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descent-override").DescentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descent-override").DescentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "lineGapOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "lineGapOverride").LineGapOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "lineGapOverride").LineGapOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "line-gap-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "line-gap-override").LineGapOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "line-gap-override").LineGapOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "superscriptPositionOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscriptPositionOverride").SuperscriptPositionOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscriptPositionOverride").SuperscriptPositionOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "superscript-position-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscript-position-override").SuperscriptPositionOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscript-position-override").SuperscriptPositionOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "subscriptPositionOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscriptPositionOverride").SubscriptPositionOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscriptPositionOverride").SubscriptPositionOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "subscript-position-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-position-override").SubscriptPositionOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-position-override").SubscriptPositionOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "superscriptSizeOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscriptSizeOverride").SuperscriptSizeOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscriptSizeOverride").SuperscriptSizeOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "superscript-size-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscript-size-override").SuperscriptSizeOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "superscript-size-override").SuperscriptSizeOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "subscriptSizeOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscriptSizeOverride").SubscriptSizeOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscriptSizeOverride").SubscriptSizeOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "subscript-size-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-size-override").SubscriptSizeOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "subscript-size-override").SubscriptSizeOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "src", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "src").Src), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "src").Src = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontFamily", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFamily").FontFamily), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFamily").FontFamily = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-family", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-family").FontFamily), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-family").FontFamily = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontStyle", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStyle").FontStyle), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStyle").FontStyle = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-style", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-style").FontStyle), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-style").FontStyle = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontWeight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWeight").FontWeight), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWeight").FontWeight = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-weight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-weight").FontWeight), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-weight").FontWeight = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontStretch", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStretch").FontStretch), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontStretch").FontStretch = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-stretch", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-stretch").FontStretch), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-stretch").FontStretch = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontWidth", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWidth").FontWidth), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontWidth").FontWidth = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-width", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-width").FontWidth), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-width").FontWidth = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "unicodeRange", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicodeRange").UnicodeRange), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicodeRange").UnicodeRange = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "unicode-range", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicode-range").UnicodeRange), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "unicode-range").UnicodeRange = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontFeatureSettings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFeatureSettings").FontFeatureSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontFeatureSettings").FontFeatureSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-feature-settings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-feature-settings").FontFeatureSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-feature-settings").FontFeatureSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontVariationSettings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontVariationSettings").FontVariationSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontVariationSettings").FontVariationSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-variation-settings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-variation-settings").FontVariationSettings), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-variation-settings").FontVariationSettings = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontNamedInstance", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontNamedInstance").FontNamedInstance), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontNamedInstance").FontNamedInstance = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-named-instance", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-named-instance").FontNamedInstance), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-named-instance").FontNamedInstance = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontDisplay", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontDisplay").FontDisplay), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontDisplay").FontDisplay = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-display", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-display").FontDisplay), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-display").FontDisplay = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "fontLanguageOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontLanguageOverride").FontLanguageOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "fontLanguageOverride").FontLanguageOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "font-language-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-language-override").FontLanguageOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "font-language-override").FontLanguageOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "ascentOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascentOverride").AscentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascentOverride").AscentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "ascent-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascent-override").AscentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "ascent-override").AscentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "descentOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descentOverride").DescentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descentOverride").DescentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "descent-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descent-override").DescentOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "descent-override").DescentOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "lineGapOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "lineGapOverride").LineGapOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "lineGapOverride").LineGapOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "line-gap-override", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "line-gap-override").LineGapOverride), (thisValue, value) => IdlMarshal.Receiver<CssomFontFaceDescriptors>(realm, thisValue, "CSSFontFaceDescriptors", "line-gap-override").LineGapOverride = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+    }
+
+    private static void InstallCSSPageDescriptors(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<CssomPageDescriptors>(realm, "CSSPageDescriptors", "CSSStyleDeclaration");
+        IdlInterfaces.Accessor(realm, prototype, "margin", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin").Margin), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin").Margin = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "marginTop", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginTop").MarginTop), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginTop").MarginTop = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "marginRight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginRight").MarginRight), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginRight").MarginRight = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "marginBottom", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginBottom").MarginBottom), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginBottom").MarginBottom = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "marginLeft", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginLeft").MarginLeft), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marginLeft").MarginLeft = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "margin-top", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-top").MarginTop), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-top").MarginTop = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "margin-right", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-right").MarginRight), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-right").MarginRight = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "margin-bottom", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-bottom").MarginBottom), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-bottom").MarginBottom = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "margin-left", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-left").MarginLeft), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "margin-left").MarginLeft = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "size", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "size").Size), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "size").Size = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "pageOrientation", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "pageOrientation").PageOrientation), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "pageOrientation").PageOrientation = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "page-orientation", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "page-orientation").PageOrientation), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "page-orientation").PageOrientation = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "marks", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marks").Marks), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "marks").Marks = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+        IdlInterfaces.Accessor(realm, prototype, "bleed", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "bleed").Bleed), (thisValue, value) => IdlMarshal.Receiver<CssomPageDescriptors>(realm, thisValue, "CSSPageDescriptors", "bleed").Bleed = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
     }
 
     private static void InstallDocument(JsRealm realm)
@@ -178,114 +683,30 @@ internal static partial class CssomBindings
             SetShadowRootAdoptedStyleSheets(realm, IdlMarshal.Receiver<ShadowRoot>(realm, thisValue, "ShadowRoot", "adoptedStyleSheets"), thisValue.AsObject, value));
     }
 
-    internal static void InstallStyleSheetList(JsRealm realm, JsObject prototype, IReadOnlyList<CssomStyleSheet> implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "StyleSheetList", "item");
-            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
-            return StyleSheetListItem(realm, self, prototype, arg0);
-        });
-    }
-
-    internal static void InstallCSSRuleList(JsRealm realm, JsObject prototype, CssomRuleList implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSRuleList", "item");
-            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
-            return CSSRuleListItem(realm, self, prototype, arg0);
-        });
-    }
-
-    internal static void InstallCSSStyleRule(JsRealm realm, JsObject prototype, CssomStyleRule implementation)
-    {
-        IdlInterfaces.Accessor(realm, prototype, "selectorText", thisValue =>
-            IdlMarshal.WrapString(implementation.SelectorText), (thisValue, value) => implementation.SelectorText = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
-            CSSStyleRuleStyle(realm, implementation, prototype));
-        IdlInterfaces.Getter(realm, prototype, "cssText", thisValue =>
-            IdlMarshal.WrapString(implementation.CssText));
-        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
-            JsValue.Number(implementation.Type));
-    }
-
-    internal static void InstallCSSMediaRule(JsRealm realm, JsObject prototype, CssomGroupingRule implementation)
-    {
-        IdlInterfaces.Getter(realm, prototype, "conditionText", thisValue =>
-            IdlMarshal.WrapString(implementation.ConditionText));
-        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
-            CSSMediaRuleCssRules(realm, implementation, prototype));
-        IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSMediaRule", "insertRule");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
-            return JsValue.Number(unchecked((uint)self.InsertRule(arg0, arg1)));
-        });
-        IdlInterfaces.Operation(realm, prototype, "deleteRule", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSMediaRule", "deleteRule");
-            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
-            self.DeleteRule(arg0);
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Getter(realm, prototype, "cssText", thisValue =>
-            IdlMarshal.WrapString(implementation.CssText));
-        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
-            JsValue.Number(implementation.Type));
-    }
-
-    internal static void InstallCSSSupportsRule(JsRealm realm, JsObject prototype, CssomGroupingRule implementation)
-    {
-        IdlInterfaces.Getter(realm, prototype, "conditionText", thisValue =>
-            IdlMarshal.WrapString(implementation.ConditionText));
-        IdlInterfaces.Getter(realm, prototype, "cssRules", thisValue =>
-            CSSSupportsRuleCssRules(realm, implementation, prototype));
-        IdlInterfaces.Operation(realm, prototype, "insertRule", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSSupportsRule", "insertRule");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? unchecked((int)0) : IdlMarshal.ToUnsignedLong(realm, value1);
-            return JsValue.Number(unchecked((uint)self.InsertRule(arg0, arg1)));
-        });
-        IdlInterfaces.Operation(realm, prototype, "deleteRule", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "CSSSupportsRule", "deleteRule");
-            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
-            self.DeleteRule(arg0);
-            return JsValue.Undefined;
-        });
-        IdlInterfaces.Getter(realm, prototype, "cssText", thisValue =>
-            IdlMarshal.WrapString(implementation.CssText));
-        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
-            JsValue.Number(implementation.Type));
-    }
-
     internal static readonly IdlLegacyObject<CssStyleDeclaration>.Indexed CSSStyleDeclarationProperties = new(
         self => self.Count, (realm, self, index) => (uint)index < (uint)self.Count ? IdlMarshal.WrapString(self.ItemName(index)) : JsValue.Null, null);
 
+    internal static readonly IdlLegacyObject<CssomMediaList>.Indexed MediaListProperties = new(
+        self => self.Length, (realm, self, index) => IdlMarshal.WrapString(self.Item(index)), null);
+
+    internal static readonly IdlLegacyObject<CssomStyleSheetList>.Indexed StyleSheetListProperties = new(
+        self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), null);
+
+    internal static readonly IdlLegacyObject<CssomRuleList>.Indexed CSSRuleListProperties = new(
+        self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), null);
+
+    internal static readonly IdlLegacyObject<CssomKeyframesRule>.Indexed CSSKeyframesRuleProperties = new(
+        self => self.Length, (realm, self, index) => (uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.Item(index)) : JsValue.Null, null);
+
     private static partial JsValue StyleSheetOwnerNode(JsRealm realm, IStyleSheet self, JsObject wrapper);
 
-    private static partial JsValue CSSStyleSheetCssRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper);
-
     private static partial JsValue CSSStyleSheetReplace(JsRealm realm, CssomStyleSheet self, JsObject wrapper, string @text);
-
-    private static partial JsValue CSSStyleSheetRules(JsRealm realm, CssomStyleSheet self, JsObject wrapper);
 
     private static partial JsValue CSSStyleSheetAddRule(JsRealm realm, CssomStyleSheet self, JsObject wrapper, string @selector, string @style, int? @index);
 
     private static partial Func<CssomStyleSheet> ConstructCSSStyleSheet(JsRealm realm, JsValue[] args);
 
-    private static partial JsValue CSSStyleDeclarationParentRule(JsRealm realm, CssStyleDeclaration self, JsObject wrapper);
+    private static partial JsValue CSSLayerStatementRuleNameList(JsRealm realm, CssomLayerStatementRule self, JsObject wrapper);
 
     private static partial JsValue GetDocumentAdoptedStyleSheets(JsRealm realm, Document self, JsObject wrapper);
 
@@ -294,14 +715,4 @@ internal static partial class CssomBindings
     private static partial JsValue GetShadowRootAdoptedStyleSheets(JsRealm realm, ShadowRoot self, JsObject wrapper);
 
     private static partial void SetShadowRootAdoptedStyleSheets(JsRealm realm, ShadowRoot self, JsObject wrapper, JsValue value);
-
-    private static partial JsValue StyleSheetListItem(JsRealm realm, IReadOnlyList<CssomStyleSheet> self, JsObject wrapper, int @index);
-
-    private static partial JsValue CSSRuleListItem(JsRealm realm, CssomRuleList self, JsObject wrapper, int @index);
-
-    private static partial JsValue CSSStyleRuleStyle(JsRealm realm, CssomStyleRule self, JsObject wrapper);
-
-    private static partial JsValue CSSMediaRuleCssRules(JsRealm realm, CssomGroupingRule self, JsObject wrapper);
-
-    private static partial JsValue CSSSupportsRuleCssRules(JsRealm realm, CssomGroupingRule self, JsObject wrapper);
 }

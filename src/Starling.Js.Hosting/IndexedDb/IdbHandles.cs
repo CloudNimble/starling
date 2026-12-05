@@ -39,7 +39,7 @@ public sealed class IdbObjectStoreHandle
 
     public bool AutoIncrement => Store.AutoIncrement;
 
-    public DomStringList IndexNames => DomStringList.Sorted(_indexSet.Select(i => i.Name));
+    public DomStringList IndexNames => new(_indexSet.Select(i => i.Name).Order(StringComparer.Ordinal).ToArray());
 
     /// <summary>The setter renames the store; it requires an active upgrade transaction.</summary>
     public string Name

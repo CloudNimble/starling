@@ -38,7 +38,7 @@ public sealed class IdbConnection : EventTarget
     /// <summary>True once the close is pending and every transaction of the connection has finished.</summary>
     internal bool Closed { get; private set; }
 
-    public DomStringList ObjectStoreNames => DomStringList.Sorted(StoreSet.Select(s => s.Name));
+    public DomStringList ObjectStoreNames => new(StoreSet.Select(s => s.Name).Order(StringComparer.Ordinal).ToArray());
 
     /// <summary>IDBDatabase.transaction(). A mode other than "readonly" or
     /// "readwrite" is an <see cref="IndexedDbTypeError"/>.</summary>

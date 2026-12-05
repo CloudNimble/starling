@@ -3,17 +3,8 @@
   "namespaces": [
     "Starling.Js.Hosting.IndexedDb"
   ],
-  "exotics": [
-    {
-      "interface": "DOMStringList",
-      "implementation": "DomStringList"
-    }
-  ],
+  "exotics": [],
   "interfaces": [
-    {
-      "name": "DOMStringList",
-      "implementation": "DomStringList"
-    },
     {
       "name": "IDBKeyRange",
       "implementation": "IdbKeyRange"

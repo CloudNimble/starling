@@ -42,11 +42,11 @@ public sealed class FetchTests
             File.WriteAllBytes(path, [0x00, 0x61, 0x73, 0x6d]);
             var env = NewEnv(new Uri(path).AbsoluteUri);
             Eval(env.Runtime, $@"
-                globalThis.status = null;
+                globalThis.responseStatus = null;
                 globalThis.type = null;
                 globalThis.length = null;
                 fetch('{new Uri(path).AbsoluteUri}').then(function(r) {{
-                    globalThis.status = r.status;
+                    globalThis.responseStatus = r.status;
                     globalThis.type = r.headers.get('content-type');
                     return r.arrayBuffer();
                 }}).then(function(buffer) {{
@@ -56,7 +56,7 @@ public sealed class FetchTests
 
             await PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("length").IsNumber);
 
-            env.Runtime.GetGlobal("status").AsNumber.Should().Be(200);
+            env.Runtime.GetGlobal("responseStatus").AsNumber.Should().Be(200);
             env.Runtime.GetGlobal("type").AsString.Should().Be("application/wasm");
             env.Runtime.GetGlobal("length").AsNumber.Should().Be(4);
         }

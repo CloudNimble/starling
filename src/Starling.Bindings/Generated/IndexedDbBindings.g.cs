@@ -20,7 +20,6 @@ internal static partial class IndexedDbBindings
             return;
         }
 
-        InstallDOMStringList(realm);
         InstallIDBKeyRange(realm);
         InstallIDBRecord(realm);
         InstallIDBRequest(realm);
@@ -33,29 +32,6 @@ internal static partial class IndexedDbBindings
         InstallIDBIndex(realm);
         InstallIDBCursor(realm);
         InstallIDBCursorWithValue(realm);
-        IdlInterfaces.RegisterWrapper<DomStringList>(realm, (proto, self) => DOMStringListProperties.Wrap(realm, proto, self));
-    }
-
-    private static void InstallDOMStringList(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.Define<DomStringList>(realm, "DOMStringList", null);
-        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
-            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<DomStringList>(realm, thisValue, "DOMStringList", "length").Length)));
-        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.Receiver<DomStringList>(realm, thisValue, "DOMStringList", "item");
-            IdlMarshal.RequireArguments(realm, args, 1, "DOMStringList", "item");
-            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
-            return IdlMarshal.WrapString(self.Item(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "contains", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.Receiver<DomStringList>(realm, thisValue, "DOMStringList", "contains");
-            IdlMarshal.RequireArguments(realm, args, 1, "DOMStringList", "contains");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            return JsValue.Boolean(self.Contains(arg0));
-        });
-        IdlInterfaces.ArrayValuesIterator(realm, prototype);
     }
 
     private static void InstallIDBKeyRange(JsRealm realm)
@@ -503,9 +479,6 @@ internal static partial class IndexedDbBindings
         IdlInterfaces.Getter(realm, prototype, "indexedDB", thisValue =>
             IdlInterfaces.Wrap(realm, implementation.IndexedDB));
     }
-
-    internal static readonly IdlLegacyObject<DomStringList>.Indexed DOMStringListProperties = new(
-        self => self.Length, (realm, self, index) => IdlMarshal.WrapString(self.Item(index)), null);
 
     private static partial JsValue IDBKeyRangeLower(JsRealm realm, IdbKeyRange self, JsObject wrapper);
 

@@ -778,7 +778,7 @@ public static class EventTargetBinding
 
     internal static JsObject WrapHostEvent(JsRealm realm, Event ev)
     {
-        if (ev is AnimationEvent or TransitionEvent or Js.Hosting.IndexedDb.IdbVersionChangeEvent)
+        if (IdlInterfaces.IsBound(realm, ev))
         {
             return IdlInterfaces.Wrap(realm, ev).AsObject;
         }

@@ -103,7 +103,7 @@ public sealed class IdbTransaction : EventTarget
     /// event has been dispatched.</summary>
     internal Action<bool>? OnFinished { get; set; }
 
-    public DomStringList ObjectStoreNames => DomStringList.Sorted(Scope.Select(s => s.Name));
+    public DomStringList ObjectStoreNames => new(Scope.Select(s => s.Name).Order(StringComparer.Ordinal).ToArray());
 
     protected override EventTarget? GetTheParent() => Db;
 

@@ -209,6 +209,32 @@ public sealed class IntersectionObserverTests
         ReadLog(runtime).Should().Be("false,0.00,true,true");
     }
 
+    [Spec("intersection-observer", "https://w3c.github.io/IntersectionObserver/#intersection-observer-entry", "3.3")]
+    [SpecFact]
+    public void Entry_rects_are_DOMRectReadOnly_objects()
+    {
+        var host = new FakeLayoutHost();
+        host.Rects["t"] = new LayoutRect(10, 10, 40, 40);
+        var (runtime, _) = BuildEnv(host, 100, 100);
+        Eval(runtime, """
+            window.__log = [];
+            var el = document.createElement('div');
+            el.id = 't';
+            document.body.appendChild(el);
+            function rect(r) {
+                return (r instanceof DOMRectReadOnly && !(r instanceof DOMRect)) + ':' + [r.x, r.y, r.width, r.height].join(',');
+            }
+            new IntersectionObserver(function (entries) {
+                var e = entries[0];
+                window.__log.push([rect(e.boundingClientRect), rect(e.intersectionRect), rect(e.rootBounds)].join(' '));
+            }).observe(el);
+        """);
+
+        IntersectionObserverBinding.RunPending(runtime);
+
+        ReadLog(runtime).Should().Be("true:10,10,40,40 true:10,10,40,40 true:0,0,100,100");
+    }
+
     [TestMethod]
     public void Threshold_gates_is_intersecting()
     {

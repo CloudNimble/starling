@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using Starling.Dom;
 
 namespace Starling.Js.Hosting;
 
 public sealed class FrameContext
 {
+    private static readonly ConditionalWeakTable<Document, FrameContext> Containers = [];
+
     public FrameContext(Element frame)
     {
         Frame = frame ?? throw new ArgumentNullException(nameof(frame));
         Document = BuildBlankDocument();
         DocumentUrl = "about:blank";
+        Containers.AddOrUpdate(Document, this);
     }
 
     public Element Frame
@@ -34,6 +38,22 @@ public sealed class FrameContext
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
         Document = document;
         DocumentUrl = url;
+        Containers.AddOrUpdate(document, this);
+    }
+
+    /// <summary>HTML "ancestor origins list": the origins of the documents that
+    /// contain <paramref name="document"/>, nearest first. Empty for a top-level document.</summary>
+    public static IReadOnlyList<string> AncestorOrigins(Document document)
+    {
+        var origins = new List<string>();
+        for (var container = Containers.TryGetValue(document, out var frame) ? frame.Frame.OwnerDocument : null;
+            container is not null;
+            container = Containers.TryGetValue(container, out frame) ? frame.Frame.OwnerDocument : null)
+        {
+            origins.Add(DocumentAddress.For(container)?.Origin ?? "null");
+        }
+
+        return origins;
     }
 
     public static Document BuildBlankDocument()

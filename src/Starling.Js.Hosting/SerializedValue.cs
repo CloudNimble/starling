@@ -64,6 +64,56 @@ public abstract class SerializedValue
         public string Name { get; } = name;
         public long LastModified { get; } = lastModified;
     }
+    /// <summary>Geometry § 7: a <c>DOMPoint</c>, or a <c>DOMPointReadOnly</c> when <paramref name="mutable"/> is false.</summary>
+    public sealed class Point(bool mutable, double x, double y, double z, double w) : SerializedValue
+    {
+        public bool Mutable { get; } = mutable;
+        public double X { get; } = x;
+        public double Y { get; } = y;
+        public double Z { get; } = z;
+        public double W { get; } = w;
+    }
+
+    /// <summary>Geometry § 7: a <c>DOMRect</c>, or a <c>DOMRectReadOnly</c> when <paramref name="mutable"/> is false.</summary>
+    public sealed class Rect(bool mutable, double x, double y, double width, double height) : SerializedValue
+    {
+        public bool Mutable { get; } = mutable;
+        public double X { get; } = x;
+        public double Y { get; } = y;
+        public double Width { get; } = width;
+        public double Height { get; } = height;
+    }
+
+    /// <summary>Geometry § 7: a <c>DOMQuad</c>. Its points are sub-serializations, so they can be shared.</summary>
+    public sealed class Quad(Point p1, Point p2, Point p3, Point p4) : SerializedValue
+    {
+        public Point P1 { get; } = p1;
+        public Point P2 { get; } = p2;
+        public Point P3 { get; } = p3;
+        public Point P4 { get; } = p4;
+    }
+
+    /// <summary>Geometry § 7: a <c>DOMMatrix</c>, or a <c>DOMMatrixReadOnly</c> when not mutable.
+    /// A 2D matrix keeps m11, m12, m21, m22, m41 and m42; a 3D matrix keeps all 16 elements.</summary>
+    public sealed class Matrix : SerializedValue
+    {
+        public Matrix(bool mutable, bool is2D, double[] elements)
+        {
+            if (elements.Length != (is2D ? 6 : 16))
+            {
+                throw new ArgumentException("A 2D matrix has 6 elements and a 3D matrix has 16.", nameof(elements));
+            }
+
+            Mutable = mutable;
+            Is2D = is2D;
+            Elements = elements;
+        }
+
+        public bool Mutable { get; }
+        public bool Is2D { get; }
+        public IReadOnlyList<double> Elements { get; }
+    }
+
     public sealed class Object : SerializedValue { public Dictionary<string, SerializedValue> Properties { get; } = []; }
     public sealed class Array(uint length) : SerializedValue
     {
