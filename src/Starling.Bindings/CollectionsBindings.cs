@@ -7,6 +7,12 @@ namespace Starling.Bindings;
 
 internal static partial class CollectionsBindings
 {
+    // DOM §7.1 "validation steps": a TypeError when the attribute defines no supported tokens.
+    private static partial JsValue DOMTokenListSupports(JsRealm realm, DomTokenList self, JsObject wrapper, string @token) =>
+        self.SupportedTokens is null
+            ? throw new JsThrow(realm.NewTypeError("DOMTokenList.supports: the attribute defines no supported tokens"))
+            : JsValue.Boolean(self.Supports(@token));
+
     private static partial void InstallDOMTokenListIterable(JsRealm realm, JsObject prototype)
     {
         void Iterator(string name, ArrayIteratorKind kind) => IdlInterfaces.Operation(realm, prototype, name, 0, (self, _) =>

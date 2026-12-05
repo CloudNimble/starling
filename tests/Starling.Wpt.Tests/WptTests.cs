@@ -54,6 +54,10 @@ public class WptTests
         var failSamples = new List<string>();
         var noResultSamples = new List<string>();
         var allFails = new List<string>();
+        // STARLING_WPT_RESULTS names a file that gets one line per subtest, so two
+        // runs can be compared subtest by subtest.
+        var outcomesPath = Environment.GetEnvironmentVariable("STARLING_WPT_RESULTS");
+        var outcomes = string.IsNullOrEmpty(outcomesPath) ? null : new List<string>();
         // Phase-0 classifier: bucket every non-passing subtest by root-cause
         // signature so causes.txt is the auto-generated, impact-ranked backlog.
         var causes = new Dictionary<string, (int count, string example)>(StringComparer.Ordinal);
@@ -73,6 +77,7 @@ public class WptTests
             File.WriteAllText(progressPath, $"{fileCount}/{files.Count}: {rel}\n");
 
             var res = runner.RunFile(rel);
+            RecordOutcomes(outcomes, rel, res);
             var cat = WptCorpus.Category(rel);
             (int pass, int total) cur = byCat.TryGetValue(cat, out var c) ? c : (0, 0);
 
@@ -151,6 +156,10 @@ public class WptTests
         var reportPath = Path.Combine(resultsDir, "summary.txt");
         File.WriteAllText(reportPath, report.ToString(), enc);
         File.WriteAllLines(Path.Combine(resultsDir, "failures.txt"), allFails, enc);
+        if (outcomes is not null)
+        {
+            File.WriteAllLines(outcomesPath!, outcomes, enc);
+        }
         File.WriteAllLines(Path.Combine(resultsDir, "causes.txt"),
             rankedCauses.Select(kv => $"{kv.Value.count}\t{kv.Key}\te.g. {kv.Value.example}"), enc);
 
@@ -218,6 +227,30 @@ public class WptTests
         }
 
         return "other:" + (trimmed.Length > 48 ? trimmed[..48] : trimmed);
+    }
+
+    private static void RecordOutcomes(List<string>? outcomes, string rel, WptFileResult res)
+    {
+        if (outcomes is null)
+        {
+            return;
+        }
+
+        if (!res.HasResult)
+        {
+            outcomes.Add($"{rel}\t(file)\tNO-RESULT");
+        }
+        else if (res.Subtests.Count == 0)
+        {
+            outcomes.Add($"{rel}\t(file)\t{(res.HarnessStatus == 0 ? "PASS" : "HARNESS-ERROR")}");
+        }
+        else
+        {
+            foreach (var t in res.Subtests)
+            {
+                outcomes.Add($"{rel}\t{t.Name.ReplaceLineEndings(" ")}\t{t.Outcome}");
+            }
+        }
     }
 
     private static void RecordFail(List<string> samples, List<string> all, string rel, string? detail)

@@ -303,6 +303,10 @@ public sealed partial class PageSession
             {
                 MoveFocus(page.Document, backward: shift);
             }
+            else if (!cancelled && alt && shift && !ctrl && !meta)
+            {
+                HtmlAccessKeys.Trigger(page.Document, key);
+            }
             Dispatch(target, input.Create("keyup"));
             Relayout();
             return State();

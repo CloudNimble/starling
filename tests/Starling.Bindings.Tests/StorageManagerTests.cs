@@ -15,7 +15,7 @@ public sealed class StorageManagerTests
     [Spec(Spec, Base + "#storagemanager", "4.3 The StorageManager interface")]
     public void In_memory_buckets_are_never_persistent()
     {
-        using var a = new SharedHostWindow("https://a.test/", new BroadcastChannelHub(), new LockRegistry());
+        using var a = new SharedHostWindow("https://a.test/", new BroadcastChannelHub(), new LockRegistry(), new WebStorage());
         a.Run("""
             function code(run) { try { run(); return 'ok'; } catch (e) { return e.name; } }
             log([navigator.storage instanceof StorageManager, navigator.storage === navigator.storage,
@@ -33,7 +33,7 @@ public sealed class StorageManagerTests
     [Spec(Spec, Base + "#dom-storagemanager-persisted", "4.3 persisted()")]
     public void An_opaque_origin_has_no_storage_shelf()
     {
-        using var a = new SharedHostWindow("about:blank", new BroadcastChannelHub(), new LockRegistry());
+        using var a = new SharedHostWindow("about:blank", new BroadcastChannelHub(), new LockRegistry(), new WebStorage());
         a.Run("""
             navigator.storage.persisted().catch(function (e) { log('persisted ' + e.name); });
             navigator.storage.persist().catch(function (e) { log('persist ' + e.name); });

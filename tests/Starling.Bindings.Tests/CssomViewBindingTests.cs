@@ -320,6 +320,21 @@ public sealed class CssomViewBindingTests
         Eval(rt, "result = document.documentElement.scrollTop;").AsNumber.Should().Be(300);
     }
 
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-mouseevent-pagex", section: "12")]
+    [SpecFact]
+    public void Mouse_event_page_coordinates_add_the_window_scroll_offset()
+    {
+        var (rt, _) = NewScrollSession();
+        Eval(rt, """
+            window.scrollTo(0, 250);
+            var m = new MouseEvent('click', { clientX: 5, clientY: 40 });
+            var p = new PointerEvent('pointerdown', { clientX: 1, clientY: 2 });
+            var w = new WheelEvent('wheel', { clientX: 3, clientY: 4 });
+            result = [m.pageX, m.pageY, m.x, m.y, m.offsetX, m.offsetY, p.pageY, w.pageY].join();
+            """).AsString.Should().Be("5,290,5,40,5,290,252,254");
+        Eval(rt, "window.scrollTo(0, 0); result = '' + m.pageY + ',' + m.offsetY;").AsString.Should().Be("40,40");
+    }
+
     // Document-space rects (CSS px) for the Range geometry tests. #d is the
     // range's container, so it is never selected; #e's parent #s is selected,
     // so #e contributes nothing of its own; #sep lies past the range's end.

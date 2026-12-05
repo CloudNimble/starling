@@ -116,8 +116,9 @@ internal static class StructuredClone
                 IdlInterfaces.PlatformObject { Implementation: DomMatrixReadOnly m } => new Value.Matrix(m is DomMatrix, m.Is2D,
                     m.Is2D ? [m.M11, m.M12, m.M21, m.M22, m.M41, m.M42] : m.ToFloat64Array()),
                 IdlInterfaces.PlatformObject { Implementation: Net.Crypto.WebCryptoKey k } => new Value.CryptoKey(k),
+                _ when DomExceptionBinding.Serialize(obj) is { } exception =>
+                    new Value.DomException(exception.Name, exception.Message, exception.Quota, exception.Requested),
                 _ when obj.GetType() == typeof(JsObject) && !obj.IsErrorExotic && !obj.IsArgumentsExotic
-                    && obj.Prototype != realm.DomExceptionPrototype
                     && EventTargetBinding.ResolveHost(value) is null && !EventTargetBinding.TryGetHostEvent(value, out _) => new Value.Object(),
                 _ => throw DomExceptionBinding.Throw(realm, "DataCloneError", "Unsupported structured clone type."),
             };
@@ -211,6 +212,7 @@ internal static class StructuredClone
                 Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
                 Value.TransferredPort p => ports[p.Index],
                 Value.CryptoKey k => IdlInterfaces.Wrap(realm, k.Key.Copy()).AsObject,
+                Value.DomException e => DomExceptionBinding.Deserialize(realm, e.Name, e.Message, e.Quota, e.Requested),
                 _ => throw new InvalidOperationException(),
             };
             seen.Add(value, obj);

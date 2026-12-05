@@ -189,6 +189,31 @@ public sealed class PageSessionTests
         """;
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#the-accesskey-attribute", "6.7.2")]
+    public async Task Alt_shift_and_an_access_key_focuses_and_clicks_its_element()
+    {
+        using var files = new Pages();
+        var url = files.Write("accesskey.html", """
+            <p id=out>?</p><button id=first accesskey="x">a</button><button id=b accesskey="? b">b</button>
+            <script>
+            document.getElementById('b').addEventListener('click', function () {
+              document.getElementById('out').textContent = 'clicked ' + (document.activeElement && document.activeElement.id);
+            });
+            document.getElementById('b').setAttribute('data-label', document.getElementById('b').accessKeyLabel);
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.PressKeyAsync("b");
+        (await session.QueryAsync("#out")).Single().Text.Should().Be("?");
+        await session.PressKeyAsync("B", shift: true, alt: true);
+
+        (await session.QueryAsync("#out")).Single().Text.Should().Be("clicked b");
+        (await session.QueryAsync("#b[data-label='Alt+Shift+B']")).Should().HaveCount(1);
+    }
+
+    [SpecFact]
     [Spec("ui-events", "https://w3c.github.io/uievents/#events-keyboard-event-order")]
     [Spec("ui-events", "https://w3c.github.io/uievents/#events-inputevents")]
     public async Task Typed_text_fires_keydown_input_and_keyup_for_each_character()
