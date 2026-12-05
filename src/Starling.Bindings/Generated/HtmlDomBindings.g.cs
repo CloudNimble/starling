@@ -22,6 +22,7 @@ internal static partial class HtmlDomBindings
 
         InstallValidityState(realm);
         InstallSubmitEvent(realm);
+        InstallDOMImplementation(realm);
         InstallNode(realm);
         InstallDocument(realm);
         InstallElement(realm);
@@ -85,6 +86,42 @@ internal static partial class HtmlDomBindings
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<SubmitEvent>(realm, thisValue, "SubmitEvent", "submitter").Submitter));
     }
 
+    private static void InstallDOMImplementation(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<DomImplementation>(realm, "DOMImplementation", null);
+        IdlInterfaces.Operation(realm, prototype, "createDocumentType", 3, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DomImplementation>(realm, thisValue, "DOMImplementation", "createDocumentType");
+            IdlMarshal.RequireArguments(realm, args, 3, "DOMImplementation", "createDocumentType");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
+            var arg2 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 2));
+            return IdlMarshal.Wrap<DocumentType>(realm, self.CreateDocumentType(arg0, arg1, arg2));
+        });
+        IdlInterfaces.Operation(realm, prototype, "createDocument", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DomImplementation>(realm, thisValue, "DOMImplementation", "createDocument");
+            IdlMarshal.RequireArguments(realm, args, 2, "DOMImplementation", "createDocument");
+            var arg0 = (IdlMarshal.Argument(args, 0).IsNullish ? null : IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0)));
+            var arg1 = (IdlMarshal.Argument(args, 1).IsNull ? "" : IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
+            var value2 = IdlMarshal.Argument(args, 2);
+            var arg2 = value2.IsUndefined ? null : IdlMarshal.ToNullableInterface<DocumentType>(realm, value2, "DocumentType");
+            return IdlMarshal.Wrap<Document>(realm, self.CreateDocument(arg0, arg1, arg2));
+        });
+        IdlInterfaces.Operation(realm, prototype, "createHTMLDocument", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DomImplementation>(realm, thisValue, "DOMImplementation", "createHTMLDocument");
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? null : IdlMarshal.ToDomString(realm, value0);
+            return IdlMarshal.Wrap<Document>(realm, self.CreateHTMLDocument(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "hasFeature", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DomImplementation>(realm, thisValue, "DOMImplementation", "hasFeature");
+            return JsValue.Boolean(self.HasFeature());
+        });
+    }
+
     private static void InstallNode(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Node");
@@ -103,7 +140,7 @@ internal static partial class HtmlDomBindings
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
         IdlInterfaces.Getter(realm, prototype, "implementation", thisValue =>
-            DocumentImplementation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "implementation"), thisValue.AsObject));
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "implementation").Implementation));
         IdlInterfaces.Operation(realm, prototype, "createElement", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createElement");
@@ -1094,9 +1131,9 @@ internal static partial class HtmlDomBindings
 
     private static void InstallHTMLTemplateElement(JsRealm realm)
     {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLTemplateElement");
         IdlInterfaces.Getter(realm, prototype, "content", thisValue =>
-            IdlMarshal.Wrap<DocumentFragment>(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLTemplateElement", "content").TemplateContent));
+            IdlMarshal.Wrap<DocumentFragment>(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLTemplateElement", "content").TemplateContent));
     }
 
     private static void InstallHTMLStyleElement(JsRealm realm)
@@ -1115,9 +1152,9 @@ internal static partial class HtmlDomBindings
 
     private static void InstallHTMLScriptElement(JsRealm realm)
     {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLScriptElement");
         IdlInterfaces.Accessor(realm, prototype, "async", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLScriptElement", "async").Async), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLScriptElement", "async").Async = JsValue.ToBoolean(value));
+            JsValue.Boolean(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "async").Async), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLScriptElement", "async").Async = JsValue.ToBoolean(value));
     }
 
     private static void InstallHTMLImageElement(JsRealm realm)
@@ -1138,41 +1175,6 @@ internal static partial class HtmlDomBindings
         });
     }
 
-    internal static void InstallDOMImplementation(JsRealm realm, JsObject prototype, DomImplementation implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "createDocumentType", 3, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 3, "DOMImplementation", "createDocumentType");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var arg1 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
-            var arg2 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 2));
-            return IdlMarshal.Wrap<DocumentType>(realm, self.CreateDocumentType(arg0, arg1, arg2));
-        });
-        IdlInterfaces.Operation(realm, prototype, "createDocument", 2, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 2, "DOMImplementation", "createDocument");
-            var arg0 = (IdlMarshal.Argument(args, 0).IsNullish ? null : IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0)));
-            var arg1 = (IdlMarshal.Argument(args, 1).IsNull ? "" : IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1)));
-            var value2 = IdlMarshal.Argument(args, 2);
-            var arg2 = value2.IsUndefined ? null : IdlMarshal.ToNullableInterface<DocumentType>(realm, value2, "DocumentType");
-            return IdlMarshal.Wrap<Document>(realm, self.CreateDocument(arg0, arg1, arg2));
-        });
-        IdlInterfaces.Operation(realm, prototype, "createHTMLDocument", 0, (thisValue, args) =>
-        {
-            var self = implementation;
-            var value0 = IdlMarshal.Argument(args, 0);
-            var arg0 = value0.IsUndefined ? null : IdlMarshal.ToDomString(realm, value0);
-            return IdlMarshal.Wrap<Document>(realm, self.CreateHTMLDocument(arg0));
-        });
-        IdlInterfaces.Operation(realm, prototype, "hasFeature", 0, (thisValue, args) =>
-        {
-            var self = implementation;
-            return JsValue.Boolean(self.HasFeature());
-        });
-    }
-
     private static CheckVisibilityOptions ToCheckVisibilityOptions(JsRealm realm, JsValue value)
     {
         var dictionary = IdlMarshal.ToDictionary(realm, value, "CheckVisibilityOptions");
@@ -1187,8 +1189,6 @@ internal static partial class HtmlDomBindings
     private static partial Func<SubmitEvent> ConstructSubmitEvent(JsRealm realm, JsValue[] args);
 
     private static partial JsValue NodeBaseURI(JsRealm realm, Node self, JsObject wrapper);
-
-    private static partial JsValue DocumentImplementation(JsRealm realm, Document self, JsObject wrapper);
 
     private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args);
 

@@ -2,6 +2,7 @@
 using System.Globalization;
 using Starling.Dom;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -66,6 +67,19 @@ internal static partial class EventsBindings
         var view = legacy.Window(3);
         var detail = legacy.Long(4);
         self.InitUiEvent(type, bubbles, cancelable, view, detail);
+        return JsValue.Undefined;
+    }
+
+    // UI Events: the data argument defaults to the string "undefined".
+    private static partial JsValue TextEventInitTextEvent(JsRealm realm, TextEvent self, JsValue[] args)
+    {
+        var legacy = new LegacyArguments(realm, args, "TextEvent", "initTextEvent");
+        var type = legacy.String(0);
+        var bubbles = legacy.Boolean(1);
+        var cancelable = legacy.Boolean(2);
+        var view = legacy.Window(3);
+        var data = args.Length > 4 && !args[4].IsUndefined ? IdlMarshal.ToDomString(realm, args[4]) : "undefined";
+        self.InitTextEvent(type, bubbles, cancelable, view, data);
         return JsValue.Undefined;
     }
 
@@ -428,6 +442,20 @@ internal static partial class EventsBindings
         var newUrl = init.UsvString("newURL");
         var oldUrl = init.UsvString("oldURL");
         return () => new HashChangeEvent(type, eventInit) { NewURL = newUrl, OldURL = oldUrl };
+    }
+
+    private static partial Func<StorageEvent> ConstructStorageEvent(JsRealm realm, JsValue[] args)
+    {
+        var (type, init) = Arguments(realm, args, "StorageEvent", "StorageEventInit");
+        var eventInit = init.EventInit();
+        var key = init.NullableString("key");
+        var newValue = init.NullableString("newValue");
+        var oldValue = init.NullableString("oldValue");
+        var storageArea = init.Get("storageArea") is { IsNullish: false } area
+            ? IdlMarshal.ToInterface<StorageArea>(realm, area, "Storage")
+            : null;
+        var url = init.UsvString("url");
+        return () => StorageEvent.Create(type, eventInit, key, oldValue, newValue, url, storageArea);
     }
 
     private static partial Func<PageTransitionEvent> ConstructPageTransitionEvent(JsRealm realm, JsValue[] args)
