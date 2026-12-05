@@ -80,6 +80,44 @@ public sealed class HtmlFormControlTests
 
     [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute", "4.10.5.3.6")]
     [SpecFact]
+    [DataRow("(a+)+$")]
+    [DataRow("(?=(a+)+$)a+")]
+    [DataRow("(a|a)+(?=b)")]
+    public void Catastrophic_pattern_finishes_with_a_mismatch(string pattern)
+    {
+        var (doc, _) = MakeTree();
+        var input = Input(doc, "text");
+        input.SetAttribute("pattern", pattern);
+        HtmlFormControls.SetValue(input, new string('a', 40) + "!");
+
+        HtmlFormControls.Validity(input).PatternMismatch.Should().BeTrue();
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#dom-input-stepup", "4.10.5.4")]
+    [SpecFact]
+    [DataRow("number", "", "1", "2147483648")]
+    [DataRow("number", "1e300", "0", "0")]
+    [DataRow("range", "", "50", "100")]
+    [DataRow("date", "", "2024-01-01", "5881634-07-11")]
+    [DataRow("time", "", "00:00", "02:07")]
+    public void StepUp_with_the_largest_count_stays_finite(string type, string stepAttribute, string value, string expected)
+    {
+        var (doc, _) = MakeTree();
+        var input = Input(doc, type);
+        if (stepAttribute.Length > 0)
+        {
+            input.SetAttribute("step", stepAttribute);
+        }
+
+        HtmlFormControls.SetValue(input, value);
+
+        HtmlFormControls.StepBy(input, int.MaxValue, up: true);
+
+        HtmlFormControls.Value(input).Should().Be(expected);
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/input.html#the-pattern-attribute", "4.10.5.3.6")]
+    [SpecFact]
     public void Pattern_is_compiled_with_the_v_flag()
     {
         var (doc, _) = MakeTree();

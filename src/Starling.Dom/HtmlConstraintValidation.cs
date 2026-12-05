@@ -232,15 +232,19 @@ public static partial class HtmlFormControls
         }
     }
 
+    // Script controls both the pattern and the value, so the match runs with a step budget. A
+    // pattern that exhausts it counts as not matching, so the control stays invalid.
+    private const long PatternStepBudget = 1_000_000;
+
     private static bool Matches(CompiledRegex regex, string value)
     {
         try
         {
-            return regex.Exec(value, 0) is not null;
+            return regex.Exec(value, 0, PatternStepBudget) is not null;
         }
-        catch (RegexBacktrackLimitException)
+        catch (Exception ex) when (ex is RegexBacktrackLimitException or RegexStepLimitException)
         {
-            return true;
+            return false;
         }
     }
 

@@ -234,7 +234,8 @@ public static partial class HtmlFormControls
             value = stepBase + Math.Floor((maximum - stepBase) / step) * step;
         }
 
-        if ((up && before > value) || (!up && before < value))
+        // A step count large enough to overflow a double has no value to write.
+        if (!double.IsFinite(value) || (up && before > value) || (!up && before < value))
         {
             return;
         }

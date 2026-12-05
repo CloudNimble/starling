@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Diagnostics;
+
 namespace Starling.Dom;
 
 /// <summary>HTMLOptionsCollection (HTML §2.7.2.3): the live list of options of a select, which
@@ -119,40 +121,24 @@ public sealed class HtmlOptionsCollection : HtmlCollection
 public sealed class HtmlFormControlsCollection : HtmlCollection
 {
     private readonly Dictionary<string, RadioNodeList> _radioLists = new(StringComparer.Ordinal);
+    private readonly ControlsSnapshot _snapshot;
 
-    private HtmlFormControlsCollection(Element form)
-        : base(() => HtmlFormControls.FormElements(form))
-    {
-    }
+    private HtmlFormControlsCollection(ControlsSnapshot snapshot)
+        : base(() => snapshot.Elements) => _snapshot = snapshot;
 
     public static HtmlFormControlsCollection For(Element form) =>
-        form.FormState.ControlsCollection ??= new HtmlFormControlsCollection(form);
+        form.FormState.ControlsCollection ??= new HtmlFormControlsCollection(new ControlsSnapshot(form));
 
-    /// <summary>The element with the ID or name, a RadioNodeList when several match, or null.</summary>
+    /// <summary>The element with the ID or name, a RadioNodeList when several match, or null.
+    /// The cost is one dictionary lookup while the document is unchanged.</summary>
     public object? NamedControl(string name)
     {
-        if (name.Length == 0)
+        if (name.Length == 0 || !_snapshot.MatchCounts.TryGetValue(name, out var match))
         {
             return null;
         }
 
-        Element? first = null;
-        foreach (var element in Items)
-        {
-            if (!Matches(element, name))
-            {
-                continue;
-            }
-
-            if (first is not null)
-            {
-                return RadioList(name);
-            }
-
-            first = element;
-        }
-
-        return first;
+        return match.Count > 1 ? RadioList(name) : match.First;
     }
 
     private RadioNodeList RadioList(string name)
@@ -168,6 +154,72 @@ public sealed class HtmlFormControlsCollection : HtmlCollection
 
     internal static bool Matches(Element element, string name) =>
         element.Id == name || element.GetAttribute("name") == name;
+
+    // The form's listed elements and the names they answer to, rebuilt only when the owner
+    // document's mutation version moves. Every tree and attribute change moves it.
+    private sealed class ControlsSnapshot(Element form)
+    {
+        private Document? _document;
+        private int _version = -1;
+        private IReadOnlyList<Element> _elements = [];
+        private Dictionary<string, (Element First, int Count)> _matchCounts = new(StringComparer.Ordinal);
+
+        public IReadOnlyList<Element> Elements
+        {
+            get
+            {
+                Refresh();
+                return _elements;
+            }
+        }
+
+        public Dictionary<string, (Element First, int Count)> MatchCounts
+        {
+            get
+            {
+                Refresh();
+                return _matchCounts;
+            }
+        }
+
+        private void Refresh()
+        {
+            var document = form.OwnerDocument;
+            if (document is not null && ReferenceEquals(document, _document) && document.MutationVersion == _version)
+            {
+                return;
+            }
+
+            StarlingTelemetry.Counter("dom.form_controls.snapshot", 1);
+            _elements = HtmlFormControls.FormElements(form);
+            _matchCounts = new(StringComparer.Ordinal);
+            foreach (var element in _elements)
+            {
+                var id = element.Id;
+                var name = element.GetAttribute("name");
+                Count(id);
+                if (name != id)
+                {
+                    Count(name);
+                }
+
+                void Count(string? key)
+                {
+                    if (string.IsNullOrEmpty(key))
+                    {
+                        return;
+                    }
+
+                    _matchCounts[key] = _matchCounts.TryGetValue(key, out var match)
+                        ? (match.First, match.Count + 1)
+                        : (element, 1);
+                }
+            }
+
+            _document = document;
+            _version = document?.MutationVersion ?? -1;
+        }
+    }
 }
 
 /// <summary>RadioNodeList (HTML §2.7.2.2): a live list of form controls that share a name, with

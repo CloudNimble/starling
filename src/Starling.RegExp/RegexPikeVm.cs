@@ -20,10 +20,31 @@ public sealed class RegexPikeVm
     private int[] _visitGen = Array.Empty<int>();
     private int _currentGen = 1;
 
+    // Instructions the backtracking matcher may still run in the current Exec. Only a bounded
+    // Exec lowers it; an unbounded one never reaches zero.
+    private long _stepsLeft = long.MaxValue;
+
     public RegexPikeVm(RegexProgram program, RegexFlags flags)
     {
         _prog = program;
         _flags = flags;
+    }
+
+    /// <summary>Exec with a budget of matcher steps, for patterns that untrusted input
+    /// controls. The linear Pike matcher spends none of it.</summary>
+    /// <exception cref="RegexStepLimitException">The backtracking matcher ran
+    /// <paramref name="maxSteps"/> instructions without a result.</exception>
+    public RegexMatch? Exec(string input, int start, long maxSteps)
+    {
+        _stepsLeft = maxSteps;
+        try
+        {
+            return Exec(input, start);
+        }
+        finally
+        {
+            _stepsLeft = long.MaxValue;
+        }
     }
 
     /// <summary>Run the program starting at <paramref name="start"/> against
@@ -531,6 +552,11 @@ public sealed class RegexPikeVm
         {
             while (pc < code.Count)
             {
+                if (--_stepsLeft < 0)
+                {
+                    throw new RegexStepLimitException();
+                }
+
                 var ins = code[pc];
                 switch (ins.Op)
                 {
@@ -812,6 +838,19 @@ public sealed class RegexPikeVm
             slots = bt.Slots;
         }
     }
+}
+
+/// <summary>A match run with a step budget used it up before it found a result.</summary>
+public sealed class RegexStepLimitException : System.Exception
+{
+    public RegexStepLimitException()
+        : base("The match exceeded its step budget.")
+    {
+    }
+
+    public RegexStepLimitException(string message) : base(message) { }
+
+    public RegexStepLimitException(string message, System.Exception innerException) : base(message, innerException) { }
 }
 
 /// <summary>The backtracking matcher exceeded its stack of pending choices.
