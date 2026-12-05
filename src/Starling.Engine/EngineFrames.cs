@@ -73,7 +73,7 @@ public sealed partial class StarlingEngine
             }
 
             await Task.WhenAll(
-                images.FetchAllAsync(doc, baseUrl: baseUrl, width, options.FontSize, deviceScale: 1, ct),
+                images.FetchAllAsync(doc, baseUrl: baseUrl, width, options.FontSize, options.DeviceScaleFactor, ct),
                 FetchSheetsThenFontsAsync()).ConfigureAwait(false);
             await images
                 .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, baseUrl, stylesheets), baseUrl, ct)
