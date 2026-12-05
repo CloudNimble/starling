@@ -61,6 +61,9 @@ internal static class Srcset
         return (picked.Candidate.Url, picked.Density);
     }
 
+    /// <summary>The most candidates one srcset yields. Later ones are ignored.</summary>
+    public const int MaxCandidates = 1000;
+
     /// <summary>
     /// Parse a srcset attribute into candidate descriptors. Each candidate is
     /// a URL plus either a width descriptor (<c>Nw</c>, in source-bitmap
@@ -82,6 +85,12 @@ internal static class Srcset
         // style ones we care about.
         foreach (var raw in SplitCandidates(srcset))
         {
+            // A hostile srcset cannot make selection hold or scan an unbounded list.
+            if (list.Count == MaxCandidates)
+            {
+                break;
+            }
+
             var trimmed = raw.Trim();
             if (trimmed.Length == 0)
             {
