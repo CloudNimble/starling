@@ -108,9 +108,9 @@ Where the member lands:
 | `"static.name"` in an extension's `members` | The interface object |
 | `instanceMembers` entry | The object passed to the generated `Install{Interface}(realm, prototype, implementation)`, with a captured receiver |
 
-An extension member on an HTML element interface checks the receiver's brand.
-Every HTML element shares the `Element` implementation type, so the receiver
-check asks whether the element implements that interface. An extension with a
+An extension member on an HTML or MathML element interface checks the
+receiver's brand. These elements share the `Element` implementation type, so
+the receiver check asks whether the element implements that interface. An extension with a
 `target` does not check the brand. Its receiver only needs the target's
 implementation type.
 
