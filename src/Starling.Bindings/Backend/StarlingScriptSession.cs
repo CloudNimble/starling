@@ -181,6 +181,8 @@ internal sealed class StarlingScriptSession : IScriptSession
                 EventHandlers.Erase(window);
             }
         },
+        // A document without a navigation context is not fully active.
+        UpdateUrlAndHistory = () => NavigationBindings.For(_document)?.UpdateUrlAndHistoryForOpen(),
         ScriptCreatedParserFinished = () =>
         {
             // HTML §13.2.7 "the end": DOMContentLoaded and load are tasks.

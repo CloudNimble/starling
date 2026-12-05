@@ -750,6 +750,11 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         UrlAndHistoryUpdate(url, classicState, type);
     }
 
+    /// <summary>HTML document open steps, step 13. The entry document is this
+    /// document, as the runtime keeps no entry realm, so the new URL is the
+    /// current URL with its fragment.</summary>
+    public void UpdateUrlAndHistoryForOpen() => UrlAndHistoryUpdate(History.Reload(), null, NavigationType.Replace);
+
     /// <summary>Traverse the history by <paramref name="delta"/>. Returns false when the target entry
     /// belongs to another document, which only the host can load.</summary>
     public bool TraverseBy(int delta, UserInvolvement involvement)

@@ -80,6 +80,32 @@ public sealed class DocumentWriteBindingTests
 
     [SpecFact]
     [Spec("html", OpenUrl, "8.4.1")]
+    public void Open_replaces_the_history_entry_with_the_same_URL_and_state()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            history.replaceState({ a: 1 }, '', '#frag');
+            var before = navigation.currentEntry;
+            var length = history.length;
+            var changes = [];
+            var navigates = 0;
+            navigation.addEventListener('currententrychange', function (e) { changes.push(e.navigationType + ' ' + (e.from === before)); });
+            navigation.addEventListener('navigate', function () { navigates++; });
+            document.open();
+            document.write('<body>');
+            log(changes.join());
+            log(navigates);
+            log(navigation.currentEntry !== before);
+            log(navigation.currentEntry.key === before.key);
+            log(location.hash + ' ' + history.state.a + ' ' + (history.length === length));
+            """);
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("replace true", "0", "true", "true", "#frag 1 true");
+    }
+
+    [SpecFact]
+    [Spec("html", OpenUrl, "8.4.1")]
     public void Open_sets_no_quirks_mode_until_the_written_doctype_decides()
     {
         using var page = new SessionPage();

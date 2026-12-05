@@ -30,6 +30,11 @@ public sealed class DynamicMarkupScriptHost
     /// event handlers of each target, and of the document's global object.</summary>
     public required Action<IReadOnlyList<EventTarget>> EraseEventListenersAndHandlers { get; init; }
 
+    /// <summary>HTML §8.4.1 step 13: when the document is fully active, runs
+    /// the URL and history update steps with the document's URL, which
+    /// replaces the current session history entry.</summary>
+    public required Action UpdateUrlAndHistory { get; init; }
+
     /// <summary>HTML §13.2.7 "the end" for a script-created parser: the host
     /// moves the readiness to interactive and complete and fires
     /// <c>DOMContentLoaded</c> and <c>load</c> as tasks.</summary>
@@ -220,6 +225,9 @@ public sealed class DynamicMarkupInsertion
 
         // Step 12.
         _document.ReplaceChildren([]);
+
+        // Step 13.
+        ScriptHost?.UpdateUrlAndHistory();
 
         // Step 16.
         _document.Mode = QuirksMode.NoQuirks;
