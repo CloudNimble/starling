@@ -1,16 +1,124 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Bindings;
+using Starling.Dom.Events;
 
 namespace Starling.Js.Hosting;
 
-public sealed class WindowViewport(double width, double height, Func<ILayoutHost?> layoutHost)
+/// <summary>The layout viewport of one Window in CSS pixels. An embedded engine has no
+/// physical screen or window frame, so the viewport is also the Web-exposed screen area
+/// and the client window (CSSOM View).</summary>
+public sealed class WindowViewport
 {
-    public double Width { get; } = width;
-    public double Height { get; } = height;
+    private readonly Func<ILayoutHost?> _layoutHost;
+
+    // CSSOM View: the document's MediaQueryList objects, in creation order. Each stays
+    // alive with its window, because a listener can observe it without a script reference.
+    private readonly List<MediaQueryList> _queries = [];
+
+    public WindowViewport(double width, double height, Func<ILayoutHost?> layoutHost)
+    {
+        Width = width;
+        Height = height;
+        _layoutHost = layoutHost;
+        Screen = new Screen(this);
+        VisualViewport = new VisualViewport(this);
+    }
+
+    public double Width { get; private set; }
+    public double Height { get; private set; }
     public string Orientation => Width >= Height ? "landscape-primary" : "portrait-primary";
-    public double ScrollX => layoutHost()?.GetRootScrollMetrics().ScrollLeft ?? 0;
-    public double ScrollY => layoutHost()?.GetRootScrollMetrics().ScrollTop ?? 0;
-    public MediaQueryResult MatchMedia(string query) => new(query, layoutHost()?.MatchMedia(query) ?? false);
+    public double ScrollX => _layoutHost()?.GetRootScrollMetrics().ScrollLeft ?? 0;
+    public double ScrollY => _layoutHost()?.GetRootScrollMetrics().ScrollTop ?? 0;
+
+    public Screen Screen { get; }
+    public VisualViewport VisualViewport { get; }
+
+    /// <summary>The client window's position on the screen area, which it fills.</summary>
+    public int ScreenX => 0;
+    public int ScreenY => 0;
+    public int OuterWidth => (int)Width;
+    public int OuterHeight => (int)Height;
+
+    // CSSOM View moveTo() step 3, and the same step of moveBy(), resizeTo() and resizeBy():
+    // return unless the target is an auxiliary browsing context created by script. Starling
+    // creates no auxiliary browsing contexts.
+    public void MoveTo(int x, int y)
+    {
+    }
+
+    public void MoveBy(int x, int y)
+    {
+    }
+
+    public void ResizeTo(int width, int height)
+    {
+    }
+
+    public void ResizeBy(int x, int y)
+    {
+    }
+
+    internal ILayoutHost? LayoutHost => _layoutHost();
+
+    public MediaQueryList MatchMedia(string query)
+    {
+        var list = new MediaQueryList(query, () => _layoutHost()?.MatchMedia(query) ?? false);
+        _queries.Add(list);
+        return list;
+    }
+
+    /// <summary>CSSOM View "evaluate media queries and report changes": each list whose
+    /// result changed since the last report, in creation order, with its change event.</summary>
+    public IReadOnlyList<(MediaQueryList Target, MediaQueryListEvent Change)> ReportMediaQueryChanges()
+    {
+        var changes = new List<(MediaQueryList, MediaQueryListEvent)>();
+        foreach (var list in _queries)
+        {
+            if (list.Reevaluate() is { } change)
+            {
+                changes.Add((list, change));
+            }
+        }
+
+        return changes;
+    }
+
+    /// <summary>Records a new viewport size. Returns true when the size changed, which
+    /// also changes the visual viewport's size.</summary>
+    public bool Resize(double width, double height)
+    {
+        if (width == Width && height == Height)
+        {
+            return false;
+        }
+
+        Width = width;
+        Height = height;
+        return true;
+    }
 }
 
-public sealed record MediaQueryResult(string Media, bool Matches);
+/// <summary>CSSOM View Screen. The Web-exposed screen area is the viewport, and
+/// colors are 24 bits deep.</summary>
+public sealed class Screen(WindowViewport viewport)
+{
+    public int Width => (int)viewport.Width;
+    public int Height => (int)viewport.Height;
+    public int AvailWidth => Width;
+    public int AvailHeight => Height;
+    public int ColorDepth => 24;
+    public int PixelDepth => 24;
+}
+
+/// <summary>CSSOM View VisualViewport. Starling does not pinch-zoom, so the visual
+/// viewport is the layout viewport at scale 1, less any classic scrollbars.</summary>
+public sealed class VisualViewport(WindowViewport viewport) : EventTarget
+{
+    public double OffsetLeft => 0;
+    public double OffsetTop => 0;
+    public double PageLeft => viewport.ScrollX;
+    public double PageTop => viewport.ScrollY;
+    public double Width => viewport.LayoutHost?.GetRootScrollMetrics() is { ClientWidth: > 0 } metrics ? metrics.ClientWidth : viewport.Width;
+    public double Height => viewport.LayoutHost?.GetRootScrollMetrics() is { ClientHeight: > 0 } metrics ? metrics.ClientHeight : viewport.Height;
+    public double Scale => 1;
+}
