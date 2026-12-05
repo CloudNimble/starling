@@ -30,20 +30,20 @@ internal static class StructuredClone
         ArrayKinds.ToFrozenDictionary(pair => pair.Value.Kind, pair => pair.Key);
 
     // A value nested deeper than the native stack allows fails like script
-    // recursion does, with a RangeError, instead of ending the process. A
-    // caller that is already out of stack has not failed because of the value,
-    // so its exception propagates unchanged, as stack exhaustion elsewhere does.
-    private static T WithinStack<T>(JsRealm realm, Func<T> visit)
+    // recursion does, with a RangeError, instead of ending the process. When
+    // the outermost visit is already out of stack, the caller failed and not
+    // the value, so the exception propagates unchanged, as stack exhaustion
+    // elsewhere does.
+    private static void EnsureStack(JsRealm realm, int depth)
     {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        try
+        if (RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            return visit();
+            return;
         }
-        catch (InsufficientExecutionStackException)
-        {
-            throw new JsThrow(realm.NewRangeError("Maximum call stack size exceeded"));
-        }
+
+        throw depth == 0
+            ? new InsufficientExecutionStackException()
+            : new JsThrow(realm.NewRangeError("Maximum call stack size exceeded"));
     }
 
     public static Value Serialize(JsRealm realm, JsValue source) => Serialize(realm, source, transferred: null);
@@ -61,11 +61,25 @@ internal static class StructuredClone
             }
         }
 
-        return WithinStack(realm, () => Visit(source));
+        var depth = 0;
+        return Visit(source);
 
         Value Visit(JsValue value)
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
+            EnsureStack(realm, depth);
+            depth++;
+            try
+            {
+                return VisitValue(value);
+            }
+            finally
+            {
+                depth--;
+            }
+        }
+
+        Value VisitValue(JsValue value)
+        {
             if (!value.IsObject)
             {
                 return value.Kind switch
@@ -147,13 +161,27 @@ internal static class StructuredClone
     public static JsValue Deserialize(JsRealm realm, Value source, IReadOnlyList<JsObject> ports)
     {
         var seen = new Dictionary<Value, JsObject>(ReferenceEqualityComparer.Instance);
-        return WithinStack(realm, () => Visit(source));
+        var depth = 0;
+        return Visit(source);
 
         JsObject Prototype(string name) => realm.GlobalObject.Get(name).AsObject.Get("prototype").AsObject;
 
         JsValue Visit(Value value)
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
+            EnsureStack(realm, depth);
+            depth++;
+            try
+            {
+                return VisitSerialized(value);
+            }
+            finally
+            {
+                depth--;
+            }
+        }
+
+        JsValue VisitSerialized(Value value)
+        {
             switch (value)
             {
                 case Value.Null: return JsValue.Null;
