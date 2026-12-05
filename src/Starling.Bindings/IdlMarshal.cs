@@ -190,25 +190,6 @@ internal static class IdlMarshal
         return unchecked((int)(uint)number);
     }
 
-    /// <summary>Web IDL §3.2.4.10 <c>[EnforceRange] unsigned long long</c>: a TypeError
-    /// for a value that is not finite or lies outside 0 to 2^53 − 1.</summary>
-    public static long ToUnsignedLongLongEnforceRange(JsRealm realm, JsValue value)
-    {
-        var number = AbstractOperations.ToNumber(realm, value);
-        if (!double.IsFinite(number))
-        {
-            throw new JsThrow(realm.NewTypeError("The value is not a finite number."));
-        }
-
-        number = Math.Truncate(number);
-        if (number is < 0 or > 9007199254740991)
-        {
-            throw new JsThrow(realm.NewTypeError("The value is outside the range of unsigned long long."));
-        }
-
-        return (long)number;
-    }
-
     /// <summary>Web IDL §3.2.4.5 <c>unsigned short</c>.</summary>
     public static int ToUnsignedShort(JsRealm realm, JsValue value) => unchecked((ushort)AbstractOperations.ToUint32(realm, value));
 

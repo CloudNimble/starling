@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using WindowTimers = Starling.Js.Hosting.WindowTimers;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
@@ -22,8 +21,6 @@ namespace Starling.Bindings;
 /// </remarks>
 public static class TimersBinding
 {
-    private static readonly ConditionalWeakTable<JsRealm, Host> Hosts = new();
-
     public static void Install(JsRuntime runtime, WebEventLoop loop)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -31,7 +28,6 @@ public static class TimersBinding
 
         var realm = runtime.Realm;
         var timers = new WindowTimers(loop);
-        Hosts.AddOrUpdate(realm, new Host(runtime, loop));
 
         var setTimeout = new JsNativeFunction(realm, "setTimeout", 1, (_, args) =>
         {
@@ -76,19 +72,10 @@ public static class TimersBinding
         // Performance observer tasks run on this loop, so a pending delivery
         // keeps the page pump alive like any other task.
         PerformanceBinding.UseTaskQueue(realm, task => loop.SetTimeout(task, 0));
-        AbortBinding.UseTimers(realm, loop.SetTimeout);
-    }
 
-    /// <summary>HTML "run steps after a timeout" on the timer task source of
-    /// <paramref name="realm"/>'s loop. The task drains microtasks after
-    /// <paramref name="steps"/>. A realm without a loop never runs them.</summary>
-    internal static void RunStepsAfterTimeout(JsRealm realm, long milliseconds, Action steps)
-    {
-        if (Hosts.TryGetValue(realm, out var host))
-        {
-            var delay = (int)Math.Clamp(milliseconds, 0, int.MaxValue);
-            host.Loop.SetTimeout(() => host.Runtime.WithActiveVm(steps), delay);
-        }
+        // AbortSignal.timeout runs on this loop's timer task source, not the
+        // page's replaceable setTimeout, and checkpoints after its steps.
+        AbortBinding.UseTimers(realm, (steps, delay) => loop.SetTimeout(() => runtime.WithActiveVm(steps), delay));
     }
 
     private static void DefineGlobal(JsRealm realm, string name, JsNativeFunction fn)
@@ -193,6 +180,4 @@ public static class TimersBinding
         id = (int)n;
         return true;
     }
-
-    private sealed record Host(JsRuntime Runtime, WebEventLoop Loop);
 }
