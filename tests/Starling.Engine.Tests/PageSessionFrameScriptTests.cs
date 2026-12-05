@@ -99,6 +99,42 @@ public sealed class PageSessionFrameScriptTests
         (await FrameCount(session)).Should().Be(framesBeforeRemoval, "the removed frame's animation frames no longer run");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/iframe-embed-object.html#shared-attribute-processing-steps-for-iframe-and-frame-elements", "4.8.5")]
+    public async Task A_page_that_frames_itself_loads_one_nested_copy()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        var self = origins.OnA("/self.html", """
+            <iframe src="/self.html"></iframe>
+            <script>top.document.title = String(Number(top.document.title || 0) + 1);</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateAsync(self);
+
+        loaded.Value.Title.Should().Be("1", "a frame whose URL is an ancestor's document URL does not load");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/iframe-embed-object.html#shared-attribute-processing-steps-for-iframe-and-frame-elements", "4.8.5")]
+    public async Task Frames_nest_at_most_eight_deep()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        for (var level = 0; level < 20; level++)
+        {
+            origins.OnA($"/level{level}.html", $$"""
+                <iframe src="/level{{level + 1}}.html"></iframe>
+                <script>top.document.title = String(Math.max(Number(top.document.title || 0), {{level}}));</script>
+                """);
+        }
+
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateAsync(origins.A + "/level0.html");
+
+        loaded.Value.Title.Should().Be("8", "the top page is level 0 and eight frames nest below it");
+    }
+
     private static async Task<int> FrameCount(PageSession session)
     {
         return int.Parse((await session.QueryAsync("body"))[0].Html.Split("data-frames=\"")[1].Split('"')[0], System.Globalization.CultureInfo.InvariantCulture);

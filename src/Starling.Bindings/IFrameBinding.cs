@@ -376,8 +376,13 @@ public static partial class IFrameBinding
         }
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
-        var ctx = EnsureContext(frame);
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        if (!MayLoad(frame, resolved))
+        {
+            return;
+        }
+
+        var ctx = EnsureContext(frame);
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
 
         // Fetch on a worker; settle through the parent's microtask queue so
@@ -542,8 +547,13 @@ public static partial class IFrameBinding
             return; // no HTTP client → nothing to fetch through
         }
 
-        var ctx = EnsureContext(frame);
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
+        if (!MayLoad(frame, resolved))
+        {
+            return;
+        }
+
+        var ctx = EnsureContext(frame);
         try
         {
             var (body, contentType) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();

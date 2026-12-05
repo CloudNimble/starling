@@ -198,3 +198,42 @@ internal sealed class WindowPropertiesObject(JsRealm realm, JsObject? prototype)
         return null;
     }
 }
+
+public static partial class IFrameBinding
+{
+    /// <summary>HTML "shared attribute processing steps for iframe and frame elements":
+    /// a frame does not load a URL that it or an ancestor document already shows, and
+    /// frames nest at most <see cref="MaxFrameDepth"/> deep.</summary>
+    private static bool MayLoad(Element frame, string url)
+    {
+        if (WithoutFragment(url) is not { } target)
+        {
+            return true;
+        }
+
+        var document = frame.OwnerDocument;
+        for (var depth = 1; document is not null; depth++)
+        {
+            if (depth > MaxFrameDepth)
+            {
+                return false;
+            }
+
+            var container = ContainerOf(document);
+            var shown = container is not null && TryGetContext(container) is { } context
+                ? context.DocumentUrl
+                : Js.Hosting.DocumentAddress.For(document)?.InitialUrl;
+            if (shown is not null && WithoutFragment(shown) == target)
+            {
+                return false;
+            }
+
+            document = container?.OwnerDocument;
+        }
+
+        return true;
+    }
+
+    private static Url.Url? WithoutFragment(string url) =>
+        Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value with { Fragment = null } : null;
+}
