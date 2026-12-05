@@ -400,7 +400,11 @@ internal static partial class HtmlDomBindings
             return JsValue.Undefined;
         });
         IdlInterfaces.Accessor(realm, prototype, "innerText", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "innerText").InnerText), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "innerText").InnerText = (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value)));
+            GetHTMLElementInnerText(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "innerText"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLElementInnerText(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "innerText"), thisValue.AsObject, value));
+        IdlInterfaces.Accessor(realm, prototype, "outerText", thisValue =>
+            GetHTMLElementOuterText(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "outerText"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLElementOuterText(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "outerText"), thisValue.AsObject, value));
         IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
             HTMLElementStyle(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLElement", "style"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", thisValue =>
@@ -758,6 +762,14 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue GetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 
     private static partial JsValue HTMLElementStyle(JsRealm realm, Element self, JsObject wrapper);
 

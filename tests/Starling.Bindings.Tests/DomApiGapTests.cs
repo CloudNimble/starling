@@ -338,6 +338,51 @@ public sealed class DomApiGapTests
         """).AsString.Should().Be("set via innerText");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#rendered-text-fragment", "rendered text fragment")]
+    public void InnerText_setter_turns_each_line_break_into_a_br_element()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var p = document.createElement('p');
+            p.innerHTML = '<b>old</b>';
+            p.innerText = '\na\nb\r\nc\rd\r';
+            var html = p.innerHTML;
+            p.innerText = null;
+            var afterNull = p.childNodes.length;
+            p.innerText = undefined;
+            result = [html, afterNull, p.innerHTML].join('|');
+        """).AsString.Should().Be("<br>a<br>b<br>c<br>d<br>|0|undefined");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-outertext", "outerText")]
+    public void OuterText_setter_replaces_the_element_and_merges_adjacent_text_only()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            var c = document.createElement('div');
+            c.append('A', 'B', document.createElement('span'), 'D', 'E');
+            c.childNodes[2].outerText = 'x\ny';
+            var first = Array.prototype.map.call(c.childNodes, n => n.nodeName + ':' + (n.data ?? '')).join(',');
+            var d = document.createElement('div');
+            d.append(document.createElement('span'));
+            d.firstChild.outerText = '';
+            result = first + '|' + d.childNodes.length + ':' + JSON.stringify(d.firstChild.data);
+        """).AsString.Should().Be("#text:A,#text:Bx,BR:,#text:yD,#text:E|1:\"\"");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#dom-outertext", "outerText")]
+    public void OuterText_setter_without_a_parent_throws_NoModificationAllowedError()
+    {
+        var (runtime, _) = BuildEnv();
+        Eval(runtime, """
+            try { document.createElement('span').outerText = 'x'; result = 'no error'; }
+            catch (e) { result = e.name; }
+        """).AsString.Should().Be("NoModificationAllowedError");
+    }
+
     // ---- element.style (inline CSSStyleDeclaration) -------------------------
 
     [SpecFact]

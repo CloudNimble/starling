@@ -143,6 +143,32 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLInputElementValidity(JsRealm realm, Element self, JsObject wrapper) =>
         JsValue.Object(NodeBindings.BuildValidityObject(realm, HtmlFormControls.Validity(self)));
 
+    // These accessors sit on Element.prototype, so a non-HTML element must behave as
+    // if HTMLElement's members were absent: no value and no effect.
+    private static partial JsValue GetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper) =>
+        self.Namespace == Element.HtmlNamespace ? JsValue.String(RenderedText.Get(LayoutHostFor(realm, self.OwnerDocument), self)) : JsValue.Undefined;
+
+    private static partial void SetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper, JsValue value)
+    {
+        if (self.Namespace == Element.HtmlNamespace)
+        {
+            self.SetInnerText(LegacyNullToEmptyString(realm, value));
+        }
+    }
+
+    private static partial JsValue GetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper) =>
+        GetHTMLElementInnerText(realm, self, wrapper);
+
+    private static partial void SetHTMLElementOuterText(JsRealm realm, Element self, JsObject wrapper, JsValue value)
+    {
+        if (self.Namespace == Element.HtmlNamespace)
+        {
+            self.SetOuterText(LegacyNullToEmptyString(realm, value));
+        }
+    }
+
+    private static string LegacyNullToEmptyString(JsRealm realm, JsValue value) => value.IsNull ? "" : IdlMarshal.ToDomString(realm, value);
+
     private static partial JsValue HTMLElementDataset(JsRealm realm, Element self, JsObject wrapper)
     {
         var value = wrapper.Get("__dataset__");

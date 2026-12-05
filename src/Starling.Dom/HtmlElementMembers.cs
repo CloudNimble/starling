@@ -43,12 +43,6 @@ public static class HtmlElementMembers
             set => element.SetAttribute("type", value);
         }
 
-        public string InnerText
-        {
-            get => element.TextContent;
-            set => element.TextContent = value;
-        }
-
         public Element? Form => HtmlFormControls.FormOwner(element);
         public bool WillValidate => HtmlFormControls.WillValidate(element);
         public string ValidationMessage => HtmlFormControls.ValidationMessage(element);
