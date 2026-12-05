@@ -265,6 +265,33 @@ public sealed class ModuleGraphFetchTests
         graph.Reported.Should().BeEmpty();
     }
 
+    [TestMethod]
+    public void A_load_after_a_cancelled_load_fetches_a_module_that_had_failed()
+    {
+        // The loader takes results in the order they finish, so it has seen
+        // the failure of 'late' before it parses 'mid' and starts 'trigger'.
+        using var cancellation = new CancellationTokenSource();
+        var graph = new Graph
+        {
+            ["main"] = "import 'late'; import 'mid'; report('main');",
+            ["mid"] = "import 'trigger'; report('mid');",
+            ["trigger"] = "report('trigger');",
+        };
+        graph.Runtime.AbortToken = cancellation.Token;
+        graph.Host.Unavailable.Add("late");
+        graph.Host.OnStart["trigger"] = cancellation.Cancel;
+        var cancelled = () => graph.Load("main");
+        cancelled.Should().Throw<OperationCanceledException>();
+        graph.Runtime.AbortToken = CancellationToken.None;
+        graph.Host.OnStart.Clear();
+        graph.Host.Unavailable.Remove("late");
+        graph.Host.Modules["late"] = "report('late');";
+
+        graph.Load("main");
+
+        graph.Reported.Should().Equal("late", "trigger", "mid", "main");
+    }
+
     /// <summary>A runtime, a loader and a <see cref="GatedHost"/>. The indexer
     /// adds a module source by specifier.</summary>
     private sealed class Graph
@@ -336,6 +363,9 @@ public sealed class ModuleGraphFetchTests
 
         /// <summary>Specifiers that resolve but whose fetch throws.</summary>
         public Dictionary<string, Exception> Faults { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Runs on the loader's thread when the named fetch starts.</summary>
+        public Dictionary<string, Action> OnStart { get; } = new(StringComparer.Ordinal);
 
         public IReadOnlyList<string> Fetched
         {
@@ -411,6 +441,11 @@ public sealed class ModuleGraphFetchTests
             }
 
             Signal(_started, fetch).TrySetResult();
+            if (OnStart.TryGetValue(fetch, out var onStart))
+            {
+                onStart();
+            }
+
             try
             {
                 if (_gates.TryGetValue(fetch, out var gate))

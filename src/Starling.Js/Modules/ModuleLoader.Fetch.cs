@@ -35,6 +35,13 @@ public sealed partial class ModuleLoader
 
             abortToken.ThrowIfCancellationRequested();
         }
+        catch
+        {
+            // No walk follows an abandoned fetch, so nothing would consume
+            // these and the next load would rethrow them without fetching.
+            _loadFailures.Clear();
+            throw;
+        }
         finally
         {
             // Only an abnormal exit leaves fetches pending. Their results are
@@ -104,13 +111,7 @@ public sealed partial class ModuleLoader
             }
 
             task.ContinueWith(
-                finished =>
-                {
-                    // Reading the exception marks it observed for a fetch that
-                    // finishes after the load gave up waiting.
-                    _ = finished.Exception;
-                    Post(key, finished);
-                },
+                finished => Post(key, finished),
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
@@ -118,6 +119,9 @@ public sealed partial class ModuleLoader
 
         private void Post(ModuleKey key, Task<ModuleContent> task)
         {
+            // Reading the exception marks it observed, for a fetch that the
+            // load stops waiting for before it takes the result.
+            _ = task.Exception;
             lock (_completed)
             {
                 _completed.Enqueue((key, task));
