@@ -233,6 +233,12 @@ internal sealed partial class ImageFetcher
                 var image = _scheduled[0];
                 _scheduled.RemoveAt(0);
                 _scheduledSet.Remove(image);
+                // An image adopted into an inert document, such as template contents, does not load.
+                if (!ReferenceEquals(image.OwnerDocument, _document))
+                {
+                    continue;
+                }
+
                 switch (HtmlImageElements.RunUpdate(image, _environment))
                 {
                     case ImageUpdate.FireError:

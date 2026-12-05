@@ -590,4 +590,112 @@ public sealed class DynamicImageLoadTests
         Pixel(frame, 10, 30).Should().Be("255,0,0", "the displayed image stays");
         server.Hits("/keep.svg").Should().Be(1, "a displayed image is never released and fetched again");
     }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-move", "4.2.3")]
+    public async Task Moving_an_image_keeps_its_request()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/a.svg", 6, 6, "red");
+        server.Svg("/b.svg", 7, 7, "red");
+        server.Hold("/b.svg");
+        server.Page("/page", """
+            <div id=one><img id=done src="/a.svg"><img id=loading></div><div id=two></div><p id=out>waiting</p>
+            <script>
+              var loads = 0;
+              var done = document.getElementById('done');
+              var loading = document.getElementById('loading');
+              loading.onload = function () {
+                loads++;
+                document.getElementById('out').textContent = [loads, done.complete, done.naturalWidth, loading.naturalWidth].join('|');
+              };
+              document.addEventListener('click', function () {
+                loading.src = '/b.svg';
+                Promise.resolve().then(function () {
+                  var two = document.getElementById('two');
+                  two.moveBefore(done, null);
+                  two.moveBefore(loading, null);
+                });
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        await server.Requested("/b.svg").WaitAsync(TimeSpan.FromSeconds(10));
+        await session.AdvanceAsync();
+        server.Release("/b.svg");
+
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("1|true|6|7");
+        server.Hits("/a.svg").Should().Be(1);
+        server.Hits("/b.svg").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", UpdateImageData, "4.8.4.3.4")]
+    public async Task Images_from_document_write_and_setHTMLUnsafe_load_and_inert_documents_do_not_fetch()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/written.svg", 3, 3, "red");
+        server.Svg("/unsafe.svg", 4, 4, "red");
+        server.Svg("/parsed.svg", 5, 5, "red");
+        server.Svg("/template.svg", 6, 6, "red");
+        server.Page("/page", """
+            <div id=host></div><p id=out>waiting</p>
+            <script>
+              var seen = [];
+              function done(e) {
+                seen.push(e.target.getAttribute('data-k') + ':' + e.type + ':' + e.target.naturalWidth);
+                if (seen.length === 2) { document.getElementById('out').textContent = seen.sort().join(' '); }
+              }
+              document.addEventListener('load', done, true);
+              document.addEventListener('error', done, true);
+              document.write('<img data-k=written src="/written.svg">');
+              document.addEventListener('click', function () {
+                document.getElementById('host').setHTMLUnsafe('<img data-k=unsafe src="/unsafe.svg">');
+                Document.parseHTMLUnsafe('<img src="/parsed.svg">');
+                var t = document.createElement('template');
+                t.innerHTML = '<img src="/template.svg">';
+                t.content.firstChild.cloneNode();
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("unsafe:load:4 written:load:3");
+        server.Hits("/parsed.svg").Should().Be(0);
+        server.Hits("/template.svg").Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/custom-elements.html#customized-built-in-element", "4.13.1")]
+    public async Task Customized_built_in_images_keep_their_request_through_upgrade_and_clone()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/c.svg", 9, 9, "red");
+        server.Page("/page", """
+            <img is="x-img" id=i src="/c.svg"><p id=out>waiting</p>
+            <script>
+              var img = document.getElementById('i');
+              img.onload = function () {
+                customElements.define('x-img', class extends HTMLImageElement {}, { extends: 'img' });
+                var clone = img.cloneNode();
+                clone.onload = function () {
+                  document.getElementById('out').textContent = [img instanceof HTMLImageElement, img.complete, img.naturalWidth,
+                    clone.getAttribute('is'), clone.naturalWidth].join('|');
+                };
+              };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("true|true|9|x-img|9");
+        server.Hits("/c.svg").Should().Be(1);
+    }
 }
