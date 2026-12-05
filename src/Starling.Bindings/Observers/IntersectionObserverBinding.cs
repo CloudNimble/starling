@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Starling.Css.Geometry;
 using Starling.Dom;
 using Starling.Js.Runtime;
 using Starling.Js.Hosting;
@@ -89,7 +90,6 @@ public static class IntersectionObserverBinding
         IntersectionObservationBindings.Install(realm);
         realm.IntersectionObserverConstructor = realm.GlobalObject.Get("IntersectionObserver").AsObject;
         realm.IntersectionObserverPrototype = IdlInterfaces.ExistingPrototype(realm, "IntersectionObserver");
-        realm.IntersectionObserverEntryPrototype = new JsObject(realm.ObjectPrototype);
     }
 
     /// <summary>True when at least one observed target has an undelivered
@@ -227,26 +227,27 @@ public static class IntersectionObserverBinding
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            batch[i] = JsValue.Object(BuildEntry(realm, e.Target, e.Intersecting, e.Ratio, e.Bounds, e.Intersection, e.RootBounds));
+            batch[i] = BuildEntry(realm, e.Target, e.Intersecting, e.Ratio, e.Bounds, e.Intersection, e.RootBounds);
         }
         callback.InvokeAndReport(IdlInterfaces.Wrap(realm, observer), batch, observer);
         return true;
     }
-    private static JsObject BuildEntry(JsRealm realm, Element target, bool intersecting, double ratio,
+    private static JsValue BuildEntry(JsRealm realm, Element target, bool intersecting, double ratio,
         LayoutRect bounds, LayoutRect inter, LayoutRect root)
     {
-        var entry = new JsObject(realm.IntersectionObserverEntryPrototype ?? realm.ObjectPrototype);
-        Data(entry, "target", JsValue.Object(DomWrappers.Wrap(realm, target)));
-        Data(entry, "isIntersecting", JsValue.Boolean(intersecting));
-        Data(entry, "intersectionRatio", JsValue.Number(ratio));
-        Data(entry, "boundingClientRect", GeometryBindings.WrapReadOnlyRect(realm, bounds));
-        Data(entry, "intersectionRect", GeometryBindings.WrapReadOnlyRect(realm, inter));
-        Data(entry, "rootBounds", GeometryBindings.WrapReadOnlyRect(realm, root));
-        Data(entry, "time", JsValue.Number(0));
-        return entry;
+        GeometryBindings.InstallWindow(realm);
+        return IdlInterfaces.Wrap(realm, new IntersectionObserverEntry
+        {
+            Time = 0,
+            RootBounds = ToRect(root),
+            BoundingClientRect = ToRect(bounds),
+            IntersectionRect = ToRect(inter),
+            IsIntersecting = intersecting,
+            IsVisible = false,
+            IntersectionRatio = ratio,
+            Target = target,
+        });
     }
 
-    private static void Data(JsObject o, string name, JsValue value)
-        => o.DefineOwnProperty(name,
-            PropertyDescriptor.Data(value, writable: false, enumerable: true, configurable: false));
+    private static DomRectReadOnly ToRect(LayoutRect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
 }

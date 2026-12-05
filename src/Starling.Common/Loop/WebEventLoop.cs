@@ -18,6 +18,9 @@ public sealed class WebEventLoop
     // next frame, and a callback cancelled during the run does not run.
     private readonly List<int> _animationOrder = [];
     private readonly Dictionary<int, Action<double>> _animationCallbacks = [];
+    // HTML "update the rendering" steps that run once, before the animation
+    // frame callbacks of the next frame.
+    private readonly List<Action> _renderingSteps = new();
     // requestIdleCallback §4: requests wait in the first list and move to the
     // second when an idle period starts, so a request made by an idle callback
     // waits for the next period.
@@ -67,7 +70,9 @@ public sealed class WebEventLoop
     }
     public int PendingTimerCount => _liveTimers.Count;
     public int PendingMicrotaskCount => _microtasks.Count;
-    public int PendingAnimationFrameCount => _animationCallbacks.Count;
+    /// <summary>Animation frame callbacks and rendering steps that wait for
+    /// the next frame.</summary>
+    public int PendingAnimationFrameCount => _animationCallbacks.Count + _renderingSteps.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
 
     /// <summary>The HTML "update animations and send events" step of each
@@ -159,6 +164,15 @@ public sealed class WebEventLoop
         _animationOrder.Add(id);
         _animationCallbacks.Add(id, callback);
         return id;
+    }
+
+    /// <summary>Run <paramref name="step"/> once in the next
+    /// <see cref="RunFrame(long)"/>, before that frame's animation frame
+    /// callbacks, as a step of HTML "update the rendering".</summary>
+    public void QueueRenderingStep(Action step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        _renderingSteps.Add(step);
     }
 
     /// <summary>Cancel a pending rAF callback by handle, including one that
@@ -253,10 +267,23 @@ public sealed class WebEventLoop
         _nowMs = nowMs;
         RunTimedOutIdleCallbacks();
 
+        // HTML "update the rendering": update animations and send events, then
+        // run the fullscreen steps, then the animation frame callbacks.
         if (UpdateAnimations is { } updateAnimations)
         {
             updateAnimations(nowMs);
             DrainMicrotasks();
+        }
+
+        if (_renderingSteps.Count > 0)
+        {
+            var steps = _renderingSteps.ToArray();
+            _renderingSteps.Clear();
+            foreach (var step in steps)
+            {
+                step();
+                DrainMicrotasks();
+            }
         }
 
         if (_animationOrder.Count > 0)

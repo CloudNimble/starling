@@ -14,6 +14,7 @@ internal sealed class IdlLegacyObject<T> : IdlInterfaces.PlatformObject where T 
     {
         _model = model;
         _properties = properties;
+        IsHTMLDDA = properties.IsHTMLDDA;
 
         // An index hides a prototype property of the same name, and so does a
         // supported name of a [LegacyOverrideBuiltIns] interface. Any other
@@ -33,6 +34,9 @@ internal sealed class IdlLegacyObject<T> : IdlInterfaces.PlatformObject where T 
     {
         /// <summary>[LegacyOverrideBuiltIns]: only own properties hide a named property.</summary>
         public bool OverrideBuiltIns { get; init; }
+
+        /// <summary>HTML §2.6.2.1: the wrapper has [[IsHTMLDDA]], as <c>document.all</c> does.</summary>
+        public bool IsHTMLDDA { get; init; }
 
         internal IdlLegacyObject<T> Wrap(JsRealm realm, JsObject prototype, T target) => new(realm, prototype, target, this);
     }

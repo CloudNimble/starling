@@ -1,0 +1,16 @@
+{
+  "name": "Fullscreen",
+  "interfaces": [],
+  "extensions": [
+    { "interface": "Element", "members": ["requestFullscreen"] },
+    { "interface": "Document", "members": ["fullscreenEnabled", "fullscreen", "exitFullscreen", "fullscreenElement"] },
+    { "interface": "ShadowRoot", "members": ["fullscreenElement"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "Element.requestFullscreen",
+    "Document.fullscreenEnabled", "Document.fullscreen", "Document.exitFullscreen", "Document.fullscreenElement",
+    "ShadowRoot.fullscreenElement"
+  ],
+  "notImplemented": []
+}

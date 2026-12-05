@@ -151,6 +151,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // Frame windows have no storage partition of their own yet, so they get no indexedDB.
         _indexedDb = parent is null ? IndexedDbBinding.Install(_runtime, options.WindowState) : null;
         IdleCallbackBindings.Install(_runtime, _loop);
+        FullscreenBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
         // runner shares the session's fetch delegate; it is registered before
@@ -163,6 +164,8 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
+        _abortToken = options.AbortToken;
+        Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
         Sessions.AddOrUpdate(_runtime.Realm, this);
         IFrameBinding.RegisterWindowFactory(_runtime.Realm, CreateFrameWindow);
     }
@@ -210,6 +213,71 @@ internal sealed class StarlingScriptSession : IScriptSession
         session.FireUnload();
         session.Dispose();
     }
+
+    private readonly CancellationToken _abortToken;
+
+    /// <summary>Runs the scripts that document.write markup inserts (HTML
+    /// §13.2.6.4.8) on this session's realm.</summary>
+    private Html.DynamicMarkupScriptHost CreateDynamicMarkupHost() => new()
+    {
+        RunInlineScript = script =>
+        {
+            if (!IsClassicJavascriptType(script))
+            {
+                return;
+            }
+
+            try
+            {
+                CustomElementsBinding.RunIsolated(_runtime.Realm,
+                    () => RunClassicScript(script.TextContent, "<written inline>", script));
+            }
+            catch (ScriptThrow ex)
+            {
+                StarlingTelemetry.Counter("engine.script.failed", 1);
+                StarlingScriptSessionLog.InjectedScriptError(_log, ex, "<written inline>");
+            }
+        },
+        RunBlockingExternalScript = script =>
+        {
+            if (IsClassicJavascriptType(script))
+            {
+                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
+            }
+        },
+        QueueExternalScript = script =>
+        {
+            if (IsClassicJavascriptType(script))
+            {
+                _dynamicRunner.EnqueueParserInserted(script);
+            }
+        },
+        EraseEventListenersAndHandlers = targets =>
+        {
+            foreach (var target in targets)
+            {
+                EventHandlers.Erase(target);
+            }
+
+            if (EventTargetBinding.ResolveHost(JsValue.Object(_runtime.Realm.GlobalObject)) is { } window)
+            {
+                EventHandlers.Erase(window);
+            }
+        },
+        // A document without a navigation context is not fully active.
+        UpdateUrlAndHistory = () => NavigationBindings.For(_document)?.UpdateUrlAndHistoryForOpen(),
+        ScriptCreatedParserFinished = () =>
+        {
+            // HTML §13.2.7 "the end": DOMContentLoaded and load are tasks.
+            _runtime.WithActiveVm(() => _document.UpdateReadiness(DocumentReadyState.Interactive));
+            _loop.SetTimeout(() => _runtime.WithActiveVm(() => WindowBinding.FireDomContentLoaded(_runtime)), 0);
+            _loop.SetTimeout(() => _runtime.WithActiveVm(() =>
+            {
+                _document.UpdateReadiness(DocumentReadyState.Complete);
+                WindowBinding.FireLoad(_runtime);
+            }), 0);
+        },
+    };
 
     public Action<ConsoleLevel, string> ConsoleSink
     {
@@ -334,6 +402,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _document.CurrentScript = null;
         _runtime.WithActiveVm(() =>
         {
+            using var module = Html.DynamicMarkupInsertion.For(_document).EnterExternalScript();
             try
             {
                 if (isInline)
@@ -979,6 +1048,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         ScriptSrcHook.Register(_runtime.Realm, null);
         _indexedDb?.Discard();
         _document.CustomElementHost = null;
+        Html.DynamicMarkupInsertion.For(_document).ScriptHost = null;
     }
 
     /// <summary>Render a thrown JS value for diagnostics, pulling

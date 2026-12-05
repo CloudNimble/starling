@@ -4,8 +4,12 @@
     { "name": "DOMParser", "implementation": "DomParser" },
     { "name": "XMLSerializer", "implementation": "DomXmlSerializer" }
   ],
-  "extensions": [],
+  "extensions": [
+    { "interface": "Document", "members": ["open", "close", "write", "writeln"] },
+    { "interface": "Element", "members": ["getHTML", "setHTMLUnsafe"] },
+    { "interface": "ShadowRoot", "members": ["getHTML", "setHTMLUnsafe"] }
+  ],
   "associatedDocumentConstructors": ["DOMParser"],
-  "escapeHatches": ["DOMParser.parseFromString"],
+  "escapeHatches": ["DOMParser.parseFromString", "Document.open", "Document.write", "Document.writeln", "Element.getHTML", "ShadowRoot.getHTML"],
   "notImplemented": []
 }
