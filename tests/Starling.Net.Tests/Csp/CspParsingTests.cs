@@ -147,6 +147,19 @@ public sealed class CspParsingTests
     }
 
     [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/webappsec-csp/#match-hosts", "6.7.2.10 host-part matching")]
+    public void An_ipv4_host_matches_only_a_source_that_names_the_same_address()
+    {
+        var list = Csp("img-src http://127.0.0.1:8080 *.0.0.1", "http://site.example/");
+
+        Matches(list, "http://127.0.0.1:8080/x.png").Should().BeTrue();
+        Matches(list, "http://127.1:8080/x.png").Should().BeTrue("the URL parser writes the address in dotted-decimal form");
+        Matches(list, "http://127.0.0.2:8080/x.png").Should().BeFalse();
+        Matches(list, "http://127.0.0.1:8081/x.png").Should().BeFalse();
+        Matches(list, "http://10.0.0.1/x.png").Should().BeFalse("a wildcard never matches an address");
+    }
+
+    [SpecFact]
     [Spec(Spec, MatchUrl, MatchSection)]
     public void Self_star_and_none_follow_their_rules()
     {

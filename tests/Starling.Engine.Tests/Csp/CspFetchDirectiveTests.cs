@@ -33,6 +33,24 @@ public sealed class CspFetchDirectiveTests
     }
 
     [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/webappsec-csp/#match-hosts", "6.7.2.10 host-part matching")]
+    public async Task An_img_src_that_names_an_ip_address_and_port_allows_only_that_server()
+    {
+        await using var page = CspTestServer.Start();
+        await using var allowed = CspTestServer.Start();
+        await using var other = CspTestServer.Start();
+        allowed.Serve("/a.png", new CspTestServer.Route("image/png", "x"));
+        other.Serve("/b.png", new CspTestServer.Route("image/png", "x"));
+        page.Page("/", $"<!doctype html><body><img src='{allowed.Origin}/a.png'><img src='{other.Origin}/b.png'>",
+            ("Content-Security-Policy", $"img-src {allowed.Origin}"));
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        allowed.Hits("/a.png").Should().Be(1);
+        other.Hits("/b.png").Should().Be(0);
+    }
+
+    [SpecFact]
     [Spec(Spec, FetchUrl, FetchSection)]
     public async Task Script_src_self_keeps_an_injected_external_script_from_loading_or_running()
     {

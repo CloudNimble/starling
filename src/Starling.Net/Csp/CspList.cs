@@ -553,13 +553,16 @@ public sealed class CspList
         };
     }
 
-    /// <summary>CSP §6.7.2.10 "host-part matching".</summary>
+    /// <summary>CSP §6.7.2.10 "host-part matching", which matches only
+    /// domains. As browsers do, an IPv4 address also matches a host-part that
+    /// names the same address, and no wildcard. An IPv6 address cannot be
+    /// written in a host-part, so it matches none.</summary>
     private static bool HostPartMatches(HostPattern pattern, StarlingUrl url)
     {
         var host = url.Host!;
         if (!IsDomain(url))
         {
-            return false;
+            return IsIPv4(url) && pattern is HostPattern.Exact exactAddress && host == exactAddress.Host;
         }
 
         return pattern switch
@@ -570,6 +573,10 @@ public sealed class CspList
             _ => false,
         };
     }
+
+    // The URL parser serializes an IPv4 host in dotted-decimal form.
+    private static bool IsIPv4(StarlingUrl url) =>
+        url.IsSpecial && url.Host is { Length: > 0 } host && host[0] != '[' && !IsDomain(url);
 
     // A special URL's host is a domain unless it is an IP address. Other URLs have opaque hosts.
     private static bool IsDomain(StarlingUrl url)
