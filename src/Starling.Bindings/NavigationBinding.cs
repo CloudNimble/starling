@@ -818,12 +818,12 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         var url = refresh.Url is null ? History.Reload() : Resolve(refresh.Url);
-        if (url is null)
+        if (url is null || url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        var delayMs = (int)Math.Min(int.MaxValue, refresh.Seconds * 1000L);
+        var delayMs = refresh.Seconds >= int.MaxValue / 1000 ? int.MaxValue : (int)refresh.Seconds * 1000;
         TimersBinding.TrySetTimeout(Realm, () =>
         {
             if (Navigation.IsFullyActive)

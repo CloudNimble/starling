@@ -69,10 +69,12 @@ public sealed class PageScripting : IDisposable
 
     internal bool TryNavigateToFragment(string url) => !_disposed && _session.TryNavigateToFragment(url);
 
-    internal void AbortOngoingNavigation()
+    // The page stays after its navigation failed: a later navigation fires beforeunload again.
+    internal void NavigationFailed()
     {
         if (!_disposed)
         {
+            _beforeUnloadFired = false;
             _session.AbortOngoingNavigation();
         }
     }

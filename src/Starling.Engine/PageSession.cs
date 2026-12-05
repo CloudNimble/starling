@@ -231,6 +231,7 @@ public sealed partial class PageSession : IAsyncDisposable
         LaidOutPage? loaded = null;
         var outgoing = _page;
         var outgoingDocument = _activeDocument;
+        var outgoingUnloaded = false;
         var document = new object();
         using var navigation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // HTML "checking if unloading is canceled": beforeunload fires first. There is no prompt to stay.
@@ -246,6 +247,7 @@ public sealed partial class PageSession : IAsyncDisposable
             {
                 HistoryForDocument = _ =>
                 {
+                    outgoingUnloaded = true;
                     outgoing?.Scripting?.Dispose();
                     return pending;
                 },
@@ -291,12 +293,12 @@ public sealed partial class PageSession : IAsyncDisposable
         finally
         {
             _loadingDocument = null;
-            if (outgoingDocument is not null)
+            if (outgoingDocument is not null && !outgoingUnloaded)
             {
-                // The load failed and the outgoing page stays. It can navigate again unless it already unloaded.
-                // HTML "navigate": a navigation that yields no document aborts the page's ongoing navigation.
+                // The load failed before a response arrived, so the outgoing page stays live. HTML "navigate": a
+                // navigation that yields no document aborts the page's ongoing navigation.
                 _activeDocument = outgoingDocument;
-                outgoing?.Scripting?.AbortOngoingNavigation();
+                outgoing?.Scripting?.NavigationFailed();
             }
 
             if (!ReferenceEquals(firstPaint, _page))
