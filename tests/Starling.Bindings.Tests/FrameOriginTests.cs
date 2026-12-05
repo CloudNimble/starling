@@ -127,6 +127,54 @@ public sealed class FrameOriginTests
     }
 
     [SpecFact]
+    [Spec(Html, "https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal", "2.7.3 StructuredSerializeInternal")]
+    public async Task A_cross_origin_window_resolves_as_a_plain_value_and_cannot_be_cloned()
+    {
+        await using var parentServer = await LocalServer.Start(_ => { });
+        await using var child = await LocalServer.Start(ctx => WriteHtml(ctx, "<p>child</p>"));
+        using var page = new LoopbackPage(parentServer.BaseUrl + "/");
+        LoadFrame(page, child.BaseUrl + "/child.html", """
+            var w = frame.contentWindow;
+            var r = [
+                probe(function () { structuredClone(w); return 'cloned'; }),
+                probe(function () { postMessage(w, '*'); return 'posted'; }),
+                probe(function () { w.postMessage(w, '*'); return 'posted'; }),
+            ];
+            Promise.resolve(w).then(function (v) {
+                r.push(v === w);
+                return (async function () { return await w; })();
+            }).then(function (v) {
+                r.push(v === w);
+                log(r.join(','));
+            }, function (e) {
+                log(r.join(',') + ',' + e.name);
+            });
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("DataCloneError,DataCloneError,DataCloneError,true,true");
+    }
+
+    // Host code runs with no script on the stack, so nothing ambient names the caller.
+    [SpecFact]
+    [Spec(Html, "https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-to-a-javascript:-url", "7.4.2.3.3")]
+    public async Task A_cross_origin_location_set_with_no_running_script_does_not_run_a_javascript_url()
+    {
+        await using var parentServer = await LocalServer.Start(_ => { });
+        await using var child = await LocalServer.Start(ctx => WriteHtml(ctx, "<p>child</p>"));
+        using var page = new LoopbackPage(parentServer.BaseUrl + "/");
+        var frame = LoadFrame(page, child.BaseUrl + "/child.html", "window.w = frame.contentWindow; log('loaded');");
+        await page.PumpUntilLogged(1);
+        var location = WindowBinding.ActiveRealm(page.Document)!.GlobalObject.Get("w").AsObject.Get("location").AsObject;
+
+        location.Set("href", Js.Runtime.JsValue.String("javascript:document.documentElement.setAttribute('data-r', 'ran')"));
+        await page.PumpFor(200);
+
+        ChildResult(frame).Should().BeNull();
+    }
+
+    [SpecFact]
     [Spec(Html, "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-window-postmessage", "9.3.3 Posting messages")]
     public async Task A_parent_posts_to_a_cross_origin_frame_with_its_own_origin()
     {

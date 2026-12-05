@@ -27,7 +27,9 @@
     { "name": "CommandEvent", "implementation": "CommandEvent" },
     { "name": "ProgressEvent", "implementation": "ProgressEvent" },
     { "name": "AnimationPlaybackEvent", "implementation": "AnimationPlaybackEvent" },
-    { "name": "ContentVisibilityAutoStateChangeEvent", "implementation": "ContentVisibilityAutoStateChangeEvent" }
+    { "name": "ContentVisibilityAutoStateChangeEvent", "implementation": "ContentVisibilityAutoStateChangeEvent" },
+    { "name": "TextEvent", "implementation": "TextEvent" },
+    { "name": "StorageEvent", "implementation": "StorageEvent" }
   ],
   "extensions": [
     { "interface": "Event", "members": ["type", "target", "srcElement", "currentTarget", "bubbles", "cancelable", "composed", "defaultPrevented", "isTrusted", "initEvent", "preventDefault", "stopPropagation", "stopImmediatePropagation"] }
@@ -53,7 +55,8 @@
     "PageRevealEvent.constructor", "PageRevealEvent.viewTransition",
     "PageSwapEvent.constructor", "PageSwapEvent.activation", "PageSwapEvent.viewTransition",
     "ToggleEvent.constructor", "CommandEvent.constructor", "ProgressEvent.constructor",
-    "AnimationPlaybackEvent.constructor", "AnimationPlaybackEvent.currentTime", "AnimationPlaybackEvent.timelineTime", "ContentVisibilityAutoStateChangeEvent.constructor"
+    "AnimationPlaybackEvent.constructor", "AnimationPlaybackEvent.currentTime", "AnimationPlaybackEvent.timelineTime", "ContentVisibilityAutoStateChangeEvent.constructor",
+    "StorageEvent.constructor", "TextEvent.initTextEvent"
   ],
   "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation", "MouseEvent.layerX", "MouseEvent.layerY"]
 }

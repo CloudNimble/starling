@@ -20,6 +20,7 @@ internal static class CustomElementsBinding
     public static void Install(JsRuntime runtime, Document document)
     {
         var realm = runtime.Realm;
+        FormDataEventBindings.InstallHandler(document);
         if (Registries.TryGetValue(realm, out var existing))
         {
             existing.Attach(document);
@@ -32,6 +33,7 @@ internal static class CustomElementsBinding
         PopoverBindings.Install(realm);
         DialogBindings.Install(realm);
         CommandBindings.Install(realm);
+        FormDataEventBindings.Install(realm);
 
         var proto = new JsObject(realm.ObjectPrototype);
         var ctor = new JsNativeFunction(realm, "CustomElementRegistry", 0, (_, _) =>

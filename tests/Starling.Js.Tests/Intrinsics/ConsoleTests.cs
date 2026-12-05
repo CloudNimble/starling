@@ -20,7 +20,7 @@ public class ConsoleTests
         globalDesc.Value.Enumerable.Should().BeFalse();
         globalDesc.Value.Configurable.Should().BeTrue();
 
-        foreach (var name in new[] { "log", "info", "warn", "error", "debug", "dir", "table", "time", "timeEnd", "count", "countReset", "group", "groupCollapsed", "groupEnd", "trace", "assert", "clear" })
+        foreach (var name in new[] { "log", "info", "warn", "error", "debug", "dir", "table", "dirxml", "time", "timeLog", "timeEnd", "count", "countReset", "group", "groupCollapsed", "groupEnd", "trace", "assert", "clear" })
         {
             var desc = console.AsObject.GetOwnPropertyDescriptor(name);
             desc.Should().NotBeNull(name);
@@ -146,6 +146,25 @@ public class ConsoleTests
         capture.Should().ContainSingle();
         capture[0].Level.Should().Be(ConsoleLevel.Info);
         capture[0].Message.Should().MatchRegex(@"^load: \d+(\.\d+)?ms$");
+    }
+
+    [TestMethod]
+    public void TimeLog_reports_a_running_timer_with_data_and_keeps_it()
+    {
+        var capture = Run(@"
+            console.timeLog('none');
+            console.time('load');
+            console.timeLog('load', 'step', 2);
+            console.timeEnd('load');
+            console.dirxml('x', 1);
+        ");
+
+        capture.Should().HaveCount(4);
+        capture[0].Should().Be((ConsoleLevel.Warn, "none: no such label"));
+        capture[1].Level.Should().Be(ConsoleLevel.Log);
+        capture[1].Message.Should().MatchRegex(@"^load: \d+(\.\d+)?ms step 2$");
+        capture[2].Message.Should().MatchRegex(@"^load: \d+(\.\d+)?ms$");
+        capture[3].Should().Be((ConsoleLevel.Log, "x 1"));
     }
 
     [TestMethod]

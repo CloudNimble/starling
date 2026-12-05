@@ -448,12 +448,17 @@ public static class SelectorMatcher
             },
             "disabled" => element.IsFormAssociatedCustomElement ? HtmlFormControls.IsActuallyDisabled(element) : element.HasAttribute("disabled"),
             "enabled" => element.IsFormAssociatedCustomElement ? !HtmlFormControls.IsActuallyDisabled(element) : !element.HasAttribute("disabled") && IsFormElement(element),
-            "required" => element.HasAttribute("required"),
-            "optional" => !element.HasAttribute("required") && IsFormElement(element),
-            "placeholder-shown" => element.HasAttribute("placeholder") &&
-                string.IsNullOrEmpty(element.GetAttribute("value")),
-            "read-only" => IsReadOnly(element),
-            "read-write" => !IsReadOnly(element) && IsEditable(element),
+            "required" => HtmlFormControls.MatchesRequired(element),
+            "optional" => HtmlFormControls.MatchesOptional(element),
+            "placeholder-shown" => HtmlFormControls.MatchesPlaceholderShown(element),
+            "read-only" => !IsReadWrite(element),
+            "read-write" => IsReadWrite(element),
+            "valid" => HtmlFormControls.MatchesValid(element),
+            "invalid" => HtmlFormControls.MatchesInvalid(element),
+            "user-valid" => HtmlFormControls.MatchesUserValid(element),
+            "user-invalid" => HtmlFormControls.MatchesUserInvalid(element),
+            "in-range" => HtmlFormControls.MatchesInRange(element),
+            "out-of-range" => HtmlFormControls.MatchesOutOfRange(element),
             "indeterminate" => HtmlFormControls.MatchesIndeterminate(element),
             "default" => HtmlFormControls.IsDefault(element),
             "defined" => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,
@@ -468,7 +473,6 @@ public static class SelectorMatcher
             "popover-open" => HtmlPopover.IsOpen(element),
             "modal" => HtmlDialog.IsModal(element),
             // Stubs that parse but never match until state model lands:
-            "valid" or "invalid" or "user-valid" or "user-invalid" or "in-range" or "out-of-range" or
             "blank" or "autofill" or "fullscreen" or "picture-in-picture" or
             "playing" or "paused" or "muted" or "volume-locked" or "current" or "past" or "future" => false,
             _ => false,
@@ -882,21 +886,12 @@ public static class SelectorMatcher
     private static bool IsFormElement(Element element)
         => element.LocalName is "input" or "select" or "textarea" or "button" or "fieldset" or "option";
 
-    private static bool IsReadOnly(Element element)
+    // HTML §4.16.3: a mutable input or textarea, or an editable element.
+    private static bool IsReadWrite(Element element)
     {
-        if (element.LocalName is "input" or "textarea")
+        if (HtmlFormControls.IsMutableTextField(element) is { } mutable)
         {
-            return element.HasAttribute("readonly") || element.HasAttribute("disabled");
-        }
-        // Non-form, non-contenteditable elements are :read-only by default.
-        return !IsEditable(element);
-    }
-
-    private static bool IsEditable(Element element)
-    {
-        if (element.LocalName is "input" or "textarea")
-        {
-            return !element.HasAttribute("readonly") && !element.HasAttribute("disabled");
+            return mutable;
         }
 
         for (Element? cur = element; cur is not null; cur = ParentElement(cur))

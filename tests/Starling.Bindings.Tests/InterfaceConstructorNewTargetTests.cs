@@ -69,7 +69,6 @@ public sealed class InterfaceConstructorNewTargetTests
         ("Text", "'t'"),
         ("TextDecoder", ""),
         ("TextEncoder", ""),
-        ("TextEvent", "'x'"),
         ("ToggleEvent", "'x'"),
         ("Touch", "{ identifier: 1, target: document }"),
         ("TouchEvent", "'x'"),

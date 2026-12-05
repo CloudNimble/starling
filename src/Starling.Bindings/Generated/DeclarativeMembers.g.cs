@@ -672,7 +672,6 @@ internal static class DeclarativeMembersGenerated
             m.Bool("formNoValidate", "formnovalidate");
             m.Str("formTarget", "formtarget");
             m.Str("name", "name");
-            m.Enumerated("type", "type", ["submit", "reset", "button"], "submit", "submit", "submit");
             m.Str("value", "value");
             m.ElementRef("popoverTargetElement", "popovertarget");
             m.Enumerated("popoverTargetAction", "popovertargetaction", ["toggle", "show", "hide"], "toggle", "toggle", "toggle");
@@ -1037,6 +1036,7 @@ internal static class DeclarativeMembersGenerated
             m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.TokenList("blocking", "blocking");
             m.Bool("disabled", "disabled");
+            m.Enumerated("fetchPriority", "fetchpriority", ["high", "low", "auto"], "auto", "auto", "auto");
             m.Str("charset", "charset");
             m.Str("rev", "rev");
             m.Str("target", "target");
@@ -1196,7 +1196,9 @@ internal static class DeclarativeMembersGenerated
             m.Bool("defer", "defer");
             m.TokenList("blocking", "blocking");
             m.Enumerated("crossOrigin", "crossorigin", ["anonymous", "use-credentials"], null, "anonymous", "anonymous");
+            m.Enumerated("referrerPolicy", "referrerpolicy", ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"], "", "", "");
             m.Str("integrity", "integrity");
+            m.Enumerated("fetchPriority", "fetchpriority", ["high", "low", "auto"], "auto", "auto", "auto");
             m.Str("charset", "charset");
             m.Str("event", "event");
             m.Str("htmlFor", "for");
@@ -1300,7 +1302,9 @@ internal static class DeclarativeMembersGenerated
 
         if (m.Interface("HTMLTemplateElement"))
         {
+            m.Enumerated("shadowRootMode", "shadowrootmode", ["open", "closed"], "", "", "");
             m.Bool("shadowRootDelegatesFocus", "shadowrootdelegatesfocus");
+            m.Enumerated("shadowRootSlotAssignment", "shadowrootslotassignment", ["named", "manual"], "named", "named", "named");
             m.Bool("shadowRootClonable", "shadowrootclonable");
             m.Bool("shadowRootSerializable", "shadowrootserializable");
             m.Str("shadowRootCustomElementRegistry", "shadowrootcustomelementregistry");

@@ -1,0 +1,12 @@
+{
+  "name": "FormDataEvent",
+  "interfaces": [
+    { "name": "FormDataEvent", "implementation": "FormDataEvent" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "FormDataEvent.constructor", "FormDataEvent.formData"
+  ],
+  "notImplemented": []
+}
