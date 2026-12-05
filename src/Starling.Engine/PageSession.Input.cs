@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Globalization;
 using Starling.Common;
+using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Layout.Box;
@@ -9,7 +10,7 @@ namespace Starling.Engine;
 
 public sealed partial class PageSession
 {
-    private Element? _pointerTarget;
+    private Element? _hoverStyleTarget;
     private (double X, double Y, int ScrollVersion)? _lastPointerHit;
     private Element? _pressTarget;
     private ushort _heldButtons;
@@ -48,25 +49,27 @@ public sealed partial class PageSession
         => ReadAsync(() =>
         {
             UpdateHoverTarget(x, y);
-            if (_pointerTarget is { } target)
+            if (RequirePage().Style.InteractionContext?.HoveredElement is { } target)
             {
                 Dispatch(target, new MouseEvent("mousemove", new EventInit(Bubbles: true))
                 { ClientX = x, ClientY = y, Buttons = _heldButtons });
             }
-            Relayout();
+            RelayoutIfNeeded();
             return State();
         }, ct);
 
     private bool UpdateHoverTarget(double x, double y)
     {
         var target = Target(Hit(x, y).Box);
-        _lastPointerHit = (x, y, RequirePage().ScrollState.OffsetVersion);
-        if (target == _pointerTarget)
+        var page = RequirePage();
+        _lastPointerHit = (x, y, page.ScrollState.OffsetVersion);
+        var previous = page.Style.InteractionContext?.HoveredElement;
+        if (target == previous)
         {
             return false;
         }
 
-        if (_pointerTarget is { } previous)
+        if (previous is not null)
         {
             Dispatch(previous, new MouseEvent("mouseout", new EventInit(Bubbles: true))
             { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = target });
@@ -74,9 +77,15 @@ public sealed partial class PageSession
         if (target is not null)
         {
             Dispatch(target, new MouseEvent("mouseover", new EventInit(Bubbles: true))
-            { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = _pointerTarget });
+            { ClientX = x, ClientY = y, Buttons = _heldButtons, RelatedTarget = previous });
         }
-        _pointerTarget = target;
+
+        page.Style.InteractionContext = new SelectorMatchContext
+        {
+            HoveredElement = target,
+            FocusedElement = page.Document.FocusedElement,
+        };
+        _hoverStyleTarget = page.Style.HoverStyleTarget(target);
         return true;
     }
 

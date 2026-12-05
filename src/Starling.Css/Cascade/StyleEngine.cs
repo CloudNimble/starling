@@ -135,6 +135,11 @@ public sealed class StyleEngine
     /// <summary>Whether any selector uses <c>:empty</c>.</summary>
     public bool UsesEmpty => Dependencies.UsesEmpty;
 
+    /// <summary>The closest inclusive ancestor whose <c>:hover</c> state an attached selector
+    /// can read, or null if none. Equal targets imply equal hover matches for unchanged rules and DOM.</summary>
+    public Element? HoverStyleTarget(Element? pointerTarget)
+        => pointerTarget is null ? null : Dependencies.HoverStyleTarget(pointerTarget);
+
     /// <summary>Resolver built from every <c>@counter-style</c> rule in the
     /// attached stylesheets (CSS Counter Styles 3 §3). Holds the predefined
     /// styles plus any author-defined ones. Use

@@ -57,6 +57,8 @@ internal sealed class SelectorDependencies
     private readonly HashSet<string> _hasPseudoClasses = new(StringComparer.Ordinal);
     private readonly HashSet<string> _siblingPseudoClasses = new(StringComparer.Ordinal);
     private readonly List<HasDependency> _has = [];
+    private readonly List<ComplexSelector> _hoverPrefixes = [];
+    private static readonly SelectorMatchContext s_staticContext = new();
     private bool _nestedHas;
 
     /// <summary>One <c>:has()</c> and the compound that holds it, which every
@@ -101,8 +103,30 @@ internal sealed class SelectorDependencies
         _hasPseudoClasses.UnionWith(other._hasPseudoClasses);
         _siblingPseudoClasses.UnionWith(other._siblingPseudoClasses);
         _has.AddRange(other._has);
+        _hoverPrefixes.AddRange(other._hoverPrefixes);
         _nestedHas |= other._nestedHas;
         UsesEmpty |= other.UsesEmpty;
+    }
+
+    public Element? HoverStyleTarget(Element target)
+    {
+        if (_hoverPrefixes.Count != 0)
+        {
+            // Above the first match, every remaining hovered ancestor is shared
+            // by all pointer targets with this same match.
+            for (Element? element = target; element is not null; element = element.ParentElement)
+            {
+                foreach (var prefix in _hoverPrefixes)
+                {
+                    if (SelectorMatcher.Matches(prefix, element, s_staticContext))
+                    {
+                        return element;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The elements whose style can change when the attribute
@@ -434,13 +458,14 @@ internal sealed class SelectorDependencies
                     }
                 }
 
-                WalkCompound(part.Compound, has, sibling);
+                WalkCompound(complex, i, has, sibling);
             }
         }
     }
 
-    private void WalkCompound(CompoundSelector compound, HasDependency? has, bool sibling)
+    private void WalkCompound(ComplexSelector complex, int partIndex, HasDependency? has, bool sibling)
     {
+        var compound = complex.Parts[partIndex].Compound;
         foreach (var simple in compound.SimpleSelectors)
         {
             switch (simple)
@@ -455,6 +480,10 @@ internal sealed class SelectorDependencies
                     break;
                 case PseudoClassSelector pseudo:
                     UsesEmpty |= pseudo.Name == "empty";
+                    if (pseudo.Name == "hover")
+                    {
+                        _hoverPrefixes.Add(HoverPrefix(complex, partIndex));
+                    }
                     Add(pseudo.Name, has is not null, sibling, _hasPseudoClasses, _siblingPseudoClasses);
                     switch (pseudo.Argument)
                     {
@@ -475,6 +504,25 @@ internal sealed class SelectorDependencies
                     break;
             }
         }
+    }
+
+    // For `.menu a:hover + span`, only a hovered `.menu a` can change the match.
+    // Ignore other pseudos, including scope-dependent ones such as :host. A
+    // shorter prefix can cause extra layout, but cannot hide a hover change.
+    private static ComplexSelector HoverPrefix(ComplexSelector selector, int index)
+    {
+        static bool IsStatic(SimpleSelector simple) => simple is not (PseudoClassSelector or PseudoElementSelector);
+
+        var start = index;
+        while (start > 0 && selector.Parts[start - 1].Compound.SimpleSelectors.All(IsStatic))
+        {
+            start--;
+        }
+
+        var parts = selector.Parts.Skip(start).Take(index - start + 1).ToArray();
+        var subject = parts[^1];
+        parts[^1] = subject with { Compound = new CompoundSelector(subject.Compound.SimpleSelectors.Where(IsStatic).ToArray()) };
+        return new ComplexSelector(parts);
     }
 
     private static void Add(string name, bool inHas, bool sibling, HashSet<string> hasNames, HashSet<string> siblingNames)

@@ -33,7 +33,7 @@ public sealed partial class PageSession
 
     /// <summary>
     /// False only when the next <see cref="RenderAsync"/> would return the same pixels as the last one.
-    /// True after a navigation, resize, scale change, scroll, focus or hover change, DOM change outside
+    /// True after a navigation, resize, scale change, scroll, focus or style-relevant hover change, DOM change outside
     /// unrendered elements such as <c>title</c> and <c>script</c>, or while an animation or transition
     /// runs. An attribute write counts as a DOM change only when
     /// <see cref="Document.AttributeAffectsRendering"/> holds for it. A script that runs every frame
@@ -69,9 +69,9 @@ public sealed partial class PageSession
         => new()
         {
             Document = page.Document,
-            DomVersion = page.Document.RenderInvalidationVersion,
+            DomVersion = page.Document.LayoutInvalidationVersion,
             Focused = page.Document.FocusedElement,
-            Hovered = _pointerTarget,
+            Hovered = _hoverStyleTarget,
             Viewport = _options.Viewport,
             FontVersion = page.WebFonts.Version,
             AnimationTimeMs = _engine.HasActiveAnimations(page) ? _frameTimeMs : null,

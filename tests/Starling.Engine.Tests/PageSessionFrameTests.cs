@@ -170,6 +170,90 @@ public sealed class PageSessionFrameTests
     }
 
     [SpecFact]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    public async Task Only_entering_or_leaving_a_hover_rule_marks_the_frame_dirty()
+    {
+        using var files = new Pages();
+        var url = files.Write("hover-scope.html", """
+            <title>start</title><style>body{margin:0}a,i{display:block}i{height:10px}a{background:red}
+            .menu a:hover{background:blue}</style>
+            <a><i id=plain></i></a><div class=menu><a><i id=upper></i><i id=lower></i></a></div>
+            <script>document.addEventListener('mouseover', e => document.title = e.target.id);</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        await RenderAsync(session);
+
+        (await session.MoveAsync(5, 5)).Title.Should().Be("plain");
+        (await session.NeedsRenderAsync()).Should().BeFalse("this link is outside .menu");
+        (await session.MoveAsync(5, 15)).Title.Should().Be("upper");
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var entered = await session.RenderAsync();
+        entered.GetPixel(5, 25).Should().Be(Blue);
+
+        (await session.MoveAsync(5, 25)).Title.Should().Be("lower");
+        await session.AdvanceAsync(16);
+        (await session.NeedsRenderAsync()).Should().BeFalse("both children hover the same link");
+        (await session.MoveAsync(5, 5)).Title.Should().Be("plain");
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var left = await session.RenderAsync();
+        left.GetPixel(5, 25).Should().Be(Red);
+    }
+
+    [TestMethod]
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-hover-pseudo", "9.1")]
+    [DataRow(".hit:hover + #indicator::before")]
+    [DataRow(".hit:has(> i:hover) + #indicator")]
+    [DataRow("#indicator:nth-child(2 of :hover, #indicator)")]
+    public async Task Hover_can_change_a_siblings_pixels(string selector)
+    {
+        using var files = new Pages();
+        var url = files.Write("hover-sibling.html", $$"""
+            <style>body{margin:0}.hit,i{display:block;width:30px;height:10px}
+            #indicator{height:12px;background:red}#indicator::before{content:'';display:block;height:12px}
+            @media (min-width:1px){ {{selector}} {background:blue} }</style>
+            <main><div class=hit><i></i></div><div id=indicator></div></main>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        using var before = await session.RenderAsync();
+        before.GetPixel(5, 15).Should().Be(Red);
+
+        await session.MoveAsync(5, 5);
+        using var entered = await session.RenderAsync();
+        entered.GetPixel(5, 15).Should().Be(Blue);
+        await session.MoveAsync(70, 5);
+        using var left = await session.RenderAsync();
+        left.GetPixel(5, 15).Should().Be(Red);
+    }
+
+    [TestMethod]
+    [DataRow("mouseover", "document.querySelector('#box').style.backgroundColor = 'blue'")]
+    [DataRow("mousemove", "document.styleSheets[0].insertRule('#box:hover { background-color:blue }', 2)")]
+    public async Task Pointer_handlers_can_change_the_frame_without_an_existing_hover_rule(string type, string change)
+    {
+        using var files = new Pages();
+        var url = files.Write("hover-handler.html", $$"""
+            <style>body{margin:0}#box{height:30px;background:red}</style><div id=box></div>
+            <script>document.querySelector('#box').addEventListener('{{type}}', () => { {{change}}; });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 60), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(0);
+        using var before = await session.RenderAsync();
+        before.GetPixel(5, 5).Should().Be(Red);
+        await session.MoveAsync(5, 5);
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.GetPixel(5, 5).Should().Be(Blue);
+        await session.MoveAsync(5, 45);
+        using var left = await session.RenderAsync();
+        left.GetPixel(5, 5).Should().Be(type == "mousemove" ? Red : Blue);
+    }
+
+    [SpecFact]
     [Spec("css-position-3", "https://drafts.csswg.org/css-position-3/#stickypos-insets", "3.4")]
     public async Task Nested_scroll_pins_sticky_content_to_its_scroller_and_fixed_content_to_the_viewport()
     {

@@ -102,16 +102,13 @@ public sealed partial class PageSession : IAsyncDisposable
                 page.Viewport.Width, page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
             _engine.PrepareAnimationFrame(page, _frameTimeMs);
-            if (CurrentLayoutInputs(page) != _laidOutInputs)
-            {
-                Relayout();
-            }
+            RelayoutIfNeeded();
 
             // Hit-test after any reflow from a scroll callback: it can move the box under the pointer.
             if (_lastPointerHit is { } hit && hit.ScrollVersion != scrollState.OffsetVersion
                 && UpdateHoverTarget(hit.X, hit.Y))
             {
-                Relayout();
+                RelayoutIfNeeded();
             }
             return State();
         }, ct);
@@ -184,7 +181,7 @@ public sealed partial class PageSession : IAsyncDisposable
             _history = pending;
             _clock.Restart();
             _frameTimeMs = 0;
-            _pointerTarget = null;
+            _hoverStyleTarget = null;
             _lastPointerHit = null;
             _pressTarget = null;
             _engine.PrepareAnimationFrame(_page, 0);
@@ -219,6 +216,14 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private LaidOutPage RequirePage() => _page ?? throw new NoPageLoadedException();
 
+    private void RelayoutIfNeeded()
+    {
+        if (CurrentLayoutInputs(RequirePage()) != _laidOutInputs)
+        {
+            Relayout();
+        }
+    }
+
     private void Relayout()
     {
         var old = RequirePage();
@@ -229,7 +234,7 @@ public sealed partial class PageSession : IAsyncDisposable
         };
         old.Style.InteractionContext = new SelectorMatchContext
         {
-            HoveredElement = _pointerTarget,
+            HoveredElement = old.Style.InteractionContext?.HoveredElement,
             FocusedElement = old.Document.FocusedElement,
         };
         _engine.PrepareAnimationFrame(old, _frameTimeMs);
@@ -238,6 +243,8 @@ public sealed partial class PageSession : IAsyncDisposable
         _page = old.Relayout(root, old.Style, viewport);
         AdoptScriptLayout();
         old.Dispose();
+        // A DOM or stylesheet edit can change which hovered ancestor a rule reads.
+        _hoverStyleTarget = _page.Style.HoverStyleTarget(_page.Style.InteractionContext?.HoveredElement);
         _laidOutInputs = CurrentLayoutInputs(_page);
     }
 
