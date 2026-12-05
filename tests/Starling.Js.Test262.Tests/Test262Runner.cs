@@ -92,16 +92,16 @@ public sealed class Test262Runner
             catch { return null; }
         }
 
-        public string? FetchSource(string resolvedUrl)
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken)
         {
-            try { return File.Exists(resolvedUrl) ? File.ReadAllText(resolvedUrl) : null; }
-            catch { return null; }
+            try { return Task.FromResult<string?>(File.Exists(resolvedUrl) ? File.ReadAllText(resolvedUrl) : null); }
+            catch { return Task.FromResult<string?>(null); }
         }
 
-        public byte[]? FetchBytes(string resolvedUrl)
+        public Task<byte[]?> FetchBytesAsync(string resolvedUrl, CancellationToken cancellationToken)
         {
-            try { return File.Exists(resolvedUrl) ? File.ReadAllBytes(resolvedUrl) : null; }
-            catch { return null; }
+            try { return Task.FromResult<byte[]?>(File.Exists(resolvedUrl) ? File.ReadAllBytes(resolvedUrl) : null); }
+            catch { return Task.FromResult<byte[]?>(null); }
         }
     }
 

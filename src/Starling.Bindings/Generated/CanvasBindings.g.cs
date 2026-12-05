@@ -806,7 +806,7 @@ internal static partial class CanvasBindings
             var self = IdlMarshal.Receiver<OffscreenCanvas>(realm, thisValue, "OffscreenCanvas", "transferToImageBitmap");
             return IdlInterfaces.Wrap(realm, self.TransferToImageBitmap());
         });
-        IdlInterfaces.Operation(realm, prototype, "convertToBlob", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "convertToBlob", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<OffscreenCanvas>(realm, thisValue, "OffscreenCanvas", "convertToBlob");
             return OffscreenCanvasConvertToBlob(realm, self, args);
@@ -1395,7 +1395,7 @@ internal static partial class CanvasBindings
     private static void InstallWindow(JsRealm realm)
     {
         var prototype = realm.GlobalObject;
-        IdlInterfaces.Operation(realm, prototype, "createImageBitmap", 1, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "createImageBitmap", 1, (thisValue, args) =>
         {
             IdlMarshal.RequireArguments(realm, args, 1, "Window", "createImageBitmap");
             return WindowCreateImageBitmap(realm, args);

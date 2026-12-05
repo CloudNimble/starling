@@ -221,41 +221,84 @@ public sealed class SessionHistory
 }
 
 /// <summary>Each new document receives its own history view and its host's storage sheds.</summary>
-public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, SessionHistory history, IndexedDbStorage indexedDb, SessionClipboard clipboard)
+public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, BroadcastChannelHub broadcastChannels,
+    LockRegistry locks, SessionHistory history, IndexedDbStorage indexedDb, SessionClipboard clipboard, NavigationTiming navigation)
 {
     public SessionClipboard Clipboard { get; } = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
     public WebStorage LocalStorage { get; } = localStorage ?? throw new ArgumentNullException(nameof(localStorage));
     public WebStorage SessionStorage { get; } = sessionStorage ?? throw new ArgumentNullException(nameof(sessionStorage));
+    public BroadcastChannelHub BroadcastChannels { get; } = broadcastChannels ?? throw new ArgumentNullException(nameof(broadcastChannels));
+    public LockRegistry Locks { get; } = locks ?? throw new ArgumentNullException(nameof(locks));
     public SessionHistory History { get; } = history;
     public IndexedDbStorage IndexedDb { get; } = indexedDb ?? throw new ArgumentNullException(nameof(indexedDb));
-    public string StorageUrl { get; private init; } = history.Reload();
+    /// <summary>The window document's origin. Every same-origin decision for the
+    /// document uses this one value. A nested about:blank or about:srcdoc window
+    /// has its parent's origin.</summary>
+    public Url.Origin Origin => Identity.Origin;
 
-    /// <summary>The origin that keys this window's storage, from <see cref="StorageUrl"/>.
-    /// A nested about:blank or about:srcdoc window has its parent's origin.</summary>
-    public Url.Origin StorageOrigin
+    /// <summary>The key of the document's storage shelf, derived from <see cref="Origin"/>;
+    /// null when the document has none.</summary>
+    public StorageKey? StorageKey => Identity.StorageKey;
+
+    /// <summary>The window's localStorage area. A window without a storage key
+    /// has a private area that nothing else sees and that ends with it.</summary>
+    public StorageArea LocalStorageArea
     {
-        get => field ??= Url.UrlParser.Parse(StorageUrl) is { IsOk: true } parsed
-            ? Url.Origin.Of(parsed.Value)
-            : Url.Origin.NewOpaque();
+        get => field ??= StorageKey is { } key ? LocalStorage.ForKey(key) : new StorageArea();
         private init;
     }
 
+    /// <summary>The window's sessionStorage area, keyed as <see cref="LocalStorageArea"/>.</summary>
+    public StorageArea SessionStorageArea
+    {
+        get => field ??= StorageKey is { } key ? SessionStorage.ForKey(key) : new StorageArea();
+        private init;
+    }
+
+    /// <summary>The timing of the navigation that created the document.</summary>
+    public NavigationTiming Navigation { get; } = navigation ?? throw new ArgumentNullException(nameof(navigation));
+
     /// <summary>True for the window of a child navigable, such as an iframe.</summary>
     public bool IsNested { get; private init; }
+
+    private DocumentIdentity Identity { get; init; } = DocumentIdentity.Of(history.Reload());
 
     public WindowState ForFrame(string url)
     {
         var history = new SessionHistory();
         history.Navigate(url);
+        var timing = NavigationTiming.StartNow(NavigationTimingType.Navigate);
         return url is "about:blank" or "about:srcdoc"
-            ? new(LocalStorage, SessionStorage, history, IndexedDb, Clipboard) { StorageUrl = StorageUrl, StorageOrigin = StorageOrigin, IsNested = true }
-            : new(LocalStorage, SessionStorage, history, IndexedDb, Clipboard) { StorageUrl = url, IsNested = true };
+            ? new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing)
+            {
+                Identity = Identity,
+                LocalStorageArea = LocalStorageArea,
+                SessionStorageArea = SessionStorageArea,
+                IsNested = true,
+            }
+            : new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing) { IsNested = true };
     }
 
     public static WindowState Create(string url)
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new());
+        return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new(),
+            NavigationTiming.StartNow(NavigationTimingType.Navigate));
+    }
+
+    // The origin and the storage key come from one parse of one URL.
+    private sealed record DocumentIdentity(Url.Origin Origin, StorageKey? StorageKey)
+    {
+        public static DocumentIdentity Of(string url)
+        {
+            if (Url.UrlParser.Parse(url) is not { IsOk: true } parsed)
+            {
+                return new DocumentIdentity(Url.Origin.NewOpaque(), null);
+            }
+
+            var origin = Url.Origin.Of(parsed.Value);
+            return new DocumentIdentity(origin, Js.Hosting.StorageKey.For(origin, parsed.Value));
+        }
     }
 }

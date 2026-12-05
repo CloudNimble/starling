@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 
 namespace Starling.Js.Hosting;
 
 /// <summary>In-memory storage for the origins visited by one host.</summary>
 public sealed class WebStorage
 {
-    private readonly ConcurrentDictionary<Url.Origin, StorageArea> _areas = new();
-    private readonly ConditionalWeakTable<Url.Origin, StorageArea> _opaqueAreas = [];
+    private readonly ConcurrentDictionary<StorageKey, StorageArea> _areas = new();
 
-    /// <summary>The storage area of <paramref name="origin"/>. A tuple origin
-    /// shares its area with every window of the same origin. An opaque origin
-    /// gets an area of its own that lives as long as the origin.</summary>
-    public StorageArea ForOrigin(Url.Origin origin)
+    /// <summary>The storage area that every window with <paramref name="key"/> shares.</summary>
+    public StorageArea ForKey(StorageKey key)
     {
-        ArgumentNullException.ThrowIfNull(origin);
-        return origin.IsOpaque
-            ? _opaqueAreas.GetValue(origin, static _ => new StorageArea())
-            : _areas.GetOrAdd(origin, static _ => new StorageArea());
+        ArgumentNullException.ThrowIfNull(key);
+        return _areas.GetOrAdd(key, static _ => new StorageArea());
     }
 }
 

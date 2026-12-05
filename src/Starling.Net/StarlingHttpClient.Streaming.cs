@@ -151,13 +151,12 @@ public sealed partial class StarlingHttpClient
             response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, lifetime.Token).ConfigureAwait(false);
             lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
             var body = await response.Content.ReadAsStreamAsync(lifetime.Token).ConfigureAwait(false);
-            var port = url.Port ?? url.DefaultPort ?? (url.IsHttps ? 443 : 80);
-            var head = BuildResponse(response, url, port, []);
+            var headers = ReadHeaders(response);
             if (includeCredentials)
             {
-                StoreResponseCookies(head, url);
+                StoreResponseCookies(headers, url);
             }
-            var result = new HttpStreamResponse(head.StatusCode, head.ReasonPhrase, head.Headers, body, response, message, lifetime);
+            var result = new HttpStreamResponse((int)response.StatusCode, response.ReasonPhrase ?? "", headers, body, response, message, lifetime);
             return Result<HttpStreamResponse, NetworkError>.Ok(result);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

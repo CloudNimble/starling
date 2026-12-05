@@ -57,13 +57,9 @@ public sealed class IndexedDbStorage(IIndexedDbStore store)
 
     internal IIndexedDbStore Store { get; } = store ?? throw new ArgumentNullException(nameof(store));
 
-    /// <summary>[Storage] "obtain a storage key": the serialized origin, or
-    /// null for an opaque origin, which has no storage key.</summary>
-    public static string? StorageKeyFor(Url.Origin origin)
-    {
-        ArgumentNullException.ThrowIfNull(origin);
-        return origin.IsOpaque ? null : origin.Serialize();
-    }
+    /// <summary>[Storage] "obtain a storage key" as a string; null when the
+    /// document has no storage key.</summary>
+    public static string? StorageKeyFor(StorageKey? key) => key?.Serialize();
 
     internal void Enqueue(string storageKey, string name, ConnectionQueue.Entry entry)
     {

@@ -26,8 +26,7 @@
       "members": ["scrollX", "scrollY", "pageXOffset", "pageYOffset", "screen", "visualViewport", "matchMedia", "moveTo", "moveBy", "resizeTo", "resizeBy", "screenX", "screenLeft", "screenY", "screenTop", "outerWidth", "outerHeight"] },
     { "interface": "Window", "implementation": "DocumentAddress", "members": ["origin", "isSecureContext"] },
     { "interface": "Window", "implementation": "WindowHost",
-      "members": ["navigator", "clientInformation", "locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "status", "close", "closed", "blur", "originAgentCluster", "crossOriginIsolated", "captureEvents", "releaseEvents", "external", "alert", "confirm", "prompt", "print"] },
-    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] }
+      "members": ["navigator", "clientInformation", "locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "status", "close", "closed", "blur", "originAgentCluster", "crossOriginIsolated", "captureEvents", "releaseEvents", "external", "alert", "confirm", "prompt", "print", "trustedTypes"] }
   ],
   "implementedAs": {
     "Window.pageXOffset": "ScrollX", "Window.pageYOffset": "ScrollY", "Window.screenLeft": "ScreenX", "Window.screenTop": "ScreenY"
@@ -38,7 +37,7 @@
     "MediaQueryList.addListener", "MediaQueryList.removeListener", "MediaQueryListEvent.constructor"
   ],
   "notImplemented": [
-    "Navigator.preferences", "Navigator.storage", "Navigator.locks",
+    "Navigator.preferences",
     "Navigator.registerProtocolHandler", "Navigator.unregisterProtocolHandler", "Navigator.oscpu", "Navigator.taintEnabled",
     "VisualViewport.onresize", "VisualViewport.onscroll", "VisualViewport.onscrollend", "MediaQueryList.onchange"
   ]

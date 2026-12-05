@@ -19,11 +19,85 @@ internal static partial class PerformanceTimelineBindings
             return;
         }
 
+        InstallPerformance(realm);
         InstallPerformanceEntry(realm);
         InstallPerformanceMark(realm);
         InstallPerformanceMeasure(realm);
+        InstallPerformanceNavigationTiming(realm);
+        InstallPerformanceTiming(realm);
+        InstallPerformanceNavigation(realm);
         InstallPerformanceObserverEntryList(realm);
         InstallPerformanceObserver(realm);
+    }
+
+    private static void InstallPerformance(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<WindowPerformance>(realm, "Performance", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        IdlInterfaces.Operation(realm, prototype, "now", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "now");
+            return JsValue.Number(self.Now());
+        });
+        IdlInterfaces.Getter(realm, prototype, "timeOrigin", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "timeOrigin").TimeOrigin));
+        IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "toJSON");
+            return PerformanceToJSON(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Getter(realm, prototype, "timing", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "timing").Timing));
+        IdlInterfaces.Getter(realm, prototype, "navigation", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "navigation").Navigation));
+        IdlInterfaces.Operation(realm, prototype, "getEntries", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "getEntries");
+            return PerformanceGetEntries(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getEntriesByType", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "getEntriesByType");
+            IdlMarshal.RequireArguments(realm, args, 1, "Performance", "getEntriesByType");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return PerformanceGetEntriesByType(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "getEntriesByName", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "getEntriesByName");
+            IdlMarshal.RequireArguments(realm, args, 1, "Performance", "getEntriesByName");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? null : IdlMarshal.ToDomString(realm, value1);
+            return PerformanceGetEntriesByName(realm, self, thisValue.AsObject, arg0, arg1);
+        });
+        IdlInterfaces.Operation(realm, prototype, "mark", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "mark");
+            IdlMarshal.RequireArguments(realm, args, 1, "Performance", "mark");
+            return PerformanceMark(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "clearMarks", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "clearMarks");
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? null : IdlMarshal.ToDomString(realm, value0);
+            self.ClearMarks(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "measure", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "measure");
+            IdlMarshal.RequireArguments(realm, args, 1, "Performance", "measure");
+            return PerformanceMeasure(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "clearMeasures", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowPerformance>(realm, thisValue, "Performance", "clearMeasures");
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? null : IdlMarshal.ToDomString(realm, value0);
+            self.ClearMeasures(arg0);
+            return JsValue.Undefined;
+        });
     }
 
     private static void InstallPerformanceEntry(JsRealm realm)
@@ -37,6 +111,8 @@ internal static partial class PerformanceTimelineBindings
             JsValue.Number(IdlMarshal.Receiver<PerformanceEntry>(realm, thisValue, "PerformanceEntry", "startTime").StartTime));
         IdlInterfaces.Getter(realm, prototype, "duration", thisValue =>
             JsValue.Number(IdlMarshal.Receiver<PerformanceEntry>(realm, thisValue, "PerformanceEntry", "duration").Duration));
+        IdlInterfaces.Getter(realm, prototype, "navigationId", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceEntry>(realm, thisValue, "PerformanceEntry", "navigationId").NavigationId));
         IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<PerformanceEntry>(realm, thisValue, "PerformanceEntry", "toJSON");
@@ -56,6 +132,104 @@ internal static partial class PerformanceTimelineBindings
         var prototype = IdlInterfaces.Define<PerformanceMeasure>(realm, "PerformanceMeasure", "PerformanceEntry");
         IdlInterfaces.Getter(realm, prototype, "detail", thisValue =>
             PerformanceMeasureDetail(realm, IdlMarshal.Receiver<PerformanceMeasure>(realm, thisValue, "PerformanceMeasure", "detail"), thisValue.AsObject));
+    }
+
+    private static void InstallPerformanceNavigationTiming(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<PerformanceNavigationTiming>(realm, "PerformanceNavigationTiming", "PerformanceEntry");
+        IdlInterfaces.Getter(realm, prototype, "unloadEventStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "unloadEventStart").UnloadEventStart));
+        IdlInterfaces.Getter(realm, prototype, "unloadEventEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "unloadEventEnd").UnloadEventEnd));
+        IdlInterfaces.Getter(realm, prototype, "domInteractive", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "domInteractive").DomInteractive));
+        IdlInterfaces.Getter(realm, prototype, "domContentLoadedEventStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "domContentLoadedEventStart").DomContentLoadedEventStart));
+        IdlInterfaces.Getter(realm, prototype, "domContentLoadedEventEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "domContentLoadedEventEnd").DomContentLoadedEventEnd));
+        IdlInterfaces.Getter(realm, prototype, "domComplete", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "domComplete").DomComplete));
+        IdlInterfaces.Getter(realm, prototype, "loadEventStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "loadEventStart").LoadEventStart));
+        IdlInterfaces.Getter(realm, prototype, "loadEventEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "loadEventEnd").LoadEventEnd));
+        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
+            PerformanceNavigationTimingType(realm, IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "type"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "redirectCount", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "redirectCount").RedirectCount));
+        IdlInterfaces.Getter(realm, prototype, "criticalCHRestart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "criticalCHRestart").CriticalCHRestart));
+        IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PerformanceNavigationTiming>(realm, thisValue, "PerformanceNavigationTiming", "toJSON");
+            return PerformanceNavigationTimingToJSON(realm, self, thisValue.AsObject);
+        });
+    }
+
+    private static void InstallPerformanceTiming(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<PerformanceTiming>(realm, "PerformanceTiming", null);
+        IdlInterfaces.Getter(realm, prototype, "navigationStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "navigationStart").NavigationStart));
+        IdlInterfaces.Getter(realm, prototype, "unloadEventStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "unloadEventStart").UnloadEventStart));
+        IdlInterfaces.Getter(realm, prototype, "unloadEventEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "unloadEventEnd").UnloadEventEnd));
+        IdlInterfaces.Getter(realm, prototype, "redirectStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "redirectStart").RedirectStart));
+        IdlInterfaces.Getter(realm, prototype, "redirectEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "redirectEnd").RedirectEnd));
+        IdlInterfaces.Getter(realm, prototype, "fetchStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "fetchStart").FetchStart));
+        IdlInterfaces.Getter(realm, prototype, "domainLookupStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "domainLookupStart").DomainLookupStart));
+        IdlInterfaces.Getter(realm, prototype, "domainLookupEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "domainLookupEnd").DomainLookupEnd));
+        IdlInterfaces.Getter(realm, prototype, "connectStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "connectStart").ConnectStart));
+        IdlInterfaces.Getter(realm, prototype, "connectEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "connectEnd").ConnectEnd));
+        IdlInterfaces.Getter(realm, prototype, "secureConnectionStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "secureConnectionStart").SecureConnectionStart));
+        IdlInterfaces.Getter(realm, prototype, "requestStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "requestStart").RequestStart));
+        IdlInterfaces.Getter(realm, prototype, "responseStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "responseStart").ResponseStart));
+        IdlInterfaces.Getter(realm, prototype, "responseEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "responseEnd").ResponseEnd));
+        IdlInterfaces.Getter(realm, prototype, "domLoading", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "domLoading").DomLoading));
+        IdlInterfaces.Getter(realm, prototype, "domInteractive", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "domInteractive").DomInteractive));
+        IdlInterfaces.Getter(realm, prototype, "domContentLoadedEventStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "domContentLoadedEventStart").DomContentLoadedEventStart));
+        IdlInterfaces.Getter(realm, prototype, "domContentLoadedEventEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "domContentLoadedEventEnd").DomContentLoadedEventEnd));
+        IdlInterfaces.Getter(realm, prototype, "domComplete", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "domComplete").DomComplete));
+        IdlInterfaces.Getter(realm, prototype, "loadEventStart", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "loadEventStart").LoadEventStart));
+        IdlInterfaces.Getter(realm, prototype, "loadEventEnd", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "loadEventEnd").LoadEventEnd));
+        IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PerformanceTiming>(realm, thisValue, "PerformanceTiming", "toJSON");
+            return PerformanceTimingToJSON(realm, self, thisValue.AsObject);
+        });
+    }
+
+    private static void InstallPerformanceNavigation(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<PerformanceNavigation>(realm, "PerformanceNavigation", null);
+        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigation>(realm, thisValue, "PerformanceNavigation", "type").Type));
+        IdlInterfaces.Getter(realm, prototype, "redirectCount", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<PerformanceNavigation>(realm, thisValue, "PerformanceNavigation", "redirectCount").RedirectCount));
+        IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PerformanceNavigation>(realm, thisValue, "PerformanceNavigation", "toJSON");
+            return PerformanceNavigationToJSON(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallPerformanceObserverEntryList(JsRealm realm)
@@ -104,6 +278,18 @@ internal static partial class PerformanceTimelineBindings
         });
     }
 
+    private static partial JsValue PerformanceToJSON(JsRealm realm, WindowPerformance self, JsObject wrapper);
+
+    private static partial JsValue PerformanceGetEntries(JsRealm realm, WindowPerformance self, JsObject wrapper);
+
+    private static partial JsValue PerformanceGetEntriesByType(JsRealm realm, WindowPerformance self, JsObject wrapper, string @type);
+
+    private static partial JsValue PerformanceGetEntriesByName(JsRealm realm, WindowPerformance self, JsObject wrapper, string @name, string? @type);
+
+    private static partial JsValue PerformanceMark(JsRealm realm, WindowPerformance self, JsValue[] args);
+
+    private static partial JsValue PerformanceMeasure(JsRealm realm, WindowPerformance self, JsValue[] args);
+
     private static partial JsValue PerformanceEntryToJSON(JsRealm realm, PerformanceEntry self, JsObject wrapper);
 
     private static partial JsValue PerformanceMarkDetail(JsRealm realm, PerformanceMark self, JsObject wrapper);
@@ -111,6 +297,14 @@ internal static partial class PerformanceTimelineBindings
     private static partial Func<PerformanceMark> ConstructPerformanceMark(JsRealm realm, JsValue[] args);
 
     private static partial JsValue PerformanceMeasureDetail(JsRealm realm, PerformanceMeasure self, JsObject wrapper);
+
+    private static partial JsValue PerformanceNavigationTimingType(JsRealm realm, PerformanceNavigationTiming self, JsObject wrapper);
+
+    private static partial JsValue PerformanceNavigationTimingToJSON(JsRealm realm, PerformanceNavigationTiming self, JsObject wrapper);
+
+    private static partial JsValue PerformanceTimingToJSON(JsRealm realm, PerformanceTiming self, JsObject wrapper);
+
+    private static partial JsValue PerformanceNavigationToJSON(JsRealm realm, PerformanceNavigation self, JsObject wrapper);
 
     private static partial JsValue PerformanceObserverEntryListGetEntries(JsRealm realm, PerformanceObserverEntryList self, JsObject wrapper);
 

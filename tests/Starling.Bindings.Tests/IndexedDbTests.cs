@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
@@ -983,12 +984,41 @@ public sealed class IndexedDbTests
     }
 
     [SpecFact]
-    [Spec(Spec, Base + "#dom-idbfactory-open", "4.3 The IDBFactory interface")]
-    [DataRow("data:text/html,page")]
-    [DataRow("file:///tmp/page.html")]
-    public void Opaque_origin_throws_SecurityError(string url)
+    [Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public void A_file_page_reads_its_database_after_a_reload_and_another_file_does_not()
     {
-        using var page = new SessionPage(WindowState.Create(url));
+        var store = new IndexedDbStorage(new InMemoryIndexedDbStore());
+        using (var first = new SessionPage(FileWindow("file:///tmp/one.html", store)))
+        {
+            first.Run(Prelude + """
+                openDb('db', 1, function (db) { db.createObjectStore('s').put('kept', 'k'); }, function (db) { db.close(); log('written'); });
+                """);
+            first.PumpUntilIdle();
+            first.Log.Should().Equal("written");
+        }
+
+        using var reloaded = new SessionPage(FileWindow("file:///tmp/one.html", store));
+        using var other = new SessionPage(FileWindow("file:///tmp/two.html", store));
+        const string Read = """
+            openDb('db', 1, function () { log('fresh'); }, function (db) {
+                if (!db.objectStoreNames.contains('s')) { return; }
+                db.transaction('s').objectStore('s').get('k').onsuccess = function (e) { log('read:' + e.target.result); };
+            });
+            """;
+        reloaded.Run(Prelude + Read);
+        other.Run(Prelude + Read);
+        reloaded.PumpUntilIdle();
+        other.PumpUntilIdle();
+
+        reloaded.Log.Should().Equal("read:kept");
+        other.Log.Should().Equal("fresh");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#dom-idbfactory-open", "4.3 The IDBFactory interface")]
+    public void Opaque_origin_throws_SecurityError()
+    {
+        using var page = new SessionPage(WindowState.Create("data:text/html,page"));
         page.Run(Prelude + """
             log([attempt(function () { indexedDB.open('db'); }), attempt(function () { indexedDB.deleteDatabase('db'); })].join(','));
             indexedDB.databases().catch(function (e) { log('databases:' + e.name); });
@@ -1118,5 +1148,13 @@ public sealed class IndexedDbTests
         }
 
         throw new InvalidOperationException("The pages did not become idle.");
+    }
+
+    // A new window over the same stores, as a reload builds.
+    private static WindowState FileWindow(string url, IndexedDbStorage store)
+    {
+        var history = new SessionHistory();
+        history.Navigate(url);
+        return new WindowState(new(), new(), new(), new(), history, store, new(), NavigationTiming.StartNow(NavigationTimingType.Navigate));
     }
 }

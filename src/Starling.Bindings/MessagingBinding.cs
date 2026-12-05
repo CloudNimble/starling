@@ -340,6 +340,9 @@ internal static class MessagingBinding
         target.DispatchEvent(ev);
     }
 
+    /// <summary>True when a session pumps the realm's task queue.</summary>
+    public static bool HasTaskQueue(JsRealm realm) => States.TryGetValue(realm, out var state) && state.Tasks is not null;
+
     /// <summary>HTML "message port post message steps", receiving side: take
     /// the transferred ports into <paramref name="realm"/>, deserialize the
     /// data and fire <c>message</c> at <paramref name="target"/>, or

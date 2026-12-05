@@ -64,7 +64,7 @@ internal sealed class DedicatedWorkerScope
         _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
-        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, thread.Termination);
+        _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http);
         _modules = new ModuleLoader(_runtime, _moduleHost);
     }
 
@@ -171,8 +171,8 @@ internal sealed class DedicatedWorkerScope
         FetchBinding.Install(_runtime, _owner.Http, _clientDocument);
         TimersBinding.Install(_runtime, _thread.Loop);
         MessagingBinding.InstallChannel(_runtime);
-        PerformanceBinding.Install(_runtime,
-            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds);
+        PerformanceBinding.InstallWorker(_runtime,
+            () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds, _url.ToString());
         CryptoBinding.Install(_runtime);
         FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _origin);
         WebAssemblyBinding.Install(_runtime);

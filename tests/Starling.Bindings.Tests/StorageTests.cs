@@ -261,6 +261,24 @@ public sealed class StorageTests
 
     [Starling.Spec.SpecFact]
     [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public void A_file_page_keeps_local_storage_across_a_reload()
+    {
+        Eval(BuildEnv("file:///a/one.html"), "localStorage.setItem('k', 'kept'); result = 0;");
+
+        Eval(BuildEnv("file:///a/one.html?again#top"), "result = String(localStorage.getItem('k'));").AsString.Should().Be("kept");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public void A_data_page_does_not_keep_local_storage_across_a_reload()
+    {
+        Eval(BuildEnv("data:text/html,one"), "localStorage.setItem('k', 'gone'); result = 0;");
+
+        Eval(BuildEnv("data:text/html,one"), "result = String(localStorage.getItem('k'));").AsString.Should().Be("null");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
     public void Tuple_origin_pages_share_local_storage()
     {
         Eval(BuildEnv("https://a.example.com/one"), "localStorage.setItem('k', 'shared'); result = 0;");
@@ -278,7 +296,8 @@ public sealed class StorageTests
         var runtime = new JsRuntime();
         var history = new Js.Hosting.SessionHistory();
         history.Navigate(url);
-        WindowBinding.Install(runtime, doc, new Js.Hosting.WindowState(_localStorage, new(), history, new(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), new()));
+        WindowBinding.Install(runtime, doc, new Js.Hosting.WindowState(_localStorage, new(), new(), new(), history,
+            new(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), new(), Js.Hosting.NavigationTiming.StartNow(Js.Hosting.NavigationTimingType.Navigate)));
         return runtime;
     }
 
