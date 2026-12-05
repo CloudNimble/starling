@@ -480,7 +480,7 @@ internal static partial class EventsBindings
             var value6 = IdlMarshal.Argument(args, 6);
             var arg6 = value6.IsUndefined ? "" : IdlMarshal.ToUsvString(realm, value6);
             var value7 = IdlMarshal.Argument(args, 7);
-            var arg7 = value7.IsUndefined ? null : IdlMarshal.ToNullableInterface<StorageArea>(realm, value7, "Storage");
+            var arg7 = value7.IsUndefined ? null : IdlMarshal.ToNullableInterface<WindowStorage>(realm, value7, "Storage");
             self.InitStorageEvent(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
             return JsValue.Undefined;
         });

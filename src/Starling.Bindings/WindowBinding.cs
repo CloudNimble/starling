@@ -235,7 +235,7 @@ public static class WindowBinding
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, document, state.History);
         NavigationBinding.Install(runtime, document, state);
-        StorageBinding.Install(runtime, state.LocalStorageArea, state.SessionStorageArea);
+        StorageBinding.Install(runtime, document, state.LocalStorageArea, state.SessionStorageArea);
         BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, state.Origin);
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,

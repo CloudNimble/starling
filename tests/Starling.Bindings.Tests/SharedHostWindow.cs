@@ -22,7 +22,7 @@ internal sealed class SharedHostWindow : IDisposable
     private readonly Element _html;
     private readonly StarlingHttpClient _http = new();
 
-    public SharedHostWindow(string url, BroadcastChannelHub hub, LockRegistry locks)
+    public SharedHostWindow(string url, BroadcastChannelHub hub, LockRegistry locks, WebStorage localStorage)
     {
         var document = new Document();
         _html = document.CreateElement("html");
@@ -39,7 +39,7 @@ internal sealed class SharedHostWindow : IDisposable
             LoggerFactory: NullLoggerFactory.Instance)
         {
             CanvasHost = null,
-            WindowState = new WindowState(new WebStorage(), new WebStorage(), hub, locks, history,
+            WindowState = new WindowState(localStorage, new WebStorage(), hub, locks, history,
                 new Js.Hosting.IndexedDb.IndexedDbStorage(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), new SessionClipboard(),
                 NavigationTiming.StartNow(NavigationTimingType.Navigate)),
             DevicePixelRatio = 1,

@@ -459,7 +459,7 @@ internal static partial class EventsBindings
         var newValue = init.NullableString("newValue");
         var oldValue = init.NullableString("oldValue");
         var storageArea = init.Get("storageArea") is { IsNullish: false } area
-            ? IdlMarshal.ToInterface<StorageArea>(realm, area, "Storage")
+            ? IdlMarshal.ToInterface<WindowStorage>(realm, area, "Storage")
             : null;
         var url = init.UsvString("url");
         return () => StorageEvent.Create(type, eventInit, key, oldValue, newValue, url, storageArea);
