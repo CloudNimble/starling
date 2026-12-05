@@ -126,8 +126,16 @@ internal static class IdlMarshal
 
     /// <summary>Web IDL §3.2.21: converts a value to an interface type.</summary>
     public static T ToInterface<T>(JsRealm realm, JsValue value, string typeName)
-        where T : class =>
-        Unwrap<T>(value) ?? throw new JsThrow(realm.NewTypeError($"The value is not of type '{typeName}'."));
+        where T : class
+    {
+        // HTML element interfaces share the Element implementation type, so
+        // their brand is the element's interface rather than its C# type.
+        var result = Unwrap<T>(value);
+        return result is not null
+            && (result is not Element element || !typeName.StartsWith("HTML", StringComparison.Ordinal) || ElementInterfaces.Implements(element, typeName))
+            ? result
+            : throw new JsThrow(realm.NewTypeError($"The value is not of type '{typeName}'."));
+    }
 
     /// <summary>Web IDL §3.2.23: null and undefined convert to null.</summary>
     public static T? ToNullableInterface<T>(JsRealm realm, JsValue value, string typeName)

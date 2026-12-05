@@ -1,0 +1,22 @@
+{
+  "name": "HtmlMembers",
+  "interfaces": [],
+  "extensions": [
+    { "interface": "HTMLTableElement", "members": ["caption", "createCaption", "deleteCaption", "tHead", "createTHead", "deleteTHead", "tFoot", "createTFoot", "deleteTFoot", "tBodies", "createTBody", "rows", "insertRow", "deleteRow"] },
+    { "interface": "HTMLTableSectionElement", "members": ["rows", "insertRow", "deleteRow"] },
+    { "interface": "HTMLTableRowElement", "members": ["rowIndex", "sectionRowIndex", "cells", "insertCell", "deleteCell"] },
+    { "interface": "HTMLTableCellElement", "members": ["cellIndex"] }
+  ],
+  "implementedAs": {
+    "HTMLTableElement.caption": "TableCaption", "HTMLTableElement.createCaption": "CreateTableCaption", "HTMLTableElement.deleteCaption": "DeleteTableCaption",
+    "HTMLTableElement.tHead": "TableHead", "HTMLTableElement.createTHead": "CreateTableHead", "HTMLTableElement.deleteTHead": "DeleteTableHead",
+    "HTMLTableElement.tFoot": "TableFoot", "HTMLTableElement.createTFoot": "CreateTableFoot", "HTMLTableElement.deleteTFoot": "DeleteTableFoot",
+    "HTMLTableElement.tBodies": "TableBodies", "HTMLTableElement.createTBody": "CreateTableBody",
+    "HTMLTableElement.rows": "TableRows", "HTMLTableElement.insertRow": "InsertTableRow", "HTMLTableElement.deleteRow": "DeleteTableRow",
+    "HTMLTableSectionElement.rows": "SectionRows", "HTMLTableSectionElement.insertRow": "InsertSectionRow", "HTMLTableSectionElement.deleteRow": "DeleteSectionRow",
+    "HTMLTableRowElement.cells": "RowCells", "HTMLTableRowElement.insertCell": "InsertRowCell", "HTMLTableRowElement.deleteCell": "DeleteRowCell"
+  },
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [],
+  "notImplemented": []
+}

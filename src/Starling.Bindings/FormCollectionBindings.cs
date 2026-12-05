@@ -126,7 +126,7 @@ internal static class FormCollectionBindings
     internal static void Add(JsRealm realm, HtmlOptionsCollection options, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 1, null, "add");
-        var element = IdlMarshal.ToInterface<Element>(realm, args[0], "HTMLOptionElement or HTMLOptGroupElement");
+        var element = IdlMarshal.ToInterface<Element>(realm, args[0], "Element");
         if (!ElementInterfaces.Implements(element, "HTMLOptionElement") && !ElementInterfaces.Implements(element, "HTMLOptGroupElement"))
         {
             throw new JsThrow(realm.NewTypeError("The element is not an HTMLOptionElement or HTMLOptGroupElement."));

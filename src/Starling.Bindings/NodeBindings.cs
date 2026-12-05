@@ -46,6 +46,7 @@ public static class NodeBindings
         HtmlDomBindings.Install(realm);
         PointerCaptureBindings.Install(realm);
         FormCollectionBindings.Install(realm);
+        HtmlMembersBindings.Install(realm);
     }
 
     /// <summary>The effects of a write to a reflected attribute other than the
