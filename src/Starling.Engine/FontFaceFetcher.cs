@@ -9,6 +9,7 @@ using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Paint;
 using Starling.Url;
 using CssFontFace = Starling.Css.FontLoading.FontFace;
@@ -36,8 +37,11 @@ internal sealed class FontFaceFetcher : IDisposable
     private StarlingHttpClient? _sharedHttp;
     private readonly bool _ownsHttp;
 
-    public FontFaceFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory)
+    private readonly StarlingUrl _documentUrl;
+
+    public FontFaceFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, StarlingUrl documentUrl)
     {
+        _documentUrl = documentUrl;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<FontFaceFetcher>();
         _httpFactory = httpFactory;
@@ -50,8 +54,9 @@ internal sealed class FontFaceFetcher : IDisposable
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// </summary>
-    public FontFaceFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp)
+    public FontFaceFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, StarlingUrl documentUrl)
     {
+        _documentUrl = documentUrl;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<FontFaceFetcher>();
         _sharedHttp = sharedHttp;
@@ -301,65 +306,19 @@ internal sealed class FontFaceFetcher : IDisposable
         using var _ = StarlingTelemetry.Span("engine", "fetch_font");
         Activity.Current?.SetTag("url", key);
 
-        try
+        // CSS Fonts 4 §4.8.2: font requests are CORS requests with same-origin credentials.
+        var fetched = await SubresourceFetch.FetchAsync(
+            () => _sharedHttp ??= _httpFactory(), absolute, _documentUrl, CorsSettings.Anonymous, "*/*", ct).ConfigureAwait(false);
+        if (fetched.IsErr)
         {
-            byte[] bytes;
-            if (absolute.IsFile)
-            {
-                var path = absolute.ToFileSystemPath();
-                if (!File.Exists(path))
-                {
-                    FontFaceFetcherLog.MissingLocalFont(_log, path);
-                    StarlingTelemetry.Counter("engine.fetch.font.failed", 1);
-                    return null;
-                }
-                bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-            }
-            else if (absolute.IsHttp || absolute.IsHttps || absolute.IsBlob)
-            {
-                _sharedHttp ??= _httpFactory();
-                var response = await _sharedHttp.GetAsync(absolute, ct).ConfigureAwait(false);
-                if (response.IsErr)
-                {
-                    FontFaceFetcherLog.FontFetchFailed(_log, absolute.ToString(), response.Error.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.font.failed", 1);
-                    return null;
-                }
-                if (response.Value.StatusCode is < 200 or >= 400)
-                {
-                    FontFaceFetcherLog.FontFetchHttpError(_log, response.Value.StatusCode, absolute.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.font.failed", 1);
-                    return null;
-                }
-                bytes = response.Value.Body.ToArray();
-            }
-            else if (absolute.IsData)
-            {
-                if (!DataUrl.TryDecode(absolute, out var payload))
-                {
-                    StarlingTelemetry.Counter("engine.fetch.font.failed", 1);
-                    return null;
-                }
-
-                bytes = payload.Bytes;
-            }
-            else
-            {
-                FontFaceFetcherLog.UnsupportedFontScheme(_log, absolute.Scheme);
-                StarlingTelemetry.Counter("engine.fetch.font.failed", 1);
-                return null;
-            }
-
-            Activity.Current?.SetTag("bytes", bytes.Length);
-            _byUrl[key] = bytes;
-            return bytes;
-        }
-        catch (IOException ex)
-        {
-            FontFaceFetcherLog.FontReadFailed(_log, ex, absolute.ToString());
+            FontFaceFetcherLog.FontFetchFailed(_log, key, fetched.Error);
             StarlingTelemetry.Counter("engine.fetch.font.failed", 1);
             return null;
         }
+
+        Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
+        _byUrl[key] = fetched.Value.Bytes;
+        return fetched.Value.Bytes;
     }
 
     private static StarlingUrl? ResolveAbsolute(string href, StarlingUrl? baseUrl)
@@ -396,18 +355,6 @@ internal static partial class FontFaceFetcherLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve @font-face url('{Href}')")]
     public static partial void CannotResolveFontUrl(ILogger logger, string href);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Missing local font: {Path}")]
-    public static partial void MissingLocalFont(ILogger logger, string path);
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "Font fetch failed {Url}: {Error}")]
     public static partial void FontFetchFailed(ILogger logger, string url, string error);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Font fetch HTTP {StatusCode} from {Url}")]
-    public static partial void FontFetchHttpError(ILogger logger, int statusCode, string url);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Unsupported font scheme '{Scheme}'")]
-    public static partial void UnsupportedFontScheme(ILogger logger, string scheme);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Font read failed {Url}")]
-    public static partial void FontReadFailed(ILogger logger, Exception ex, string url);
 }

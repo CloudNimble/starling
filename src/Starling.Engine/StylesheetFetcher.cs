@@ -9,6 +9,7 @@ using Starling.Css.Cssom;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -49,8 +50,11 @@ internal sealed class StylesheetFetcher : IDisposable
     private StarlingHttpClient? _sharedHttp;
     private readonly bool _ownsHttp;
 
-    public StylesheetFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory)
+    private readonly StarlingUrl _documentUrl;
+
+    public StylesheetFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, StarlingUrl documentUrl)
     {
+        _documentUrl = documentUrl;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<StylesheetFetcher>();
         _httpFactory = httpFactory;
@@ -63,8 +67,9 @@ internal sealed class StylesheetFetcher : IDisposable
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// </summary>
-    public StylesheetFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp)
+    public StylesheetFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, StarlingUrl documentUrl)
     {
+        _documentUrl = documentUrl;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<StylesheetFetcher>();
         _sharedHttp = sharedHttp;
@@ -119,7 +124,7 @@ internal sealed class StylesheetFetcher : IDisposable
                 continue;
             }
 
-            pending.Add((link, absolute, FetchSheetAsync(absolute, ct)));
+            pending.Add((link, absolute, FetchSheetAsync(absolute, SubresourceFetch.ModeOf(link), ct)));
         }
 
         if (pending.Count == 0)
@@ -193,9 +198,11 @@ internal sealed class StylesheetFetcher : IDisposable
     /// <summary>Fetches and parses the sheet at <paramref name="url"/>, or
     /// returns null on a network error, a non-2xx response or an unsupported
     /// scheme.</summary>
-    internal async Task<StyleSheet?> FetchSheetAsync(StarlingUrl url, CancellationToken ct)
+    /// <summary>Fetches and parses the sheet at <paramref name="url"/> with the
+    /// CORS settings <paramref name="mode"/>. Null when it cannot be fetched.</summary>
+    internal async Task<StyleSheet?> FetchSheetAsync(StarlingUrl url, CorsSettings mode, CancellationToken ct)
     {
-        var key = url.ToString();
+        var key = mode == CorsSettings.NoCors ? url.ToString() : $"{mode}|{url}";
         if (_byUrl.TryGetValue(key, out var cached))
         {
             return cached.Sheet;
@@ -206,7 +213,7 @@ internal sealed class StylesheetFetcher : IDisposable
             return null;
         }
 
-        var sheet = await FetchAndParseAsync(url, ct).ConfigureAwait(false);
+        var sheet = await FetchAndParseAsync(url, key, mode, ct).ConfigureAwait(false);
         if (sheet is null)
         {
             _failed.TryAdd(key, 0);
@@ -215,68 +222,26 @@ internal sealed class StylesheetFetcher : IDisposable
         return sheet;
     }
 
-    private async Task<StyleSheet?> FetchAndParseAsync(StarlingUrl url, CancellationToken ct)
+    private async Task<StyleSheet?> FetchAndParseAsync(StarlingUrl url, string key, CorsSettings mode, CancellationToken ct)
     {
-        var key = url.ToString();
-
         using var _ = StarlingTelemetry.Span("engine", "fetch_stylesheet");
         Activity.Current?.SetTag("url", key);
 
-        try
+        var fetched = await SubresourceFetch.FetchAsync(
+            () => _sharedHttp ??= _httpFactory(), url, _documentUrl, mode, "text/css,*/*;q=0.1", ct).ConfigureAwait(false);
+        if (fetched.IsErr)
         {
-            byte[] bytes;
-            string? contentType = null;
-            if (url.IsFile)
-            {
-                var path = url.ToFileSystemPath();
-                if (!File.Exists(path))
-                {
-                    StylesheetFetcherLog.MissingLocalStylesheet(_log, path);
-                    StarlingTelemetry.Counter("engine.fetch.stylesheet.failed", 1);
-                    return null;
-                }
-                bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-            }
-            else if (url.IsHttp || url.IsHttps || url.IsBlob)
-            {
-                _sharedHttp ??= _httpFactory();
-                var response = await _sharedHttp.GetAsync(url, ct).ConfigureAwait(false);
-                if (response.IsErr)
-                {
-                    StylesheetFetcherLog.StylesheetFetchFailed(_log, url.ToString(), response.Error.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.stylesheet.failed", 1);
-                    return null;
-                }
-                Activity.Current?.SetTag("http.status_code", response.Value.StatusCode);
-                if (response.Value.StatusCode is < 200 or >= 300)
-                {
-                    StylesheetFetcherLog.StylesheetFetchHttpError(_log, response.Value.StatusCode, url.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.stylesheet.failed", 1);
-                    return null;
-                }
-                bytes = response.Value.Body.ToArray();
-                contentType = response.Value.Headers.GetFirst("Content-Type");
-            }
-            else
-            {
-                StylesheetFetcherLog.UnsupportedStylesheetScheme(_log, url.Scheme, url.ToString());
-                StarlingTelemetry.Counter("engine.fetch.stylesheet.failed", 1);
-                return null;
-            }
-
-            Activity.Current?.SetTag("bytes", bytes.Length);
-            var text = DecodeCss(contentType, bytes);
-            var sheet = CssParser.ParseStyleSheet(text, StyleOrigin.Author);
-            _byUrl[key] = (sheet, url);
-            StarlingTelemetry.Counter("engine.fetch.stylesheet", 1);
-            return sheet;
-        }
-        catch (IOException ex)
-        {
-            StylesheetFetcherLog.StylesheetReadFailed(_log, ex, url.ToString());
+            StylesheetFetcherLog.StylesheetFetchFailed(_log, url.ToString(), fetched.Error);
             StarlingTelemetry.Counter("engine.fetch.stylesheet.failed", 1);
             return null;
         }
+
+        Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
+        var text = DecodeCss(fetched.Value.ContentType, fetched.Value.Bytes);
+        var sheet = CssParser.ParseStyleSheet(text, StyleOrigin.Author);
+        _byUrl[key] = (sheet, url);
+        StarlingTelemetry.Counter("engine.fetch.stylesheet", 1);
+        return sheet;
     }
 
     private static string DecodeCss(string? contentType, byte[] bytes)
@@ -372,18 +337,6 @@ internal static partial class StylesheetFetcherLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve <link href='{Href}'>")]
     public static partial void CannotResolveStylesheetHref(ILogger logger, string href);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Missing local stylesheet: {Path}")]
-    public static partial void MissingLocalStylesheet(ILogger logger, string path);
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stylesheet fetch failed {Url}: {Error}")]
     public static partial void StylesheetFetchFailed(ILogger logger, string url, string error);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Stylesheet fetch HTTP {StatusCode} from {Url}")]
-    public static partial void StylesheetFetchHttpError(ILogger logger, int statusCode, string url);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Unsupported stylesheet scheme '{Scheme}' for {Url}")]
-    public static partial void UnsupportedStylesheetScheme(ILogger logger, string scheme, string url);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Stylesheet read failed {Url}")]
-    public static partial void StylesheetReadFailed(ILogger logger, Exception ex, string url);
 }

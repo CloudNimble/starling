@@ -242,8 +242,8 @@ public sealed partial class StarlingEngine
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
         using var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateFrameRasterizer(u, options, rasterScale: 1, http));
-        using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
-        using var scripts = new ScriptFetcher(_loggerFactory, http);
+        using var stylesheets = new StylesheetFetcher(_loggerFactory, http, u);
+        using var scripts = new ScriptFetcher(_loggerFactory, http, u);
 
         // Start downloading external scripts now, concurrently with the
         // stylesheet/image fetch below (and the font fetch that follows).
@@ -260,7 +260,7 @@ public sealed partial class StarlingEngine
         webFonts.Track(doc.Fonts);
         doc.Fonts.Media = Painter.CreateMediaContext(
             new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
-        using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
+        using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, u);
 
         // Fonts are declared by @font-face in the author stylesheets, so the font
         // fetch depends on the stylesheets being downloaded + parsed — but not on
@@ -728,7 +728,7 @@ public sealed partial class StarlingEngine
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
             var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateFrameRasterizer(u, options, (float)options.DeviceScaleFactor, http));
-            var stylesheets = new StylesheetFetcher(_loggerFactory, http);
+            var stylesheets = new StylesheetFetcher(_loggerFactory, http, u);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
             doc.Fonts.Media = Painter.CreateMediaContext(
@@ -744,7 +744,7 @@ public sealed partial class StarlingEngine
             // mode (the deferred phase reads its scripts and the dynamic runner
             // fetches through it), so it can't be a single `using`. Dispose it
             // idempotently once the deferred phase finishes (or on the way out).
-            var scripts = new ScriptFetcher(_loggerFactory, http);
+            var scripts = new ScriptFetcher(_loggerFactory, http, u);
             var scriptsDisposed = false;
             void DisposeScripts()
             {
@@ -776,7 +776,7 @@ public sealed partial class StarlingEngine
                 // the images — chain the font fetch onto the stylesheet fetch and
                 // run it alongside the image fetch so web fonts start as soon as
                 // the sheets land. (Mirrors RenderAsync.)
-                using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http))
+                using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, u))
                 {
                     async Task FetchSheetsThenFontsAsync()
                     {
@@ -1458,7 +1458,7 @@ public sealed partial class StarlingEngine
             // The dynamic-script runner + ES module loader inside the backend
             // fetch through the same ScriptFetcher cache + scheme handling the
             // parser batch used, so a bundle requested both ways is fetched once.
-            Fetcher: (url, token) => scriptFetcher.FetchSourceAsync(url, token),
+            Fetcher: (url, cors, token) => scriptFetcher.FetchSourceAsync(url, cors, token),
             Http: http,
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)

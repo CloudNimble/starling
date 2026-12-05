@@ -6,6 +6,7 @@ using Starling.Common.Diagnostics;
 using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -53,8 +54,11 @@ internal sealed class ScriptFetcher : IDisposable
     private StarlingHttpClient? _sharedHttp;
     private readonly bool _ownsHttp;
 
-    public ScriptFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory)
+    private readonly StarlingUrl _documentUrl;
+
+    public ScriptFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, StarlingUrl documentUrl)
     {
+        _documentUrl = documentUrl;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ScriptFetcher>();
         _httpFactory = httpFactory;
@@ -67,8 +71,9 @@ internal sealed class ScriptFetcher : IDisposable
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// </summary>
-    public ScriptFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp)
+    public ScriptFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, StarlingUrl documentUrl)
     {
+        _documentUrl = documentUrl;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<ScriptFetcher>();
         _sharedHttp = sharedHttp;
@@ -258,7 +263,7 @@ internal sealed class ScriptFetcher : IDisposable
             return null;
         }
 
-        var source = await FetchAsync(absolute, ct).ConfigureAwait(false);
+        var source = await FetchAsync(absolute, SubresourceFetch.ModeOf(script), ct).ConfigureAwait(false);
         if (source is null)
         {
             return null;
@@ -361,7 +366,7 @@ internal sealed class ScriptFetcher : IDisposable
         // Pre-warm the fetch cache so the loader's host can reuse the body. We
         // still record the URL (not the body) so the loader treats it as the
         // entry module and resolves its imports relative to it.
-        var source = await FetchAsync(absolute, ct).ConfigureAwait(false);
+        var source = await FetchAsync(absolute, ModuleMode(script), ct).ConfigureAwait(false);
         if (source is null)
         {
             return null;
@@ -377,7 +382,11 @@ internal sealed class ScriptFetcher : IDisposable
     /// path (file:// + http), reusing the URL cache. Exposed for the engine's
     /// <c>ModuleLoader</c> host so the whole import graph flows through one
     /// mechanism.</summary>
-    public Task<string?> FetchModuleSourceAsync(StarlingUrl url, CancellationToken ct) => FetchAsync(url, ct);
+    public Task<string?> FetchModuleSourceAsync(StarlingUrl url, CancellationToken ct) => FetchAsync(url, CorsSettings.Anonymous, ct);
+
+    // HTML §4.12.1: a module script is fetched in cors mode even without crossorigin.
+    private static CorsSettings ModuleMode(Element script)
+        => SubresourceFetch.ModeOf(script) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous;
 
     /// <summary>HTML §4.12.1: an empty / absent <c>type</c> (or <c>"text/javascript"</c>
     /// case-insensitively, plus the historical aliases) is a classic script.
@@ -411,12 +420,12 @@ internal sealed class ScriptFetcher : IDisposable
     /// Shares the same scheme handling, decode, and per-URL cache as the static
     /// parser-batch path so a bundle requested both ways is only fetched once.
     /// Exposed for <c>DynamicScriptRunner</c>.</summary>
-    public Task<string?> FetchSourceAsync(StarlingUrl url, CancellationToken ct)
-        => FetchAsync(url, ct);
+    public Task<string?> FetchSourceAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
+        => FetchAsync(url, cors, ct);
 
-    private async Task<string?> FetchAsync(StarlingUrl url, CancellationToken ct)
+    private async Task<string?> FetchAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
     {
-        var key = url.ToString();
+        var key = cors == CorsSettings.NoCors ? url.ToString() : $"{cors}|{url}";
         while (true)
         {
             if (_byUrl.TryGetValue(key, out var cached))
@@ -424,7 +433,7 @@ internal sealed class ScriptFetcher : IDisposable
                 return cached;
             }
 
-            var started = new Lazy<Task<string?>>(() => FetchOnceAsync(url, key, ct));
+            var started = new Lazy<Task<string?>>(() => FetchOnceAsync(url, key, cors, ct));
             var fetch = _inFlight.GetOrAdd(key, started);
             try
             {
@@ -438,11 +447,11 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<string?> FetchOnceAsync(StarlingUrl url, string key, CancellationToken ct)
+    private async Task<string?> FetchOnceAsync(StarlingUrl url, string key, CorsSettings cors, CancellationToken ct)
     {
         try
         {
-            return await FetchUncachedAsync(url, key, ct).ConfigureAwait(false);
+            return await FetchUncachedAsync(url, key, cors, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -450,82 +459,25 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<string?> FetchUncachedAsync(StarlingUrl url, string key, CancellationToken ct)
+    private async Task<string?> FetchUncachedAsync(StarlingUrl url, string key, CorsSettings cors, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "fetch_script");
         Activity.Current?.SetTag("url", key);
 
-        // data: URLs decode locally — no network. The deferred-bundle repro
-        // uses `data:text/javascript,…` so the core behavior is testable
-        // offline; real loaders point at http(s) bundles handled below.
-        if (url.IsData)
+        var fetched = await SubresourceFetch.FetchAsync(
+            () => _sharedHttp ??= _httpFactory(), url, _documentUrl, cors, "*/*", ct).ConfigureAwait(false);
+        if (fetched.IsErr)
         {
-            if (DataUrl.TryDecode(url, out var payload))
-            {
-                var decoded = Decode(payload.MediaType, payload.Bytes);
-                _byUrl[key] = decoded;
-                StarlingTelemetry.Counter("engine.fetch.script", 1);
-                return decoded;
-            }
-            ScriptFetcherLog.MalformedDataScriptUrl(_log);
+            ScriptFetcherLog.ScriptFetchFailed(_log, url.ToString(), fetched.Error);
             StarlingTelemetry.Counter("engine.fetch.script.failed", 1);
             return null;
         }
 
-        try
-        {
-            byte[] bytes;
-            string? contentType = null;
-            if (url.IsFile)
-            {
-                var path = url.ToFileSystemPath();
-                if (!File.Exists(path))
-                {
-                    ScriptFetcherLog.MissingLocalScript(_log, path);
-                    StarlingTelemetry.Counter("engine.fetch.script.failed", 1);
-                    return null;
-                }
-                bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-            }
-            else if (url.IsHttp || url.IsHttps || url.IsBlob)
-            {
-                _sharedHttp ??= _httpFactory();
-                var response = await _sharedHttp.GetAsync(url, ct).ConfigureAwait(false);
-                if (response.IsErr)
-                {
-                    ScriptFetcherLog.ScriptFetchFailed(_log, url.ToString(), response.Error.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.script.failed", 1);
-                    return null;
-                }
-                Activity.Current?.SetTag("http.status_code", response.Value.StatusCode);
-                if (response.Value.StatusCode is < 200 or >= 400)
-                {
-                    ScriptFetcherLog.ScriptFetchHttpError(_log, response.Value.StatusCode, url.ToString());
-                    StarlingTelemetry.Counter("engine.fetch.script.failed", 1);
-                    return null;
-                }
-                bytes = response.Value.Body.ToArray();
-                contentType = response.Value.Headers.GetFirst("Content-Type");
-            }
-            else
-            {
-                ScriptFetcherLog.UnsupportedScriptScheme(_log, url.Scheme, url.ToString());
-                StarlingTelemetry.Counter("engine.fetch.script.failed", 1);
-                return null;
-            }
-
-            Activity.Current?.SetTag("bytes", bytes.Length);
-            var source = Decode(contentType, bytes);
-            _byUrl[key] = source;
-            StarlingTelemetry.Counter("engine.fetch.script", 1);
-            return source;
-        }
-        catch (IOException ex)
-        {
-            ScriptFetcherLog.ScriptReadFailed(_log, ex, url.ToString());
-            StarlingTelemetry.Counter("engine.fetch.script.failed", 1);
-            return null;
-        }
+        Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
+        var source = Decode(fetched.Value.ContentType, fetched.Value.Bytes);
+        _byUrl[key] = source;
+        StarlingTelemetry.Counter("engine.fetch.script", 1);
+        return source;
     }
 
     private static string Decode(string? contentType, byte[] bytes)
@@ -672,21 +624,6 @@ internal static partial class ScriptFetcherLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve <script type=module src='{Src}'>")]
     public static partial void CannotResolveModuleScriptSrc(ILogger logger, string src);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Malformed data: script URL")]
-    public static partial void MalformedDataScriptUrl(ILogger logger);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Missing local script: {Path}")]
-    public static partial void MissingLocalScript(ILogger logger, string path);
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "Script fetch failed {Url}: {Error}")]
     public static partial void ScriptFetchFailed(ILogger logger, string url, string error);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Script fetch HTTP {StatusCode} from {Url}")]
-    public static partial void ScriptFetchHttpError(ILogger logger, int statusCode, string url);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Unsupported script scheme '{Scheme}' for {Url}")]
-    public static partial void UnsupportedScriptScheme(ILogger logger, string scheme, string url);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Script read failed {Url}")]
-    public static partial void ScriptReadFailed(ILogger logger, Exception ex, string url);
 }

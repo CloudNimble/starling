@@ -5,7 +5,6 @@ using Starling.Dom.Events;
 using Starling.Js.Hosting;
 using Starling.Net;
 using Starling.Net.Fetch;
-using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -48,7 +47,6 @@ internal sealed class LinkResourceLoader
         "script", "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker",
     };
 
-    private const int MaxPreloadBytes = 64 * 1024 * 1024;
 
     private readonly StylesheetFetcher _stylesheets;
     private readonly ScriptFetcher _scripts;
@@ -206,7 +204,7 @@ internal sealed class LinkResourceLoader
     {
         if (link.IsConnected && _stylesheets.TryGetSheetUrl(link, _baseUrl) is { } sheetUrl)
         {
-            var sheetFetch = _stylesheets.FetchSheetAsync(sheetUrl, _ct);
+            var sheetFetch = _stylesheets.FetchSheetAsync(sheetUrl, SubresourceFetch.ModeOf(link), _ct);
             return new Request(link, sheetFetch, () =>
             {
                 var sheet = sheetFetch.IsCompletedSuccessfully ? sheetFetch.Result : null;
@@ -241,7 +239,8 @@ internal sealed class LinkResourceLoader
         }
 
         var url = parsed.Value;
-        var moduleFetch = _scripts.FetchSourceAsync(url, _ct);
+        var moduleFetch = _scripts.FetchSourceAsync(
+            url, SubresourceFetch.ModeOf(link) is CorsSettings.UseCredentials ? CorsSettings.UseCredentials : CorsSettings.Anonymous, _ct);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is not null && _session.PreloadModule(url));
     }
@@ -260,9 +259,9 @@ internal sealed class LinkResourceLoader
         var url = parsed.Value;
         var fetch = asValue.ToLowerInvariant() switch
         {
-            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, _ct)),
-            "script" => Succeeded(_scripts.FetchSourceAsync(url, _ct)),
-            var destination => FetchPreloadAsync(url, destination, link.GetAttribute("crossorigin")),
+            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, SubresourceFetch.ModeOf(link), _ct)),
+            "script" => Succeeded(_scripts.FetchSourceAsync(url, SubresourceFetch.ModeOf(link), _ct)),
+            var destination => FetchPreloadAsync(url, destination, SubresourceFetch.ModeOf(link)),
         };
         return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result);
 
@@ -270,31 +269,17 @@ internal sealed class LinkResourceLoader
             await fetch.ConfigureAwait(false) is not null;
     }
 
-    private async Task<bool> FetchPreloadAsync(StarlingUrl url, string destination, string? crossOrigin)
+    private async Task<bool> FetchPreloadAsync(StarlingUrl url, string destination, CorsSettings cors)
     {
         // HTML §2.5.4 "create a potential-CORS request": fonts and fetches are always CORS.
-        var cors = crossOrigin is not null || destination.Equals("font", StringComparison.OrdinalIgnoreCase)
-            || destination.Equals("fetch", StringComparison.OrdinalIgnoreCase);
-        var request = new NetworkRequest
+        if (cors == CorsSettings.NoCors
+            && (destination.Equals("font", StringComparison.OrdinalIgnoreCase) || destination.Equals("fetch", StringComparison.OrdinalIgnoreCase)))
         {
-            Method = "GET",
-            Url = url,
-            BlobUrlEntry = null,
-            Headers = new HttpHeaders(),
-            Body = null,
-            Origin = UrlComponents.Origin(_baseUrl),
-            Referrer = _baseUrl is { IsHttp: true } or { IsHttps: true } ? _baseUrl : null,
-            ReferrerPolicy = ReferrerPolicy.Unset,
-            Mode = cors ? RequestMode.Cors : RequestMode.NoCors,
-            Credentials = "use-credentials".Equals(crossOrigin, StringComparison.OrdinalIgnoreCase) ? RequestCredentials.Include
-                : cors ? RequestCredentials.SameOrigin : RequestCredentials.Include,
-            Redirect = RequestRedirect.Follow,
-            Cache = RequestCache.Default,
-            Integrity = "",
-            UnsafeRequest = false,
-        };
-        var response = await _http.FetchSubresourceAsync(request, MaxPreloadBytes, _ct).ConfigureAwait(false);
-        return response.IsOk && (response.Value.Type == ResponseType.Opaque || response.Value.Status is >= 200 and < 300);
+            cors = CorsSettings.Anonymous;
+        }
+
+        var fetched = await SubresourceFetch.FetchAsync(() => _http, url, _baseUrl, cors, "*/*", _ct).ConfigureAwait(false);
+        return fetched.IsOk;
     }
 
     private void Complete(Request request)

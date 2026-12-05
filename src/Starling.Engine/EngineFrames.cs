@@ -61,11 +61,11 @@ public sealed partial class StarlingEngine
             }
 
             using var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateFrameRasterizer(baseUrl, options, rasterScale, http, depth + 1));
-            using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
+            using var stylesheets = new StylesheetFetcher(_loggerFactory, http, baseUrl);
             using var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
             doc.Fonts.Media = Painter.CreateMediaContext(new LayoutSize(width, height), options.PreferredColorScheme, options.DeviceScaleFactor);
-            using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
+            using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, baseUrl);
 
             async Task FetchSheetsThenFontsAsync()
             {
