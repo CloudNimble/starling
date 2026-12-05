@@ -209,6 +209,7 @@ public sealed class IdleCallbackTests
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
+            CanvasHost = null,
             WindowState = WindowState.Create(url.ToString()),
             DevicePixelRatio = 1,
         };

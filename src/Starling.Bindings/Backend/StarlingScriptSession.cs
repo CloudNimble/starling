@@ -107,6 +107,9 @@ internal sealed class StarlingScriptSession : IScriptSession
             MonotonicTimeMs: () => _loop.NowMilliseconds)
         {
             DevicePixelRatio = options.DevicePixelRatio,
+            CanvasHost = options.CanvasHost is { } canvasHost && options.LayoutHost is { } layoutHost
+                ? CanvasBindings.WithStyles(canvasHost, layoutHost, _document)
+                : options.CanvasHost,
         });
 
         // setTimeout / setInterval / rAF / idle callbacks ride the same simulated

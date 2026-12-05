@@ -43,7 +43,6 @@ internal static partial class HtmlDomBindings
         InstallHTMLProgressElement(realm);
         InstallHTMLMeterElement(realm);
         InstallHTMLObjectElement(realm);
-        InstallHTMLCanvasElement(realm);
         InstallHTMLIFrameElement(realm);
         InstallHTMLTemplateElement(realm);
         InstallHTMLStyleElement(realm);
@@ -1003,20 +1002,6 @@ internal static partial class HtmlDomBindings
         });
     }
 
-    private static void InstallHTMLCanvasElement(JsRealm realm)
-    {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
-        IdlInterfaces.Operation(realm, prototype, "getContext", 1, (thisValue, args) =>
-        {
-            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLCanvasElement", "getContext");
-            IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "getContext");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? JsValue.Null : value1;
-            return HTMLCanvasElementGetContext(realm, self, thisValue.AsObject, arg0, arg1);
-        });
-    }
-
     private static void InstallHTMLIFrameElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
@@ -1267,8 +1252,6 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLProgressElementLabels(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLMeterElementLabels(JsRealm realm, Element self, JsObject wrapper);
-
-    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string @contextId, JsValue @options);
 
     private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper);
 

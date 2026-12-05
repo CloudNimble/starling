@@ -359,7 +359,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -879,7 +879,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -992,7 +992,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1336,7 +1336,7 @@ public sealed partial class StarlingEngine
     private async Task RunScriptsAsync(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, UsedFontFaceLoads fonts, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CancellationToken ct)
+        CanvasHost canvasHost, CancellationToken ct)
     {
         // One span over the whole execution phase — compile + run, the
         // DOMContentLoaded/load events, and the microtask/timer/dynamic-script
@@ -1352,7 +1352,7 @@ public sealed partial class StarlingEngine
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
         Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
 
-        var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, ct);
+        var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, ct);
         try
         {
             RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
@@ -1396,7 +1396,7 @@ public sealed partial class StarlingEngine
     private ScriptSession BeginScripts(
         Document document, StarlingUrl baseUrl, ScriptFetcher scriptFetcher, StylesheetFetcher stylesheets,
         ILayoutHost? layoutHost, LayoutSize viewport, double devicePixelRatio, WindowState windowState,
-        CancellationToken ct)
+        CanvasHost canvasHost, CancellationToken ct)
     {
         var http = _httpFactory();
 
@@ -1423,6 +1423,7 @@ public sealed partial class StarlingEngine
             // synchronous script (e.g. a tight `while(true)` or heavy reflow
             // driven from JS) instead of waiting for it to return.
             AbortToken = ct,
+            CanvasHost = canvasHost,
         });
 
         var session = new ScriptSession

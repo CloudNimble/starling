@@ -13,6 +13,7 @@
     <!-- Scroll-event tests lay fixtures out for real so the ScrollStateStore
          carries measured geometry, the way the engine session runs it. -->
     <ProjectReference Include="..\..\src\Starling.Layout\Starling.Layout.csproj" />
+    <ProjectReference Include="..\..\src\Starling.Paint\Starling.Paint.csproj" />
     <ProjectReference Include="..\Starling.Spec.Common\Starling.Spec.Common.csproj" />
   </ItemGroup>
   <ItemGroup>

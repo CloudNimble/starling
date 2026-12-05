@@ -154,7 +154,10 @@ public static class IFrameBinding
         var runtime = new JsRuntime();
         var state = parent.State.ForFrame(ctx.DocumentUrl);
         WindowBinding.Install(runtime, ctx.Document, state, new WindowInstallOptions(
-            HttpClient: parent.Http));
+            HttpClient: parent.Http)
+        {
+            CanvasHost = CanvasBindings.HostForRealm(parent.Realm),
+        });
         ctx.Runtime = runtime;
         WireFrameWindow(ctx, parent);
         // Propagate the same parent-env onto the child realm so an iframe

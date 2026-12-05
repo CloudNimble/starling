@@ -2,7 +2,6 @@ using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
 using Starling.Css.Cssom;
 using Starling.Dom;
-using Starling.Html;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
@@ -818,41 +817,6 @@ public static class NodeBindings
     {
         var fn = parentProto.Get(name);
         return AbstractOperations.Call(realm.ActiveVm, fn, thisV, args);
-    }
-
-    /// <summary>A minimal CanvasRenderingContext2D supporting the text-metrics
-    /// path (<c>font</c> + <c>measureText</c>) plus no-op drawing methods so
-    /// code that grabs a 2d context doesn't crash. <c>measureText</c> width is
-    /// an approximation: average glyph advance ≈ 0.5em of the font's px size,
-    /// which is enough for column auto-sizing not to throw or collapse.</summary>
-    internal static JsObject BuildCanvas2dContext(JsRealm realm)
-    {
-        var ctx = new JsObject(realm.ObjectPrototype);
-        ctx.DefineOwnProperty("font",
-            PropertyDescriptor.Data(JsValue.String("10px sans-serif"),
-                writable: true, enumerable: true, configurable: true));
-
-        EventTargetBinding.DefineMethod(realm, ctx, "measureText", (thisV, args) =>
-        {
-            var text = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-            var metrics = new JsObject(realm.ObjectPrototype);
-            metrics.Set("width", JsValue.Number(CanvasTextMetrics.MeasureWidth(text, thisV.IsObject && thisV.AsObject.Get("font") is { IsString: true } font ? font.AsString : null)));
-            return JsValue.Object(metrics);
-        }, length: 1);
-
-        // No-op drawing surface: enough for feature-detection / incidental calls.
-        foreach (var noop in new[]
-        {
-            "save", "restore", "beginPath", "closePath", "moveTo", "lineTo",
-            "fill", "stroke", "fillRect", "clearRect", "strokeRect", "rect",
-            "scale", "rotate", "translate", "setTransform", "fillText", "strokeText",
-            "drawImage", "arc", "clip",
-        })
-        {
-            EventTargetBinding.DefineMethod(realm, ctx, noop, (_, _) => JsValue.Undefined, length: 0);
-        }
-
-        return ctx;
     }
 
     /// <summary>Shared argument parsing for <c>scroll()</c>/<c>scrollTo()</c>/

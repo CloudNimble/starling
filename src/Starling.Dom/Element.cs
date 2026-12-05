@@ -424,6 +424,11 @@ public class Element : Node
             ReflectedAttributes.NonceAttributeChanged(this);
         }
 
+        if (attribute.Namespace is null && attribute.LocalName is "width" or "height" && CanvasElements.IsCanvas(this))
+        {
+            CanvasElements.SizeAttributeChanged(this);
+        }
+
         if (attribute.Namespace is null && Namespace == HtmlNamespace)
         {
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
