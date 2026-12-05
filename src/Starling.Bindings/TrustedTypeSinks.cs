@@ -129,6 +129,36 @@ internal static class TrustedTypeSinks
         return text;
     }
 
+    /// <summary>Trusted Types "should navigation request of type be blocked by
+    /// Trusted Types?" for a <c>javascript:</c> URL: the URL to run, which the
+    /// default policy may have rewritten, or null when it must not run.</summary>
+    public static string? JavaScriptUrl(JsRealm realm, string url)
+    {
+        if (!Registrations.TryGetValue(realm, out var registration) || !registration.Factory.RequiresTrustedTypes(includeReportOnly: true))
+        {
+            return url;
+        }
+
+        const string Sink = "Location href";
+        var source = url["javascript:".Length..];
+        string? converted;
+        try
+        {
+            converted = registration.Factory.CompliantString(TrustedTypeKind.Script, source, Sink);
+        }
+        catch (JsThrow)
+        {
+            converted = registration.Factory.MismatchedString(source, Sink);
+        }
+
+        if (converted is null)
+        {
+            return null;
+        }
+
+        return Url.UrlParser.Parse("javascript:" + converted) is { IsOk: true } parsed ? parsed.Value.ToString() : null;
+    }
+
     /// <summary>The IDL conversion of a <c>(TrustedType or DOMString)</c>
     /// attribute value, before the attribute that receives it is known.</summary>
     public static SinkInput ToAttributeInput(JsRealm realm, JsValue value) =>

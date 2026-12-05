@@ -339,6 +339,42 @@ public sealed class TrustedTypesSinkTests
         body.Should().Equal(("out", "TypeError|true"), ("sample", sample));
     }
 
+    private const string NavigationUrl = "https://w3c.github.io/trusted-types/dist/spec/#should-block-navigation-request";
+    private const string NavigationSection = "4.6.4 Should navigation request of type be blocked by Trusted Types?";
+
+    [SpecFact]
+    [Spec(Spec, NavigationUrl, NavigationSection)]
+    public async Task A_javascript_url_does_not_run_without_a_default_policy()
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline'", """
+            <script>
+            document.addEventListener('securitypolicyviolation', function (e) {
+                document.body.dataset.sample = e.sample;
+            });
+            location.href = 'javascript:document.body.dataset.ran=1';
+            </script>
+            """);
+
+        body.Should().Equal(("sample", "Location href|document.body.dataset.ran=1"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, NavigationUrl, NavigationSection)]
+    public async Task A_javascript_url_runs_the_source_the_default_policy_returns()
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline'", """
+            <script>
+            trustedTypes.createPolicy('default', { createScript: function (s, type, sink) {
+                document.body.dataset.sink = sink;
+                return s.replace('ran', 'rewritten');
+            } });
+            location.href = 'javascript:document.body.dataset.ran=1';
+            </script>
+            """);
+
+        body.Should().Equal(("rewritten", "1"), ("sink", "Location href"));
+    }
+
     // A page script that tries one assignment and records the error name, whether
     // the element arrived, and the sample of the first violation.
     private static string Probe(string assign, string inserted) => $$"""

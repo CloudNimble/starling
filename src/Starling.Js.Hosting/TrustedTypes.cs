@@ -252,7 +252,20 @@ public sealed class TrustedTypePolicyFactory
             return converted;
         }
 
-        var verdict = policies.CheckTrustedTypesSink(sink, input);
+        return MismatchedString(input, sink);
+    }
+
+    /// <summary>Trusted Types "should sink type mismatch violation be blocked
+    /// by Content Security Policy?" for an input no policy converted: reports
+    /// the violation, then gives null when an enforced policy blocks the input,
+    /// else the input.</summary>
+    /// <param name="input">The string the sink received.</param>
+    /// <param name="sink">The sink name, such as <c>Location href</c>.</param>
+    public string? MismatchedString(string input, string sink)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(sink);
+        var verdict = _policies().CheckTrustedTypesSink(sink, input);
         _report(verdict.Violations);
         return verdict.Blocked ? null : input;
     }
