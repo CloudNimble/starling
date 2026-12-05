@@ -188,6 +188,9 @@ public sealed class TrustedTypePolicyFactory
     // itself without end; a nested sink check runs as if there were no default policy.
     private bool _applyingDefaultPolicy;
 
+    // The global's "created policy names", for the trusted-types directive.
+    private readonly HashSet<string> _createdPolicyNames = new(StringComparer.Ordinal);
+
     /// <summary>The <c>trustedTypes</c> object of a global with the given policies.</summary>
     /// <param name="policies">The global's current CSP list.</param>
     /// <param name="report">Reports violations for the global.</param>
@@ -206,13 +209,22 @@ public sealed class TrustedTypePolicyFactory
     /// <summary>Null until a policy named "default" is created.</summary>
     public TrustedTypePolicy? DefaultPolicy { get; private set; }
 
-    /// <summary>Trusted Types "create a Trusted Type policy". Returns null when
-    /// <paramref name="name"/> is "default" and a default policy already exists.</summary>
-    public TrustedTypePolicy? CreatePolicy(string name, IReadOnlyDictionary<TrustedTypeKind, TrustedTypeCallback> callbacks)
+    /// <summary>Trusted Types "create a Trusted Type policy": checks the name
+    /// against the <c>trusted-types</c> directives, reporting any violation,
+    /// then creates the policy unless it would be a second default policy.</summary>
+    public TrustedTypePolicyCreation CreatePolicy(string name, IReadOnlyDictionary<TrustedTypeKind, TrustedTypeCallback> callbacks)
     {
+        ArgumentNullException.ThrowIfNull(name);
+        var verdict = _policies().CheckTrustedTypePolicy(name, _createdPolicyNames);
+        _report(verdict.Violations);
+        if (verdict.Blocked)
+        {
+            return new TrustedTypePolicyCreation.BlockedByCsp();
+        }
+
         if (name == "default" && DefaultPolicy is not null)
         {
-            return null;
+            return new TrustedTypePolicyCreation.DuplicateDefault();
         }
 
         var policy = new TrustedTypePolicy(name, callbacks);
@@ -221,7 +233,8 @@ public sealed class TrustedTypePolicyFactory
             DefaultPolicy = policy;
         }
 
-        return policy;
+        _createdPolicyNames.Add(name);
+        return new TrustedTypePolicyCreation.Created(policy);
     }
 
     /// <summary>Whether a policy of the global requires Trusted Types for its
@@ -291,4 +304,21 @@ public sealed class TrustedTypePolicyFactory
             _applyingDefaultPolicy = false;
         }
     }
+}
+
+/// <summary>The outcome of <c>createPolicy</c>.</summary>
+public abstract record TrustedTypePolicyCreation
+{
+    private TrustedTypePolicyCreation()
+    {
+    }
+
+    /// <summary>The new policy.</summary>
+    public sealed record Created(TrustedTypePolicy Policy) : TrustedTypePolicyCreation;
+
+    /// <summary>An enforced <c>trusted-types</c> directive does not allow the name.</summary>
+    public sealed record BlockedByCsp : TrustedTypePolicyCreation;
+
+    /// <summary>The name is <c>default</c> and the global has a default policy.</summary>
+    public sealed record DuplicateDefault : TrustedTypePolicyCreation;
 }

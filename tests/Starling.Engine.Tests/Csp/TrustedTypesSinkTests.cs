@@ -375,6 +375,63 @@ public sealed class TrustedTypesSinkTests
         body.Should().Equal(("rewritten", "1"), ("sink", "Location href"));
     }
 
+    private const string PolicyUrl = "https://w3c.github.io/trusted-types/dist/spec/#should-block-create-policy";
+    private const string PolicySection = "4.2.3 Should Trusted Type policy creation be blocked by Content Security Policy?";
+
+    // Each row creates the named policies in order and records "ok" or the error name for each.
+    [SpecFact]
+    [Spec(Spec, PolicyUrl, PolicySection)]
+    [DataRow("trusted-types a", "a,b,a", "ok|TypeError|TypeError")]
+    [DataRow("trusted-types a 'allow-duplicates'", "a,a", "ok|ok")]
+    [DataRow("trusted-types 'none'", "a,default", "TypeError|TypeError")]
+    [DataRow("trusted-types", "a", "TypeError")]
+    [DataRow("trusted-types *", "a,b,default,a", "ok|ok|ok|TypeError")]
+    [DataRow("trusted-types * 'allow-duplicates'", "default,default,a,a", "ok|TypeError|ok|ok")]
+    [DataRow("trusted-types a", "default", "TypeError")]
+    [DataRow("trusted-types a b, trusted-types b c", "a,b,c", "TypeError|ok|TypeError")]
+    [DataRow("img-src 'none'", "a,a,default,default", "ok|ok|ok|TypeError")]
+    public async Task Policy_creation_follows_the_trusted_types_directive(string policy, string names, string outcomes)
+    {
+        var body = await RunAsync(policy + "; script-src 'unsafe-inline'", $$"""
+            <script>
+            document.body.dataset.out = '{{names}}'.split(',').map(function (name) {
+                try { trustedTypes.createPolicy(name, {}); return 'ok'; } catch (e) { return e.name; }
+            }).join('|');
+            </script>
+            """);
+
+        body.Should().Equal(("out", outcomes));
+    }
+
+    [SpecFact]
+    [Spec(Spec, PolicyUrl, PolicySection)]
+    public async Task A_refused_policy_name_reports_a_violation_and_report_only_creates_the_policy()
+    {
+        await using var server = CspTestServer.Start();
+        server.Page("/", """
+            <!doctype html><head></head><body>
+            <script>
+            var seen = [];
+            document.addEventListener('securitypolicyviolation', function (e) {
+                seen.push([e.effectiveDirective, e.blockedURI, e.sample, e.disposition].join(' '));
+            });
+            var outcomes = ['a', 'b'].map(function (name) {
+                try { trustedTypes.createPolicy(name, {}); return 'ok'; } catch (e) { return e.name; }
+            });
+            document.body.dataset.out = outcomes.join('|');
+            setTimeout(function () { document.body.dataset.seen = seen.join(','); });
+            </script>
+            """,
+            ("Content-Security-Policy", "trusted-types a"),
+            ("Content-Security-Policy-Report-Only", "trusted-types 'none'"));
+
+        var body = await LoadAsync(server);
+
+        body.Should().Equal(
+            ("out", "ok|TypeError"),
+            ("seen", "trusted-types trusted-types-policy a report,trusted-types trusted-types-policy b enforce,trusted-types trusted-types-policy b report"));
+    }
+
     // A page script that tries one assignment and records the error name, whether
     // the element arrived, and the sample of the first violation.
     private static string Probe(string assign, string inserted) => $$"""

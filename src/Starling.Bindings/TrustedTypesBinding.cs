@@ -16,9 +16,15 @@ internal static partial class TrustedTypesBindings
         AddCallback(realm, options, "createHTML", TrustedTypeKind.Html, callbacks);
         AddCallback(realm, options, "createScript", TrustedTypeKind.Script, callbacks);
         AddCallback(realm, options, "createScriptURL", TrustedTypeKind.ScriptUrl, callbacks);
-        var policy = self.CreatePolicy(name, callbacks)
-            ?? throw new JsThrow(realm.NewTypeError("A default policy already exists."));
-        return IdlInterfaces.Wrap(realm, policy);
+        return self.CreatePolicy(name, callbacks) switch
+        {
+            TrustedTypePolicyCreation.Created created => IdlInterfaces.Wrap(realm, created.Policy),
+            TrustedTypePolicyCreation.BlockedByCsp => throw new JsThrow(realm.NewTypeError(
+                $"Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy \"{name}\" disallowed.")),
+            TrustedTypePolicyCreation.DuplicateDefault => throw new JsThrow(realm.NewTypeError(
+                "Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy \"default\" already exists.")),
+            _ => throw new System.Diagnostics.UnreachableException(),
+        };
     }
 
     private static void AddCallback(JsRealm realm, JsObject? options, string member, TrustedTypeKind kind,

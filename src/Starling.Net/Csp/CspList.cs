@@ -454,6 +454,46 @@ public sealed class CspList
         return new CspVerdict(blocked, violations.ToImmutable());
     }
 
+    /// <summary>Trusted Types §4.2.3 "Should Trusted Type policy creation be
+    /// blocked by Content Security Policy?".</summary>
+    /// <param name="policyName">The name passed to <c>createPolicy</c>.</param>
+    /// <param name="createdPolicyNames">The names of the policies the global already created.</param>
+    public CspVerdict CheckTrustedTypePolicy(string policyName, IReadOnlySet<string> createdPolicyNames)
+    {
+        ArgumentNullException.ThrowIfNull(policyName);
+        ArgumentNullException.ThrowIfNull(createdPolicyNames);
+        var policies = _policies;
+        if (policies.IsEmpty)
+        {
+            return CspVerdict.Allowed;
+        }
+
+        var blocked = false;
+        var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        foreach (var policy in policies)
+        {
+            if (policy.TrustedTypes is not { } directive)
+            {
+                continue;
+            }
+
+            var duplicate = createdPolicyNames.Contains(policyName) && !directive.AllowDuplicates;
+            var unlisted = !directive.AnyName && !directive.PolicyNames.Contains(policyName);
+            if (!duplicate && !unlisted)
+            {
+                continue;
+            }
+
+            violations.Add(new CspViolation(policy, "trusted-types", new CspResource.TrustedTypesPolicy())
+            {
+                Sample = Sample(policyName),
+            });
+            blocked |= policy.Disposition == CspDisposition.Enforce;
+        }
+
+        return new CspVerdict(blocked, violations.ToImmutable());
+    }
+
     /// <summary>Trusted Types §4.2.4 "Does sink type require trusted types?" for
     /// the <c>'script'</c> sink group, the only group the directive defines.</summary>
     /// <param name="includeReportOnly">Whether a report-only policy counts.</param>
