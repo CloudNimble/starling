@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Net.Http;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Net.Fetch;
+
+/// <summary>
+/// A request as the Fetch Standard's fetch algorithm takes it (§2.2.5), after
+/// the script API has validated it. <see cref="StarlingHttpClient.FetchAsync"/>
+/// copies what it changes, so one value can be fetched again.
+/// </summary>
+public sealed record NetworkRequest
+{
+    /// <summary>A normalized method that is not forbidden.</summary>
+    public required string Method { get; init; }
+
+    public required StarlingUrl Url { get; init; }
+
+    /// <summary>The blob URL entry resolved when the script parsed a
+    /// <c>blob:</c> URL, or null to resolve it from the client's store.</summary>
+    public required BlobUrlEntry? BlobUrlEntry { get; init; }
+
+    /// <summary>The author's headers. They contain no forbidden request-header.</summary>
+    public required HttpHeaders Headers { get; init; }
+
+    /// <summary>The body bytes, or null for a request without a body.</summary>
+    public required ReadOnlyMemory<byte>? Body { get; init; }
+
+    /// <summary>The serialized origin of the client, <c>null</c> when opaque.</summary>
+    public required string Origin { get; init; }
+
+    /// <summary>The URL the request names as its referrer, or null for no referrer.</summary>
+    public required StarlingUrl? Referrer { get; init; }
+
+    public required ReferrerPolicy ReferrerPolicy { get; init; }
+
+    public required RequestMode Mode { get; init; }
+
+    public required RequestCredentials Credentials { get; init; }
+
+    public required RequestRedirect Redirect { get; init; }
+
+    public required RequestCache Cache { get; init; }
+
+    /// <summary>Subresource Integrity metadata; empty for none.</summary>
+    public required string Integrity { get; init; }
+
+    /// <summary>The unsafe-request flag: set by <c>fetch()</c> and
+    /// <c>XMLHttpRequest</c>, which may need a CORS preflight.</summary>
+    public required bool UnsafeRequest { get; init; }
+}
+
+/// <summary>Why a fetch returned a network error.</summary>
+public enum FetchFailureKind
+{
+    /// <summary>The transport failed: DNS, connection, TLS, protocol or timeout.</summary>
+    Transport,
+
+    /// <summary>A fetch rule refused the request or response: mode, CORS,
+    /// redirect or integrity. Trying again gives the same result.</summary>
+    Blocked,
+}
+
+/// <summary>A network error and the reason a user agent would log for it.</summary>
+public sealed record FetchFailure(FetchFailureKind Kind, string Message);
+
+/// <summary>
+/// A filtered response (Fetch Standard §2.2.6). Headers are already filtered
+/// for <see cref="Type"/>. The caller disposes the response, which closes the
+/// body and its connection.
+/// </summary>
+public sealed class NetworkResponse : IAsyncDisposable
+{
+    private readonly IAsyncDisposable? _owner;
+    private int _disposed;
+
+    internal NetworkResponse(ResponseType type, int status, string statusText, HttpHeaders headers,
+        IReadOnlyList<StarlingUrl> urlList, Stream? body, IAsyncDisposable? owner)
+    {
+        Type = type;
+        Status = status;
+        StatusText = statusText;
+        Headers = headers;
+        UrlList = urlList;
+        Body = body;
+        _owner = owner;
+    }
+
+    public ResponseType Type { get; }
+
+    public int Status { get; }
+
+    public string StatusText { get; }
+
+    public HttpHeaders Headers { get; }
+
+    /// <summary>Every URL the request visited, in order. Empty for an opaque response.</summary>
+    public IReadOnlyList<StarlingUrl> UrlList { get; }
+
+    /// <summary>The body as it arrives, or null for a null body.</summary>
+    public Stream? Body { get; }
+
+    /// <summary>The last URL of <see cref="UrlList"/>, or null when it is empty.</summary>
+    public StarlingUrl? Url => UrlList.Count == 0 ? null : UrlList[^1];
+
+    public bool Redirected => UrlList.Count > 1;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        if (Body is not null)
+        {
+            await Body.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (_owner is not null)
+        {
+            await _owner.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}

@@ -102,6 +102,10 @@ public sealed class WebFormData
         return stream.ToArray();
 
         void WriteAscii(string text) => stream.Write(Encoding.ASCII.GetBytes(text));
-        static string Escape(string text) => text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+        // HTML "multipart/form-data encoding algorithm": names and filenames escape LF, CR and quote.
+        static string Escape(string text) => text
+            .Replace("\n", "%0A", StringComparison.Ordinal)
+            .Replace("\r", "%0D", StringComparison.Ordinal)
+            .Replace("\"", "%22", StringComparison.Ordinal);
     }
 }
