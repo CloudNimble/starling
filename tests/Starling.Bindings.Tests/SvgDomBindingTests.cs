@@ -97,8 +97,11 @@ public sealed class SvgDomBindingTests
             width.valueAsString = '10mm';
             var text = r.getAttribute('width');
             r.setAttribute('width', 'bogus');
-            result = [before, parsed, written, text, width.value, r.width.baseVal === width].join('|');
-            """).AsString.Should().Be("0,1|192,2,8,2in|50,1|10mm|0|true");
+            var bogus = width.value;
+            r.setAttribute('width', '7');
+            r.removeAttribute('width');
+            result = [before, parsed, written, text, bogus, width.value, r.width.animVal.value, r.width.baseVal === width].join('|');
+            """).AsString.Should().Be("0,1|192,2,8,2in|50,1|10mm|0|0|0|true");
     }
 
     [SpecFact]
