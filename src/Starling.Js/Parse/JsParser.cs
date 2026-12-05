@@ -2246,5 +2246,9 @@ public sealed class JsParseException(string message, JsPosition position)
     : Exception($"{message} (at {position})")
 {
     public JsPosition Position { get; } = position;
+
+    /// <summary>True when the native stack ran out while the source was
+    /// walked. The same source can pass when more stack is free.</summary>
+    public bool IsNestingLimit { get; init; }
 }
 #pragma warning restore RCS1194
