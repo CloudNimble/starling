@@ -141,7 +141,7 @@ internal static partial class HtmlDomBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue SVGElementFocus(JsRealm realm, Element self, JsValue[] args) => HTMLElementFocus(realm, self, args);
+    private static partial JsValue SVGElementFocus(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsValue[] args) => HTMLElementFocus(realm, self, args);
     private static partial JsValue MathMLElementFocus(JsRealm realm, Element self, JsValue[] args) => HTMLElementFocus(realm, self, args);
 
     private static partial JsValue GetHTMLElementInnerText(JsRealm realm, Element self, JsObject wrapper) =>
@@ -159,9 +159,9 @@ internal static partial class HtmlDomBindings
     private static string LegacyNullToEmptyString(JsRealm realm, JsValue value) => value.IsNull ? "" : IdlMarshal.ToDomString(realm, value);
 
     private static partial JsValue HTMLElementDataset(JsRealm realm, Element self, JsObject wrapper) => IdlInterfaces.Wrap(realm, DomStringMap.For(self));
-    private static partial JsValue SVGElementDataset(JsRealm realm, Element self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
+    private static partial JsValue SVGElementDataset(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
     private static partial JsValue MathMLElementDataset(JsRealm realm, Element self, JsObject wrapper) => HTMLElementDataset(realm, self, wrapper);
-    private static partial JsValue SVGElementStyle(JsRealm realm, Element self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
+    private static partial JsValue SVGElementStyle(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
     private static partial JsValue MathMLElementStyle(JsRealm realm, Element self, JsObject wrapper) => HTMLElementStyle(realm, self, wrapper);
 
     private static partial JsValue HTMLElementStyle(JsRealm realm, Element self, JsObject wrapper)
@@ -180,7 +180,7 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForInlineStyle(self));
-    private static partial JsValue SVGElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) => HTMLElementAttributeStyleMap(realm, self, wrapper);
+    private static partial JsValue SVGElementAttributeStyleMap(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper) => HTMLElementAttributeStyleMap(realm, self, wrapper);
     private static partial JsValue MathMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) => HTMLElementAttributeStyleMap(realm, self, wrapper);
 
     // [SameObject]: one live map per element wrapper, reading the realm's layout host on each access.

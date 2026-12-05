@@ -26,14 +26,14 @@ public sealed class CssTransformValue : CssStyleValue
 
     /// <summary>Sets an existing index, or appends at the index equal to the length.</summary>
     /// <exception cref="CssRangeError">The index is past the end.</exception>
-    public void SetItem(uint index, CssTransformComponent value)
+    public void SetItem(CssTransformComponent value, int index)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if (index < (uint)_values.Count)
+        if ((uint)index < (uint)_values.Count)
         {
-            _values[(int)index] = value;
+            _values[index] = value;
         }
-        else if (index == (uint)_values.Count)
+        else if (index == _values.Count)
         {
             _values.Add(value);
         }

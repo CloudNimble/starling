@@ -710,6 +710,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "unsigned long" when dom && !argument.Optional && !type.Nullable => "uint",
             "long" or "unsigned long" or "unsigned short" => "int",
             "double" or "unrestricted double" => "double",
+            "float" or "unrestricted float" => "float",
             "DOMString" or "ByteString" or "USVString" or "CSSOMString" => "string",
             _ when model.Dictionaries.ContainsKey(type.Name) => type.Name,
             _ => throw new InvalidOperationException($"{type.Name}: no C# parameter type."),
@@ -808,6 +809,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "unsigned long" => $"IdlMarshal.ToUnsignedLong(realm, {value})",
             "double" => $"IdlMarshal.ToDouble(realm, {value})",
             "unrestricted double" => $"AbstractOperations.ToNumber(realm, {value})",
+            "float" => $"IdlMarshal.ToFloat(realm, {value})",
+            "unrestricted float" => $"(float)AbstractOperations.ToNumber(realm, {value})",
             "DOMString" or "CSSOMString" when type.ExtendedAttributes.Any(a => a.Name == "LegacyNullToEmptyString") => $"({value}.IsNull ? \"\" : IdlMarshal.ToDomString(realm, {value}))",
             "DOMString" or "CSSOMString" => $"IdlMarshal.ToDomString(realm, {value})",
             "ByteString" => $"IdlMarshal.ToByteString(realm, {value})",
@@ -820,11 +823,15 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
     // script value, or null when the generator has no conversion for the type.
     private string? Wrap(IdlType type, string expression)
     {
-        type = Reduce(model.ResolveTypedef(type));
+        // A union of element interfaces wraps any element, before Reduce drops
+        // the interfaces that have no generated implementation.
+        type = model.ResolveTypedef(type);
         if (type.IsUnion && type.Union.All(t => IsElement(t.Name)))
         {
             return $"IdlMarshal.Wrap<Element>(realm, {expression})";
         }
+
+        type = Reduce(type);
 
         if (type is { Name: "sequence", Nullable: false, TypeArgs: [{ Name: "DOMString" or "ByteString" or "USVString", Nullable: false }] })
         {
@@ -841,9 +848,12 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             return null;
         }
 
-        if (GeneratedInterfaces.Any(i => i.Name == type.Name))
+        // A generated interface that inherits from Node keeps its wrapper in DomWrappers.
+        if (GeneratedInterfaces.FirstOrDefault(i => i.Name == type.Name) is { } generated)
         {
-            return $"IdlInterfaces.Wrap(realm, {expression})";
+            return IsNode(type.Name)
+                ? $"IdlMarshal.Wrap<{generated.Implementation}>(realm, {expression})"
+                : $"IdlInterfaces.Wrap(realm, {expression})";
         }
 
         if ((config.Shared.EventTargets.FirstOrDefault(t => t.Name == type.Name)?.Implementation
@@ -948,6 +958,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
     }
 
     private IEnumerable<InterfaceImplementation> GeneratedInterfaces => config.Groups.SelectMany(g => g.Interfaces);
+
+    private bool IsNode(string name) => name == "Node" || (model.Interfaces.TryGetValue(name, out var iface) && iface.Inherits is { } parent && IsNode(parent));
 
     private bool IsElement(string name) => name == "Element" || (model.Interfaces.TryGetValue(name, out var iface) && iface.Inherits is { } parent && IsElement(parent));
 

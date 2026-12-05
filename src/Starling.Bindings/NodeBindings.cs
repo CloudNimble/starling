@@ -328,31 +328,9 @@ public static class NodeBindings
         InstallImageFactory(realm, protosByInterface["HTMLImageElement"]);
 
         // SVG 2 SVGElement and MathML Core MathMLElement: the base
-        // interfaces of non-HTML elements. Frameworks test `el instanceof
-        // SVGElement` (Vue picks its SVG renderer that way), so both must exist
-        // even before their per-tag interfaces are modeled.
+        // interfaces of non-HTML elements. Generated/SvgBindings.g.cs adds the
+        // SVGElement members and the SVG element interfaces that inherit from it.
         var svgProto = InstallElementInterface(realm, elProto, "SVGElement", elCtor, htmlConstructor: false);
-
-        // SVG 2 SVGAElement.relList. Starling has no SVGAElement interface yet, so
-        // the member is on SVGElement.prototype and applies to the "a" element only.
-        // The relList of the HTML interfaces is in Generated/DeclarativeMembers.g.cs.
-        EventTargetBinding.DefineAccessor(realm, svgProto, "relList", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { LocalName: "a" } e || thisV.AsObject is not { } w)
-            {
-                return JsValue.Undefined;
-            }
-
-            var hit = w.Get("__relList__");
-            if (!hit.IsUndefined)
-            {
-                return hit;
-            }
-
-            var list = IdlInterfaces.Wrap(realm, e.TokenListFor("rel"));
-            w.Set("__relList__", list);
-            return list;
-        });
 
         ElementPrototypesByNamespace.AddOrUpdate(realm, new Dictionary<string, JsObject>(StringComparer.Ordinal)
         {

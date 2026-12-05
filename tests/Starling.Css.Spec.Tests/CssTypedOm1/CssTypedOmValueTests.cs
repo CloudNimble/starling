@@ -158,7 +158,7 @@ public sealed class CssTypedOmValueTests
     public void An_unparsed_value_that_contains_itself_throws_RangeError_when_serialized()
     {
         var value = new CssUnparsedValue([new CssUnparsedSegment.Text("a")]);
-        value.SetItem(1, new CssUnparsedSegment.Variable(new CssVariableReferenceValue("--x", value)));
+        value.SetItem(new CssUnparsedSegment.Variable(new CssVariableReferenceValue("--x", value)), 1);
 
         var act = () => value.Stringify();
 
@@ -198,7 +198,7 @@ public sealed class CssTypedOmValueTests
     {
         var value = new CssUnparsedValue([new CssUnparsedSegment.Text("a")]);
 
-        var act = () => value.SetItem(5, new CssUnparsedSegment.Text("b"));
+        var act = () => value.SetItem(new CssUnparsedSegment.Text("b"), 5);
 
         act.Should().Throw<CssRangeError>();
         value.Length.Should().Be(1);

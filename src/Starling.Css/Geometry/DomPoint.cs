@@ -19,6 +19,16 @@ public class DomPointReadOnly
     private protected double z;
     private protected double w;
 
+    /// <summary>The value this object reflects, or null for a plain object.</summary>
+    internal GeometryReflection? Reflection { get; set; }
+
+    /// <summary>Sets the 2D coordinates without notifying <see cref="Reflection"/>.</summary>
+    internal void Assign(double newX, double newY)
+    {
+        x = newX;
+        y = newY;
+    }
+
     public DomPointReadOnly(double x, double y, double z, double w)
     {
         this.x = x;
@@ -51,25 +61,45 @@ public sealed class DomPoint : DomPointReadOnly
     public new double X
     {
         get => x;
-        set => x = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            x = value;
+            Reflection?.Changed();
+        }
     }
 
     public new double Y
     {
         get => y;
-        set => y = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            y = value;
+            Reflection?.Changed();
+        }
     }
 
     public new double Z
     {
         get => z;
-        set => z = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            z = value;
+            Reflection?.Changed();
+        }
     }
 
     public new double W
     {
         get => w;
-        set => w = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            w = value;
+            Reflection?.Changed();
+        }
     }
 
     public static new DomPoint FromPoint(DomPointInit other) => new(other.X, other.Y, other.Z, other.W);

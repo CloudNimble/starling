@@ -43,14 +43,14 @@ public sealed class CssUnparsedValue : CssStyleValue
 
     /// <summary>Sets an existing index, or appends at the index equal to the length.</summary>
     /// <exception cref="CssRangeError">The index is past the end.</exception>
-    public void SetItem(uint index, CssUnparsedSegment value)
+    public void SetItem(CssUnparsedSegment value, int index)
     {
         ArgumentNullException.ThrowIfNull(value);
-        if (index < (uint)_tokens.Count)
+        if ((uint)index < (uint)_tokens.Count)
         {
-            _tokens[(int)index] = value;
+            _tokens[index] = value;
         }
-        else if (index == (uint)_tokens.Count)
+        else if (index == _tokens.Count)
         {
             _tokens.Add(value);
         }

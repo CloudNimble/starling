@@ -25,13 +25,13 @@ public sealed partial class InterfaceBindingsEmitter
             var index = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] });
             var name = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "DOMString" }] });
             var setter = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Setter, Arguments: [{ Type.Name: "DOMString" }, { Type.Name: "DOMString" }], ReturnType.Name: "undefined" });
+            var indexSetter = specials.SingleOrDefault(op => op is { Name: null, Special: IdlSpecialKind.Setter, Arguments: [{ Type.Name: "unsigned long" }, _], ReturnType.Name: "undefined" });
             var deleter = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Deleter, Arguments: [{ Type.Name: "DOMString" }], ReturnType.Name: "undefined" });
-            var indexSetter = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Setter, Name: null, Arguments: [{ Type.Name: "unsigned long" }, _], ReturnType.Name: "undefined" });
 
             // An anonymous indexed getter or setter names its implementation method in the configuration.
-            if (specials.Any(op => (op.Name is null && !((op == index && exotic.IndexedGetter is not null) || (op == indexSetter && exotic.IndexedSetter is not null)))
+            if (specials.Any(op => (op.Name is null && op != indexSetter && (op != index || exotic.IndexedGetter is null))
                     || op != index && op != name && op != setter && op != deleter && op != indexSetter)
-                || (indexSetter is not null && (index is null || name is not null))
+                || (indexSetter is null) != (exotic.IndexedSetter is null)
                 || (iface.Inherits is not null && (name is not null || setter is not null))
                 || iface.ExtendedAttributes.Any(a => a.Name is "Global" or "LegacyOverrideBuiltIns")
                 || (name is null) != (exotic.SupportedNames is null) || (name is null && exotic.NamedGetter is not null))
@@ -50,21 +50,18 @@ public sealed partial class InterfaceBindingsEmitter
             }
 
             Line();
-            if (indexSetter is not null)
-            {
-                string length = MemberName(iface.Name, "length");
-                Line($"    internal static readonly {wrapper}.Indexed {iface.Name}Properties = new(");
-                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index!, Identifier(exotic.IndexedGetter!), length, iface.Name, type)}, null)");
-                Line("    {");
-                Line($"        SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => {IndexedAssignment(indexSetter, Identifier(exotic.IndexedSetter!), iface.Name, type)}),");
-                Line("    };");
-            }
-            else if (index is not null && setter is null && deleter is null)
+            if (index is not null && setter is null && deleter is null)
             {
                 string length = MemberName(iface.Name, "length");
                 Line($"    internal static readonly {wrapper}.Indexed {iface.Name}Properties = new(");
                 string getter = index.Name is null ? Identifier(exotic.IndexedGetter!) : MemberName(iface.Name, index.Name);
-                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length, iface.Name, type)}, {names});");
+                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length, iface.Name, type)}, {names}){(indexSetter is null ? ";" : "")}");
+                if (indexSetter is not null)
+                {
+                    Line("    {");
+                    Line($"        SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => {IndexedAssignment(indexSetter, Identifier(exotic.IndexedSetter!), iface.Name, type)}),");
+                    Line("    };");
+                }
             }
             else if (index is null && name is not null && setter is not null && deleter is not null)
             {
@@ -116,7 +113,7 @@ public sealed partial class InterfaceBindingsEmitter
     {
         if (Convert(op.Arguments[1].Type, "value") is { } converted)
         {
-            return $"self.{member}((uint)index, {converted})";
+            return $"self.{member}({converted}, index)";
         }
 
         if (!Listed(group.EscapeHatches, $"{ifaceName}.indexedSetter"))
@@ -125,8 +122,8 @@ public sealed partial class InterfaceBindingsEmitter
         }
 
         Record(ifaceName, "indexedSetter", BindingKind.EscapeHatch);
-        _escapeHatchDeclarations.Add($"private static partial void {ifaceName}IndexedSetter(JsRealm realm, {type} self, int index, JsValue value);");
-        return $"{ifaceName}IndexedSetter(realm, self, index, value)";
+        _escapeHatchDeclarations.Add($"private static partial void {ifaceName}IndexedSetter(JsRealm realm, {type} self, JsValue value, int index);");
+        return $"{ifaceName}IndexedSetter(realm, self, value, index)";
     }
 
     private static string Identifier(string value) => value.Length > 0 && char.IsAsciiLetter(value[0]) && value.All(char.IsAsciiLetterOrDigit)
