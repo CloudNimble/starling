@@ -164,6 +164,16 @@ internal sealed partial class ImageFetcher
             }
 
             _context = context;
+
+            // A lazy image has not fetched yet, so it selects its source again before it does.
+            foreach (var deferred in _lazy)
+            {
+                if (HtmlImageElements.IsActive(deferred.Request))
+                {
+                    HtmlImageElements.RequestUpdate(deferred.Request.Element);
+                }
+            }
+
             foreach (var image in _document.GetElementsByTagName("img"))
             {
                 if (HtmlImageElements.ReactToEnvironmentChange(image, _environment) is ImageUpdate.Fetch fetch)

@@ -188,4 +188,29 @@ public sealed class EnvironmentChangeTests
             }
         }
     }
+
+    [SpecFact]
+    [Spec("html", EnvironmentChanges, "4.8.4.3.6")]
+    public async Task A_lazy_image_resized_before_it_loads_fetches_only_the_new_candidate()
+    {
+        var (server, session) = await OpenAsync("""
+            <div style="height:5000px"></div>
+            <img loading=lazy srcset="/red.svg 100w, /blue.svg 400w" sizes="100vw">
+            """);
+        using (server)
+        {
+            await using (session)
+            {
+                await session.AdvanceAsync();
+                server.Hits("/red.svg").Should().Be(0);
+
+                await session.ResizeAsync(new ViewportSize(300, 80));
+                await session.AdvanceAsync();
+                await session.ScrollToAsync(0, 4950);
+
+                (await SettleAsync(session, "blue.svg")).Should().Be("blue.svg");
+                server.Hits("/red.svg").Should().Be(0);
+            }
+        }
+    }
 }
