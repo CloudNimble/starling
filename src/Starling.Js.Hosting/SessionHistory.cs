@@ -273,11 +273,24 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
 
     private DocumentIdentity Identity { get; init; } = DocumentIdentity.Of(history.Reload());
 
-    public WindowState ForFrame(string url)
+    /// <summary>The state of the window of the document <paramref name="frame"/> shows.
+    /// A document sandboxed into an opaque origin has that origin and no storage key.</summary>
+    public WindowState ForFrame(FrameContext frame)
     {
+        ArgumentNullException.ThrowIfNull(frame);
+        var url = frame.DocumentUrl;
         var history = new SessionHistory();
         history.Navigate(url);
         var timing = NavigationTiming.StartNow(NavigationTimingType.Navigate);
+        if (frame.Document.SandboxedOrigin is { } sandboxed)
+        {
+            return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing)
+            {
+                Identity = new DocumentIdentity(sandboxed, null),
+                IsNested = true,
+            };
+        }
+
         return url is "about:blank" or "about:srcdoc"
             ? new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, timing)
             {

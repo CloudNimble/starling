@@ -6,11 +6,14 @@ namespace Starling.Html;
 
 public static class FrameDocumentParser
 {
-    public static Document Parse(DecodedHtml body, string contentType)
+    /// <summary>Parses a frame's document, restricted by <paramref name="sandboxingFlags"/>.
+    /// A document whose sandbox blocks script parses <c>noscript</c> as markup.</summary>
+    public static Document Parse(DecodedHtml body, string contentType, SandboxingFlagSet sandboxingFlags)
     {
         var document = contentType.Contains("xml", StringComparison.OrdinalIgnoreCase) || contentType.Contains("xhtml", StringComparison.OrdinalIgnoreCase)
             ? ParseXml(body.Text)
-            : HtmlParser.Parse(body.Text, scriptingEnabled: true);
+            : HtmlParser.Parse(body.Text, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
+        document.ApplySandboxingFlags(sandboxingFlags);
         document.CharacterSet = body.EncodingName;
         return document;
     }
