@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Globalization;
 using AwesomeAssertions;
 using Starling.Common.Image;
 using Starling.Spec;
@@ -697,5 +698,122 @@ public sealed class DynamicImageLoadTests
 
         (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("true|true|9|x-img|9");
         server.Hits("/c.svg").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-createimagebitmap", "8.10")]
+    public async Task Bitmaps_that_keep_swapped_images_alive_stay_within_the_decoded_budget()
+    {
+        const int Count = 40;
+        const int Side = 2048;
+        const long Bytes = (long)Side * Side * 4;
+        (Bytes * Count).Should().BeGreaterThan(ImageLoadLimits.Default.MaxDecodedBytes);
+        using var server = await ImageRouteServer.StartAsync();
+        for (var i = 0; i < Count; i++)
+        {
+            server.Svg($"/big{i}.svg", Side, Side, "rgb(255,0,0)");
+        }
+
+        server.Svg("/after.svg", Side, Side, "rgb(0,0,255)");
+        server.Page("/page", """
+            <img id=i style="width:20px;height:20px"><p id=out>pending</p>
+            <script>
+              var img = document.getElementById('i');
+              var bitmaps = [], next = 0, loaded = 0, failed = 0, phase = 'held';
+              function step() {
+                if (next === 40) { document.getElementById('out').textContent = 'held:' + loaded + ':' + failed; return; }
+                img.src = '/big' + (next++) + '.svg';
+              }
+              img.onload = function () {
+                if (phase === 'after') { document.getElementById('out').textContent = 'after:load'; return; }
+                loaded++;
+                createImageBitmap(img).then(function (b) { bitmaps.push(b); step(); });
+              };
+              img.onerror = function () {
+                if (phase === 'after') { document.getElementById('out').textContent = 'after:error'; return; }
+                failed++;
+                step();
+              };
+              document.addEventListener('click', function () {
+                if (next === 0) { step(); return; }
+                phase = 'after';
+                bitmaps.forEach(function (b) { b.close(); });
+                bitmaps = [];
+                img.src = '/after.svg';
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+
+        await session.ClickAsync("#out");
+        var held = await AdvanceUntilDoneAsync(session, "held", deadline.Token);
+        var counts = held.Split(':');
+        var loaded = int.Parse(counts[1], CultureInfo.InvariantCulture);
+        (loaded * Bytes).Should().BeLessThanOrEqualTo(ImageLoadLimits.Default.MaxDecodedBytes);
+        int.Parse(counts[2], CultureInfo.InvariantCulture).Should().Be(Count - loaded);
+
+        await session.ClickAsync("#out");
+        (await AdvanceUntilDoneAsync(session, "after", deadline.Token)).Should().Be("after:load");
+    }
+
+    private static async Task<string> AdvanceUntilDoneAsync(PageSession session, string prefix, CancellationToken ct)
+    {
+        var text = "";
+        for (var step = 0; step < 400 && !text.StartsWith(prefix, StringComparison.Ordinal); step++)
+        {
+            await session.WaitForResourceFetchesAsync(ct);
+            await session.AdvanceAsync(ct: ct);
+            text = await TextAsync(session, "#out");
+        }
+
+        return text;
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-createimagebitmap", "8.10")]
+    public async Task Loads_past_a_budget_held_by_bitmaps_force_few_collections()
+    {
+        const int Side = 1024;
+        const long Bytes = (long)Side * Side * 4;
+        var fill = (int)(ImageLoadLimits.Default.MaxDecodedBytes / Bytes);
+        const int Extra = 32;
+        using var server = await ImageRouteServer.StartAsync();
+        for (var i = 0; i < fill + Extra; i++)
+        {
+            server.Svg($"/img{i}.svg", Side, Side, "rgb(255,0,0)");
+        }
+
+        server.Page("/page", $$"""
+            <img id=i style="width:20px;height:20px"><p id=out>pending</p>
+            <script>
+              var img = document.getElementById('i');
+              var bitmaps = [], next = 0, stop = {{fill}}, failed = 0;
+              function step() {
+                if (next === stop) { document.getElementById('out').textContent = 'done' + stop + ':' + failed; return; }
+                img.src = '/img' + (next++) + '.svg';
+              }
+              img.onload = function () { createImageBitmap(img).then(function (b) { bitmaps.push(b); step(); }); };
+              img.onerror = function () { failed++; step(); };
+              document.addEventListener('click', function () {
+                if (next !== 0) { stop = {{fill + Extra}}; }
+                step();
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        await session.ClickAsync("#out");
+        (await AdvanceUntilDoneAsync(session, $"done{fill}:", deadline.Token)).Should().StartWith($"done{fill}:");
+
+        var before = GC.CollectionCount(2);
+        await session.ClickAsync("#out");
+        var done = await AdvanceUntilDoneAsync(session, $"done{fill + Extra}:", deadline.Token);
+        var collections = GC.CollectionCount(2) - before;
+
+        int.Parse(done.Split(':')[1], CultureInfo.InvariantCulture).Should().BeGreaterThanOrEqualTo(Extra);
+        collections.Should().BeLessThan(Extra / 2);
     }
 }

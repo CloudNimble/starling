@@ -82,6 +82,10 @@ public sealed class ShadowRoot : DocumentFragment
     internal Element? AssignedSlot(Node slottable) =>
         CurrentAssignments().SlotOf.GetValueOrDefault(slottable);
 
+    /// <summary>Drops the cached assignments, for a change that is seen before
+    /// the document's mutation version advances.</summary>
+    internal void ForgetSlotAssignments() => _assignments = null;
+
     /// <summary>Drops the cached assignments after <c>assign()</c>, which
     /// changes the flat tree without a tree mutation.</summary>
     internal void InvalidateSlotAssignments()

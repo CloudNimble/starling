@@ -7,6 +7,7 @@ using Starling.Js.Hosting;
 using Starling.Net;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
+using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Tests;
 
@@ -172,7 +173,7 @@ public sealed class ModuleGraphFetchTests
         }
 
         public Task RunInlineModuleAsync(string source) =>
-            _session.RunModuleScriptAsync(s_documentUrl, source, CancellationToken.None);
+            _session.RunModuleScriptAsync(s_documentUrl, source, _document.CreateElement("script"), CancellationToken.None);
 
         public void Dispose()
         {
@@ -180,7 +181,7 @@ public sealed class ModuleGraphFetchTests
             _http.Dispose();
         }
 
-        private async Task<string?> FetchAsync(StarlingUrl url, CancellationToken ct)
+        private async Task<string?> FetchAsync(StarlingUrl url, CorsSettings cors, CancellationToken ct)
         {
             var key = url.ToString();
             var first = false;

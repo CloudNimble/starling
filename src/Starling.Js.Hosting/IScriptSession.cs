@@ -4,6 +4,7 @@ using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Net;
 using StarlingUrl = global::Starling.Url.Url;
+using Starling.Net.Fetch;
 
 namespace Starling.Js.Hosting;
 
@@ -31,7 +32,11 @@ public enum ConsoleLevel
 /// <c>ScriptFetcher.FetchSourceAsync</c> shape so the same fetch+cache path is
 /// reused by the engine and by dynamic <c>&lt;script src&gt;</c> + ES module
 /// import resolution.</summary>
-public delegate Task<string?> ScriptFetcherDelegate(StarlingUrl url, CancellationToken ct);
+/// <param name="url">The script's absolute URL.</param>
+/// <param name="cors">The CORS settings of the request: the <c>crossorigin</c> state of a
+/// classic script, and at least <see cref="CorsSettings.Anonymous"/> for a module.</param>
+/// <param name="ct">Cancels the fetch.</param>
+public delegate Task<string?> ScriptFetcherDelegate(StarlingUrl url, CorsSettings cors, CancellationToken ct);
 
 /// <summary>
 /// Construction inputs for an <see cref="IScriptSession"/>. The
@@ -100,8 +105,11 @@ public interface IScriptSession : IDisposable
 
     /// <summary>Evaluate <paramref name="source"/> as the entry of an ES module
     /// graph rooted at <paramref name="url"/>. Imported modules are fetched via
-    /// the session's <see cref="ScriptFetcherDelegate"/>.</summary>
-    Task RunModuleScriptAsync(StarlingUrl url, string source, CancellationToken ct);
+    /// the session's <see cref="ScriptFetcherDelegate"/>. When a module in the
+    /// graph cannot be fetched, <paramref name="element"/> gets an
+    /// <c>error</c> event and nothing runs. An external module fires
+    /// <c>load</c> at it after evaluation.</summary>
+    Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct);
 
     /// <summary>Add the JavaScript module at <paramref name="url"/> to the
     /// module map without linking or evaluating it, fetching it through the

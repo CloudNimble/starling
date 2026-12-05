@@ -43,7 +43,7 @@ public sealed class QuotaExceededErrorTests
                  err(() => structuredClone(new QuotaExceededError()))].join('|'));
             """);
 
-        page.Log.Should().Equal("RangeError|RangeError|RangeError|TypeError|TypeError|TypeError|TypeError|DOMException");
+        page.Log.Should().Equal("RangeError|RangeError|RangeError|TypeError|TypeError|TypeError|TypeError|none");
     }
 
     [SpecFact]

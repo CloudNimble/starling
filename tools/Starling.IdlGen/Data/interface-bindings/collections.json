@@ -18,6 +18,6 @@
     "DOMTokenList.add": "AddTokens", "DOMTokenList.remove": "RemoveTokens", "DOMTokenList.replace": "ReplaceTokens"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": [],
-  "notImplemented": ["DOMTokenList.supports"]
+  "escapeHatches": ["DOMTokenList.supports"],
+  "notImplemented": []
 }

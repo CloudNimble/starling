@@ -596,6 +596,8 @@ internal static partial class HtmlDomBindings
             IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "contentEditable").ContentEditable), (thisValue, value) => IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "contentEditable").ContentEditable = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "isContentEditable", thisValue =>
             JsValue.Boolean(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "isContentEditable").IsContentEditable));
+        IdlInterfaces.Getter(realm, prototype, "accessKeyLabel", thisValue =>
+            HTMLElementAccessKeyLabel(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "accessKeyLabel"), thisValue.AsObject));
     }
 
     private static void InstallSVGElement(JsRealm realm)
@@ -1148,6 +1150,9 @@ internal static partial class HtmlDomBindings
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLStyleElement");
         IdlInterfaces.Getter(realm, prototype, "sheet", thisValue =>
             HTMLStyleElementSheet(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLStyleElement", "sheet"), thisValue.AsObject));
+        IdlInterfaces.Accessor(realm, prototype, "disabled", thisValue =>
+            GetHTMLStyleElementDisabled(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLStyleElement", "disabled"), thisValue.AsObject), (thisValue, value) =>
+            SetHTMLStyleElementDisabled(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLStyleElement", "disabled"), thisValue.AsObject, value));
     }
 
     private static void InstallHTMLLinkElement(JsRealm realm)
@@ -1323,6 +1328,8 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper);
 
+    private static partial JsValue HTMLElementAccessKeyLabel(JsRealm realm, Element self, JsObject wrapper);
+
     private static partial JsValue SVGElementFocus(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsValue[] args);
 
     private static partial JsValue SVGElementStyle(JsRealm realm, Starling.Dom.Svg.SvgElement self, JsObject wrapper);
@@ -1398,6 +1405,10 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue GetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial void SetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper, JsValue value);
 
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper);
 

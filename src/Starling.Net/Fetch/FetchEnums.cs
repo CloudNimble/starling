@@ -154,3 +154,29 @@ public static class FetchKeywords
         return false;
     }
 }
+
+/// <summary>The states of an HTML CORS settings attribute such as <c>crossorigin</c> (HTML §2.5.4).</summary>
+public enum CorsSettings
+{
+    /// <summary>The attribute is missing: the request is no-cors.</summary>
+    NoCors,
+
+    /// <summary>CORS, with credentials only to the same origin.</summary>
+    Anonymous,
+
+    /// <summary>CORS, with credentials to any origin.</summary>
+    UseCredentials,
+}
+
+/// <summary>Reads a CORS settings attribute.</summary>
+public static class CorsSettingsAttribute
+{
+    /// <summary>The state of an attribute value. Null means the attribute is
+    /// missing. An invalid or empty value is <see cref="CorsSettings.Anonymous"/>.</summary>
+    public static CorsSettings Parse(string? value) => value switch
+    {
+        null => CorsSettings.NoCors,
+        _ when value.Equals("use-credentials", StringComparison.OrdinalIgnoreCase) => CorsSettings.UseCredentials,
+        _ => CorsSettings.Anonymous,
+    };
+}

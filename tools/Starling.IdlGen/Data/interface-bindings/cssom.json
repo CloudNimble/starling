@@ -48,6 +48,6 @@
     "CSSStyleSheet.rules": "CssRules"
   },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList"],
-  "notImplemented": ["CSSMediaRule.matches", "CSSContainerRule.conditions"]
+  "escapeHatches": ["CSSMediaRule.matches", "CSSStyleSheet.constructor", "CSSStyleSheet.replace", "CSSStyleSheet.addRule", "StyleSheet.ownerNode", "Document.adoptedStyleSheets", "ShadowRoot.adoptedStyleSheets", "CSSLayerStatementRule.nameList"],
+  "notImplemented": ["CSSContainerRule.conditions"]
 }

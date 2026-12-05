@@ -220,6 +220,7 @@ public sealed partial class StarlingEngine
         HtmlBackendSelector.EnsureInstalled();
 
         var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
+        var client = new FetchClient(u, windowState.Origin);
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
@@ -241,9 +242,9 @@ public sealed partial class StarlingEngine
         }
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
-        using var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateFrameRasterizer(u, options, rasterScale: 1, http));
-        using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
-        using var scripts = new ScriptFetcher(_loggerFactory, http);
+        using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateFrameRasterizer(client, options, rasterScale: 1, http));
+        using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
+        using var scripts = new ScriptFetcher(_loggerFactory, http, client);
 
         // Start downloading external scripts now, concurrently with the
         // stylesheet/image fetch below (and the font fetch that follows).
@@ -260,7 +261,7 @@ public sealed partial class StarlingEngine
         webFonts.Track(doc.Fonts);
         doc.Fonts.Media = Painter.CreateMediaContext(
             new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.PreferredColorScheme, options.DeviceScaleFactor);
-        using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
+        using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
 
         // Fonts are declared by @font-face in the author stylesheets, so the font
         // fetch depends on the stylesheets being downloaded + parsed — but not on
@@ -379,7 +380,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, jsLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -718,6 +719,7 @@ public sealed partial class StarlingEngine
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetchTiming);
+            var client = new FetchClient(u, windowState.Origin);
             var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
@@ -727,8 +729,8 @@ public sealed partial class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateFrameRasterizer(u, options, (float)options.DeviceScaleFactor, http));
-            var stylesheets = new StylesheetFetcher(_loggerFactory, http);
+            var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateFrameRasterizer(client, options, (float)options.DeviceScaleFactor, http));
+            var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
             doc.Fonts.Media = Painter.CreateMediaContext(
@@ -744,7 +746,7 @@ public sealed partial class StarlingEngine
             // mode (the deferred phase reads its scripts and the dynamic runner
             // fetches through it), so it can't be a single `using`. Dispose it
             // idempotently once the deferred phase finishes (or on the way out).
-            var scripts = new ScriptFetcher(_loggerFactory, http);
+            var scripts = new ScriptFetcher(_loggerFactory, http, client);
             var scriptsDisposed = false;
             void DisposeScripts()
             {
@@ -776,7 +778,7 @@ public sealed partial class StarlingEngine
                 // the images — chain the font fetch onto the stylesheet fetch and
                 // run it alongside the image fetch so web fonts start as soon as
                 // the sheets land. (Mirrors RenderAsync.)
-                using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http))
+                using (var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client))
                 {
                     async Task FetchSheetsThenFontsAsync()
                     {
@@ -905,7 +907,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: true), ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, u, options, honorLazy: true), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -1018,7 +1020,7 @@ public sealed partial class StarlingEngine
                     if (hasScripts)
                     {
                         var scriptLayoutHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, scriptLayoutHost, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, scriptLayoutHost), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, client), AttachImages(images, stylesheets, doc, u, options, honorLazy: false), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
@@ -1395,7 +1397,7 @@ public sealed partial class StarlingEngine
     private ImageFetcher.LiveImages AttachImages(
         ImageFetcher images, StylesheetFetcher stylesheets, Document document, StarlingUrl documentUrl, RenderOptions options, bool honorLazy) =>
         images.AttachLive(document, documentUrl,
-            () => new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
+            new ImageSourceContext(options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, document.Fonts.Media),
             () => EnumerateAuthorSheets(document, documentUrl, stylesheets),
             honorLazy);
 
@@ -1458,7 +1460,7 @@ public sealed partial class StarlingEngine
             // The dynamic-script runner + ES module loader inside the backend
             // fetch through the same ScriptFetcher cache + scheme handling the
             // parser batch used, so a bundle requested both ways is fetched once.
-            Fetcher: (url, token) => scriptFetcher.FetchSourceAsync(url, token),
+            Fetcher: (url, cors, token) => scriptFetcher.FetchSourceAsync(url, cors, token),
             Http: http,
             LayoutHost: layoutHost,
             LoggerFactory: _loggerFactory)
@@ -1478,7 +1480,7 @@ public sealed partial class StarlingEngine
         var session = new ScriptSession
         {
             Session = inner,
-            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, inner, ct),
+            Links = new LinkResourceLoader(stylesheets, scriptFetcher, http, baseUrl, new FetchClient(baseUrl, windowState.Origin), inner, ct),
             Document = document,
             BaseUrl = baseUrl,
             Fetcher = scriptFetcher,
@@ -1734,6 +1736,12 @@ public sealed partial class StarlingEngine
             return;
         }
 
+        if (script.Kind == LoadedScriptKind.Failed)
+        {
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+            return;
+        }
+
         var label = script.IsInline ? "<inline>" : (script.BaseUrl?.ToString() ?? "<unknown>");
         var markup = Html.DynamicMarkupInsertion.For(s.Document);
         try
@@ -1768,6 +1776,13 @@ public sealed partial class StarlingEngine
             StarlingTelemetry.Counter("engine.script.failed", 1);
             StarlingEngineLog.ScriptRunFailure(_jsConsoleLog, label, ex.Message);
         }
+
+        // HTML §4.12.1.1: an external classic script fires load after it runs,
+        // even when it threw.
+        if (!script.IsInline)
+        {
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("load"));
+        }
     }
 
     /// <summary>
@@ -1798,6 +1813,12 @@ public sealed partial class StarlingEngine
                 continue;
             }
 
+            if (script.Kind == LoadedScriptKind.Failed)
+            {
+                s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+                continue;
+            }
+
             var label = script.IsInline ? "<inline module>" : (script.BaseUrl?.ToString() ?? "<unknown>");
             // Inline modules have no URL of their own; pass the document base so
             // the backend registers a synthetic inline entry (its imports resolve
@@ -1805,7 +1826,7 @@ public sealed partial class StarlingEngine
             var moduleUrl = script.IsInline ? s.BaseUrl : script.BaseUrl!;
             try
             {
-                s.Session.RunModuleScriptAsync(moduleUrl, script.Source, ct).GetAwaiter().GetResult();
+                s.Session.RunModuleScriptAsync(moduleUrl, script.Source, script.Element, ct).GetAwaiter().GetResult();
                 StarlingTelemetry.Counter("engine.module.ok", 1);
             }
             catch (ScriptThrow ex)

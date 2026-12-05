@@ -12,6 +12,7 @@ using Starling.Loop;
 using StarlingUrl = global::Starling.Url.Url;
 using ConsoleLevel = global::Starling.Js.Hosting.ConsoleLevel;
 using JsConsoleLevel = global::Starling.Js.Runtime.ConsoleLevel;
+using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Backend;
 
@@ -138,10 +139,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime, _baseUrl,
-            (url, token) => _fetcher(url, token));
+            (url, cors, token) => _fetcher(url, cors, token),
+            RunModuleScriptAsync);
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
+        // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
+        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, CorsSettings.Anonymous, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
@@ -317,10 +320,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
     }
 
-    public async Task RunModuleScriptAsync(StarlingUrl url, string source, CancellationToken ct)
+    public async Task RunModuleScriptAsync(StarlingUrl url, string source, Element element, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
 
         // Entry modules with a real URL load from that URL; an inline module
@@ -329,6 +333,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
 
         Exception? captured = null;
+        var fetched = true;
         // HTML §4.12.1 "execute the script element": currentScript is null
         // while a module script runs.
         var previousScript = _document.CurrentScript;
@@ -338,15 +343,23 @@ internal sealed class StarlingScriptSession : IScriptSession
             using var module = Html.DynamicMarkupInsertion.For(_document).EnterExternalScript();
             try
             {
+                string key;
                 if (isInline)
                 {
-                    var key = _moduleHost.RegisterInlineModule(source);
-                    _moduleLoader.LoadAndEvaluate(key);
+                    key = _moduleHost.RegisterInlineModule(source);
                 }
                 else
                 {
                     _moduleHost.PrimeSource(url.ToString(), source);
-                    _moduleLoader.LoadAndEvaluate(url.ToString());
+                    key = url.ToString();
+                }
+
+                // HTML §8.1.4.2: a graph with a module that cannot be fetched
+                // has a null result, and the element gets error instead.
+                fetched = _moduleLoader.FetchScriptGraph(key);
+                if (fetched)
+                {
+                    _moduleLoader.LoadAndEvaluate(key);
                 }
             }
             catch (JsThrow ex)
@@ -361,6 +374,15 @@ internal sealed class StarlingScriptSession : IScriptSession
                 _document.CurrentScript = previousScript;
             }
         });
+
+        if (!fetched)
+        {
+            DispatchEvent(element, new Event("error"));
+        }
+        else if (!isInline)
+        {
+            DispatchEvent(element, new Event("load"));
+        }
 
         if (captured is not null)
         {
@@ -579,7 +601,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     /// runnable classic script. Data blocks (<c>application/ld+json</c> and
     /// friends, which React apps inject for structured data) and module
     /// scripts must NOT be fed to the classic parser.</summary>
-    private static bool IsClassicJavascriptType(Element script)
+    internal static bool IsClassicJavascriptType(Element script)
     {
         var type = script.GetAttribute("type");
         if (string.IsNullOrWhiteSpace(type))
@@ -619,7 +641,13 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
-        // Data blocks (ld+json etc.) and non-classic types never run here.
+        if (IsModuleType(script))
+        {
+            _dynamicRunner.EnqueueInjectedModule(script);
+            return;
+        }
+
+        // Data blocks (ld+json etc.) and other types never run.
         if (!IsClassicJavascriptType(script))
         {
             return;
@@ -660,6 +688,12 @@ internal sealed class StarlingScriptSession : IScriptSession
             StarlingTelemetry.Counter("engine.script.failed", 1);
             StarlingScriptSessionLog.InjectedScriptError(_log, ex, label);
         }
+    }
+
+    internal static bool IsModuleType(Element script)
+    {
+        var type = script.GetAttribute("type");
+        return type is not null && type.AsSpan().Trim().Equals("module", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsImportMapType(Element script)

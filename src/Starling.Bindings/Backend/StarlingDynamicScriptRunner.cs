@@ -4,10 +4,12 @@ using Starling.Common.Diagnostics;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Bytecode;
+using Starling.Js.Hosting;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
+using Starling.Net.Fetch;
 
 namespace Starling.Bindings.Backend;
 
@@ -32,13 +34,15 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ILogger _jsConsoleLog;
     private readonly JsRuntime _runtime;
     private readonly StarlingUrl _baseUrl;
-    private readonly Func<StarlingUrl, CancellationToken, Task<string?>> _fetch;
+    private readonly Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> _fetch;
+    private readonly Func<StarlingUrl, string, Element, CancellationToken, Task> _runModule;
 
     private readonly Queue<Element> _pending = new();
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
-        Func<StarlingUrl, CancellationToken, Task<string?>> fetch)
+        Func<StarlingUrl, CorsSettings, CancellationToken, Task<string?>> fetch,
+        Func<StarlingUrl, string, Element, CancellationToken, Task> runModule)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingDynamicScriptRunner>();
@@ -46,6 +50,7 @@ internal sealed class StarlingDynamicScriptRunner
         _runtime = runtime;
         _baseUrl = baseUrl;
         _fetch = fetch;
+        _runModule = runModule;
     }
 
     /// <summary>True when at least one src-triggered script is waiting to be
@@ -69,6 +74,9 @@ internal sealed class StarlingDynamicScriptRunner
     /// <summary>Queue a script-inserted external <c>&lt;script&gt;</c> for the
     /// deferred phase. Idempotent.</summary>
     public void EnqueueInjectedExternal(Element script) => OnSrcSet(script);
+
+    /// <summary>Queue a script-inserted module script. Idempotent.</summary>
+    public void EnqueueInjectedModule(Element script) => OnSrcSet(script);
 
     /// <summary>Queue a parser-inserted <c>async</c> or <c>defer</c> script
     /// that the parser has already marked started.</summary>
@@ -96,6 +104,17 @@ internal sealed class StarlingDynamicScriptRunner
 
     private async Task RunOneAsync(Element script, CancellationToken ct)
     {
+        if (StarlingScriptSession.IsModuleType(script))
+        {
+            await RunModuleAsync(script, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!StarlingScriptSession.IsClassicJavascriptType(script))
+        {
+            return;
+        }
+
         var src = script.GetAttribute("src");
         if (string.IsNullOrWhiteSpace(src))
         {
@@ -114,7 +133,7 @@ internal sealed class StarlingDynamicScriptRunner
         string? source;
         try
         {
-            source = await _fetch(absolute, ct).ConfigureAwait(false);
+            source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -133,7 +152,6 @@ internal sealed class StarlingDynamicScriptRunner
         }
 
         var label = absolute.ToString();
-        var ranOk = false;
         var document = script.OwnerDocument;
         _runtime.WithActiveVm(() =>
         {
@@ -157,7 +175,6 @@ internal sealed class StarlingDynamicScriptRunner
                     new JsVm(_runtime).Run(chunk);
                 }
                 StarlingTelemetry.Counter("engine.script.dynamic.ok", 1);
-                ranOk = true;
             }
             catch (JsThrow ex)
             {
@@ -182,7 +199,74 @@ internal sealed class StarlingDynamicScriptRunner
             }
         });
 
-        FireEvent(script, ranOk ? "load" : "error");
+        // HTML §4.12.1.1: load follows the run even when the script threw.
+        FireEvent(script, "load");
+    }
+
+    /// <summary>HTML §4.12.1.1 for a script-inserted module script, which
+    /// runs as soon as its graph is ready. The session fires error when the
+    /// graph cannot be fetched and load after an external module runs.</summary>
+    private async Task RunModuleAsync(Element script, CancellationToken ct)
+    {
+        var src = script.GetAttribute("src");
+        if (src is null)
+        {
+            var inline = script.TextContent;
+            if (!string.IsNullOrWhiteSpace(inline))
+            {
+                await RunModuleEntryAsync(_baseUrl, inline, script, "<inserted inline module>", ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        var absolute = string.IsNullOrEmpty(src) ? null : ResolveAbsolute(src, _baseUrl);
+        if (absolute is null)
+        {
+            StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
+            FireEvent(script, "error");
+            return;
+        }
+
+        // HTML §4.12.1: a module script is fetched in cors mode even without crossorigin.
+        var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
+            ? CorsSettings.UseCredentials
+            : CorsSettings.Anonymous;
+        string? source;
+        try
+        {
+            source = await _fetch(absolute, cors, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            StarlingDynamicScriptRunnerLog.DynamicScriptFetchFailed(_log, ex, absolute);
+            source = null;
+        }
+
+        if (source is null)
+        {
+            FireEvent(script, "error");
+            return;
+        }
+
+        await RunModuleEntryAsync(absolute, source, script, absolute.ToString(), ct).ConfigureAwait(false);
+    }
+
+    private async Task RunModuleEntryAsync(StarlingUrl url, string source, Element script, string label, CancellationToken ct)
+    {
+        try
+        {
+            await _runModule(url, source, script, ct).ConfigureAwait(false);
+        }
+        catch (ScriptThrow ex)
+        {
+            StarlingTelemetry.Counter("engine.script.dynamic.failed", 1);
+            StarlingDynamicScriptRunnerLog.UncaughtDynamicScriptError(_jsConsoleLog, label, ex.Message);
+        }
     }
 
     private void FireEvent(Element script, string type)

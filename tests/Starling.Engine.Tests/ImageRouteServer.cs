@@ -17,6 +17,7 @@ internal sealed class ImageRouteServer : IDisposable
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _holds = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _requested = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _aborted = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _served = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
@@ -53,6 +54,9 @@ internal sealed class ImageRouteServer : IDisposable
 
     /// <summary>Completes when the client of a held request for <paramref name="path"/> closes its connection.</summary>
     public Task Aborted(string path) => Signal(_aborted, path).Task;
+
+    /// <summary>Completes once the whole response for <paramref name="path"/> is written and the connection closed.</summary>
+    public Task Served(string path) => Signal(_served, path).Task;
 
     public static string SvgText(int width, int height, string color) =>
         $"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect width="{width}" height="{height}" fill="{color}"/></svg>""";
@@ -124,6 +128,8 @@ internal sealed class ImageRouteServer : IDisposable
                     : Response(404, "text/plain", "missing"u8.ToArray());
                 await stream.WriteAsync(response, _cts.Token);
                 await stream.FlushAsync(_cts.Token);
+                client.Close();
+                Signal(_served, path).TrySetResult();
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException or SocketException)
             {
