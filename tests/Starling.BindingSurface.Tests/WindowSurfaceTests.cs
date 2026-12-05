@@ -62,9 +62,54 @@ public sealed class WindowSurfaceTests
             "tests/Starling.BindingSurface.Tests and commit the baseline.");
     }
 
+    // Web IDL §3.7.3 places a member on the prototype of the interface that declares
+    // it. A member found only through an ancestor prototype is absent from the
+    // baseline like any missing member, so this test names it separately.
+    [TestMethod]
+    public void No_prototype_member_is_reachable_only_through_an_ancestor()
+    {
+        string idlDir = Path.Combine(FindRepoRoot(), "testdata", "webref", "idl");
+        var surface = WindowSurface.Build(Directory.EnumerateFiles(idlDir, "*.idl")
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .Select(p => IdlParser.Parse(File.ReadAllText(p))));
+
+        string line = RunProbe(surface, InheritedOnlyScript);
+
+        line.Should().BeEmpty("each listed member must be an own property of its interface prototype");
+    }
+
+    private const string InheritedOnlyScript = """
+        console.log((function () {
+          var surface = __SURFACE__;
+          var has = Object.prototype.hasOwnProperty;
+          var found = [];
+          for (var i = 0; i < surface.length; i++) {
+            var name = surface[i][0], members = surface[i][2], proto = null;
+            if (surface[i][1]) { continue; }
+            try { proto = typeof globalThis[name] === 'function' ? globalThis[name].prototype : null; } catch (e) { proto = null; }
+            if (!proto) { continue; }
+            for (var j = 0; j < members.length; j++) {
+              var member = members[j][0];
+              if (members[j][1] !== 0 || member in Object.prototype) { continue; }
+              try {
+                if (!has.call(proto, member) && member in proto) { found.push(name + '.prototype.' + member); }
+              } catch (e) { }
+            }
+          }
+          return found.join(',');
+        })());
+        """;
+
     // One row for each surface object, in order: the first character says whether
     // the object exists, and each later character says whether that member exists.
     private static string[] Probe(IReadOnlyList<SurfaceObject> surface)
+    {
+        string[] rows = RunProbe(surface, ProbeScript).Split(',');
+        rows.Should().HaveCount(surface.Count);
+        return rows;
+    }
+
+    private static string RunProbe(IReadOnlyList<SurfaceObject> surface, string script)
     {
         var doc = HtmlParser.Parse("<!doctype html><html><head><title>surface</title></head><body></body></html>");
         using var http = new StarlingHttpClient();
@@ -87,12 +132,10 @@ public sealed class WindowSurfaceTests
             o.IsNamespace ? 1 : 0,
             o.Members.Select(m => new object[] { m.Name, (int)m.Placement }).ToArray(),
         });
-        session.RunClassicScript(ProbeScript.Replace("__SURFACE__", JsonSerializer.Serialize(input), StringComparison.Ordinal), "window-surface");
+        session.RunClassicScript(script.Replace("__SURFACE__", JsonSerializer.Serialize(input), StringComparison.Ordinal), "window-surface");
 
         lines.Should().ContainSingle("the probe logs one line");
-        string[] rows = lines[0].Split(',');
-        rows.Should().HaveCount(surface.Count);
-        return rows;
+        return lines[0];
     }
 
     // Placement codes follow SurfacePlacement: 0 prototype, 1 interface object, 2 instance.
