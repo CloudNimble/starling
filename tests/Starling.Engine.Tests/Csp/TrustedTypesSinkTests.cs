@@ -68,6 +68,8 @@ public sealed class TrustedTypesSinkTests
     [DataRow("Element onclick", "host.getAttributeNode('onclick').textContent = 'document.body.dataset.ran = 1'; host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
     [DataRow("Element onclick", "var a = document.createAttribute('onclick'); a.value = 'document.body.dataset.ran = 1'; host.setAttributeNode(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
     [DataRow("Element onclick", "var a = document.createAttribute('onclick'); a.value = 'document.body.dataset.ran = 1'; host.attributes.setNamedItem(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "var a = document.createAttributeNS(null, 'onclick'); a.value = 'document.body.dataset.ran = 1'; host.setAttributeNodeNS(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "var a = document.createAttributeNS(null, 'onclick'); a.value = 'document.body.dataset.ran = 1'; host.attributes.setNamedItemNS(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
     [DataRow("Worker constructor", "window.made = new Worker('data:text/javascript,1')", "!!window.made", "data:text/javascript,1")]
     public async Task A_hand_bound_sink_refuses_a_plain_string(string sink, string assign, string inserted, string value)
     {
