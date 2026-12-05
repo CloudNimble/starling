@@ -344,4 +344,169 @@ public sealed class CssText3InlineTests
 
         LineTexts(Fragments(root)).Should().Equal("ab-", "12", "x", "-12");
     }
+
+    // ---- CJK line breaking -------------------------------------------------
+    //
+    // DefaultTextMeasurer gives every CJK character 0.5em, so at 16px each is
+    // 8px and a 40px line holds exactly five of them.
+
+    private static List<double> LineExtents(IEnumerable<TextFragment> frags)
+        => [.. frags.Where(f => !string.IsNullOrWhiteSpace(f.Text))
+            .GroupBy(f => Math.Round(f.Y, 2))
+            .OrderBy(g => g.Key)
+            .Select(g => g.Max(f => f.X + f.Width) - g.Min(f => f.X))];
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#line-break-details", section: "5.1")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#ID", section: "ID")]
+    public void Soft_wrap_breaks_between_ideographs_without_spaces()
+    {
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">一二三四五六七八九十百千万億兆</p></body>",
+            new Size(600, 600));
+
+        var frags = Fragments(root);
+        LineTexts(frags).Should().Equal("一二三四五", "六七八九十", "百千万億兆");
+        LineExtents(frags).Should().AllSatisfy(w => w.Should().BeLessThanOrEqualTo(40.01));
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#ID", section: "ID")]
+    public void Soft_wrap_between_supplementary_ideographs_keeps_surrogate_pairs_whole()
+    {
+        // The measurer counts UTF-16 units, so each U+2000B is 16px here.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">𠀋𠀋𠀋𠀋𠀋</p></body>",
+            new Size(600, 600));
+
+        var frags = Fragments(root);
+        LineTexts(frags).Should().Equal("𠀋𠀋", "𠀋𠀋", "𠀋");
+        frags.Should().AllSatisfy(f => char.IsLowSurrogate(f.Text[0]).Should().BeFalse());
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#ID", section: "ID")]
+    public void Soft_wrap_breaks_between_kana()
+    {
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">あいうえおカキクケコさしすせそ</p></body>",
+            new Size(600, 600));
+
+        var frags = Fragments(root);
+        LineTexts(frags).Should().Equal("あいうえお", "カキクケコ", "さしすせそ");
+        LineExtents(frags).Should().AllSatisfy(w => w.Should().BeLessThanOrEqualTo(40.01));
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#ID", section: "ID")]
+    public void Soft_wrap_breaks_between_hangul_syllables_under_word_break_normal()
+    {
+        // UAX #14 gives Hangul syllables classes H2/H3, which break like ID.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">가나다라마바사아자차</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("가나다라마", "바사아자차");
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#line-break-details", section: "5.1")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB13", section: "LB13")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB21", section: "LB21")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB1", section: "LB1")]
+    [DataRow("一二三四五。六七", "。")]
+    [DataRow("一二三四五、六七", "、")]
+    [DataRow("一二三四五」六七", "」")]
+    [DataRow("一二三四五）六七", "）")]
+    [DataRow("アイウエオーカキ", "ー")]
+    [DataRow("あいうえおっかき", "っ")]
+    [DataRow("一二三四五！六七", "！")]
+    public void No_line_starts_with_a_closing_or_small_kana_character(string text, string forbiddenStart)
+    {
+        // The sixth character is the first one that does not fit, so a break
+        // before it would start a line with a character UAX #14 forbids there.
+        // The fifth character moves down with it instead.
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:40px\">{text}</p></body>",
+            new Size(600, 600));
+
+        var lines = LineTexts(Fragments(root));
+        lines.Should().Equal(text[..4], text[4..]);
+        lines.Should().NotContain(l => l.StartsWith(forbiddenStart, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB14", section: "LB14")]
+    [DataRow("一二三四「五六」", "「")]
+    [DataRow("一二三四（五六）", "（")]
+    public void No_line_ends_with_an_opening_bracket(string text, string forbiddenEnd)
+    {
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:40px\">{text}</p></body>",
+            new Size(600, 600));
+
+        var lines = LineTexts(Fragments(root));
+        lines.Should().Equal(text[..4], text[4..]);
+        lines.Should().NotContain(l => l.EndsWith(forbiddenEnd, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB31", section: "LB31")]
+    public void Soft_wrap_breaks_between_closing_and_opening_corner_brackets()
+    {
+        // 「はい」 is 32px and 「いいえ」 is 40px, so they cannot share a line.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">「はい」「いいえ」</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("「はい」", "「いいえ」");
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#AL", section: "AL")]
+    public void Latin_word_inside_cjk_text_stays_whole()
+    {
+        // "hello" is about 34px: it fits a line alone but not beside 日本語.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">日本語hello世界</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("日本語", "hello", "世界");
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-property", section: "3")]
+    public void White_space_nowrap_keeps_cjk_text_on_one_line()
+    {
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px; white-space:nowrap\">一二三四五六七八九十</p></body>",
+            new Size(600, 600));
+
+        LineCount(Fragments(root)).Should().Be(1);
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#word-break-property", section: "5.2")]
+    [DataRow("一二三四五六七八九十 百千", "一二三四五六七八九十", "百千")]
+    [DataRow("コーヒーちょっと 百千", "コーヒーちょっと", "百千")]
+    public void Word_break_keep_all_suppresses_breaks_between_ideographs(string text, string firstLine, string secondLine)
+    {
+        // Small kana and ー are letters, so keep-all keeps them in the word.
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:40px; word-break:keep-all\">{text}</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal(firstLine, secondLine);
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#word-break-property", section: "5.2")]
+    public void Word_break_keep_all_still_breaks_after_ideographic_punctuation()
+    {
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px; word-break:keep-all\">一二三。四五六</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("一二三。", "四五六");
+    }
 }

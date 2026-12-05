@@ -378,9 +378,10 @@ internal sealed class InlineLayout
                 ? SplitOnNewlines(text)
                 : new[] { ws.CollapseSpaces ? NormalizeWhitespace(text) : text };
             segments = new Token[parts.Length][];
+            var keepAll = style?.Get(PropertyId.WordBreak) is CssKeyword { Name: "keep-all" };
             for (var i = 0; i < parts.Length; i++)
             {
-                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec)];
+                segments[i] = [.. Tokenize(parts[i], ws, tabSize, fontSize, spec, keepAll)];
             }
         }
 
@@ -555,8 +556,8 @@ internal sealed class InlineLayout
     // ---- CSS Text 3 helpers -------------------------------------------------
 
     /// <summary>
-    /// One layout token produced by <see cref="Tokenize"/>: either a word (a
-    /// maximal run of non-space characters), a run of preserved spaces, or a
+    /// One layout token produced by <see cref="Tokenize"/>: either a word (the
+    /// non-space characters up to the next soft wrap opportunity), a run of preserved spaces, or a
     /// single tab. Carries the shaped run + base advance so callers add only
     /// the letter-/word-spacing extras.
     /// </summary>
@@ -584,7 +585,8 @@ internal sealed class InlineLayout
         WhiteSpaceMode ws,
         double tabSize,
         double fontSize,
-        FontSpec spec)
+        FontSpec spec,
+        bool keepAll)
     {
         if (segment.Length == 0)
         {
@@ -635,12 +637,14 @@ internal sealed class InlineLayout
             }
 
             // Word: a run of non-space characters up to the next space or
-            // break opportunity after a hyphen.
+            // soft wrap opportunity. East Asian opportunities are skipped when
+            // the text cannot wrap, so nowrap and pre keep one token per word.
             var wordStart = i;
             while (i < segment.Length && segment[i] != ' ' && segment[i] != '\t')
             {
                 i++;
-                if (IsBreakAfterHyphen(segment, i))
+                if (LineBreakRules.IsBreakAfterHyphen(segment, i)
+                    || (ws.Wrap && LineBreakRules.IsEastAsianBreak(segment, i, keepAll)))
                 {
                     break;
                 }
@@ -650,31 +654,6 @@ internal sealed class InlineLayout
             var wordShaped = canSlice ? whole.Slice(wordStart, i) : _measurer.Shape(word, fontSize, spec);
             yield return new Token(word, wordShaped, wordShaped.Advance, IsSpace: false, IsTab: false, SpaceCount: 0, LetterCount: CountLetters(word));
         }
-    }
-
-    /// <summary>
-    /// True when a soft wrap is allowed at <paramref name="index"/>, just after
-    /// a U+002D HYPHEN-MINUS (UAX #14 class HY). It is allowed before a letter.
-    /// Before a digit, LB25 (HY × NU) keeps a minus sign with its number, but
-    /// the tailoring browsers use allows the break when a letter or digit
-    /// precedes the hyphen, as in "ABC-123". Other characters get no break,
-    /// which keeps the no-break rules before closing punctuation and
-    /// combining marks (LB9, LB13).
-    /// </summary>
-    private static bool IsBreakAfterHyphen(string text, int index)
-    {
-        if (index >= text.Length || text[index - 1] != '-')
-        {
-            return false;
-        }
-
-        var next = text[index];
-        if (char.IsAsciiDigit(next))
-        {
-            return index >= 2 && char.IsAsciiLetterOrDigit(text[index - 2]);
-        }
-
-        return char.IsLetter(next);
     }
 
     /// <summary>Number of typographic letter units a letter-spacing extra is added after.</summary>

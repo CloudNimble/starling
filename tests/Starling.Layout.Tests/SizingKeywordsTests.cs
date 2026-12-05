@@ -282,6 +282,24 @@ public sealed class SizingKeywordsTests
             "min-content takes every wrap opportunity, leaving the longest word");
     }
 
+    [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#min-content", section: "4.2")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#ID", section: "ID")]
+    [TestMethod]
+    [DataRow("漢字漢字漢字", "漢")]
+    [DataRow("漢字。漢字", "字。")]
+    [DataRow("漢「字」漢", "「字」")]
+    public void Width_min_content_of_cjk_text_is_its_widest_unbreakable_cluster(string text, string widest)
+    {
+        // Each ideograph is a wrap opportunity, but punctuation that may not
+        // start or end a line stays with its neighbor.
+        var root = Layout(
+            $"""<body style="margin:0"><div style="width:min-content">{text}</div></body>""",
+            new Size(800, 600));
+
+        var div = FindBox(root, "div")!;
+        div.Frame.Width.Should().BeApproximately(TextWidth(widest), 0.01);
+    }
+
     [Spec("css-sizing-3", "https://drafts.csswg.org/css-sizing-3/#fit-content-size", section: "5.3")]
     [TestMethod]
     public void Fit_content_uses_max_content_when_space_allows()
