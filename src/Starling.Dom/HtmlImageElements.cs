@@ -376,6 +376,14 @@ public static class HtmlImageElements
     /// mutation of its images, and of an image that leaves it.</summary>
     internal static void ChildrenChanged(Node parent, Node child)
     {
+        if ((parent.OwnerDocument ?? parent as Document) is { } document && Schedulers.TryGetValue(document, out _)
+            && child.ParentNode == parent)
+        {
+            // Markup and clones set their attributes without a mutation, so an
+            // image that arrives with them has not run "update the image data" yet.
+            StartNewImages(child);
+        }
+
         if (parent is not Element { LocalName: "picture", Namespace: Element.HtmlNamespace } picture)
         {
             return;
@@ -385,6 +393,36 @@ public static class HtmlImageElements
         if (child is Element removed && IsImage(removed) && removed.ParentNode != picture)
         {
             RequestUpdate(removed);
+        }
+    }
+
+    /// <summary>A cloned image's attributes are set, which is a relevant mutation.</summary>
+    internal static void Cloned(Element clone)
+    {
+        if (IsImage(clone) && !States.TryGetValue(clone, out _))
+        {
+            RequestUpdate(clone);
+        }
+    }
+
+    private static void StartNewImages(Node root)
+    {
+        if (root is not Element element)
+        {
+            return;
+        }
+
+        if (IsImage(element) && !States.TryGetValue(element, out _))
+        {
+            RequestUpdate(element);
+        }
+
+        foreach (var node in element.Descendants())
+        {
+            if (node is Element image && IsImage(image) && !States.TryGetValue(image, out _))
+            {
+                RequestUpdate(image);
+            }
         }
     }
 

@@ -92,6 +92,8 @@ public static class NodeClone
             clone.Attributes.SetNamedItemNS(attr.Clone());
         }
 
+        HtmlImageElements.Cloned(clone);
+
         if (clone.CustomElementState == CustomElementState.Undefined)
         {
             doc.CustomElementHost?.Cloned(clone);
