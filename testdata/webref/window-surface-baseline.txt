@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 223 of 492
-# members: 2171 of 4214
+# objects: 226 of 492
+# members: 2190 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -249,6 +249,15 @@ CompositionEvent.prototype.data
 CountQueuingStrategy
 CountQueuingStrategy.prototype.highWaterMark
 CountQueuingStrategy.prototype.size
+Crypto
+Crypto.prototype.getRandomValues
+Crypto.prototype.randomUUID
+Crypto.prototype.subtle
+CryptoKey
+CryptoKey.prototype.algorithm
+CryptoKey.prototype.extractable
+CryptoKey.prototype.type
+CryptoKey.prototype.usages
 CustomElementRegistry
 CustomElementRegistry.prototype.define
 CustomElementRegistry.prototype.get
@@ -2028,6 +2037,19 @@ StyleSheet.prototype.type
 StyleSheetList
 StyleSheetList.prototype.item
 StyleSheetList.prototype.length
+SubtleCrypto
+SubtleCrypto.prototype.decrypt
+SubtleCrypto.prototype.deriveBits
+SubtleCrypto.prototype.deriveKey
+SubtleCrypto.prototype.digest
+SubtleCrypto.prototype.encrypt
+SubtleCrypto.prototype.exportKey
+SubtleCrypto.prototype.generateKey
+SubtleCrypto.prototype.importKey
+SubtleCrypto.prototype.sign
+SubtleCrypto.prototype.unwrapKey
+SubtleCrypto.prototype.verify
+SubtleCrypto.prototype.wrapKey
 Text
 Text.prototype.splitText
 Text.prototype.wholeText
