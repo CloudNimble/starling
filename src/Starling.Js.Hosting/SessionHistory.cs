@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Immutable;
+using Starling.Js.Hosting.IndexedDb;
 
 namespace Starling.Js.Hosting;
 
@@ -112,24 +113,25 @@ public sealed class SessionHistory
 }
 
 /// <summary>Each new document receives its own history view and its host's storage sheds.</summary>
-public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, SessionHistory history)
+public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, SessionHistory history, IndexedDbStorage indexedDb)
 {
     public WebStorage LocalStorage { get; } = localStorage ?? throw new ArgumentNullException(nameof(localStorage));
     public WebStorage SessionStorage { get; } = sessionStorage ?? throw new ArgumentNullException(nameof(sessionStorage));
     public SessionHistory History { get; } = history;
+    public IndexedDbStorage IndexedDb { get; } = indexedDb ?? throw new ArgumentNullException(nameof(indexedDb));
     public string StorageUrl { get; private init; } = history.Reload();
 
     public WindowState ForFrame(string url)
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(LocalStorage, SessionStorage, history) { StorageUrl = url == "about:blank" ? StorageUrl : url };
+        return new(LocalStorage, SessionStorage, history, IndexedDb) { StorageUrl = url == "about:blank" ? StorageUrl : url };
     }
 
     public static WindowState Create(string url)
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(new(), new(), history);
+        return new(new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()));
     }
 }
