@@ -496,8 +496,8 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
             return;
         }
 
-        DrawImageRect(source, new CanvasRect(0, 0, source.Image.Width, source.Image.Height),
-            new CanvasRect(dx, dy, source.Image.Width, source.Image.Height));
+        var (width, height) = (source.Image.IntrinsicWidth, source.Image.IntrinsicHeight);
+        DrawImageRect(source, new CanvasRect(0, 0, width, height), new CanvasRect(dx, dy, width, height));
     }
 
     public void DrawImage(Element image, double dx, double dy, double dw, double dh)
@@ -507,7 +507,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
             return;
         }
 
-        DrawImageRect(source, new CanvasRect(0, 0, source.Image.Width, source.Image.Height), new CanvasRect(dx, dy, dw, dh));
+        DrawImageRect(source, new CanvasRect(0, 0, source.Image.IntrinsicWidth, source.Image.IntrinsicHeight), new CanvasRect(dx, dy, dw, dh));
     }
 
     public void DrawImage(Element image, double sx, double sy, double sw, double sh, double dx, double dy, double dw, double dh)
@@ -930,7 +930,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
 
             return _host.ResolveImage(image) switch
             {
-                CanvasImageState.Available { Image: var available } when available.Image.Width > 0 && available.Image.Height > 0 => available,
+                CanvasImageState.Available { Image: var available } when available.Image.IntrinsicWidth > 0 && available.Image.IntrinsicHeight > 0 => available,
                 CanvasImageState.Broken => throw DomException.Create("InvalidStateError", "The image is in the broken state."),
                 _ => null,
             };
@@ -973,8 +973,8 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         var scaleY = to.Height / from.Height;
         var left = Math.Max(from.X, 0);
         var top = Math.Max(from.Y, 0);
-        var right = Math.Min(from.X + from.Width, image.Width);
-        var bottom = Math.Min(from.Y + from.Height, image.Height);
+        var right = Math.Min(from.X + from.Width, image.IntrinsicWidth);
+        var bottom = Math.Min(from.Y + from.Height, image.IntrinsicHeight);
         if (right <= left || bottom <= top)
         {
             return;
@@ -988,7 +988,10 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
             return;
         }
 
-        surface.DrawImage(image, new CanvasRect(left, top, right - left, bottom - top), clippedTo, DrawState());
+        // Source coordinates are in natural pixels. A decoder may keep fewer.
+        var bufferX = (double)image.Width / image.IntrinsicWidth;
+        var bufferY = (double)image.Height / image.IntrinsicHeight;
+        surface.DrawImage(image, new CanvasRect(left * bufferX, top * bufferY, (right - left) * bufferX, (bottom - top) * bufferY), clippedTo, DrawState());
         Changed();
     }
 

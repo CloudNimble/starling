@@ -92,7 +92,10 @@ public sealed class CanvasPattern
         }
     }
 
-    internal CanvasPaint ToPaint() => new CanvasPatternPaint(Image, RepeatX, RepeatY, Transform);
+    // The pattern space is the image's natural size. A decoder may keep fewer
+    // pixels than that, so the paint scales buffer pixels up to natural ones.
+    internal CanvasPaint ToPaint() => new CanvasPatternPaint(Image, RepeatX, RepeatY,
+        Transform.Multiply(new CanvasMatrix((double)Image.IntrinsicWidth / Image.Width, 0, 0, (double)Image.IntrinsicHeight / Image.Height, 0, 0)));
 }
 
 /// <summary>A fill or stroke style: a color, a gradient or a pattern.</summary>

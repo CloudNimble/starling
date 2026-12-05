@@ -537,4 +537,31 @@ public sealed class CanvasContextTests
             log(ctx instanceof frame.contentWindow.CanvasRenderingContext2D);
             """).Should().Equal("true");
     }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-drawimage", "4.12.5.1.16")]
+    public void Images_draw_at_their_natural_size_when_decoded_smaller()
+    {
+        // Two buffer pixels, red then blue, for a 4 by 2 natural image.
+        var red = new byte[] { 255, 0, 0, 255, 0, 0, 255, 255 };
+        using var decoded = DecodedImage.CreatePooled(2, 1, 4, 2, pixels => red.CopyTo(pixels));
+        using var page = new SessionPage(_ => new CanvasImageState.Available(new CanvasImage(decoded, OriginClean: true)));
+        page.Run("""
+            var img = new Image(); img.src = 'big.png';
+            var c = document.createElement('canvas'); c.width = 8; c.height = 4;
+            var ctx = c.getContext('2d');
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img, 0, 0);
+            function px(x, y) { var d = ctx.getImageData(x, y, 1, 1).data; return d[0] + ',' + d[2] + ',' + d[3]; }
+            var out = [px(1, 1), px(2, 1), px(4, 1)];
+            ctx.clearRect(0, 0, 8, 4);
+            ctx.fillStyle = ctx.createPattern(img, 'repeat');
+            ctx.fillRect(0, 0, 8, 4);
+            out.push(px(5, 0), px(6, 0));
+            log(out.join('|'));
+            """);
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("255,0,255|0,255,255|0,0,0|255,0,255|0,255,255");
+    }
 }
