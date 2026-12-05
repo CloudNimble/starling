@@ -128,23 +128,6 @@ public sealed class CspList
     /// inherits a copy of its creator's policy container.</summary>
     public CspList Clone() => new(SelfOrigin, _policies);
 
-    /// <summary>Whether an enforced policy has <c>require-trusted-types-for 'script'</c>.</summary>
-    public bool RequiresTrustedTypesForScript
-    {
-        get
-        {
-            foreach (var policy in _policies)
-            {
-                if (policy.Disposition == CspDisposition.Enforce && policy.RequiresTrustedTypesForScript)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-    }
-
     /// <summary>A fixed copy of the current policies that reports through this list.</summary>
     public CspList Snapshot() => new(SelfOrigin, _policies) { _reportsThrough = this };
 
@@ -380,8 +363,7 @@ public sealed class CspList
     /// whether the <c>script-src</c> (or <c>default-src</c>) of each policy
     /// allows <c>'unsafe-eval'</c>.</summary>
     /// <param name="source">The code, for the sample.</param>
-    /// <param name="trustedTypesRequired">Whether Trusted Types are required for scripts, which lets <c>'trusted-types-eval'</c> allow.</param>
-    public CspVerdict CheckEval(string source, bool trustedTypesRequired)
+    public CspVerdict CheckEval(string source)
     {
         ArgumentNullException.ThrowIfNull(source);
         var policies = _policies;
@@ -395,9 +377,8 @@ public sealed class CspList
         foreach (var policy in policies)
         {
             var list = policy.SourceListOf(CspDirective.ScriptSrc) ?? policy.SourceListOf(CspDirective.DefaultSrc);
-            if (list is null
-                || list.Has(CspKeyword.UnsafeEval)
-                || (trustedTypesRequired && list.Has(CspKeyword.TrustedTypesEval)))
+            // 'trusted-types-eval' allows only where Trusted Types are enforced, which Starling does not do.
+            if (list is null || list.Has(CspKeyword.UnsafeEval))
             {
                 continue;
             }

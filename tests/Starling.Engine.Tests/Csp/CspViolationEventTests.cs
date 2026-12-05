@@ -87,4 +87,61 @@ public sealed class CspViolationEventTests
 
         laidOut.Document.DocumentElement!.GetAttribute("data-count").Should().Be("256");
     }
+
+    [SpecFact]
+    [Spec("csp3", "https://w3c.github.io/webappsec-csp/#report-violation", "5.5 Report a violation")]
+    public async Task A_frame_with_its_own_policy_reports_its_blocked_loads_and_meta_violations()
+    {
+        await using var page = CspTestServer.Start();
+        page.Page("/frame", """
+            <!doctype html><head><script>
+            var seen = [];
+            document.addEventListener('securitypolicyviolation', function (e) {
+              seen.push(e.effectiveDirective);
+              parent.document.body.dataset.seen = seen.sort().join(',');
+            });
+            </script></head><body><script>
+            fetch('/y').catch(function () {});
+            var meta = document.createElement('meta');
+            meta.httpEquiv = 'Content-Security-Policy';
+            meta.content = "style-src 'none'";
+            document.head.appendChild(meta);
+            var style = document.createElement('style');
+            style.textContent = 'p { color: red }';
+            document.head.appendChild(style);
+            style.sheet;
+            </script>
+            """,
+            ("Content-Security-Policy", "connect-src 'none'"));
+        page.Page("/", "<!doctype html><body><iframe src=/frame></iframe><script>1</script>");
+
+        var result = await new StarlingEngine().LayoutPageAsync(page.Origin + "/", Options, CancellationToken.None);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        using var laidOut = result.Value;
+
+        laidOut.Document.Body!.GetAttribute("data-seen").Should().Be("connect-src,style-src-elem");
+        page.Hits("/y").Should().Be(0);
+    }
+
+    [SpecFact]
+    [Spec("csp3", "https://w3c.github.io/webappsec-csp/#report-violation", "5.5 Report a violation")]
+    public async Task A_document_reports_a_blocked_url_once_and_at_most_256_blocked_urls()
+    {
+        await using var page = CspTestServer.Start();
+        page.Page("/", """
+            <!doctype html><head><script>
+            var count = 0;
+            document.addEventListener('securitypolicyviolation', function () { document.documentElement.dataset.count = ++count; });
+            for (var i = 0; i < 300; i++) { fetch('/a' + i).catch(function () {}); fetch('/a' + i).catch(function () {}); }
+            </script></head><body>
+            """,
+            ("Content-Security-Policy", "connect-src 'none'"));
+
+        var result = await new StarlingEngine().LayoutPageAsync(page.Origin + "/", Options, CancellationToken.None);
+        result.IsOk.Should().BeTrue(result.IsErr ? result.Error.Message : "");
+        using var laidOut = result.Value;
+
+        laidOut.Document.DocumentElement!.GetAttribute("data-count").Should().Be("256");
+        page.TotalHits.Should().Be(1);
+    }
 }

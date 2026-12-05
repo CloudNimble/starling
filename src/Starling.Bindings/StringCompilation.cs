@@ -30,7 +30,7 @@ internal static class StringCompilation
                 return;
             }
 
-            var verdict = list.CheckEval(code, list.RequiresTrustedTypesForScript);
+            var verdict = list.CheckEval(code);
             report(verdict.Violations);
             if (verdict.Blocked)
             {

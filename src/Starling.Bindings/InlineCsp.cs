@@ -20,13 +20,26 @@ public static class InlineCsp
 
     private sealed record StyleVerdict(InlineStyleKind Kind, string Source, bool Allowed);
 
-    /// <summary>Opens <paramref name="document"/> to the inline style checks
+    /// <summary>Makes <paramref name="document"/>'s requests report their
+    /// violations, opens it to the inline style checks when it has a policy,
     /// and hides the nonces of its parsed elements. Call once its CSP list is set.</summary>
     public static void Enforce(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        if (DocumentCsp.For(document) is not { } list)
+        {
+            return;
+        }
+
+        // Set even on an empty list: a meta element can add a policy later.
+        list.RequestViolationSink = violation => CspReporting.QueueRequestViolation(document, violation);
+        if (list.IsEmpty)
+        {
+            return;
+        }
+
         InlineStylePolicy.Set(document, AllowsStyle);
-        if (DocumentCsp.For(document) is { } list && HasHeaderPolicy(list))
+        if (HasHeaderPolicy(list))
         {
             foreach (var element in document.GetElementsByTagName("*"))
             {
@@ -35,11 +48,22 @@ public static class InlineCsp
         }
     }
 
-    /// <summary>HTML nonce hiding for an element that became connected.</summary>
+    /// <summary>HTML nonce hiding for an element that became connected, and
+    /// the inline style checks once a meta element gives the document a policy.</summary>
     public static void ElementConnected(Element element)
     {
         ArgumentNullException.ThrowIfNull(element);
-        if (DocumentCsp.ForElement(element) is { } list && HasHeaderPolicy(list))
+        if (DocumentCsp.ForElement(element) is not { IsEmpty: false } list)
+        {
+            return;
+        }
+
+        if (element.LocalName == "meta" && element.OwnerDocument is { } document)
+        {
+            InlineStylePolicy.Set(document, AllowsStyle);
+        }
+
+        if (HasHeaderPolicy(list))
         {
             HideNonce(element);
         }

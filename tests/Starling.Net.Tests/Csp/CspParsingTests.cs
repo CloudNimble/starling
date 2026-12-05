@@ -221,13 +221,13 @@ public sealed class CspParsingTests
         var list = new CspList(self, [
             ContentSecurityPolicy.Parse("default-src 'self'", CspDisposition.Enforce, CspSource.Header),
         ]);
-        list.CheckEval("1", trustedTypesRequired: false).Blocked.Should().BeTrue();
+        list.CheckEval("1").Blocked.Should().BeTrue();
 
         var allowed = new CspList(self, [ContentSecurityPolicy.Parse("default-src 'none'; script-src 'unsafe-eval'", CspDisposition.Enforce, CspSource.Header)]);
-        allowed.CheckEval("1", trustedTypesRequired: false).Blocked.Should().BeFalse();
+        allowed.CheckEval("1").Blocked.Should().BeFalse();
 
         var reportOnly = new CspList(self, [ContentSecurityPolicy.Parse("script-src 'none'", CspDisposition.Report, CspSource.Header)]);
-        var verdict = reportOnly.CheckEval("1", trustedTypesRequired: false);
+        var verdict = reportOnly.CheckEval("1");
         verdict.Blocked.Should().BeFalse();
         verdict.Violations.Should().ContainSingle().Which.Resource.BlockedUri.Should().Be("eval");
     }

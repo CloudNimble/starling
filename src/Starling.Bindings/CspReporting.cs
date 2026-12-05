@@ -22,13 +22,12 @@ internal static class CspReporting
     // violations wait here and fire once the window is installed.
     private static readonly ConditionalWeakTable<Document, List<(Element? Element, CspViolation Violation)>> Pending = [];
     private static readonly ConditionalWeakTable<Document, JsRealm> Windows = [];
+    private static readonly ConditionalWeakTable<Document, HashSet<(ContentSecurityPolicy Policy, string Directive, string BlockedUri)>> ReportedRequests = [];
 
-    /// <summary>Makes the requests of <paramref name="document"/>'s policies
-    /// report their violations at the document, and fires the violations found
-    /// before the window existed.</summary>
+    /// <summary>Records <paramref name="realm"/> as <paramref name="document"/>'s
+    /// window, and fires the violations found before it existed.</summary>
     public static void Install(JsRealm realm, Document document)
     {
-        EnvironmentPolicies.Of(realm, document).RequestViolationSink = violation => Queue(realm, document, null, violation);
         List<(Element? Element, CspViolation Violation)>? pending;
         lock (Windows)
         {
@@ -49,6 +48,23 @@ internal static class CspReporting
                 }
             }
         }
+    }
+
+    /// <summary>Queues the event of a blocked request. The engine can request
+    /// one resource more than once, as layout and script both ask for it, so a
+    /// document reports a policy's block of a URL once.</summary>
+    public static void QueueRequestViolation(Document document, CspViolation violation)
+    {
+        var reported = ReportedRequests.GetValue(document, static _ => []);
+        lock (reported)
+        {
+            if (reported.Count >= MaxPendingViolations || !reported.Add((violation.Policy, violation.EffectiveDirective, violation.Resource.BlockedUri)))
+            {
+                return;
+            }
+        }
+
+        Queue(document, null, [violation]);
     }
 
     /// <summary>Queues the events of <paramref name="violations"/>, at
