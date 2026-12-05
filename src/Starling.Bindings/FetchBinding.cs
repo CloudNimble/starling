@@ -124,29 +124,15 @@ public static class FetchBinding
             return JsValue.Object(s);
         });
 
-        // AbortSignal.timeout(ms) — aborts with a TimeoutError after ms, scheduled
-        // on the realm's event loop (via setTimeout), so a detached frame's signal
-        // never fires.
+        // AbortSignal.timeout(ms): "run steps after a timeout" on the timer
+        // task source, through the realm's loop rather than the page's
+        // replaceable setTimeout. A realm without a loop never aborts.
         AddStatic("timeout", 1, args =>
         {
+            var ms = IdlMarshal.ToUnsignedLongLongEnforceRange(realm, IdlMarshal.Argument(args, 0));
             var s = NewSignal();
-            var ms = args.Length > 0 ? JsValue.ToNumber(args[0]) : 0;
-            if (double.IsNaN(ms) || ms < 0)
-            {
-                ms = 0;
-            }
-
-            var setTimeout = realm.GlobalObject.Get("setTimeout");
-            if (setTimeout.IsObject)
-            {
-                var cb = new JsNativeFunction(realm, "", 0, (_, _) =>
-                {
-                    s.DoAbort(realm, DomExceptionBinding.Make(realm, "TimeoutError", "The operation timed out."));
-                    return JsValue.Undefined;
-                });
-                AbstractOperations.Call(realm.ActiveVm, setTimeout, JsValue.Undefined,
-                    new[] { JsValue.Object(cb), JsValue.Number(ms) });
-            }
+            TimersBinding.RunStepsAfterTimeout(realm, ms, () =>
+                s.DoAbort(realm, DomExceptionBinding.Make(realm, "TimeoutError", "The operation timed out.")));
             return JsValue.Object(s);
         });
 
