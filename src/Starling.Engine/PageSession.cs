@@ -176,17 +176,24 @@ public sealed partial class PageSession : IAsyncDisposable
         return LoadAsync(pending, null, ct);
     }
 
+    /// <summary>When true, the session loads no navigation to another document that the page starts, including link
+    /// clicks and form submissions. The page sees each one fail. Host navigation, back, forward and reload still
+    /// load.</summary>
+    public bool RefusePageNavigations { get; init; }
+
     // Load a navigation the page asked for. The page has fired navigate already.
     private Task<Result<PageState, RenderError>> FollowPageNavigationAsync(DocumentNavigationRequest request, CancellationToken ct)
     {
+        if (RefusedNavigation(request) is { } refusal)
+        {
+            // HTML "navigate": a navigation that yields no document aborts the page's ongoing navigation.
+            _page?.Scripting?.NavigationFailed();
+            return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(refusal)));
+        }
+
         switch (request)
         {
             case DocumentNavigationRequest.Load load:
-                if (RefusedNavigation(load.Url) is { } refusal)
-                {
-                    return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError(refusal)));
-                }
-
                 var pending = _history.Fork();
                 _ = load.Replace ? pending.Replace(load.Url) : pending.Navigate(load.Url);
                 var post = load.Post is { } body ? new FormPost(body.Body, body.ContentType) : null;
@@ -194,11 +201,6 @@ public sealed partial class PageSession : IAsyncDisposable
             case DocumentNavigationRequest.Reload:
                 return LoadAsync(_history.Fork(), null, ct);
             case DocumentNavigationRequest.Traverse traverse:
-                if (_history.EntryAt(traverse.Delta) is null)
-                {
-                    return Task.FromResult(Result<PageState, RenderError>.Err(new RenderError("No history entry in that direction.")));
-                }
-
                 var target = _history.Fork();
                 target.Go(traverse.Delta);
                 return LoadAsync(target, null, ct);
@@ -207,8 +209,26 @@ public sealed partial class PageSession : IAsyncDisposable
         }
     }
 
+    private string? RefusedNavigation(DocumentNavigationRequest request)
+    {
+        if (RefusePageNavigations)
+        {
+            return "The host refuses navigations that the page starts.";
+        }
+
+        return request switch
+        {
+            DocumentNavigationRequest.Load load => RefusedUrl(load.Url),
+            DocumentNavigationRequest.Traverse traverse when _history.EntryAt(traverse.Delta) is null
+                => "No history entry in that direction.",
+            _ => null,
+        };
+    }
+
     // A page may load only the document schemes the engine fetches, and only a file: page may load a file: URL.
-    private string? RefusedNavigation(string url)
+    // Like browsers, the session does not let a page put a data: URL in the top-level document, where it could
+    // pose as another site.
+    private string? RefusedUrl(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var target))
         {
@@ -218,7 +238,7 @@ public sealed partial class PageSession : IAsyncDisposable
         var fromFile = Uri.TryCreate(_history.Current, UriKind.Absolute, out var current) && current.IsFile;
         return target.Scheme switch
         {
-            "http" or "https" or "about" or "data" or "blob" => null,
+            "http" or "https" or "about" or "blob" => null,
             "file" when fromFile => null,
             _ => $"The page navigated to a {target.Scheme}: URL, which the session does not load from this page.",
         };
