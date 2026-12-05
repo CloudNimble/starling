@@ -24,7 +24,7 @@ public sealed partial class HtmlTreeBuilder
     internal const string XmlNsNs = "http://www.w3.org/2000/xmlns/";
 
     private readonly HtmlTokenizer _tokenizer;
-    private readonly Document _document = new();
+    private readonly Document _document;
     private readonly StackOfOpenElements _openElements = new();
     private readonly ActiveFormattingElements _activeFormatting = new();
     private readonly CountingParseErrorSink? _errorCounter;
@@ -54,11 +54,30 @@ public sealed partial class HtmlTreeBuilder
 
     private readonly Element? _fragmentContext;
 
+    // Dynamic markup insertion (HTML §8.4). Set for a parser that document.write
+    // feeds: it reports each parsed script end tag and guards custom element
+    // creation with the throw-on-dynamic-markup-insertion counter.
+    private readonly DynamicMarkupInsertion? _dynamic;
+    private Element? _scriptReady;
+
+    // A parser resumed after a script the page parser already ran. Each
+    // element that existed before the resume maps to the child that new
+    // content goes in front of, so written nodes land where the parser would
+    // have put them rather than after content it parsed later.
+    private readonly Dictionary<Node, Node?>? _resumeAnchors;
+
     public HtmlTreeBuilder(HtmlTokenizer tokenizer,
         CountingParseErrorSink? errorCounter = null, bool scriptingEnabled = false)
+        : this(tokenizer, new Document(), errorCounter, scriptingEnabled)
+    {
+    }
+
+    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Document document,
+        CountingParseErrorSink? errorCounter, bool scriptingEnabled)
     {
         ArgumentNullException.ThrowIfNull(tokenizer);
         _tokenizer = tokenizer;
+        _document = document;
         _errorCounter = errorCounter;
         _scriptingEnabled = scriptingEnabled;
     }
@@ -68,6 +87,98 @@ public sealed partial class HtmlTreeBuilder
         : this(tokenizer, errorCounter, scriptingEnabled)
     {
         _fragmentContext = fragmentContext;
+    }
+
+    private HtmlTreeBuilder(HtmlTokenizer tokenizer, Document document, DynamicMarkupInsertion dynamic,
+        Dictionary<Node, Node?>? resumeAnchors)
+        : this(tokenizer, document, errorCounter: null, scriptingEnabled: true)
+    {
+        _dynamic = dynamic;
+        _resumeAnchors = resumeAnchors;
+    }
+
+    /// <summary>HTML §8.4.1 step 17: the script-created parser of an emptied
+    /// document, in the initial insertion mode.</summary>
+    internal static HtmlTreeBuilder ForScriptCreatedParser(Document document, HtmlTokenizer tokenizer,
+        DynamicMarkupInsertion dynamic)
+    {
+        var builder = new HtmlTreeBuilder(tokenizer, document, dynamic, resumeAnchors: null);
+        tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
+        return builder;
+    }
+
+    /// <summary>
+    /// A parser positioned just after <paramref name="script"/>, as the page
+    /// parser stood when it ran that script. The stack of open elements is the
+    /// script's ancestors and the insertion mode is reset from it. The page
+    /// parser has already consumed the rest of the source, so the formatting
+    /// list starts empty and written markup cannot close or wrap content the
+    /// page parser placed after the script.
+    /// </summary>
+    internal static HtmlTreeBuilder ResumeAfter(Element script, HtmlTokenizer tokenizer,
+        DynamicMarkupInsertion dynamic)
+    {
+        var document = script.OwnerDocument ?? throw new InvalidOperationException("The script has no document.");
+        var anchors = new Dictionary<Node, Node?>(ReferenceEqualityComparer.Instance);
+        var ancestors = new List<Element>();
+        Node child = script;
+        for (var parent = script.ParentNode; parent is Element element; parent = element.ParentNode)
+        {
+            anchors[element] = child.NextSibling;
+            ancestors.Add(element);
+            child = element;
+        }
+
+        var builder = new HtmlTreeBuilder(tokenizer, document, dynamic, anchors);
+        for (var i = ancestors.Count - 1; i >= 0; i--)
+        {
+            builder._openElements.Push(ancestors[i]);
+        }
+
+        builder._headElement = document.Head;
+        builder._formElement = FindFormAncestor(script);
+        builder._framesetOk = false;
+        if (document.Body is { } body && !anchors.ContainsKey(body))
+        {
+            anchors[body] = body.FirstChild;
+        }
+
+        builder.ResetInsertionModeAppropriately();
+        tokenizer.CdataAllowed = builder.AdjustedCurrentNodeIsForeign;
+        return builder;
+    }
+
+    /// <summary>True once the parser has processed the end-of-file token.</summary>
+    internal bool IsFinished { get; private set; }
+
+    /// <summary>
+    /// Processes tokens until the tokenizer needs more input, reaches the
+    /// insertion point, or emits the end tag of an HTML <c>script</c>. Returns
+    /// that script, which the caller prepares (HTML §13.2.6.4.8), or null.
+    /// Pending text is flushed, so script sees every node parsed so far.
+    /// </summary>
+    internal Element? PumpUntilScript()
+    {
+        while (!IsFinished && _tokenizer.ReadToken() is { } token)
+        {
+            _tokenCount++;
+            HandleToken(token);
+            if (token is EndOfFileToken)
+            {
+                IsFinished = true;
+                break;
+            }
+
+            if (_scriptReady is { } script)
+            {
+                _scriptReady = null;
+                FlushText();
+                return script;
+            }
+        }
+
+        FlushText();
+        return null;
     }
 
     public static Document Parse(string html, bool scriptingEnabled = false)
@@ -310,6 +421,13 @@ public sealed partial class HtmlTreeBuilder
             _formElement = element;
         }
 
+        // A parser-inserted script runs when its end tag is parsed, never on
+        // connection (HTML §4.12.1.1).
+        if (_dynamic is not null && @namespace == HtmlNs && token.Name == "script")
+        {
+            element.ScriptAlreadyStarted = true;
+        }
+
         return element;
     }
 
@@ -362,6 +480,13 @@ public sealed partial class HtmlTreeBuilder
             parent = tmpl.Content;
         }
 
+        if (before is null && _resumeAnchors is not null
+            && _resumeAnchors.TryGetValue(parent, out var anchor)
+            && anchor is not null && ReferenceEquals(anchor.ParentNode, parent))
+        {
+            before = anchor;
+        }
+
         return (parent, before);
     }
 
@@ -379,8 +504,35 @@ public sealed partial class HtmlTreeBuilder
     private void InsertElementAtAppropriatePlace(Element element)
     {
         var (parent, before) = AppropriatePlaceForInserting();
-        parent.InsertBefore(element, before);
+        if (_dynamic is null || !MayRunCustomElementConstructor(element))
+        {
+            parent.InsertBefore(element, before);
+            return;
+        }
+
+        // HTML §13.2.6.1 "create an element for the token": script that a
+        // custom element constructor runs synchronously here must not insert
+        // markup into this parser.
+        _dynamic.ThrowOnDynamicMarkupInsertionCounter++;
+        try
+        {
+            if (_document.CustomElementHost is { } host)
+            {
+                host.RunIsolated(() => parent.InsertBefore(element, before));
+            }
+            else
+            {
+                parent.InsertBefore(element, before);
+            }
+        }
+        finally
+        {
+            _dynamic.ThrowOnDynamicMarkupInsertionCounter--;
+        }
     }
+
+    private static bool MayRunCustomElementConstructor(Element element)
+        => element.LocalName.Contains('-') || element.HasAttribute("is");
 
     private void InsertCharacter(string data)
     {

@@ -70,6 +70,14 @@ internal sealed class StarlingDynamicScriptRunner
     /// deferred phase. Idempotent.</summary>
     public void EnqueueInjectedExternal(Element script) => OnSrcSet(script);
 
+    /// <summary>Queue a parser-inserted <c>async</c> or <c>defer</c> script
+    /// that the parser has already marked started.</summary>
+    public void EnqueueParserInserted(Element script) => _pending.Enqueue(script);
+
+    /// <summary>Fetch and run a parser-blocking script before returning, then
+    /// fire load or error at it (HTML §13.2.6.4.8).</summary>
+    public void RunBlocking(Element script, CancellationToken ct) => RunOneAsync(script, ct).GetAwaiter().GetResult();
+
     /// <summary>Drain every queued script: fetch, execute on the realm, then
     /// fire load/error. Each execution can enqueue the next script, so we loop
     /// until the queue empties. Returns the count processed.</summary>
@@ -139,7 +147,15 @@ internal sealed class StarlingDynamicScriptRunner
 
                 var program = new JsParser(source).ParseProgram();
                 var chunk = JsCompiler.Compile(program);
-                new JsVm(_runtime).Run(chunk);
+                if (document is null)
+                {
+                    new JsVm(_runtime).Run(chunk);
+                }
+                else
+                {
+                    using var external = Html.DynamicMarkupInsertion.For(document).EnterExternalScript();
+                    new JsVm(_runtime).Run(chunk);
+                }
                 StarlingTelemetry.Counter("engine.script.dynamic.ok", 1);
                 ranOk = true;
             }

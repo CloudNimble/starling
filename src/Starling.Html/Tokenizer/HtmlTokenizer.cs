@@ -105,6 +105,24 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
     /// <summary>Push more input.</summary>
     public void Feed(ReadOnlySpan<char> chars) => _stream.Feed(chars);
 
+    /// <summary>Inserts dynamic markup just before the insertion point
+    /// (HTML §8.4.3 step 10).</summary>
+    public void InsertAtInsertionPoint(ReadOnlySpan<char> chars) => _stream.InsertAtInsertionPoint(chars);
+
+    /// <summary>Sets the insertion point just before the next input
+    /// character, saving the previous one.</summary>
+    public void SaveAndSetInsertionPointAtCursor() => _stream.SaveAndSetInsertionPointAtCursor();
+
+    /// <summary>Restores the insertion point saved by
+    /// <see cref="SaveAndSetInsertionPointAtCursor"/>.</summary>
+    public void RestoreInsertionPoint() => _stream.RestoreInsertionPoint();
+
+    /// <summary>Makes the insertion point undefined.</summary>
+    public void ClearInsertionPoint() => _stream.ClearInsertionPoint();
+
+    /// <summary>True while the insertion point is defined.</summary>
+    public bool HasInsertionPoint => _stream.HasInsertionPoint;
+
     /// <summary>Signal end-of-input.</summary>
     public void EndOfInput()
     {
@@ -148,7 +166,7 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
         }
         else if (_stream.Remaining == 0)
         {
-            if (!_eofReached)
+            if (!_eofReached || _stream.HasInputPastInsertionPoint)
             {
                 return false;
             }
@@ -162,7 +180,29 @@ public sealed partial class HtmlTokenizer(IParseErrorSink? errorSink = null)
         }
 
         Dispatch(_state, c);
+        if (_blockedOnLookahead)
+        {
+            _blockedOnLookahead = false;
+            return false;
+        }
+
         return true;
+    }
+
+    // Set by a state that needs more lookahead than the stream holds while
+    // more input can still arrive. The state has queued its code point for
+    // reconsumption, so the next Step retries it.
+    private bool _blockedOnLookahead;
+
+    /// <summary>True when the stream may still receive input after what is
+    /// buffered: the end of input was not signalled, or input waits past the
+    /// insertion point.</summary>
+    private bool MoreInputMayArrive => !_eofReached || _stream.HasInputPastInsertionPoint;
+
+    private void BlockOnLookahead(int c)
+    {
+        _reconsume = c;
+        _blockedOnLookahead = true;
     }
 
     /// <summary>

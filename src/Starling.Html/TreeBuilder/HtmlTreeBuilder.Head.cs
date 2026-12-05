@@ -188,6 +188,9 @@ public sealed partial class HtmlTreeBuilder
             case CommentToken comment: InsertComment(comment); return;
             case DoctypeToken: return;
             case StartTagToken { Name: "html" }: HandleInBody(token); return;
+            case StartTagToken { Name: "body" } start when TryResumeExistingBody():
+                MergeAttributesInto(_openElements.Current, start);
+                return;
             case StartTagToken { Name: "body" } start:
                 InsertHtmlElement(start);
                 _framesetOk = false;
@@ -222,9 +225,29 @@ public sealed partial class HtmlTreeBuilder
             case EndTagToken: return;
         }
 
-        InsertHtmlElement(Synthetic("body"));
-        _mode = InsertionMode.InBody;
+        if (!TryResumeExistingBody())
+        {
+            InsertHtmlElement(Synthetic("body"));
+            _mode = InsertionMode.InBody;
+        }
+
         HandleInBody(token);
+    }
+
+    /// <summary>A parser resumed after a head script continues in the body
+    /// the page parser already created, before its first child, instead of
+    /// creating a second body.</summary>
+    private bool TryResumeExistingBody()
+    {
+        if (_resumeAnchors is null || _document.Body is not { } body)
+        {
+            return false;
+        }
+
+        _openElements.Push(body);
+        _framesetOk = false;
+        _mode = InsertionMode.InBody;
+        return true;
     }
 
     /// <summary>§13.2.6.4.4 — the "in head" / "in template" &lt;/template&gt;

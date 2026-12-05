@@ -195,6 +195,15 @@ internal static class EventHandlers
         host.AddEventListener(type, handler.Listener, new AddEventListenerOptions(Capture: false, Once: false, Passive: false));
     }
 
+    /// <summary>HTML §8.1.8.1 "erase all event listeners and handlers": every
+    /// handler of <paramref name="target"/> becomes null and every listener is
+    /// removed.</summary>
+    public static void Erase(EventTarget target)
+    {
+        Handlers.Remove(target);
+        target.RemoveAllEventListeners();
+    }
+
     // HTML §8.1.8.1 "deactivate an event handler".
     private static void Deactivate(EventTarget host, string type)
     {

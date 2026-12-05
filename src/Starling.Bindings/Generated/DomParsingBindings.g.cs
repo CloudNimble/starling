@@ -21,6 +21,7 @@ internal static partial class DomParsingBindings
 
         InstallDOMParser(realm);
         InstallXMLSerializer(realm);
+        InstallDocument(realm);
     }
 
     private static void InstallDOMParser(JsRealm realm)
@@ -52,5 +53,37 @@ internal static partial class DomParsingBindings
         });
     }
 
+    private static void InstallDocument(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
+        IdlInterfaces.Operation(realm, prototype, "open", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "open");
+            return DocumentOpen(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "close", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "close");
+            self.Close();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "write", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "write");
+            return DocumentWrite(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "writeln", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "writeln");
+            return DocumentWriteln(realm, self, args);
+        });
+    }
+
     private static partial JsValue DOMParserParseFromString(JsRealm realm, DomParser self, JsValue[] args);
+
+    private static partial JsValue DocumentOpen(JsRealm realm, Document self, JsValue[] args);
+
+    private static partial JsValue DocumentWrite(JsRealm realm, Document self, JsValue[] args);
+
+    private static partial JsValue DocumentWriteln(JsRealm realm, Document self, JsValue[] args);
 }

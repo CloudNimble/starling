@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Dom;
+using Starling.Dom.Events;
+using Starling.Html.Tokenizer;
+using Starling.Html.TreeBuilder;
+
+namespace Starling.Html;
+
+/// <summary>
+/// The script host that runs the scripts a dynamic markup parser finds. A
+/// document without one has no scripting: written scripts are inserted but
+/// never run.
+/// </summary>
+public sealed class DynamicMarkupScriptHost
+{
+    /// <summary>Runs a parser-inserted classic inline script now. The host
+    /// ignores scripts that are not classic JavaScript.</summary>
+    public required Action<Element> RunInlineScript { get; init; }
+
+    /// <summary>Fetches and runs a parser-blocking external script before the
+    /// parser continues, then fires <c>load</c> or <c>error</c> at it.</summary>
+    public required Action<Element> RunBlockingExternalScript { get; init; }
+
+    /// <summary>Queues an <c>async</c> or <c>defer</c> external script to run
+    /// after the current task.</summary>
+    public required Action<Element> QueueExternalScript { get; init; }
+
+    /// <summary>HTML §8.4.1 steps 9 and 10: erases the event listeners and
+    /// event handlers of each target, and of the document's global object.</summary>
+    public required Action<IReadOnlyList<EventTarget>> EraseEventListenersAndHandlers { get; init; }
+
+    /// <summary>HTML §13.2.7 "the end" for a script-created parser: the host
+    /// moves the readiness to interactive and complete and fires
+    /// <c>DOMContentLoaded</c> and <c>load</c> as tasks.</summary>
+    public required Action ScriptCreatedParserFinished { get; init; }
+}
+
+/// <summary>
+/// HTML §8.4 dynamic markup insertion for one document: <c>document.open()</c>,
+/// <c>write()</c>, <c>writeln()</c> and <c>close()</c>, with the
+/// ignore-destructive-writes and throw-on-dynamic-markup-insertion counters.
+/// </summary>
+/// <remarks>
+/// The page parser parses the whole response before any script runs. A write
+/// from a parser-blocking script therefore goes to a parser resumed just after
+/// that script (<see cref="HtmlTreeBuilder.ResumeAfter"/>), which inserts in
+/// front of the content the page parser already placed after it. After
+/// <c>open()</c>, a script-created parser builds the emptied document as the
+/// standard describes.
+/// </remarks>
+public sealed class DynamicMarkupInsertion
+{
+    /// <summary>The deepest nesting of parser-executed scripts. A write from a
+    /// script deeper than this is ignored, so script that writes a script that
+    /// writes itself ends instead of exhausting the stack.</summary>
+    public const int MaxScriptNestingLevel = 32;
+
+    private static readonly ConditionalWeakTable<Document, DynamicMarkupInsertion> States = new();
+
+    private readonly Document _document;
+    private ActiveParser? _parser;
+    private Element? _pageParserScript;
+    private Element? _pendingParsingBlockingScript;
+    private int _scriptNestingLevel;
+
+    private DynamicMarkupInsertion(Document document) => _document = document;
+
+    /// <summary>The state of <paramref name="document"/>, created on first use.</summary>
+    public static DynamicMarkupInsertion For(Document document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        return States.GetValue(document, static d => new DynamicMarkupInsertion(d));
+    }
+
+    /// <summary>Runs the document's written scripts, or null when the document
+    /// has no scripting.</summary>
+    public DynamicMarkupScriptHost? ScriptHost { get; set; }
+
+    /// <summary>HTML §8.4: greater than zero while an external or module
+    /// script runs. <c>write()</c> without an insertion point then does nothing
+    /// instead of opening the document.</summary>
+    public int IgnoreDestructiveWritesCounter { get; private set; }
+
+    /// <summary>HTML §8.4: greater than zero while the parser creates an
+    /// element whose custom element constructor can run.</summary>
+    internal int ThrowOnDynamicMarkupInsertionCounter { get; set; }
+
+    private bool InsertionPointDefined => _parser is { Tokenizer.HasInsertionPoint: true } || _pageParserScript is not null;
+
+    /// <summary>
+    /// The page parser runs <paramref name="script"/>, a parser-blocking
+    /// script (HTML §13.2.6.4.8). Until the scope ends, the insertion point is
+    /// just after the script. When the outermost scope ends, the scripts that
+    /// written markup inserted run and the written markup is parsed to its end.
+    /// </summary>
+    public ParserScriptScope EnterPageParserScript(Element script, bool external)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        var previous = _pageParserScript;
+        _pageParserScript = script;
+        _scriptNestingLevel++;
+        if (external)
+        {
+            IgnoreDestructiveWritesCounter++;
+        }
+
+        return new ParserScriptScope(this, previous, external);
+    }
+
+    /// <summary>HTML §4.12.1.1 "execute the script element": an external or
+    /// module script runs inside this scope.</summary>
+    public ExternalScriptScope EnterExternalScript()
+    {
+        IgnoreDestructiveWritesCounter++;
+        return new ExternalScriptScope(this);
+    }
+
+    private void LeavePageParserScript(Element? previous, bool external)
+    {
+        if (external)
+        {
+            IgnoreDestructiveWritesCounter--;
+        }
+
+        _scriptNestingLevel--;
+        _pageParserScript = previous;
+        if (_scriptNestingLevel > 0 || _parser is not { IsScriptCreated: false } resumed)
+        {
+            return;
+        }
+
+        // The page parser continues after the script: written markup that
+        // waited behind a parser-blocking script is parsed now, with no
+        // insertion point, and the resumed parser ends with it.
+        resumed.Tokenizer.ClearInsertionPoint();
+        Pump(resumed);
+        if (ReferenceEquals(_parser, resumed))
+        {
+            _parser = null;
+            _pendingParsingBlockingScript = null;
+        }
+    }
+
+    /// <summary>HTML §8.4.3 "document write steps". <paramref name="text"/> is
+    /// the joined argument list, with a line feed for <c>writeln()</c>.</summary>
+    /// <exception cref="DomException">InvalidStateError for an XML document
+    /// or while a custom element constructor runs from the parser.</exception>
+    public void Write(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ThrowIfMarkupInsertionForbidden();
+        if (!InsertionPointDefined)
+        {
+            if (IgnoreDestructiveWritesCounter > 0)
+            {
+                return;
+            }
+
+            Open();
+            if (!InsertionPointDefined)
+            {
+                return;
+            }
+        }
+
+        if (_scriptNestingLevel >= MaxScriptNestingLevel)
+        {
+            return;
+        }
+
+        var parser = _parser ??= ResumePageParser(_pageParserScript!);
+        parser.Tokenizer.InsertAtInsertionPoint(text);
+        if (_pendingParsingBlockingScript is null)
+        {
+            Pump(parser);
+        }
+    }
+
+    /// <summary>HTML §8.4.1 "document open steps".</summary>
+    /// <exception cref="DomException">InvalidStateError for an XML document
+    /// or while a custom element constructor runs from the parser.</exception>
+    public Document Open()
+    {
+        ThrowIfMarkupInsertionForbidden();
+
+        // Step 5: open() from a parser-executed script does nothing.
+        if (_scriptNestingLevel > 0)
+        {
+            return _document;
+        }
+
+        // Steps 9 and 10.
+        var targets = new List<EventTarget> { _document };
+        foreach (var node in _document.ShadowIncludingDescendants())
+        {
+            targets.Add(node);
+        }
+
+        if (ScriptHost is { } host)
+        {
+            host.EraseEventListenersAndHandlers(targets);
+        }
+        else
+        {
+            foreach (var target in targets)
+            {
+                target.RemoveAllEventListeners();
+            }
+        }
+
+        // Step 11: abort the active parser.
+        if (_parser is not null)
+        {
+            _parser = null;
+            _pendingParsingBlockingScript = null;
+            _document.UpdateReadiness(DocumentReadyState.Interactive);
+            _document.UpdateReadiness(DocumentReadyState.Complete);
+        }
+
+        // Step 12.
+        _document.ReplaceChildren([]);
+
+        // Step 16.
+        _document.Mode = QuirksMode.NoQuirks;
+
+        // Steps 17 and 18.
+        var tokenizer = new HtmlTokenizer();
+        tokenizer.SaveAndSetInsertionPointAtCursor();
+        _parser = new ActiveParser(tokenizer, HtmlTreeBuilder.ForScriptCreatedParser(_document, tokenizer, this), IsScriptCreated: true);
+
+        // Step 19.
+        _document.UpdateReadiness(DocumentReadyState.Loading);
+        return _document;
+    }
+
+    /// <summary>HTML §8.4.2 <c>document.close()</c>.</summary>
+    /// <exception cref="DomException">InvalidStateError for an XML document
+    /// or while a custom element constructor runs from the parser.</exception>
+    public void Close()
+    {
+        ThrowIfMarkupInsertionForbidden();
+        if (_parser is not { IsScriptCreated: true } parser)
+        {
+            return;
+        }
+
+        parser.Tokenizer.EndOfInput();
+        if (_pendingParsingBlockingScript is not null)
+        {
+            return;
+        }
+
+        Pump(parser);
+    }
+
+    private void ThrowIfMarkupInsertionForbidden()
+    {
+        if (!_document.IsHtml)
+        {
+            throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed in an XML document.");
+        }
+
+        if (ThrowOnDynamicMarkupInsertionCounter > 0)
+        {
+            throw DomException.Create("InvalidStateError", "Dynamic markup insertion is not allowed while the parser creates a custom element.");
+        }
+    }
+
+    private ActiveParser ResumePageParser(Element script)
+    {
+        var tokenizer = new HtmlTokenizer();
+        tokenizer.SaveAndSetInsertionPointAtCursor();
+        return new ActiveParser(tokenizer, HtmlTreeBuilder.ResumeAfter(script, tokenizer, this), IsScriptCreated: false);
+    }
+
+    // HTML §8.4.3 step 11 and the script end tag steps of §13.2.6.4.8: parse
+    // until the insertion point, running each script the parser completes.
+    private void Pump(ActiveParser parser)
+    {
+        while (ReferenceEquals(_parser, parser))
+        {
+            if (_pendingParsingBlockingScript is { } pending)
+            {
+                if (_scriptNestingLevel > 0)
+                {
+                    return;
+                }
+
+                _pendingParsingBlockingScript = null;
+                RunParserScript(parser, pending, external: true);
+                continue;
+            }
+
+            var script = parser.Builder.PumpUntilScript();
+            if (script is null)
+            {
+                if (parser.Builder.IsFinished)
+                {
+                    FinishScriptCreatedParser(parser);
+                }
+
+                return;
+            }
+
+            if (!script.IsConnected || ScriptHost is null)
+            {
+                continue;
+            }
+
+            if (!script.HasAttribute("src"))
+            {
+                RunParserScript(parser, script, external: false);
+            }
+            else if (script.HasAttribute("async") || script.HasAttribute("defer"))
+            {
+                ScriptHost.QueueExternalScript(script);
+            }
+            else
+            {
+                _pendingParsingBlockingScript = script;
+            }
+        }
+    }
+
+    private void RunParserScript(ActiveParser parser, Element script, bool external)
+    {
+        if (ScriptHost is not { } host)
+        {
+            return;
+        }
+
+        parser.Tokenizer.SaveAndSetInsertionPointAtCursor();
+        _scriptNestingLevel++;
+        if (external)
+        {
+            IgnoreDestructiveWritesCounter++;
+        }
+
+        try
+        {
+            if (external)
+            {
+                host.RunBlockingExternalScript(script);
+            }
+            else
+            {
+                host.RunInlineScript(script);
+            }
+        }
+        finally
+        {
+            if (external)
+            {
+                IgnoreDestructiveWritesCounter--;
+            }
+
+            _scriptNestingLevel--;
+            if (ReferenceEquals(_parser, parser))
+            {
+                parser.Tokenizer.RestoreInsertionPoint();
+            }
+        }
+    }
+
+    private void FinishScriptCreatedParser(ActiveParser parser)
+    {
+        if (!parser.IsScriptCreated || !ReferenceEquals(_parser, parser))
+        {
+            return;
+        }
+
+        _parser = null;
+        if (ScriptHost is { } host)
+        {
+            host.ScriptCreatedParserFinished();
+            return;
+        }
+
+        _document.UpdateReadiness(DocumentReadyState.Interactive);
+        _document.UpdateReadiness(DocumentReadyState.Complete);
+    }
+
+    private sealed record ActiveParser(HtmlTokenizer Tokenizer, HtmlTreeBuilder Builder, bool IsScriptCreated);
+
+    /// <summary>The run of one parser-blocking script by the page parser.</summary>
+    public readonly struct ParserScriptScope : IDisposable
+    {
+        private readonly DynamicMarkupInsertion _owner;
+        private readonly Element? _previous;
+        private readonly bool _external;
+
+        internal ParserScriptScope(DynamicMarkupInsertion owner, Element? previous, bool external)
+        {
+            _owner = owner;
+            _previous = previous;
+            _external = external;
+        }
+
+        public void Dispose() => _owner.LeavePageParserScript(_previous, _external);
+    }
+
+    /// <summary>The run of one external or module script.</summary>
+    public readonly struct ExternalScriptScope : IDisposable
+    {
+        private readonly DynamicMarkupInsertion _owner;
+
+        internal ExternalScriptScope(DynamicMarkupInsertion owner) => _owner = owner;
+
+        public void Dispose() => _owner.IgnoreDestructiveWritesCounter--;
+    }
+}

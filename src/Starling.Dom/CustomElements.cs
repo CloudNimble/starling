@@ -47,6 +47,11 @@ internal interface ICustomElementHost
     /// <summary>A clone was created without running its constructor; queue its
     /// upgrade when a definition exists.</summary>
     void Cloned(Element clone);
+
+    /// <summary>Runs <paramref name="action"/> on a new element queue, so the
+    /// reactions it causes run before it returns, even inside an outer
+    /// [CEReactions] scope.</summary>
+    void RunIsolated(Action action);
 }
 
 /// <summary>A [CEReactions] scope on the custom element host of a node's

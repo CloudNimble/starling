@@ -59,6 +59,23 @@ public abstract class EventTarget
         return false;
     }
 
+    /// <summary>DOM "remove all event listeners". A dispatch in progress
+    /// skips the removed listeners.</summary>
+    public void RemoveAllEventListeners()
+    {
+        if (_listeners is null)
+        {
+            return;
+        }
+
+        foreach (var entry in _listeners)
+        {
+            entry.Removed = true;
+        }
+
+        _listeners = null;
+    }
+
     public bool DispatchEvent(Event @event)
     {
         ArgumentNullException.ThrowIfNull(@event);

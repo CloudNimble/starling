@@ -144,6 +144,14 @@ public sealed partial class HtmlTokenizer
             var pk = _stream.PeekAt(i);
             if (pk == -1)
             {
+                // Input split inside a reference by document.write: wait for
+                // the rest rather than deciding on a prefix.
+                if (MoreInputMayArrive)
+                {
+                    BlockOnLookahead(c);
+                    return;
+                }
+
                 break;
             }
 
