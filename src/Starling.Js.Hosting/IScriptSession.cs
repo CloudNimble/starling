@@ -170,6 +170,13 @@ public interface IScriptSession : IDisposable
     /// <c>error</c>, whatever their outcome.</summary>
     Task WhenInsertedScriptsSettle();
 
+    /// <summary>Completes when the frame document fetches in flight now, at any frame
+    /// depth, have finished. Each completion is then a task on the page's event loop.</summary>
+    Task WhenFrameFetchesSettle();
+
+    /// <summary>The frame windows of this window and of every frame nested in it.</summary>
+    int FrameWindowCount { get; }
+
     /// <summary>True when the only in-realm work still pending is timers,
     /// <c>requestAnimationFrame</c> or <c>requestIdleCallback</c> callbacks, so the
     /// next <see cref="PumpOnce"/> would only advance the simulated clock. Posted

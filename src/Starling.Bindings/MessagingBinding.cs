@@ -207,15 +207,10 @@ internal static class MessagingBinding
         var state = States.TryGetValue(realm, out var s) ? s : throw new InvalidOperationException("MessageEvent is not installed.");
 
         // HTML §9.4.1 window.postMessage(message, targetOrigin, transfer) and
-        // window.postMessage(message, options), within this window only.
+        // window.postMessage(message, options). The caller may be script of another window.
         EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "postMessage", (_, args) =>
         {
-            var own = EnvironmentOrigins.Of(realm, WindowBinding.AssociatedDocument(realm));
-            if (Prepare(realm, own, own, args) is { } message)
-            {
-                QueueTask(realm, () => DeliverToWindow(realm, state, message, own, JsValue.Object(realm.GlobalObject)));
-            }
-
+            PostToWindow(JsVm.RunningRealm ?? realm, realm, args);
             return JsValue.Undefined;
         }, length: 1);
     }

@@ -136,8 +136,15 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("frameElement",
             PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: true, configurable: true));
-        global.DefineOwnProperty("length",
-            PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: true, configurable: true));
+        // HTML [Replaceable]: an assignment replaces the attribute with a data property.
+        EventTargetBinding.DefineAccessor(realm, global, "length",
+            (_, _) => JsValue.Number(IFrameBinding.ChildFrames(AssociatedDocument(realm)).Count),
+            (_, args) =>
+            {
+                global.DefineOwnProperty("length",
+                    PropertyDescriptor.Data(args.Length > 0 ? args[0] : JsValue.Undefined, writable: true, enumerable: true, configurable: true));
+                return JsValue.Undefined;
+            });
         global.DefineOwnProperty("opener",
             PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("document",

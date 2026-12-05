@@ -138,7 +138,10 @@ internal sealed class CrossOriginWindow : JsObject
 
     public override bool Delete(JsSymbol symbol) => throw Denied(symbol.ToString());
 
-    public override IEnumerable<string> Keys => PropertyNames.Append("then");
+    public override IEnumerable<string> Keys =>
+        Enumerable.Range(0, IFrameBinding.ChildFrames(WindowBinding.AssociatedDocument(_target)).Count)
+            .Select(static index => index.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Concat(PropertyNames).Append("then");
 
     public override IEnumerable<JsPropertyKey> OwnPropertyKeys =>
         Keys.Select(JsPropertyKey.String)
@@ -153,7 +156,7 @@ internal sealed class CrossOriginWindow : JsObject
         "window" or "self" or "frames" => JsValue.Object(this),
         "location" => JsValue.Object(Location()),
         "closed" => JsValue.Boolean(JsValue.ToBoolean(_target.GlobalObject.Get("closed"))),
-        "length" => _target.GlobalObject.Get("length") is { IsNumber: true } length ? length : JsValue.Number(0),
+        "length" => JsValue.Number(IFrameBinding.ChildFrames(WindowBinding.AssociatedDocument(_target)).Count),
         "top" => JsValue.Object(WindowProxies.For(_accessor, WindowProxies.TopOf(_target))),
         "parent" => JsValue.Object(WindowProxies.For(_accessor, WindowProxies.ParentOf(_target))),
         "opener" => JsValue.Null,
@@ -164,8 +167,17 @@ internal sealed class CrossOriginWindow : JsObject
         })),
         "close" or "focus" or "blur" => JsValue.Object(Method(name, 0, _ => JsValue.Undefined)),
         "then" => JsValue.Undefined,
-        _ => null,
+        _ => ChildIndex(name) is { } index && IFrameBinding.WindowOf(_target).Child(index) is { } child
+            ? IFrameBinding.WindowValue(_accessor, child)
+            : null,
     };
+
+    // HTML WindowProxy [[GetOwnProperty]]: an array index names a document-tree child navigable.
+    private static int? ChildIndex(string name) =>
+        name.Length is > 0 and < 10 && (name == "0" || name[0] != '0')
+            && int.TryParse(name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var index)
+            ? index
+            : null;
 
     private static bool IsFallback(JsSymbol symbol) =>
         ReferenceEquals(symbol, SymbolCtor.ToStringTag) || ReferenceEquals(symbol, SymbolCtor.HasInstance) || ReferenceEquals(symbol, SymbolCtor.IsConcatSpreadable);

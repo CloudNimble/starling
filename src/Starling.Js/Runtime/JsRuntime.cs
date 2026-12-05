@@ -274,6 +274,17 @@ public sealed partial class JsRuntime
             return;
         }
 
+        if (_eventLoop is { } loop)
+        {
+            loop.Checkpoint(this);
+            return;
+        }
+
+        DrainOwnMicrotasks();
+    }
+
+    private void DrainOwnMicrotasks()
+    {
         Realm.Microtasks.DrainAll();
         // B4-6: cleanup pass + secondary drain to flush callbacks the pass
         // enqueued. Bounded — only run a cleanup pass once per outer drain

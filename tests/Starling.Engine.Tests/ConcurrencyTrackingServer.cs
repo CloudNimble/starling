@@ -20,6 +20,9 @@ internal sealed class ConcurrencyTrackingServer : IDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly Dictionary<string, Route> _routes;
+
+    /// <summary>The served routes. A test may add one before the first request for it.</summary>
+    public Dictionary<string, Route> Routes => _routes;
     private int _inFlight;
     private int _maxConcurrency;
     private int _requestsServed;

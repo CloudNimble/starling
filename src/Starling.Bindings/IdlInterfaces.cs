@@ -32,6 +32,17 @@ internal static class IdlInterfaces
 
     private static readonly ConditionalWeakTable<JsRealm, RealmState> States = [];
 
+    /// <summary>Drops the wrappers of an ended realm. An implementation that outlives
+    /// the realm, such as a shared storage area, would otherwise keep its wrapper,
+    /// and through it the realm, alive.</summary>
+    public static void Release(JsRealm realm)
+    {
+        if (States.TryGetValue(realm, out var state))
+        {
+            state.Wrappers.Clear();
+        }
+    }
+
     private static RealmState State(JsRealm realm) => States.GetValue(realm, _ => new RealmState());
 
     /// <summary>Records that the generated installer of a group runs for this

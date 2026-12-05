@@ -36,6 +36,15 @@ internal sealed class WindowNamedProperties : JsObject
 
     public override PropertyDescriptor? GetOwnPropertyDescriptor(string name)
     {
+        // HTML WindowProxy [[GetOwnProperty]]: an array index names a document-tree child navigable.
+        if (Document is { } frameDocument && JsArray.IsArrayIndex(name, out var index))
+        {
+            var frames = IFrameBinding.ChildFrames(frameDocument);
+            return index < (uint)frames.Count
+                ? PropertyDescriptor.Data(IFrameBinding.ContentWindow(_realm, frames[(int)index]), writable: false, enumerable: true, configurable: true)
+                : base.GetOwnPropertyDescriptor(name);
+        }
+
         if (Document is { } document
             && document.MayHaveNamedElement(name)
             && IsVisible(name)
