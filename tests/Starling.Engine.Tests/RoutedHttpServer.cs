@@ -20,6 +20,7 @@ internal sealed class RoutedHttpServer : IDisposable
     private readonly ConcurrentDictionary<string, string> _redirects = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _hits = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _holds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _firstHits = new(StringComparer.Ordinal);
 
     private RoutedHttpServer()
     {
@@ -51,6 +52,9 @@ internal sealed class RoutedHttpServer : IDisposable
     }
 
     public int Hits(string path) => _hits.TryGetValue(path, out var hits) ? hits : 0;
+
+    /// <summary>Completes when the server first receives a request for <paramref name="path"/>.</summary>
+    public Task FirstHit(string path) => _firstHits.GetOrAdd(path, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
     public void Dispose()
     {
@@ -121,6 +125,7 @@ internal sealed class RoutedHttpServer : IDisposable
         var target = requestLine[1];
         var path = target.Split('?')[0];
         _hits.AddOrUpdate(path, 1, (_, count) => count + 1);
+        _firstHits.GetOrAdd(path, _ => new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
         if (_holds.TryGetValue(path, out var hold))
         {
             await hold.Task.WaitAsync(_stop.Token);

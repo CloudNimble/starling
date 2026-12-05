@@ -588,7 +588,8 @@ public sealed class PageSessionScriptNavigationTests
             <title></title>
             <button id=go onclick="fetch('/held').then(r => r.text()).then(t => sessionStorage.fetched = t); location.href = '/new'">Go</button>
             <script>
-            var source = 'setInterval(() => postMessage("tick"), 10)';
+            // The worker posts before it fetches the marker, so the message is queued once the server sees it.
+            var source = 'postMessage("tick"); fetch("' + location.origin + '/worker-ran"); setInterval(() => postMessage("tick"), 10)';
             var worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
             worker.onmessage = () => { sessionStorage.worker = 'old'; document.title = 'worker'; };
             </script>
@@ -596,7 +597,8 @@ public sealed class PageSessionScriptNavigationTests
         server.Page("/new", "<title></title><script>sessionStorage.removeItem('worker')</script>");
         await using var session = new PageSession();
         (await session.NavigateAsync(old)).IsOk.Should().BeTrue();
-        var working = await StepClockAsync(session, 1000, 2000);
+        await server.FirstHit("/worker-ran").WaitAsync(TimeSpan.FromSeconds(30));
+        var working = await session.AdvanceAsync(1000);
 
         (await session.ClickAsync("#go")).Value.Url.Should().Be(server.Url("/new"));
         release.SetResult();
