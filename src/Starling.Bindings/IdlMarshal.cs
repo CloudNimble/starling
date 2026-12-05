@@ -163,6 +163,26 @@ internal static class IdlMarshal
     /// bits in an <see cref="int"/>, so a value above 2^31 − 1 is negative.</summary>
     public static int ToUnsignedLong(JsRealm realm, JsValue value) => unchecked((int)AbstractOperations.ToUint32(realm, value));
 
+    /// <summary>Web IDL §3.2.4.7 <c>[EnforceRange] unsigned long</c>: a TypeError for a
+    /// value that is not finite or lies outside 0 to 2^32 − 1. The result holds the
+    /// 32 bits in an <see cref="int"/>.</summary>
+    public static int ToUnsignedLongEnforceRange(JsRealm realm, JsValue value)
+    {
+        var number = AbstractOperations.ToNumber(realm, value);
+        if (!double.IsFinite(number))
+        {
+            throw new JsThrow(realm.NewTypeError("The value is not a finite number."));
+        }
+
+        number = Math.Truncate(number);
+        if (number is < 0 or > uint.MaxValue)
+        {
+            throw new JsThrow(realm.NewTypeError("The value is outside the range of unsigned long."));
+        }
+
+        return unchecked((int)(uint)number);
+    }
+
     /// <summary>Web IDL §3.2.4.5 <c>unsigned short</c>.</summary>
     public static int ToUnsignedShort(JsRealm realm, JsValue value) => unchecked((ushort)AbstractOperations.ToUint32(realm, value));
 

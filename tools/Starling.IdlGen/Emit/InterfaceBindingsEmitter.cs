@@ -755,6 +755,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "boolean" => $"JsValue.ToBoolean({value})",
             "long" => $"AbstractOperations.ToInt32(realm, {value})",
             "unsigned short" => $"IdlMarshal.ToUnsignedShort(realm, {value})",
+            "unsigned long" when type.ExtendedAttributes.Any(a => a.Name == "EnforceRange") => $"IdlMarshal.ToUnsignedLongEnforceRange(realm, {value})",
             "unsigned long" => $"IdlMarshal.ToUnsignedLong(realm, {value})",
             "double" => $"IdlMarshal.ToDouble(realm, {value})",
             "unrestricted double" => $"AbstractOperations.ToNumber(realm, {value})",
