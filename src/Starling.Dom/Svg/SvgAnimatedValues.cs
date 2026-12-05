@@ -214,7 +214,7 @@ public sealed class SvgAnimatedString
         get => AnimVal;
         set
         {
-            if (_xlink && !_element.HasAttributeNS(null, _name) && _element.HasAttributeNS(XLinkNamespace, _name))
+            if (WritesXLink)
             {
                 _element.SetAttributeNS(XLinkNamespace, "xlink:" + _name, value);
                 return;
@@ -223,6 +223,19 @@ public sealed class SvgAnimatedString
             _element.SetAttributeNS(null, _name, value);
         }
     }
+
+    /// <summary>The element whose attribute this value reflects.</summary>
+    public Element Element => _element;
+
+    /// <summary>The local name of the attribute a <see cref="BaseVal"/> write changes.</summary>
+    public string AttributeLocalName => _name;
+
+    /// <summary>The namespace of the attribute a <see cref="BaseVal"/> write
+    /// changes: the XLink namespace for an <c>xlink:href</c> that is present
+    /// without a plain <c>href</c>, else null.</summary>
+    public string? AttributeNamespace => WritesXLink ? XLinkNamespace : null;
+
+    private bool WritesXLink => _xlink && !_element.HasAttributeNS(null, _name) && _element.HasAttributeNS(XLinkNamespace, _name);
 
     public string AnimVal =>
         _element.GetAttributeNS(null, _name)

@@ -38,17 +38,73 @@ public sealed class TrustedTypesSinkTests
 
     [SpecFact]
     [Spec(Spec, AttributeUrl, AttributeSection)]
-    [DataRow("Element onclick", "host.setAttribute('onclick', 'document.body.dataset.ran = 1'); host.click()", "host.hasAttribute('onclick') || !!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "host.setAttribute('onclick', 'document.body.dataset.ran = 1'); host.click()", "host.getAttribute('onclick') !== '' || !!document.body.dataset.ran", "document.body.dataset.ran = 1")]
     [DataRow("HTMLIFrameElement srcdoc", "frame.setAttribute('SRCDOC', '<b>x</b>')", "frame.hasAttribute('srcdoc')", "<b>x</b>")]
     [DataRow("HTMLScriptElement src", "script.setAttribute('src', 'data:,1')", "script.hasAttribute('src')", "data:,1")]
     [DataRow("SVGScriptElement href", "svgScript.setAttribute('href', 'data:,1')", "svgScript.hasAttribute('href')", "data:,1")]
     [DataRow("SVGScriptElement href", "svgScript.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', 'data:,1')", "svgScript.hasAttribute('xlink:href')", "data:,1")]
-    [DataRow("Element onclick", "host.setAttributeNS(null, 'onclick', 'document.body.dataset.ran = 1'); host.click()", "host.hasAttribute('onclick') || !!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "host.setAttributeNS(null, 'onclick', 'document.body.dataset.ran = 1'); host.click()", "host.getAttribute('onclick') !== '' || !!document.body.dataset.ran", "document.body.dataset.ran = 1")]
     public async Task An_attribute_sink_refuses_a_plain_string(string sink, string assign, string inserted, string value)
     {
         var body = await RunAsync(Require + "; script-src 'unsafe-inline'", Probe(assign, inserted));
 
         body.Should().Equal(("out", "TypeError|false"), ("sample", sink + "|" + value));
+    }
+
+    [SpecFact]
+    [Spec(Spec, CompliantUrl, CompliantSection)]
+    [DataRow("Document write", "document.write('<b id=x></b>')", "document.getElementById('x') !== null", "<b id=x></b>")]
+    [DataRow("Document writeln", "document.writeln('<b id=x>', '</b>')", "document.getElementById('x') !== null", "<b id=x></b>")]
+    [DataRow("DOMParser parseFromString", "window.made = new DOMParser().parseFromString('<b id=x></b>', 'text/html')", "!!window.made && window.made.getElementById('x') !== null", "<b id=x></b>")]
+    [DataRow("Document parseHTMLUnsafe", "window.made = Document.parseHTMLUnsafe('<b id=x></b>')", "!!window.made && window.made.getElementById('x') !== null", "<b id=x></b>")]
+    [DataRow("HTMLIFrameElement srcdoc", "frame.srcdoc = '<b>x</b>'", "frame.hasAttribute('srcdoc')", "<b>x</b>")]
+    [DataRow("HTMLScriptElement src", "script.src = 'data:,1'", "script.hasAttribute('src')", "data:,1")]
+    [DataRow("HTMLScriptElement text", "script.text = 'document.body.dataset.ran = 1'; document.body.appendChild(script)", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("HTMLScriptElement textContent", "script.textContent = 'document.body.dataset.ran = 1'; document.body.appendChild(script)", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("HTMLScriptElement innerText", "script.innerText = 'document.body.dataset.ran = 1'; document.body.appendChild(script)", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("SVGScriptElement href", "svgScript.href.baseVal = 'data:,1'", "svgScript.hasAttribute('href')", "data:,1")]
+    [DataRow("Element onclick", "host.getAttributeNode('onclick').value = 'document.body.dataset.ran = 1'; host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "host.getAttributeNode('onclick').nodeValue = 'document.body.dataset.ran = 1'; host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "host.getAttributeNode('onclick').textContent = 'document.body.dataset.ran = 1'; host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "var a = document.createAttribute('onclick'); a.value = 'document.body.dataset.ran = 1'; host.setAttributeNode(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Element onclick", "var a = document.createAttribute('onclick'); a.value = 'document.body.dataset.ran = 1'; host.attributes.setNamedItem(a); host.click()", "!!document.body.dataset.ran", "document.body.dataset.ran = 1")]
+    [DataRow("Worker constructor", "window.made = new Worker('data:text/javascript,1')", "!!window.made", "data:text/javascript,1")]
+    public async Task A_hand_bound_sink_refuses_a_plain_string(string sink, string assign, string inserted, string value)
+    {
+        var body = await RunAsync(Require, Probe(assign, inserted));
+
+        body.Should().Equal(("out", "TypeError|false"), ("sample", sink + "|" + value));
+    }
+
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#prepare-script-text", "4.5.1 Prepare the script text")]
+    public async Task A_script_whose_text_came_from_a_text_node_does_not_run()
+    {
+        var body = await RunAsync(Require, Probe(
+            "var s = document.createElement('script'); s.appendChild(document.createTextNode('document.body.dataset.ran = 1')); document.body.appendChild(s)",
+            "!!document.body.dataset.ran"));
+
+        body.Should().Equal(("out", "ok|false"), ("sample", "HTMLScriptElement text|document.body.dataset.ran = 1"));
+    }
+
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#prepare-script-text", "4.5.1 Prepare the script text")]
+    public async Task A_script_runs_text_that_passed_the_check_or_that_the_default_policy_rewrote()
+    {
+        var body = await RunAsync(Require, """
+            <script>
+            var p = trustedTypes.createPolicy('p', { createScript: function (s) { return s; } });
+            var checked = document.createElement('script');
+            checked.text = p.createScript('document.body.dataset.checked = 1');
+            document.body.appendChild(checked);
+            trustedTypes.createPolicy('default', { createScript: function (s, type, sink) { return s.replace('evil', 'rewritten') + '; document.body.dataset.sink = ' + JSON.stringify(sink); } });
+            var added = document.createElement('script');
+            added.appendChild(document.createTextNode('document.body.dataset.evil = 1'));
+            document.body.appendChild(added);
+            </script>
+            """);
+
+        body.Should().Equal(("checked", "1"), ("rewritten", "1"), ("sink", "HTMLScriptElement text"));
     }
 
     [SpecFact]
@@ -214,7 +270,7 @@ public sealed class TrustedTypesSinkTests
     // A page script that tries one assignment and records the error name, whether
     // the element arrived, and the sample of the first violation.
     private static string Probe(string assign, string inserted) => $$"""
-        <div id=host><p id=child></p></div><div id=shadowHost></div>
+        <div id=host onclick=""><p id=child></p></div><div id=shadowHost></div>
         <iframe id=frame></iframe><svg><script id=svgScript></script></svg>
         <script>
         document.addEventListener('securitypolicyviolation', function (e) {

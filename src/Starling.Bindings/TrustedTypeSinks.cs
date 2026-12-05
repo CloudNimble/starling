@@ -37,6 +37,11 @@ internal static class TrustedTypeSinks
             ? trusted.Data
             : Compliant(realm, TrustedTypeKind.Html, IdlMarshal.ToDomString(realm, value), sink);
 
+    /// <summary>The IDL conversion of one <c>(TrustedHTML or DOMString)</c>
+    /// value of a variadic sink, which checks the joined values once.</summary>
+    public static SinkInput ToHtmlInput(JsRealm realm, JsValue value) =>
+        IdlInterfaces.Unwrap<TrustedHtml>(value) is { } trusted ? SinkInput.Of(trusted) : SinkInput.Of(IdlMarshal.ToDomString(realm, value));
+
     /// <summary>A <c>(TrustedHTML or [LegacyNullToEmptyString] DOMString)</c> sink value.</summary>
     public static string HtmlNullAsEmpty(JsRealm realm, JsValue value, string sink) =>
         IdlInterfaces.Unwrap<TrustedHtml>(value) is { } trusted
@@ -79,17 +84,67 @@ internal static class TrustedTypeSinks
         };
     }
 
+    /// <summary>The text that the <c>text</c>, <c>textContent</c> or
+    /// <c>innerText</c> setter of an HTML <c>script</c> element writes: checked
+    /// as a <c>TrustedScript</c> sink, then kept as the element's [[ScriptText]].</summary>
+    public static string ScriptText(JsRealm realm, Element script, string property, JsValue value, bool nullAsEmpty)
+    {
+        var text = Property(realm, script, property, value, nullAsEmpty);
+        ScriptTextSlot.Set(script, text);
+        return text;
+    }
+
+    /// <summary>Whether <paramref name="childText"/> is the [[ScriptText]] of
+    /// <paramref name="script"/>, so it runs without a Trusted Types check.</summary>
+    public static bool MatchesScriptText(Element script, string childText) =>
+        string.Equals(ScriptTextSlot.Get(script), childText, StringComparison.Ordinal);
+
+    /// <summary>Trusted Types "prepare the script text" for an inline HTML
+    /// <c>script</c> about to run: the text to run, or null when it must not
+    /// run. Text that differs from the element's [[ScriptText]] passes the
+    /// <c>TrustedScript</c> check, so text nodes that script added cannot bypass it.</summary>
+    public static string? PrepareScriptText(JsRealm realm, Element script, string childText)
+    {
+        if (MatchesScriptText(script, childText) || !Registrations.TryGetValue(realm, out var registration))
+        {
+            return childText;
+        }
+
+        string? text;
+        try
+        {
+            text = registration.Factory.CompliantString(TrustedTypeKind.Script, childText, "HTMLScriptElement text");
+        }
+        catch (JsThrow ex)
+        {
+            ErrorReporting.Report(realm, ex.Value, ex, "Uncaught");
+            return null;
+        }
+
+        if (text is not null)
+        {
+            ScriptTextSlot.Set(script, text);
+        }
+
+        return text;
+    }
+
     /// <summary>The IDL conversion of a <c>(TrustedType or DOMString)</c>
     /// attribute value, before the attribute that receives it is known.</summary>
-    public static AttributeInput ToAttributeInput(JsRealm realm, JsValue value) =>
-        IdlInterfaces.Unwrap<TrustedValue>(value) is { } trusted ? AttributeInput.Of(trusted) : AttributeInput.Of(IdlMarshal.ToDomString(realm, value));
+    public static SinkInput ToAttributeInput(JsRealm realm, JsValue value) =>
+        IdlInterfaces.Unwrap<TrustedValue>(value) is { } trusted ? SinkInput.Of(trusted) : SinkInput.Of(IdlMarshal.ToDomString(realm, value));
+
+    /// <summary>The IDL conversion of a <c>(DOMString or TrustedScriptURL)</c>
+    /// value, before the attribute that receives it is known.</summary>
+    public static SinkInput ToScriptUrlInput(JsRealm realm, JsValue value) =>
+        IdlInterfaces.Unwrap<TrustedScriptUrl>(value) is { } trusted ? SinkInput.Of(trusted) : SinkInput.Of(IdlMarshal.ToDomString(realm, value));
 
     /// <summary>Trusted Types "get Trusted Types-compliant attribute value":
     /// the text to store in attribute <paramref name="localName"/> of
     /// <paramref name="element"/>, in <paramref name="attributeNamespace"/>,
     /// where null or empty means none. An attribute that is not a sink takes the
     /// input as it is.</summary>
-    public static string AttributeValue(JsRealm realm, Element element, string localName, string? attributeNamespace, AttributeInput input)
+    public static string AttributeValue(JsRealm realm, Element element, string localName, string? attributeNamespace, SinkInput input)
     {
         if (TrustedTypeSinkTable.ForAttribute(element.LocalName, localName, element.Namespace, attributeNamespace, EventHandlerTest(realm)) is not { } sink
             || input.Trusted?.Kind == sink.Kind)
@@ -99,6 +154,24 @@ internal static class TrustedTypeSinks
 
         return Compliant(realm, sink.Kind, input.Text, sink.Name);
     }
+
+    /// <summary>DOM "set an attribute" for <paramref name="attr"/> on
+    /// <paramref name="element"/>: gives the attribute the value that passes the
+    /// Trusted Types check of its name.</summary>
+    public static void CheckAttributeNode(JsRealm realm, Element element, AttrNode attr)
+    {
+        var verified = AttributeValue(realm, element, attr.LocalName, attr.Namespace, SinkInput.Of(attr.Value));
+        if (!ReferenceEquals(verified, attr.Value) && (attr.OwnerElement is null || ReferenceEquals(attr.OwnerElement, element)))
+        {
+            attr.Value = verified;
+        }
+    }
+
+    /// <summary>DOM "set an existing attribute value": the value
+    /// <paramref name="attr"/> takes, which passes the Trusted Types check of its
+    /// name when it belongs to an element.</summary>
+    public static string ExistingAttributeValue(JsRealm realm, AttrNode attr, string value) =>
+        attr.OwnerElement is { } element ? AttributeValue(realm, element, attr.LocalName, attr.Namespace, SinkInput.Of(value)) : value;
 
     /// <summary>Trusted Types "get Trusted Type compliant string" for an input
     /// that is not of the <paramref name="expected"/> type.</summary>
@@ -116,11 +189,11 @@ internal static class TrustedTypeSinks
     }
 }
 
-/// <summary>A <c>(TrustedType or DOMString)</c> value: a trusted value and its
-/// data, or a string.</summary>
-internal readonly struct AttributeInput
+/// <summary>The IDL value of a Trusted Types union before the sink check: a
+/// trusted value and its data, or a string.</summary>
+internal readonly struct SinkInput
 {
-    private AttributeInput(TrustedValue? trusted, string text)
+    private SinkInput(TrustedValue? trusted, string text)
     {
         Trusted = trusted;
         Text = text;
@@ -131,7 +204,7 @@ internal readonly struct AttributeInput
 
     public string Text { get; }
 
-    public static AttributeInput Of(TrustedValue trusted) => new(trusted, trusted.Data);
+    public static SinkInput Of(TrustedValue trusted) => new(trusted, trusted.Data);
 
-    public static AttributeInput Of(string text) => new(null, text);
+    public static SinkInput Of(string text) => new(null, text);
 }

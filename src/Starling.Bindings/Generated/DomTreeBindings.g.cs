@@ -56,9 +56,11 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Getter(realm, prototype, "nextSibling", thisValue =>
             IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "nextSibling").NextSibling));
         IdlInterfaces.Accessor(realm, prototype, "nodeValue", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "nodeValue").NodeValue), (thisValue, value) => IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "nodeValue").NodeValue = (value.IsNullish ? null : IdlMarshal.ToDomString(realm, value)));
+            GetNodeNodeValue(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "nodeValue"), thisValue.AsObject), (thisValue, value) =>
+            SetNodeNodeValue(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "nodeValue"), thisValue.AsObject, value));
         IdlInterfaces.Accessor(realm, prototype, "textContent", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent").DomTextContent), (thisValue, value) => IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent").DomTextContent = (value.IsNullish ? null : IdlMarshal.ToDomString(realm, value)));
+            GetNodeTextContent(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent"), thisValue.AsObject), (thisValue, value) =>
+            SetNodeTextContent(realm, IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent"), thisValue.AsObject, value));
         IdlInterfaces.Operation(realm, prototype, "getRootNode", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "getRootNode");
@@ -223,13 +225,13 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Operation(realm, prototype, "setAttribute", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttribute");
-            IdlMarshal.RequireArguments(realm, args, 2, "Element", "setAttribute");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "setAttribute");
             return ElementSetAttribute(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "setAttributeNS", 3, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttributeNS");
-            IdlMarshal.RequireArguments(realm, args, 3, "Element", "setAttributeNS");
+            IdlMarshal.RequireArguments(realm, args, 3, null, "setAttributeNS");
             return ElementSetAttributeNS(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "removeAttribute", 1, (thisValue, args) =>
@@ -276,7 +278,7 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Operation(realm, prototype, "attachShadow", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "attachShadow");
-            IdlMarshal.RequireArguments(realm, args, 1, "Element", "attachShadow");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "attachShadow");
             return ElementAttachShadow(realm, self, args);
         });
         IdlInterfaces.Getter(realm, prototype, "shadowRoot", thisValue =>
@@ -743,7 +745,8 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<AttrNode>(realm, thisValue, "Attr", "name").Name));
         IdlInterfaces.Accessor(realm, prototype, "value", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<AttrNode>(realm, thisValue, "Attr", "value").Value), (thisValue, value) => IdlMarshal.Receiver<AttrNode>(realm, thisValue, "Attr", "value").Value = IdlMarshal.ToDomString(realm, value));
+            GetAttrValue(realm, IdlMarshal.Receiver<AttrNode>(realm, thisValue, "Attr", "value"), thisValue.AsObject), (thisValue, value) =>
+            SetAttrValue(realm, IdlMarshal.Receiver<AttrNode>(realm, thisValue, "Attr", "value"), thisValue.AsObject, value));
         IdlInterfaces.Getter(realm, prototype, "ownerElement", thisValue =>
             IdlMarshal.Wrap<Element>(realm, IdlMarshal.Receiver<AttrNode>(realm, thisValue, "Attr", "ownerElement").OwnerElement));
         IdlInterfaces.Getter(realm, prototype, "specified", thisValue =>
@@ -757,6 +760,14 @@ internal static partial class DomTreeBindings
         return new GetRootNodeOptions(Composed: composed);
     }
 
+    private static partial JsValue GetNodeNodeValue(JsRealm realm, Node self, JsObject wrapper);
+
+    private static partial void SetNodeNodeValue(JsRealm realm, Node self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetNodeTextContent(JsRealm realm, Node self, JsObject wrapper);
+
+    private static partial void SetNodeTextContent(JsRealm realm, Node self, JsObject wrapper, JsValue value);
+
     private static partial JsValue ElementAssignedSlot(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementSetAttribute(JsRealm realm, Element self, JsValue[] args);
@@ -766,4 +777,8 @@ internal static partial class DomTreeBindings
     private static partial JsValue ElementAttachShadow(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue TextAssignedSlot(JsRealm realm, Text self, JsObject wrapper);
+
+    private static partial JsValue GetAttrValue(JsRealm realm, AttrNode self, JsObject wrapper);
+
+    private static partial void SetAttrValue(JsRealm realm, AttrNode self, JsObject wrapper, JsValue value);
 }

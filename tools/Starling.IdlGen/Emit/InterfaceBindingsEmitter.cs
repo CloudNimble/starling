@@ -720,7 +720,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                 }
                 if (required > 0)
                 {
-                    body.Add($"            IdlMarshal.RequireArguments(realm, args, {required}, \"{ifaceName}\", \"{name}\");");
+                    body.Add($"            IdlMarshal.RequireArguments(realm, args, {required}, {ArityErrorInterface(ifaceName)}, \"{name}\");");
                 }
                 body.Add($"            return {method}(realm{receiver}, args);");
                 body.Add("        });");
@@ -802,6 +802,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private sealed record ArgumentConversion(List<string> Statements, List<string> Names);
 
+    // The interface an arity TypeError names, as a C# expression: DOM event
+    // targets keep the shorter message that names only the member.
+    private string ArityErrorInterface(string ifaceName) =>
+        config.Shared.EventTargets.Any(t => t.Name == ifaceName) ? "null" : $"\"{ifaceName}\"";
+
     // Null when an argument has no conversion.
     private ArgumentConversion? ConvertArguments(string ifaceName, string member, IReadOnlyList<IdlArgument> arguments)
     {
@@ -812,8 +817,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         string sink = $"{ifaceName} {member}";
         if (required > 0)
         {
-            string errorInterface = dom ? "null" : $"\"{ifaceName}\"";
-            statements.Add($"IdlMarshal.RequireArguments(realm, args, {required}, {errorInterface}, \"{member}\");");
+            statements.Add($"IdlMarshal.RequireArguments(realm, args, {required}, {ArityErrorInterface(ifaceName)}, \"{member}\");");
         }
 
         for (int i = 0; i < arguments.Count; i++)

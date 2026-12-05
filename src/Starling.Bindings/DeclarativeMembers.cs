@@ -123,10 +123,15 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
     public void Str(string name, string attr) =>
         Define(name, e => JsValue.String(e.GetAttribute(attr) ?? ""), (e, v) => Write(e, attr, ToDomString(v)));
 
-    // (TrustedHTML or DOMString): a TrustedHTML gives its own data.
-    public void TrustedHtmlStr(string name, string attr) =>
+    // A string property in the Trusted Types sink table.
+    public void TrustedSinkStr(string name, string attr) =>
         Define(name, e => JsValue.String(e.GetAttribute(attr) ?? ""),
-            (e, v) => Write(e, attr, IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(v)?.Data ?? ToDomString(v)));
+            (e, v) => Write(e, attr, TrustedTypeSinks.Property(realm, e, name, v, nullAsEmpty: false)));
+
+    // A URL property in the Trusted Types sink table.
+    public void TrustedSinkUrl(string name, string attr) =>
+        Define(name, e => JsValue.String(ResolveUrl(e, attr)),
+            (e, v) => Write(e, attr, TrustedTypeSinks.Property(realm, e, name, v, nullAsEmpty: false)));
 
     public void NullableStr(string name, string attr) =>
         Define(name, e => e.GetAttribute(attr) is { } s ? JsValue.String(s) : JsValue.Null,

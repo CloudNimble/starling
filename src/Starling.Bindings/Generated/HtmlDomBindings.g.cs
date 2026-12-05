@@ -145,13 +145,13 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Operation(realm, prototype, "createElement", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createElement");
-            IdlMarshal.RequireArguments(realm, args, 1, "Document", "createElement");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "createElement");
             return DocumentCreateElement(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "createElementNS", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "createElementNS");
-            IdlMarshal.RequireArguments(realm, args, 2, "Document", "createElementNS");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "createElementNS");
             return DocumentCreateElementNS(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "createAttribute", 1, (thisValue, args) =>
@@ -193,7 +193,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Operation(realm, prototype, "importNode", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "importNode");
-            IdlMarshal.RequireArguments(realm, args, 1, "Document", "importNode");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "importNode");
             return DocumentImportNode(realm, self, args);
         });
         IdlInterfaces.Getter(realm, prototype, "head", thisValue =>
@@ -436,14 +436,14 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttributeNode");
             IdlMarshal.RequireArguments(realm, args, 1, null, "setAttributeNode");
             var arg0 = IdlMarshal.RequireInterface<AttrNode>(realm, args, 0, "setAttributeNode", "Attr", 1);
-            return IdlMarshal.Wrap<AttrNode>(realm, self.SetAttributeNode(arg0));
+            return ElementSetAttributeNode(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "setAttributeNodeNS", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "setAttributeNodeNS");
             IdlMarshal.RequireArguments(realm, args, 1, null, "setAttributeNodeNS");
             var arg0 = IdlMarshal.RequireInterface<AttrNode>(realm, args, 0, "setAttributeNodeNS", "Attr", 1);
-            return IdlMarshal.Wrap<AttrNode>(realm, self.SetAttributeNodeNS(arg0));
+            return ElementSetAttributeNodeNS(realm, self, thisValue.AsObject, arg0);
         });
         IdlInterfaces.Operation(realm, prototype, "removeAttributeNode", 1, (thisValue, args) =>
         {
@@ -514,7 +514,7 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Operation(realm, prototype, "animate", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "animate");
-            IdlMarshal.RequireArguments(realm, args, 1, "Element", "animate");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "animate");
             return ElementAnimate(realm, self, args);
         });
         IdlInterfaces.Operation(realm, prototype, "getAnimations", 0, (thisValue, args) =>
@@ -1266,6 +1266,10 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string @commandId);
 
     private static partial JsValue DocumentLocation(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue ElementSetAttributeNode(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr);
+
+    private static partial JsValue ElementSetAttributeNodeNS(JsRealm realm, Element self, JsObject wrapper, AttrNode @attr);
 
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 
