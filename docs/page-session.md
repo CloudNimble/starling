@@ -57,6 +57,16 @@ There is no background frame loop. Call `AdvanceAsync()` from the host loop to u
 
 During loading, the engine drains script jobs and waits for pending `fetch`, XMLHttpRequest, and script-triggered iframe loads. It also waits for a WebSocket opening or closing handshake, and for an `EventSource` request until its headers arrive. An open socket or event stream does not hold the page. Its messages arrive while the host keeps pumping. It settles immediately when no work remains, without a fixed idle delay. Repeating timers, timer chains and animation-frame loops never become idle. Load advances the simulated clock for them by at most two seconds, so short entrance timers and animations finish before capture, then `AdvanceAsync` runs them live. While a request is in flight, the clock follows real time. `performance.now()`, `Date.now()`, timers and frame timestamps share this clock. The eight-second settling limit bounds pages that stay busy for other reasons. A pending `requestIdleCallback` counts as clock work and runs before the page settles. `document.readyState` is `loading` while parser-blocking scripts run, `interactive` from then until just before `load`, and `complete` after that. These rules also apply to headless snapshots.
 
+## Timers and the event loop
+
+The page runs on a simulated clock. `performance.now()`, `Date.now()`, timer due times and animation frame timestamps all read it. When the clock moves past a timer's due time, the timer runs with the clock set to that due time. Animation frame callbacks then get the frame's time, and all callbacks of one frame get the same time. `AdvanceAsync` moves the clock by the host's elapsed time, at most one second per call.
+
+Timers follow the HTML nesting rule. Past five nested levels, a delay under 4 ms becomes 4 ms. So a zero-delay timer chain or `setInterval(f, 0)` moves the clock forward, and a clock step ends. One clock step runs at most 10,000 timers. The rest wait for the next step.
+
+One microtask checkpoint runs at most 100,000 jobs. The jobs left over run first on the next pump, before any timer or frame. A promise chain that never ends therefore gets no timers or frames, but each `AdvanceAsync` still returns, and the eight-second limit ends its load. A synchronous script that never returns still blocks the call until the navigation is cancelled.
+
+CSS animations and transitions sample the host's frame time, which starts at zero after each navigation. The page clock also counts the load's advance, so the two clocks differ by that amount. An idle callback's `timeRemaining()` counts real time, because the page clock stands still during an idle period.
+
 ## Ownership and failures
 
 - Calls serialize within a session. No UI dispatcher is needed. Separate sessions can run at the same time.

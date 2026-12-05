@@ -45,6 +45,7 @@ public sealed class MicrotaskQueue
     private readonly object _lock = new();
     private readonly Queue<Action> _queue = new();
     private Action<Action>? _hostScheduler;
+    private bool _draining;
 
     /// <summary>Invoked when a microtask job throws an unhandled exception.
     /// Defaults to rethrow so test failures surface fast; <see cref="JsRuntime"/>
@@ -83,12 +84,41 @@ public sealed class MicrotaskQueue
         scheduler(job);
     }
 
-    /// <summary>Drain the internal queue until empty. Jobs that enqueue more
+    /// <summary>The most jobs one <see cref="DrainAll"/> runs, or null for
+    /// no limit. Jobs past the limit stay queued for the next drain, so an
+    /// endless promise chain cannot keep the host inside one drain.</summary>
+    public int? CheckpointJobLimit { get; set; }
+
+    /// <summary>Drain the internal queue until empty, or until
+    /// <see cref="CheckpointJobLimit"/> jobs have run. Jobs that enqueue more
     /// jobs are picked up in the same drain. No-op when a host scheduler is
-    /// installed (the host pumps its own queue).</summary>
+    /// installed (the host pumps its own queue). A call made while a drain is
+    /// running returns at once. A job canceled through the runtime's abort
+    /// token ends the drain and leaves the rest queued.</summary>
     public void DrainAll()
     {
-        while (true)
+        // HTML "performing a microtask checkpoint" flag: a job that re-enters
+        // the drain returns at once, and this loop runs the jobs after it.
+        if (_draining)
+        {
+            return;
+        }
+
+        _draining = true;
+        try
+        {
+            DrainUpToLimit();
+        }
+        finally
+        {
+            _draining = false;
+        }
+    }
+
+    private void DrainUpToLimit()
+    {
+        var limit = CheckpointJobLimit;
+        for (var ran = 0; limit is not { } max || ran < max; ran++)
         {
             Action? job;
             lock (_lock)
@@ -103,8 +133,15 @@ public sealed class MicrotaskQueue
                     return;
                 }
             }
-            try { job(); }
-            catch (Exception ex) { UncaughtHandler(ex); }
+
+            try
+            {
+                job();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                UncaughtHandler(ex);
+            }
         }
     }
 

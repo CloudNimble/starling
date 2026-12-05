@@ -612,6 +612,13 @@ public static class EventTargetBinding
         finally
         {
             slot.Value = prevEvent;
+
+            // HTML "clean up after running a callback": a listener the host
+            // invoked with no script running gets its own microtask checkpoint.
+            if (JsVm.IsExecutionContextStackEmpty && WindowBinding.RuntimeForRealm(realm) is { } runtime)
+            {
+                runtime.WithActiveVm(static () => { });
+            }
         }
 
         return JsValue.Undefined;

@@ -972,6 +972,96 @@ public sealed class PageSessionTests
         (await session.QueryAsync("#box[data-width='50']")).Should().HaveCount(1);
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script", "8.1.4.4")]
+    public async Task A_script_inserted_by_a_running_script_does_not_run_a_microtask_checkpoint()
+    {
+        using var files = new Pages();
+        var url = files.Write("nested.html", """
+            <p id=log></p>
+            <script>
+            function log(value) {
+              var out = document.getElementById('log');
+              out.textContent += (out.textContent ? ',' : '') + value;
+            }
+            Promise.resolve().then(function () { log('micro'); });
+            var script = document.createElement('script');
+            script.textContent = "log('inner')";
+            document.body.appendChild(script);
+            log('after');
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be("inner,after,micro");
+    }
+
+    private static async Task<int> CountAsync(PageSession session, string selector) =>
+        int.Parse((await session.QueryAsync(selector)).Single().Text, System.Globalization.CultureInfo.InvariantCulture);
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6")]
+    public async Task Endless_zero_delay_timers_let_load_and_advance_return_within_the_clock_budget()
+    {
+        using var files = new Pages();
+        var url = files.Write("busy.html", """
+            <p id=hops>0</p><p id=ticks>0</p>
+            <script>
+            var hops = 0, ticks = 0;
+            setTimeout(function hop() {
+              document.getElementById('hops').textContent = ++hops;
+              if (hops < 100000) setTimeout(hop, 0);
+            }, 0);
+            var id = setInterval(function () {
+              document.getElementById('ticks').textContent = ++ticks;
+              if (ticks >= 100000) clearInterval(id);
+            }, 0);
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var hops = await CountAsync(session, "#hops");
+        var ticks = await CountAsync(session, "#ticks");
+
+        // The 2 s load clock budget at one hop per 4 ms after six unclamped hops.
+        hops.Should().BeInRange(400, 600);
+        ticks.Should().Be(hops);
+
+        await session.AdvanceAsync(100);
+        (await CountAsync(session, "#hops")).Should().Be(hops + 25);
+        (await CountAsync(session, "#ticks")).Should().Be(ticks + 25);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint", "8.1.7.3")]
+    public async Task Endless_promise_chain_lets_load_and_advance_return()
+    {
+        using var files = new Pages();
+        var url = files.Write("spin.html", """
+            <p id=jobs>0</p>
+            <script>
+            var jobs = 0, out = document.getElementById('jobs');
+            setTimeout(function () {
+              (function next() {
+                if (++jobs % 1000 === 0) out.textContent = jobs;
+                Promise.resolve().then(next);
+              })();
+            }, 0);
+            </script>
+            """);
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        var loaded = await CountAsync(session, "#jobs");
+        loaded.Should().BeGreaterThan(0);
+
+        await session.AdvanceAsync(16);
+        (await CountAsync(session, "#jobs")).Should().BeGreaterThan(loaded);
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-session-" + Guid.NewGuid());
