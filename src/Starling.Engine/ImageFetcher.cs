@@ -41,13 +41,17 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     // continuation) can race.
     private readonly ConcurrentDictionary<string, DecodedImage> _byUrl = new(StringComparer.Ordinal);
 
-    // Advances on each fetched image or frame raster. An inline SVG is cached on
-    // first use, which a later layout from scratch would see the same way.
+    // Advances on each fetched image or frame raster. An inline SVG raster
+    // follows its subtree, which a later layout from scratch would see the same way.
     private int _version;
 
     // Inline-<svg> rasters are decoded on demand (during layout) and aren't
     // keyed by URL, so track them separately for disposal.
     private readonly List<DecodedImage> _inlineSvg = [];
+
+    // The document state and serialization each inline-<svg> raster was drawn
+    // from. A script can change the subtree after the first layout.
+    private readonly Dictionary<Element, InlineSvgSource> _inlineSvgSources = [];
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
@@ -101,13 +105,18 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     /// Rasterize an inline <c>&lt;svg&gt;</c> on demand: serialize the subtree
     /// with its computed painting properties to an SVG document and run the
     /// managed rasterizer, resolving <c>currentColor</c> against the element's
-    /// computed color. Cached per element so repeated layout passes decode
-    /// once. Fail-soft — a malformed or empty SVG returns false and layout
+    /// computed color. Cached per element and redrawn when a document or style
+    /// sheet change alters the serialization. Fail-soft — a malformed or empty SVG returns false and layout
     /// falls back to the accessible name.
     /// </summary>
     public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
     {
-        if (_byElement.TryGetValue(svg, out image))
+        var document = svg.OwnerDocument;
+        var mutationVersion = document?.MutationVersion ?? 0;
+        var styleSheetVersion = document?.StyleSheetVersion ?? 0;
+        _inlineSvgSources.TryGetValue(svg, out var source);
+        if (_byElement.TryGetValue(svg, out image)
+            && source is { } cached && cached.MutationVersion == mutationVersion && cached.StyleSheetVersion == styleSheetVersion)
         {
             return true;
         }
@@ -115,9 +124,23 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         try
         {
             var doc = InlineSvgSerializer.Serialize(svg, styleOf);
+            if (source is not null && image.Source is not null && source.Text == doc)
+            {
+                _inlineSvgSources[svg] = source with { MutationVersion = mutationVersion, StyleSheetVersion = styleSheetVersion };
+                return true;
+            }
+
             var decoded = SvgImageDecoder.DecodeText(doc, styleOf(svg).GetColor(PropertyId.Color));
+            // A display list of an earlier layout can still read the replaced
+            // raster, so it is not returned to the pool; the collector frees it.
+            if (image.Source is { } replaced)
+            {
+                _inlineSvg.Remove(replaced);
+            }
+
             image = new ResolvedImage(decoded.Width, decoded.Height, decoded);
             _byElement[svg] = image;
+            _inlineSvgSources[svg] = new InlineSvgSource(mutationVersion, styleSheetVersion, doc);
             _inlineSvg.Add(decoded);
             StarlingTelemetry.Counter("engine.inline_svg", 1);
             return true;
@@ -126,10 +149,14 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         {
             ImageFetcherLog.InlineSvgDecodeFailed(_log, ex.Message);
             StarlingTelemetry.Counter("engine.inline_svg.failed", 1);
+            _byElement.Remove(svg);
+            _inlineSvgSources.Remove(svg);
             image = default;
             return false;
         }
     }
+
+    private sealed record InlineSvgSource(int MutationVersion, int StyleSheetVersion, string Text);
 
     public bool TryResolveUrl(string url, out DecodedImage image)
     {
