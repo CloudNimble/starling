@@ -109,23 +109,26 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// fails or changes. The engine compares it to decide whether to lay out again.</summary>
     public int Version => Volatile.Read(ref _version);
 
+    // While live loads run, the element's requests decide what it shows.
+    private bool OwnsRequests(Element img) => _live is { IsDetached: false } && HtmlImageElements.HasRequests(img);
+
     /// <summary>True when the last fetch of <paramref name="img"/> failed and
     /// its <c>src</c> and <c>srcset</c> have not changed since.</summary>
-    public bool HasFailed(Element img) => HtmlImageElements.HasRequests(img)
+    public bool HasFailed(Element img) => OwnsRequests(img)
         ? HtmlImageElements.IsBroken(img)
         : _failed.TryGetValue(img, out var failed) && failed == (img.GetAttribute("src"), img.GetAttribute("srcset"));
 
     public bool TryResolve(Element element, out ResolvedImage image)
     {
         // A scripted page keeps the image of each <img> on its current request.
-        if (HtmlImageElements.IsImage(element) && HtmlImageElements.HasRequests(element))
+        if (HtmlImageElements.CurrentImage(element) is { } loaded)
         {
-            if (HtmlImageElements.CurrentImage(element) is { } loaded)
-            {
-                image = new ResolvedImage(loaded.NaturalWidth, loaded.NaturalHeight, loaded.Image);
-                return true;
-            }
+            image = new ResolvedImage(loaded.NaturalWidth, loaded.NaturalHeight, loaded.Image);
+            return true;
+        }
 
+        if (OwnsRequests(element))
+        {
             image = default;
             return false;
         }
@@ -239,7 +242,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         foreach (var img in document.GetElementsByTagName("img"))
         {
             ct.ThrowIfCancellationRequested();
-            if (HtmlImageElements.HasRequests(img))
+            // After the live loads stop, a one-shot render still fetches the
+            // images whose requests had not finished.
+            if (HtmlImageElements.CurrentImage(img) is not null || OwnsRequests(img))
             {
                 continue;
             }
@@ -589,7 +594,13 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Activity.Current?.SetTag("image.w", decoded.Width);
             Activity.Current?.SetTag("image.h", decoded.Height);
             var size = (long)decoded.Width * decoded.Height * 4;
-            if (_disposed || Interlocked.Add(ref _decodedBytes, size) > _limits.MaxDecodedBytes)
+            if (_disposed)
+            {
+                decoded.Dispose();
+                return null;
+            }
+
+            if (Interlocked.Add(ref _decodedBytes, size) > _limits.MaxDecodedBytes)
             {
                 Interlocked.Add(ref _decodedBytes, -size);
                 decoded.Dispose();

@@ -79,6 +79,8 @@ internal sealed partial class ImageFetcher
         private readonly List<ImageUpdate.Fetch> _lazy = [];
         private bool _detached;
 
+        public bool IsDetached => _detached;
+
         public LiveImages(
             ImageFetcher owner, Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context,
             Func<IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)>> sheets, bool honorLazy)
