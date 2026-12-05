@@ -11,11 +11,45 @@ namespace Starling.Dom;
 /// which makes the canvas unreadable once it is drawn.</param>
 public sealed record CanvasImage(DecodedImage Image, bool OriginClean);
 
+/// <summary>The state of an <c>&lt;img&gt;</c> as a canvas image source
+/// (HTML §4.12.5.1.15 "check the usability of the image argument").</summary>
+public abstract record CanvasImageState
+{
+    private CanvasImageState()
+    {
+    }
+
+    /// <summary>The image is decoded and drawable.</summary>
+    /// <param name="Image">The decoded image.</param>
+    public sealed record Available(CanvasImage Image) : CanvasImageState;
+
+    /// <summary>The image is still loading. Drawing it does nothing.</summary>
+    public sealed record Pending : CanvasImageState;
+
+    /// <summary>The image has no source or failed to load or decode. Drawing
+    /// it throws <c>InvalidStateError</c>.</summary>
+    public sealed record Broken : CanvasImageState;
+}
+
+/// <summary>The computed style of a canvas element that its context resolves
+/// <c>currentcolor</c>, relative font sizes and <c>direction: inherit</c> against.</summary>
+/// <param name="Color">The computed <c>color</c>.</param>
+/// <param name="FontSizePx">The computed <c>font-size</c>.</param>
+/// <param name="RootFontSizePx">The computed <c>font-size</c> of the root element.</param>
+/// <param name="RightToLeft">True when the computed <c>direction</c> is <c>rtl</c>.</param>
+public sealed record CanvasElementStyle(CanvasColor Color, double FontSizePx, double RootFontSizePx, bool RightToLeft);
+
 /// <summary>What a page host gives its canvases: the rasterizer and a way to
 /// find the decoded image of an <c>&lt;img&gt;</c> element.</summary>
 /// <param name="Rasterizer">Draws every canvas of the page.</param>
-/// <param name="ResolveImage">Returns null while the image is not available.</param>
-public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, CanvasImage?> ResolveImage);
+/// <param name="ResolveImage">Gives the state of an <c>&lt;img&gt;</c> that has a source.</param>
+public sealed record CanvasHost(ICanvasRasterizer Rasterizer, Func<Element, CanvasImageState> ResolveImage)
+{
+    /// <summary>Gives the computed style of a connected canvas element, or null
+    /// when the host has none for it. Null for a host without styles: its
+    /// canvases resolve like canvases that are not connected.</summary>
+    public Func<Element, CanvasElementStyle?>? StyleOf { get; init; }
+}
 
 /// <summary>The rendering context bound to a <c>&lt;canvas&gt;</c> element,
 /// as layout, paint and the DOM need it.</summary>

@@ -8,6 +8,16 @@ using Starling.Css.Values;
 
 namespace Starling.Html.Canvas;
 
+/// <summary>The font sizes relative canvas font sizes resolve against.</summary>
+/// <param name="FontSizePx">The base for <c>em</c>, percentages, <c>larger</c> and <c>smaller</c>.</param>
+/// <param name="RootFontSizePx">The base for <c>rem</c>.</param>
+public readonly record struct CanvasFontBase(double FontSizePx, double RootFontSizePx)
+{
+    /// <summary>HTML §4.12.5.1.10: the bases of a canvas without a computed
+    /// style, whose default font is 10px.</summary>
+    public static CanvasFontBase Default { get; } = new(10, 16);
+}
+
 /// <summary>A parsed canvas <c>font</c> value and its serialization.</summary>
 public sealed record CanvasFontValue(CanvasFont Font, string Serialized)
 {
@@ -28,14 +38,12 @@ public sealed record CanvasSpacingValue(double Pixels, string Serialized)
 /// </summary>
 public static class CanvasCssSyntax
 {
-    private const double DefaultFontSize = 10;
-    private const double RootFontSize = 16;
-
-    /// <summary>Parses a CSS color. <c>currentcolor</c> is opaque black, the
-    /// color of a canvas without a computed style.</summary>
-    public static bool TryParseColor(string text, out CanvasColor color)
+    /// <summary>Parses a CSS color. <c>currentcolor</c> takes the value
+    /// <paramref name="currentColor"/> gives, which runs only for that keyword.</summary>
+    public static bool TryParseColor(string text, Func<CanvasColor> currentColor, out CanvasColor color)
     {
         ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(currentColor);
         color = CanvasColor.Black;
         var values = Significant(new CssParser(text).ParseComponentValueList());
         if (values.Count != 1)
@@ -46,6 +54,7 @@ public static class CanvasCssSyntax
         if (values[0] is CssTokenValue { Token.Type: CssTokenType.Ident } ident
             && string.Equals(ident.Token.Value, "currentcolor", StringComparison.OrdinalIgnoreCase))
         {
+            color = currentColor();
             return true;
         }
 
@@ -73,10 +82,13 @@ public static class CanvasCssSyntax
     }
 
     /// <summary>Parses a CSS <c>font</c> shorthand value as canvas accepts it.
-    /// Returns null for a value that is not valid, which the setter ignores.</summary>
-    public static CanvasFontValue? ParseFont(string text)
+    /// Relative sizes resolve against <paramref name="fontBase"/>, which runs
+    /// only for such a size. Returns null for a value that is not valid, which
+    /// the setter ignores.</summary>
+    public static CanvasFontValue? ParseFont(string text, Func<CanvasFontBase> fontBase)
     {
         ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(fontBase);
         var values = Significant(new CssParser(text).ParseComponentValueList());
         string? style = null, variant = null, weightText = null, stretch = null;
         var weight = 400;
@@ -84,7 +96,7 @@ public static class CanvasCssSyntax
         double size = -1;
         for (; index < values.Count; index++)
         {
-            if (TryFontSize(values[index], out size))
+            if (TryFontSize(values[index], fontBase, out size))
             {
                 break;
             }
@@ -185,7 +197,7 @@ public static class CanvasCssSyntax
             return CanvasSpacingValue.Zero;
         }
 
-        if (token.Token.Type != CssTokenType.Dimension || Length(token.Token.Number, token.Token.Unit, fontSize) is not { } pixels)
+        if (token.Token.Type != CssTokenType.Dimension || Length(token.Token.Number, token.Token.Unit, CanvasFontBase.Default with { FontSizePx = fontSize }) is not { } pixels)
         {
             return null;
         }
@@ -207,7 +219,7 @@ public static class CanvasCssSyntax
         return result;
     }
 
-    private static bool TryFontSize(CssComponentValue value, out double size)
+    private static bool TryFontSize(CssComponentValue value, Func<CanvasFontBase> fontBase, out double size)
     {
         size = -1;
         if (value is not CssTokenValue token)
@@ -217,11 +229,11 @@ public static class CanvasCssSyntax
 
         switch (token.Token.Type)
         {
-            case CssTokenType.Dimension when Length(token.Token.Number, token.Token.Unit, DefaultFontSize) is { } pixels && pixels >= 0:
+            case CssTokenType.Dimension when Length(token.Token.Number, token.Token.Unit, IsRelative(token.Token.Unit) ? fontBase() : CanvasFontBase.Default) is { } pixels && pixels >= 0:
                 size = pixels;
                 return true;
             case CssTokenType.Percentage when token.Token.Number >= 0:
-                size = DefaultFontSize * token.Token.Number / 100;
+                size = fontBase().FontSizePx * token.Token.Number / 100;
                 return true;
             case CssTokenType.Ident:
                 size = token.Token.Value.ToLowerInvariant() switch
@@ -234,8 +246,8 @@ public static class CanvasCssSyntax
                     "x-large" => 24,
                     "xx-large" => 32,
                     "xxx-large" => 48,
-                    "smaller" => DefaultFontSize / 1.2,
-                    "larger" => DefaultFontSize * 1.2,
+                    "smaller" => fontBase().FontSizePx / 1.2,
+                    "larger" => fontBase().FontSizePx * 1.2,
                     _ => -1,
                 };
                 return size >= 0;
@@ -244,9 +256,11 @@ public static class CanvasCssSyntax
         }
     }
 
-    // CSS Values 4 §6: absolute units, and the font-relative units this
-    // context can resolve without a computed style.
-    private static double? Length(double number, string unit, double fontSize) => unit.ToLowerInvariant() switch
+    private static bool IsRelative(string unit) => unit.ToLowerInvariant() is "em" or "rem" or "ex" or "ch";
+
+    // CSS Values 4 §6: absolute units, and font-relative units against the
+    // canvas element's font sizes.
+    private static double? Length(double number, string unit, CanvasFontBase fontBase) => unit.ToLowerInvariant() switch
     {
         "px" => number,
         "pt" => number * 96 / 72,
@@ -255,16 +269,16 @@ public static class CanvasCssSyntax
         "cm" => number * 96 / 2.54,
         "mm" => number * 96 / 25.4,
         "q" => number * 96 / 101.6,
-        "em" => number * fontSize,
-        "rem" => number * RootFontSize,
-        "ex" or "ch" => number * fontSize / 2,
+        "em" => number * fontBase.FontSizePx,
+        "rem" => number * fontBase.RootFontSizePx,
+        "ex" or "ch" => number * fontBase.FontSizePx / 2,
         _ => null,
     };
 
     private static bool IsLineHeight(CssComponentValue value) => value is CssTokenValue token && token.Token.Type switch
     {
         CssTokenType.Number or CssTokenType.Percentage => token.Token.Number >= 0,
-        CssTokenType.Dimension => Length(token.Token.Number, token.Token.Unit, DefaultFontSize) is >= 0,
+        CssTokenType.Dimension => Length(token.Token.Number, token.Token.Unit, CanvasFontBase.Default) is >= 0,
         CssTokenType.Ident => string.Equals(token.Token.Value, "normal", StringComparison.OrdinalIgnoreCase),
         _ => false,
     };

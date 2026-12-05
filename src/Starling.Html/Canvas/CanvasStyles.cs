@@ -44,7 +44,7 @@ public sealed class CanvasGradient
             throw DomException.Create("IndexSizeError", "The offset is outside the range 0 to 1.");
         }
 
-        if (!CanvasCssSyntax.TryParseColor(color, out var parsed))
+        if (!CanvasCssSyntax.TryParseColor(color, static () => CanvasColor.Black, out var parsed))
         {
             throw DomException.Create("SyntaxError", $"'{color}' is not a CSS color.");
         }

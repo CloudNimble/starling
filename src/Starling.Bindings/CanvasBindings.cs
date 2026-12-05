@@ -34,6 +34,33 @@ internal static partial class CanvasBindings
         Install(realm);
     }
 
+    /// <summary>The host with the computed styles <paramref name="layout"/>
+    /// gives for elements of <paramref name="document"/>. Elements of other
+    /// documents, such as those of a frame sharing the host, have none.</summary>
+    internal static CanvasHost WithStyles(CanvasHost host, ILayoutHost layout, Document document) => host with
+    {
+        StyleOf = element => element.OwnerDocument == document ? ComputedStyle(layout, document, element) : null,
+    };
+
+    private static CanvasElementStyle ComputedStyle(ILayoutHost layout, Document document, Element element)
+    {
+        var color = CanvasCssSyntax.TryParseColor(layout.GetComputedProperty(element, "color"), static () => CanvasColor.Black, out var parsed)
+            ? parsed
+            : CanvasColor.Black;
+        var fontSize = Pixels(layout.GetComputedProperty(element, "font-size")) ?? CanvasFontBase.Default.FontSizePx;
+        var rootFontSize = document.DocumentElement is { } root
+            ? Pixels(layout.GetComputedProperty(root, "font-size")) ?? CanvasFontBase.Default.RootFontSizePx
+            : CanvasFontBase.Default.RootFontSizePx;
+        return new CanvasElementStyle(color, fontSize, rootFontSize, layout.GetComputedProperty(element, "direction") == "rtl");
+    }
+
+    private static double? Pixels(string computed) =>
+        computed.EndsWith("px", StringComparison.Ordinal)
+            && double.TryParse(computed.AsSpan(0, computed.Length - 2), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pixels)
+            && double.IsFinite(pixels) && pixels >= 0
+            ? pixels
+            : null;
+
     internal static CanvasHost? HostForRealm(JsRealm realm) => Hosts.TryGetValue(realm, out var host) ? host : null;
 
     private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)

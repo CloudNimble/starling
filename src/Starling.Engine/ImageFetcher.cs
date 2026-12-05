@@ -36,6 +36,9 @@ namespace Starling.Engine;
 internal sealed class ImageFetcher : IImageResolver, IDisposable
 {
     private readonly Dictionary<Element, ResolvedImage> _byElement = [];
+
+    // The src and srcset of each <img> whose selected source failed to fetch or decode.
+    private readonly Dictionary<Element, (string? Src, string? Srcset)> _failed = [];
     // Concurrent because FetchAllAsync / FetchBackgroundsAsync start multiple
     // decodes in parallel; their cache writes (on the network/decode
     // continuation) can race.
@@ -97,6 +100,11 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     public int LoadedCount => _byElement.Count + _byUrl.Count;
 
     public int Version => Volatile.Read(ref _version);
+
+    /// <summary>True when the last fetch of <paramref name="img"/> failed and
+    /// its <c>src</c> and <c>srcset</c> have not changed since.</summary>
+    public bool HasFailed(Element img) =>
+        _failed.TryGetValue(img, out var failed) && failed == (img.GetAttribute("src"), img.GetAttribute("srcset"));
 
     public bool TryResolve(Element element, out ResolvedImage image)
         => _byElement.TryGetValue(element, out image);
@@ -217,6 +225,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             if (absolute is null)
             {
                 ImageFetcherLog.CannotResolveImgSrc(_log, selectedUrl);
+                _failed[img] = (src, srcset);
                 continue;
             }
 
@@ -255,9 +264,15 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             var decoded = task.Result; // completed; null = fetch/decode failed
             if (decoded is null)
             {
+                if (img.LocalName == "img")
+                {
+                    _failed[img] = (img.GetAttribute("src"), img.GetAttribute("srcset"));
+                }
+
                 continue;
             }
 
+            _failed.Remove(img);
             // Intrinsic dims are the true image size even when the decode was
             // resolution-clamped and the pixel buffer is smaller.
             _byElement[img] = new ResolvedImage(decoded.IntrinsicWidth / density, decoded.IntrinsicHeight / density, decoded);

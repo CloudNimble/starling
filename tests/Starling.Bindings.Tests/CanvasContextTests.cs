@@ -290,14 +290,14 @@ public sealed class CanvasContextTests
         var pixel = DecodedImage.FromBuffer(1, 1, [0, 255, 0, 255]);
         using var page = new SessionPage(element => element.GetAttribute("id") switch
         {
-            "foreign" => new CanvasImage(pixel, OriginClean: false),
-            "local" => new CanvasImage(pixel, OriginClean: true),
-            _ => null,
+            "foreign" => new CanvasImageState.Available(new CanvasImage(pixel, OriginClean: false)),
+            "local" => new CanvasImageState.Available(new CanvasImage(pixel, OriginClean: true)),
+            _ => new CanvasImageState.Pending(),
         });
         page.Run("""
             function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
-            var local = document.createElement('img'); local.id = 'local';
-            var foreign = document.createElement('img'); foreign.id = 'foreign';
+            var local = document.createElement('img'); local.id = 'local'; local.src = 'local.png';
+            var foreign = document.createElement('img'); foreign.id = 'foreign'; foreign.src = 'https://other.test/a.png';
             var c = document.createElement('canvas'); c.width = 2; c.height = 2;
             var ctx = c.getContext('2d');
             ctx.drawImage(local, 0, 0);
@@ -306,11 +306,37 @@ public sealed class CanvasContextTests
             var copy = document.createElement('canvas').getContext('2d');
             copy.drawImage(c, 0, 0);
             log([before, name(function () { ctx.getImageData(0, 0, 1, 1); }), name(function () { c.toDataURL(); }),
-                 name(function () { copy.getImageData(0, 0, 1, 1); }), String(ctx.createPattern(new Image(), 'repeat'))].join('|'));
+                 name(function () { copy.getImageData(0, 0, 1, 1); })].join('|'));
             """);
 
         page.Errors.Should().BeEmpty();
-        page.Log.Should().Equal("255|SecurityError|SecurityError|SecurityError|null");
+        page.Log.Should().Equal("255|SecurityError|SecurityError|SecurityError");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#check-the-usability-of-the-image-argument", "4.12.5.1.15")]
+    public void Broken_images_throw_and_loading_images_draw_nothing()
+    {
+        using var page = new SessionPage(element => element.GetAttribute("src") == "bad.png"
+            ? new CanvasImageState.Broken()
+            : new CanvasImageState.Pending());
+        page.Run("""
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            var c = document.createElement('canvas'); c.width = 2; c.height = 2;
+            var ctx = c.getContext('2d');
+            var loading = new Image(); loading.src = 'slow.png';
+            var failed = new Image(); failed.src = 'bad.png';
+            var empty = new Image();
+            log([
+              name(function () { ctx.drawImage(loading, 0, 0); }), ctx.createPattern(loading, 'bogus'), ctx.getImageData(0, 0, 1, 1).data[3],
+              name(function () { ctx.drawImage(failed, 0, 0); }), name(function () { ctx.createPattern(failed, 'repeat'); }),
+              name(function () { ctx.drawImage(empty, 0, 0, 1, 1); }), name(function () { ctx.createPattern(empty, ''); }),
+              name(function () { ctx.drawImage(failed, NaN, 0); })
+            ].join('|'));
+            """);
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("none||0|InvalidStateError|InvalidStateError|InvalidStateError|InvalidStateError|none");
     }
 
     [SpecFact]

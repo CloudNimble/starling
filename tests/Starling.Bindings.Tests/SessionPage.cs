@@ -22,24 +22,24 @@ internal sealed class SessionPage : IDisposable
     private readonly Element _html;
 
     public SessionPage()
-        : this(WindowState.Create(Url), static _ => null)
+        : this(WindowState.Create(Url), static _ => new CanvasImageState.Pending())
     {
     }
 
     /// <summary>A page whose window shares <paramref name="windowState"/>, and so its storage, with other pages.</summary>
     public SessionPage(WindowState windowState)
-        : this(windowState, static _ => null)
+        : this(windowState, static _ => new CanvasImageState.Pending())
     {
     }
 
     /// <summary>A page whose canvases draw the images <paramref name="resolveImage"/> finds.</summary>
     /// <param name="resolveImage">Finds the decoded image of an <c>&lt;img&gt;</c>.</param>
-    public SessionPage(Func<Element, CanvasImage?> resolveImage)
+    public SessionPage(Func<Element, CanvasImageState> resolveImage)
         : this(WindowState.Create(Url), resolveImage)
     {
     }
 
-    private SessionPage(WindowState windowState, Func<Element, CanvasImage?> resolveImage)
+    private SessionPage(WindowState windowState, Func<Element, CanvasImageState> resolveImage)
     {
         var document = new Document();
         Document = document;

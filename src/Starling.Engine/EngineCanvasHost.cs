@@ -16,8 +16,8 @@ internal static class EngineCanvasHost
         var documentOrigin = UrlComponents.Origin(documentUrl);
         return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
             images.TryResolve(element, out var resolved)
-                ? new CanvasImage(resolved.Source, element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin))
-                : null);
+                ? new CanvasImageState.Available(new CanvasImage(resolved.Source, element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin)))
+                : images.HasFailed(element) ? new CanvasImageState.Broken() : new CanvasImageState.Pending());
     }
 
     // The fetcher does not record which candidate it loaded or use CORS. An

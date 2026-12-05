@@ -262,7 +262,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
     /// <summary>Sets the stroke style from a CSS color; a value that does not parse is ignored.</summary>
     public void SetStrokeStyle(string color)
     {
-        if (CanvasCssSyntax.TryParseColor(color, out var parsed))
+        if (CanvasCssSyntax.TryParseColor(color, CurrentColor, out var parsed))
         {
             _state = _state with { StrokeStyle = new CanvasColorStyle(parsed) };
         }
@@ -279,7 +279,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
     /// <summary>Sets the fill style from a CSS color; a value that does not parse is ignored.</summary>
     public void SetFillStyle(string color)
     {
-        if (CanvasCssSyntax.TryParseColor(color, out var parsed))
+        if (CanvasCssSyntax.TryParseColor(color, CurrentColor, out var parsed))
         {
             _state = _state with { FillStyle = new CanvasColorStyle(parsed) };
         }
@@ -302,13 +302,17 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
 
     /// <summary>
     /// HTML §4.12.5.1.8 <c>createPattern</c>. Returns null while the image is
-    /// not available. Throws <c>SyntaxError</c> for an unknown repetition and
-    /// <c>InvalidStateError</c> for a canvas without pixels.
+    /// not available. Throws <c>InvalidStateError</c> for a broken image or a
+    /// canvas without pixels, and <c>SyntaxError</c> for an unknown repetition.
     /// </summary>
     public CanvasPattern? CreatePattern(Element image, string repetition)
     {
         ArgumentNullException.ThrowIfNull(repetition);
-        var source = ResolveImage(image);
+        if (ResolveImage(image) is not { } source)
+        {
+            return null;
+        }
+
         var (repeatX, repeatY) = repetition switch
         {
             "" or "repeat" => (true, true),
@@ -317,7 +321,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
             "no-repeat" => (false, false),
             _ => throw DomException.Create("SyntaxError", $"'{repetition}' is not a pattern repetition."),
         };
-        return source is null ? null : new CanvasPattern(source.Image, repeatX, repeatY, source.OriginClean);
+        return new CanvasPattern(source.Image, repeatX, repeatY, source.OriginClean);
     }
 
     public double ShadowOffsetX
@@ -361,7 +365,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         get => CanvasCssSyntax.SerializeColor(_state.ShadowColor);
         set
         {
-            if (CanvasCssSyntax.TryParseColor(value, out var parsed))
+            if (CanvasCssSyntax.TryParseColor(value, CurrentColor, out var parsed))
             {
                 _state = _state with { ShadowColor = parsed };
             }
@@ -696,7 +700,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         get => _state.Font.Serialized;
         set
         {
-            if (CanvasCssSyntax.ParseFont(value) is { } font)
+            if (CanvasCssSyntax.ParseFont(value, FontBase) is { } font)
             {
                 _state = _state with { Font = font };
             }
@@ -894,14 +898,42 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         ImageFilter = _state.ImageSmoothingEnabled ? CanvasImageFilter.Smooth : CanvasImageFilter.Nearest,
     };
 
-    // HTML §4.12.5.1.16: an image is drawable once decoded. A canvas source
-    // without pixels throws.
+    // HTML §4.12.5.1.4: style values resolve against the canvas element's
+    // computed style while it is connected, else as for a canvas without one.
+    private CanvasElementStyle? ElementStyle() => Canvas.IsConnected ? _host.StyleOf?.Invoke(Canvas) : null;
+
+    private CanvasColor CurrentColor() => ElementStyle()?.Color ?? CanvasColor.Black;
+
+    private CanvasFontBase FontBase() => ElementStyle() is { } style
+        ? new CanvasFontBase(style.FontSizePx, style.RootFontSizePx)
+        : CanvasFontBase.Default;
+
+    private bool RightToLeft() => _state.Direction switch
+    {
+        CanvasDirection.Rtl => true,
+        CanvasDirection.Ltr => false,
+        _ => ElementStyle()?.RightToLeft ?? false,
+    };
+
+    // HTML §4.12.5.1.15 "check the usability of the image argument": a broken
+    // image or a canvas without pixels throws, and an image that is not yet
+    // decoded or has no area gives null, which draws nothing.
     private CanvasImage? ResolveImage(Element image)
     {
         ArgumentNullException.ThrowIfNull(image);
         if (!CanvasElements.IsCanvas(image))
         {
-            return _host.ResolveImage(image);
+            if (!HasImageSource(image))
+            {
+                throw DomException.Create("InvalidStateError", "The image is in the broken state.");
+            }
+
+            return _host.ResolveImage(image) switch
+            {
+                CanvasImageState.Available { Image: var available } when available.Image.Width > 0 && available.Image.Height > 0 => available,
+                CanvasImageState.Broken => throw DomException.Create("InvalidStateError", "The image is in the broken state."),
+                _ => null,
+            };
         }
 
         var source = CanvasElements.ContextOf(image) as CanvasRenderingContext2D;
@@ -919,6 +951,11 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
         var bitmap = source?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]);
         return new CanvasImage(bitmap, source?.OriginClean ?? true);
     }
+
+    // HTML §4.8.4.3.4 "update the image data": an <img> without a src or
+    // srcset selects no source, which puts it in the broken state.
+    private static bool HasImageSource(Element image) =>
+        !string.IsNullOrEmpty(image.GetAttribute("src")) || !string.IsNullOrWhiteSpace(image.GetAttribute("srcset"));
 
     // HTML §4.12.5.1.16: a source rectangle with negative sides is flipped,
     // then clipped to the image with the destination clipped in proportion.
@@ -985,7 +1022,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
             }
         }
 
-        var rightToLeft = _state.Direction == CanvasDirection.Rtl;
+        var rightToLeft = RightToLeft();
         var options = new CanvasTextOptions(rightToLeft, _state.LetterSpacing.Pixels, WordSpacing: 0,
             Kerning: _state.FontKerning != CanvasFontKerning.None);
         return new PreparedText(new string(chars), _state.Font.Font, options);
@@ -1022,7 +1059,7 @@ public sealed class CanvasRenderingContext2D : ICanvasElementContext
     // How far the alignment point sits right of the text's left edge.
     private double AnchorOffset(double width)
     {
-        var rightToLeft = _state.Direction == CanvasDirection.Rtl;
+        var rightToLeft = RightToLeft();
         return _state.TextAlign switch
         {
             CanvasTextAlign.Right => width,
