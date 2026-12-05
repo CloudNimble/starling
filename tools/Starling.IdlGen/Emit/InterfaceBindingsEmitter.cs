@@ -426,7 +426,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             if (attribute.Readonly)
             {
                 _escapeHatchDeclarations.Add($"private static partial JsValue {method}(JsRealm realm, {bound.Implementation} self, JsObject wrapper);");
-                EmitReadonly(body, attribute, $"{method}(realm, {self}, {Wrapper})", self);
+                string escapeGetter = $"{method}(realm, {self}, {Wrapper})";
+                if (!EmitPutForwards(body, attribute, escapeGetter))
+                {
+                    EmitReadonly(body, attribute, escapeGetter, self);
+                }
             }
             else
             {
@@ -448,11 +452,8 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
 
         Record(bound.Name, attribute.Name, BindingKind.Typed);
-        if (attribute.Readonly && attribute.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards") is { } forwards)
+        if (EmitPutForwards(body, attribute, getter))
         {
-            // Web IDL §3.7.6: assignment sets the named attribute of the attribute's value.
-            body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
-            body.Add($"            {getter}, (thisValue, value) => IdlInterfaces.PutForwards(realm, {getter}, \"{forwards.Identifier}\", value));");
             return;
         }
 
@@ -503,6 +504,19 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
             body.Add($"            {getter}, (thisValue, value) => {self}.{property} = {value});");
         }
+    }
+
+    // Web IDL §3.7.6: assignment sets the named attribute of the attribute's value.
+    private static bool EmitPutForwards(List<string> body, IdlAttribute attribute, string getter)
+    {
+        if (!attribute.Readonly || attribute.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards") is not { } forwards)
+        {
+            return false;
+        }
+
+        body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
+        body.Add($"            {getter}, (thisValue, value) => IdlInterfaces.PutForwards(realm, {getter}, \"{forwards.Identifier}\", value));");
+        return true;
     }
 
     private static bool LenientSetter(IdlAttribute attribute) =>

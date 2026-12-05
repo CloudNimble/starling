@@ -218,8 +218,8 @@ internal static partial class HtmlDomBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "lastModified").LastModified));
         IdlInterfaces.Accessor(realm, prototype, "dir", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "dir").Dir), (thisValue, value) => IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "dir").Dir = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Getter(realm, prototype, "location", thisValue =>
-            DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject));
+        IdlInterfaces.Accessor(realm, prototype, "location", thisValue =>
+            DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject), (thisValue, value) => IdlInterfaces.PutForwards(realm, DocumentLocation(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "location"), thisValue.AsObject), "href", value));
         IdlInterfaces.Getter(realm, prototype, "defaultView", thisValue =>
             DocumentDefaultView(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "defaultView"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "characterSet", thisValue =>
@@ -576,8 +576,8 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Accessor(realm, prototype, "outerText", thisValue =>
             GetHTMLElementOuterText(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "outerText"), thisValue.AsObject), (thisValue, value) =>
             SetHTMLElementOuterText(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "outerText"), thisValue.AsObject, value));
-        IdlInterfaces.Getter(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
-            HTMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "style"), thisValue.AsObject)));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            HTMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "style"), thisValue.AsObject)), (thisValue, value) => IdlInterfaces.PutForwards(realm, HTMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "style"), thisValue.AsObject), "cssText", value));
         IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", IdlInterfaces.SameObject(thisValue =>
             HTMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLElement", "attributeStyleMap"), thisValue.AsObject)));
         IdlInterfaces.Getter(realm, prototype, "dataset", IdlInterfaces.SameObject(thisValue =>
@@ -614,8 +614,8 @@ internal static partial class HtmlDomBindings
             self.Blur();
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
-            SVGElementStyle(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "style"), thisValue.AsObject)));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            SVGElementStyle(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "style"), thisValue.AsObject)), (thisValue, value) => IdlInterfaces.PutForwards(realm, SVGElementStyle(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "style"), thisValue.AsObject), "cssText", value));
         IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", IdlInterfaces.SameObject(thisValue =>
             SVGElementAttributeStyleMap(realm, IdlMarshal.Receiver<Starling.Dom.Svg.SvgElement>(realm, thisValue, "SVGElement", "attributeStyleMap"), thisValue.AsObject)));
         IdlInterfaces.Getter(realm, prototype, "dataset", IdlInterfaces.SameObject(thisValue =>
@@ -636,8 +636,8 @@ internal static partial class HtmlDomBindings
             self.Blur();
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
-            MathMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "style"), thisValue.AsObject)));
+        IdlInterfaces.Accessor(realm, prototype, "style", IdlInterfaces.SameObject(thisValue =>
+            MathMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "style"), thisValue.AsObject)), (thisValue, value) => IdlInterfaces.PutForwards(realm, MathMLElementStyle(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "style"), thisValue.AsObject), "cssText", value));
         IdlInterfaces.Getter(realm, prototype, "attributeStyleMap", IdlInterfaces.SameObject(thisValue =>
             MathMLElementAttributeStyleMap(realm, IdlMarshal.ElementReceiver(realm, thisValue, "MathMLElement", "attributeStyleMap"), thisValue.AsObject)));
         IdlInterfaces.Getter(realm, prototype, "dataset", IdlInterfaces.SameObject(thisValue =>
