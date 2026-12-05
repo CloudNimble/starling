@@ -43,6 +43,34 @@ public sealed class GithubRuntimeTests
         return Path.Combine(dir.FullName, "testdata", "sites", "github");
     }
 
+    private static string DescribeException(Exception ex) =>
+        ex is JsThrow thrown ? DescribeThrown(thrown) : $"{ex.GetType().Name}: {ex.Message.Split('\n')[0]}";
+
+    // The engine's string form of a thrown object is "[object Object]", which
+    // hides which error a bundle hit, so read name and message directly.
+    private static string DescribeThrown(JsThrow thrown)
+    {
+        var description = thrown.Value.IsObject
+            ? DescribeErrorObject(thrown.Value.AsObject)
+            : $"throw {JsValue.ToStringValue(thrown.Value)}";
+        var frame = thrown.Location is { } at ? $"{at.Source}:{at.Line}:{at.Column}" : "no frame";
+        return $"{description} @ {frame}";
+    }
+
+    private static string DescribeErrorObject(JsObject error)
+    {
+        var name = error.Get("name");
+        var message = error.Get("message");
+        if (name.IsUndefined && message.IsUndefined)
+        {
+            return "object without name or message";
+        }
+
+        var n = name.IsUndefined ? "Error" : JsValue.ToStringValue(name);
+        var m = message.IsUndefined ? "" : JsValue.ToStringValue(message);
+        return m.Length == 0 ? n : $"{n}: {m}";
+    }
+
     [TestMethod]
     public void Github_classic_scripts_parse_compile_and_eval()
     {
@@ -96,10 +124,10 @@ public sealed class GithubRuntimeTests
 
             ran++;
             try { new JsVm(runtime).Run(chunk); }
-            catch (Exception ex) { runtimeThrows.Add($"{name}: {ex.GetType().Name}: {ex.Message.Split('\n')[0]}"); }
+            catch (Exception ex) { runtimeThrows.Add($"{name}: {DescribeException(ex)}"); }
         }
 
-        try { runtime.DrainMicrotasks(); } catch (Exception ex) { runtimeThrows.Add($"<drain>: {ex.Message.Split('\n')[0]}"); }
+        try { runtime.DrainMicrotasks(); } catch (Exception ex) { runtimeThrows.Add($"<drain>: {DescribeException(ex)}"); }
 
         var report = new StringBuilder();
         report.AppendLine($"github runtime harness: {ran} scripts evaluated");
