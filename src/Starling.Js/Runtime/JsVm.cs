@@ -2696,7 +2696,7 @@ public sealed partial class JsVm
     private static void StampArrowLexicalContext(JsFunction arrow, CallFrame frame)
     {
         arrow.LexicalNewTarget = frame.NewTarget;
-        arrow.LexicalThis = frame.CurrentFunction is { Body.IsArrow: true } enclosingArrow
+        arrow.LexicalThis = frame.CurrentFunction is { IsArrow: true } enclosingArrow
             ? enclosingArrow.LexicalThis
             : frame.ThisV;
         arrow.LexicalCtorFrame = frame.CurrentFunction is { } cur
@@ -2738,7 +2738,7 @@ public sealed partial class JsVm
     {
         // §13.3.7.3 MakeSuperPropertyReference — the receiver is
         // GetThisBinding of the nearest non-arrow function environment.
-        var thisV = frame.CurrentFunction is { Body.IsArrow: true } arrow
+        var thisV = frame.CurrentFunction is { IsArrow: true } arrow
             ? arrow.LexicalCtorFrame?.ThisV ?? arrow.LexicalThis
             : frame.ThisV;
         if (thisV.IsObject
