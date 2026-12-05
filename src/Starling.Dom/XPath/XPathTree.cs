@@ -94,21 +94,36 @@ internal static class XPathTree
     }
 
     /// <summary>The subtree of <paramref name="node"/> in reverse document order: the last
-    /// descendant first and <paramref name="node"/> itself last.</summary>
+    /// descendant first and <paramref name="node"/> itself last. The walk is iterative, so tree
+    /// depth does not use stack.</summary>
     private static IEnumerable<Node> ReverseSubtree(Node node)
     {
-        for (var child = node.LastChild; child is not null; child = child.PreviousSibling)
+        var current = LastDescendantOrSelf(node);
+        while (true)
         {
-            foreach (var descendant in ReverseSubtree(child))
+            if (current is not DocumentType)
             {
-                yield return descendant;
+                yield return current;
             }
+
+            if (ReferenceEquals(current, node))
+            {
+                yield break;
+            }
+
+            current = current.PreviousSibling is { } previous ? LastDescendantOrSelf(previous) : current.ParentNode!;
+        }
+    }
+
+    private static Node LastDescendantOrSelf(Node node)
+    {
+        var current = node;
+        while (current.LastChild is { } last)
+        {
+            current = last;
         }
 
-        if (node is not DocumentType)
-        {
-            yield return node;
-        }
+        return current;
     }
 
     public static IEnumerable<Node> Axis(XPathAxis axis, Node node)
@@ -329,9 +344,10 @@ internal static class XPathTree
         var order = new Dictionary<Node, int>(ReferenceEqualityComparer.Instance);
         var roots = new List<Node>();
         var seenRoots = new HashSet<Node>(ReferenceEqualityComparer.Instance);
+        var rootOf = new Dictionary<Node, Node>(ReferenceEqualityComparer.Instance);
         foreach (var node in nodes)
         {
-            var root = Root(node);
+            var root = MemoizedRoot(node, rootOf);
             if (seenRoots.Add(root))
             {
                 roots.Add(root);
@@ -355,6 +371,38 @@ internal static class XPathTree
 
         nodes.Sort((a, b) => order[a].CompareTo(order[b]));
         return nodes;
+    }
+
+    // Members often share long ancestor chains, so each ancestor's root is looked up once.
+    private static Node MemoizedRoot(Node node, Dictionary<Node, Node> rootOf)
+    {
+        var path = new List<Node>();
+        Node current = node;
+        Node root;
+        while (true)
+        {
+            if (rootOf.TryGetValue(current, out var known))
+            {
+                root = known;
+                break;
+            }
+
+            path.Add(current);
+            if (Parent(current) is not { } parent)
+            {
+                root = current;
+                break;
+            }
+
+            current = parent;
+        }
+
+        foreach (var visited in path)
+        {
+            rootOf[visited] = root;
+        }
+
+        return root;
     }
 
     private static void Number(Node node, HashSet<Node> members, Dictionary<Node, int> order, ref int index)
