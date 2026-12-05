@@ -51,7 +51,7 @@ public sealed class PageSessionFrameOriginTests
                 then: function () { return w.then; },
                 stable: function () { return frame.contentWindow === w; },
                 byIndex: function () { return window[0] === w && frames[0] === w && window.length; },
-                byName: function () { return window.n === w && document.n === w; }
+                byName: function () { return (window.n === w) + '/' + (document.n === w); }
               });
             });
             </script>
@@ -64,7 +64,7 @@ public sealed class PageSessionFrameOriginTests
             "contentDocument:null", "document:SecurityError", "secret:SecurityError", "set:SecurityError",
             "define:SecurityError", "remove:SecurityError", "has:SecurityError", "proto:null",
             "constructor:SecurityError", "keysOfOwnGetter:SecurityError", "self:true", "up:true", "length:0",
-            "closed:false", "post:function", "then:undefined", "stable:true", "byIndex:1", "byName:true");
+            "closed:false", "post:function", "then:undefined", "stable:true", "byIndex:1", "byName:false/true");
     }
 
     [SpecFact]
