@@ -101,9 +101,8 @@ internal static class ImageSharpFontLookup
     /// Walks the family list, expanding CSS generics (<c>sans-serif</c>,
     /// <c>serif</c>, etc.) the same way <see cref="FontResolver"/> does, then
     /// falls back to the first family in the collection (always the bundled
-    /// OpenSans). Returns the requested <see cref="FontStyle"/> only if the
-    /// matched family carries that face — callers should not assume
-    /// synthesised bold/italic.
+    /// OpenSans). The font keeps the requested <see cref="FontStyle"/> even
+    /// when the matched family lacks that face.
     /// </summary>
     public static Font CreateFont(FontCollection collection, FontSpec spec, float size)
     {
@@ -163,14 +162,17 @@ internal static class ImageSharpFontLookup
     /// </summary>
     private static bool TryCreateInstance(FontFamily family, FontStyle requested, FontSpec spec, float size, [NotNullWhen(true)] out Font? font)
     {
-        var style = ResolveStyle(family, requested);
-        if (!LoadableFontFaces.CanLoad(family, style))
+        // SixLabors.Fonts draws a requested style the family lacks from its
+        // nearest face with synthesized bold or oblique, and passes the
+        // requested style to the fallback resolver. Creating the font with the
+        // face the family has would lose both.
+        font = family.CreateFont(size, requested);
+        if (!LoadableFontFaces.CanLoad(font.FontMetrics))
         {
             font = null;
             return false;
         }
 
-        font = family.CreateFont(size, style);
         if (spec.Variations.Count == 0 || !font.FontMetrics.TryGetVariationAxes(out var axes))
         {
             return true;
@@ -232,28 +234,6 @@ internal static class ImageSharpFontLookup
         }
 
         return families[0];
-    }
-
-    /// <summary>
-    /// The face to render once a family is chosen: the requested style if the
-    /// family has it, else Regular, else whatever single style the family ships.
-    /// Never asks SixLabors for a style the family lacks (it would throw), and
-    /// never synthesises bold/italic.
-    /// </summary>
-    private static FontStyle ResolveStyle(FontFamily family, FontStyle requested)
-    {
-        if (HasStyle(family, requested))
-        {
-            return requested;
-        }
-
-        if (HasStyle(family, FontStyle.Regular))
-        {
-            return FontStyle.Regular;
-        }
-
-        var styles = family.GetAvailableStyles().Span;
-        return styles.Length > 0 ? styles[0] : FontStyle.Regular;
     }
 
     private static bool HasStyle(FontFamily family, FontStyle style)

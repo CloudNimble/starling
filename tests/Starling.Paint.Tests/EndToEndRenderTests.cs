@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Html;
 using Starling.Paint.Backend;
@@ -119,6 +120,51 @@ public sealed class EndToEndRenderTests
         BitmapPixels.PixelsEqual(japanese, chinese).Should().BeFalse(
             "different ideographs must draw different glyphs, not identical missing-glyph boxes");
     }
+
+    // Open Sans has no bold face, so a bold run must still ask the fallback
+    // for bold and lay down clearly more ink than the regular run.
+    [TestMethod]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-matching-algorithm", section: "5")]
+    public void Bold_ideographs_from_a_fallback_font_draw_bold()
+    {
+        if (!HostHasFontCovering('漢'))
+        {
+            Assert.Inconclusive("no installed font covers CJK ideographs on this host");
+            return;
+        }
+
+        var (regularInk, boldInk) = InkAtWeights("'Open Sans'", "漢字中文");
+
+        regularInk.Should().BeGreaterThan(0);
+        boldInk.Should().BeGreaterThan((int)(regularInk * 1.15),
+            $"bold ideographs need visibly heavier strokes (regular {regularInk}, bold {boldInk} ink pixels)");
+    }
+
+    // The bundled Open Sans has only a regular face.
+    [TestMethod]
+    [Spec("css-fonts-4", "https://www.w3.org/TR/css-fonts-4/#font-synthesis-weight")]
+    public void Bold_text_in_a_family_without_a_bold_face_draws_synthesized_bold()
+    {
+        var (regularInk, boldInk) = InkAtWeights("'Open Sans'", "Hamburg");
+
+        regularInk.Should().BeGreaterThan(0);
+        boldInk.Should().BeGreaterThan((int)(regularInk * 1.15),
+            $"synthesized bold thickens the regular outlines (regular {regularInk}, bold {boldInk} ink pixels)");
+    }
+
+    private static (int Regular, int Bold) InkAtWeights(string family, string text)
+    {
+        var painter = new Painter();
+        using var regular = painter.RenderDocument(
+            HtmlParser.Parse($"<body><p style=\"font:400 32px {family};color:#000\">{text}</p></body>"), new LayoutSize(300, 80));
+        using var bold = painter.RenderDocument(
+            HtmlParser.Parse($"<body><p style=\"font:700 32px {family};color:#000\">{text}</p></body>"), new LayoutSize(300, 80));
+
+        return (CountInk(regular), CountInk(bold));
+    }
+
+    private static int CountInk(RenderedBitmap image)
+        => BitmapPixels.Count(image, static (r, g, b, _) => r < 128 && g < 128 && b < 128);
 
     private static bool HostHasFontCovering(char c)
     {
