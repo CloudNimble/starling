@@ -21,6 +21,27 @@ public sealed class HtmlElementMemberTests
     }
 
     [SpecFact]
+    [Spec("html", Html + "scripting.html#dom-script-async", "4.12.1 The script element")]
+    public void Script_async_follows_the_force_async_flag()
+    {
+        Run("""
+            var made = document.createElement('script');
+            var parsed = document.createElement('div');
+            parsed.innerHTML = '<script></script><script async></script>';
+            log([made.async, made.hasAttribute('async'), parsed.firstChild.async, parsed.lastChild.async].join());
+            made.async = false;
+            log(made.async + ' ' + made.hasAttribute('async'));
+            var added = document.createElement('script');
+            added.setAttribute('async', '');
+            added.removeAttribute('async');
+            var set = document.createElement('script');
+            set.async = true;
+            set.removeAttribute('async');
+            log([added.async, set.async, made.cloneNode().async].join());
+            """).Should().Equal("true,false,false,true", "false false", "false,false,true");
+    }
+
+    [SpecFact]
     [Spec("html", Html + "scripting.html#dom-template-content", "4.12.3 The template element")]
     public void Template_content_and_script_async_live_on_their_own_prototypes()
     {
