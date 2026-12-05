@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Common;
 using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
@@ -162,6 +163,7 @@ public static partial class IFrameBinding
     // HTML "destroy a child navigable".
     private static void FrameRemoved(Element frame)
     {
+        AbortFrameFetch(frame);
         if (Contexts.TryGetValue(frame, out var context))
         {
             EndWindows(context.Document, context);
@@ -201,6 +203,7 @@ public static partial class IFrameBinding
                     continue;
                 }
 
+                AbortFrameFetch(frame);
                 if (context.Runtime is { } runtime)
                 {
                     EndWindow(runtime);
@@ -384,6 +387,8 @@ public static partial class IFrameBinding
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        // A new src ends the load in flight, whether or not the new load may start.
+        AbortFrameFetch(frame);
         if (!MayRead(parentEnv.DocumentUrl, resolved))
         {
             // HTML "display an error": the error document completes like any other, so
@@ -416,6 +421,8 @@ public static partial class IFrameBinding
         var ctx = EnsureContext(frame);
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
         var loop = WindowEventLoop.For(parentRealm);
+        var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
+        var token = fetch.Token;
 
         // HTML runs the load as a navigation: the fetch runs on a worker, and only
         // its completion, posted as a task to the page's event loop, touches a realm.
@@ -423,46 +430,40 @@ public static partial class IFrameBinding
         var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
-            DecodedHtml? body = null;
-            string contentType = "text/html";
-            var refused = false;
-            IReadOnlyList<string> xFrameOptions = [];
+            var fetched = Result<DocumentBody, string>.Err("The fetch was aborted.");
             try
             {
-                (body, contentType, xFrameOptions) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
+                fetched = await FetchFrameDocumentAsync(parentRealm, parentEnv, resolved, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                // The frame or the page went away, or the frame navigated again.
             }
             catch (Exception ex)
             {
                 IFrameBindingLog.SubframeFetchFailed(parentEnv.Log, ex, resolved);
+                fetched = Result<DocumentBody, string>.Err(ex.Message);
             }
 
             void Settle()
             {
                 session?.EndFrameLoad();
-                try
+                if (!token.IsCancellationRequested)
                 {
-                    if (body is not null && !AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
+                    try
                     {
-                        IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-                        refused = true;
+                        // The frame's scripts load under the same token.
+                        Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, token);
                     }
-
-                    if (refused)
+                    catch (Exception ex)
                     {
-                        ShowErrorDocument(ctx);
-                    }
-                    else if (body is not null)
-                    {
-                        LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
+                        IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, resolved);
                     }
 
                     FireLoad(parentRealm, frame);
                 }
-                catch (Exception ex)
-                {
-                    IFrameBindingLog.SubframeLoadFailed(parentEnv.Log, ex, resolved);
-                    FireLoad(parentRealm, frame); // still fire so test driver can move on
-                }
+
+                EndFrameFetch(frame, fetch);
 
                 session?.StartWaitingFrameLoads();
             }
@@ -481,6 +482,37 @@ public static partial class IFrameBinding
             }
         });
         session?.TrackFrameLoad(load);
+    }
+
+    // HTML "display an error" covers every failed fetch the same way: a refused
+    // redirect, an oversized body and an unreachable server look alike. The
+    // response's URL, after redirects, is the document's URL and origin.
+    private static void Complete(
+        JsRealm parentRealm, Element frame, BrowsingContext ctx, ParentEnv parent, string requested,
+        Result<DocumentBody, string> fetched, CancellationToken ct)
+    {
+        if (fetched.IsErr)
+        {
+            IFrameBindingLog.SubframeNotLoaded(parent.Log, requested, fetched.Error);
+            // about:, data: and javascript: frames are not fetched, so they keep the document they show.
+            if (ParseUrl(requested) is not { IsHttp: false, IsHttps: false, IsBlob: false, IsFile: false })
+            {
+                ShowErrorDocument(ctx);
+            }
+
+            return;
+        }
+
+        var body = fetched.Value;
+        var url = body.Url.ToString();
+        if (!MayLoad(frame, url) || !AllowsEmbedding(parentRealm, frame, url, body.XFrameOptions))
+        {
+            IFrameBindingLog.SubframeRefused(parent.Log, url);
+            ShowErrorDocument(ctx);
+            return;
+        }
+
+        LoadIntoFrame(ctx, parent, url, HtmlEncodingSniffer.Decode(body.ContentType, body.Bytes), body.ContentType, ct);
     }
 
     // A frame load that waited for a slot runs if the frame still wants it.
@@ -514,13 +546,13 @@ public static partial class IFrameBinding
     }
 
     private static void LoadIntoFrame(
-        BrowsingContext ctx, ParentEnv parent, string url, DecodedHtml body, string contentType)
+        BrowsingContext ctx, ParentEnv parent, string url, DecodedHtml body, string contentType, CancellationToken ct)
     {
         AssignDocument(ctx, FrameDocumentParser.Parse(body, contentType), url);
         EnsureRuntime(ctx, parent);
         var session = Backend.StarlingScriptSession.ForRealm(ctx.Runtime!.Realm);
         session?.SetDocumentReadiness(DocumentReadyState.Loading);
-        ExecuteFrameScripts(ctx, parent, url, session);
+        ExecuteFrameScripts(ctx, parent, url, session, ct);
         if (session is not null)
         {
             session.SetDocumentReadiness(DocumentReadyState.Interactive);
@@ -536,7 +568,8 @@ public static partial class IFrameBinding
     /// scripts run directly. Modules, defer, and async aren't honoured —
     /// the WPT iframe pattern (a couple of inline + external classic
     /// scripts) doesn't need them.</summary>
-    private static void ExecuteFrameScripts(BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session)
+    private static void ExecuteFrameScripts(
+        BrowsingContext ctx, ParentEnv parent, string frameUrl, Backend.StarlingScriptSession? session, CancellationToken ct)
     {
         if (ctx.Runtime is null)
         {
@@ -559,8 +592,7 @@ public static partial class IFrameBinding
 
                 try
                 {
-                    var (body, _) = FrameResources.FetchAsync(parent.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
-                    source = body;
+                    source = FetchFrameScript(ctx, parent, frameUrl, resolved, ct);
                     label = resolved;
                 }
                 catch (Exception ex)
@@ -657,19 +689,26 @@ public static partial class IFrameBinding
         }
 
         var ctx = EnsureContext(frame);
+        var fetch = BeginFrameFetch(frame, session?.Lifetime ?? default);
+        var aborted = false;
         try
         {
-            var (body, contentType, xFrameOptions) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
+            Result<DocumentBody, string> fetched;
+            try
+            {
+                fetched = WaitBounded(token => FetchFrameDocumentAsync(parentRealm, parentEnv, resolved, token), fetch.Token);
+            }
+            catch (OperationCanceledException ex)
+            {
+                aborted = fetch.IsCancellationRequested;
+                fetched = Result<DocumentBody, string>.Err(ex.Message);
+            }
+
             session?.EndFrameLoad();
             session = null;
-            if (AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
+            if (!aborted)
             {
-                LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
-            }
-            else
-            {
-                IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-                ShowErrorDocument(ctx);
+                Complete(parentRealm, frame, ctx, parentEnv, resolved, fetched, fetch.Token);
             }
         }
         catch (Exception ex)
@@ -679,10 +718,14 @@ public static partial class IFrameBinding
         finally
         {
             session?.EndFrameLoad();
+            EndFrameFetch(frame, fetch);
             Backend.StarlingScriptSession.ForRealm(parentRealm)?.StartWaitingFrameLoads();
         }
 
-        FireLoad(parentRealm, frame);
+        if (!aborted)
+        {
+            FireLoad(parentRealm, frame);
+        }
     }
 
     private static void FireLoad(JsRealm parentRealm, Element frame)
@@ -724,6 +767,9 @@ public static partial class IFrameBinding
 
 internal static partial class IFrameBindingLog
 {
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Frame document {Url} not loaded: {Reason}")]
+    public static partial void SubframeNotLoaded(ILogger logger, string url, string reason);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "subframe fetch failed: {Url}")]
     public static partial void SubframeFetchFailed(ILogger logger, Exception ex, string url);
 
