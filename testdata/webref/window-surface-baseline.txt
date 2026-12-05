@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 262 of 492
-# members: 2557 of 4214
+# objects: 270 of 492
+# members: 2609 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -42,8 +42,10 @@ BeforeUnloadEvent
 BeforeUnloadEvent.prototype.returnValue
 Blob
 Blob.prototype.arrayBuffer
+Blob.prototype.bytes
 Blob.prototype.size
 Blob.prototype.slice
+Blob.prototype.stream
 Blob.prototype.text
 Blob.prototype.type
 ByteLengthQueuingStrategy
@@ -243,6 +245,18 @@ CharacterData.prototype.remove
 CharacterData.prototype.replaceData
 CharacterData.prototype.replaceWith
 CharacterData.prototype.substringData
+Clipboard
+Clipboard.prototype.read
+Clipboard.prototype.readText
+Clipboard.prototype.write
+Clipboard.prototype.writeText
+ClipboardEvent
+ClipboardEvent.prototype.clipboardData
+ClipboardItem
+ClipboardItem.prototype.getType
+ClipboardItem.prototype.presentationStyle
+ClipboardItem.prototype.types
+ClipboardItem.supports
 CloseEvent
 CloseEvent.prototype.code
 CloseEvent.prototype.reason
@@ -447,6 +461,26 @@ DOMTokenList.prototype.remove
 DOMTokenList.prototype.replace
 DOMTokenList.prototype.toggle
 DOMTokenList.prototype.value
+DataTransfer
+DataTransfer.prototype.clearData
+DataTransfer.prototype.dropEffect
+DataTransfer.prototype.effectAllowed
+DataTransfer.prototype.files
+DataTransfer.prototype.getData
+DataTransfer.prototype.items
+DataTransfer.prototype.setData
+DataTransfer.prototype.setDragImage
+DataTransfer.prototype.types
+DataTransferItem
+DataTransferItem.prototype.getAsFile
+DataTransferItem.prototype.getAsString
+DataTransferItem.prototype.kind
+DataTransferItem.prototype.type
+DataTransferItemList
+DataTransferItemList.prototype.add
+DataTransferItemList.prototype.clear
+DataTransferItemList.prototype.length
+DataTransferItemList.prototype.remove
 Document
 Document#location
 Document.prototype.URL
@@ -648,6 +682,7 @@ DocumentType.prototype.remove
 DocumentType.prototype.replaceWith
 DocumentType.prototype.systemId
 DragEvent
+DragEvent.prototype.dataTransfer
 Element
 Element.prototype.after
 Element.prototype.animate
@@ -824,6 +859,27 @@ External.prototype.IsSearchProviderInstalled
 File
 File.prototype.lastModified
 File.prototype.name
+FileList
+FileList.prototype.item
+FileList.prototype.length
+FileReader
+FileReader.DONE
+FileReader.EMPTY
+FileReader.LOADING
+FileReader.prototype.abort
+FileReader.prototype.error
+FileReader.prototype.onabort
+FileReader.prototype.onerror
+FileReader.prototype.onload
+FileReader.prototype.onloadend
+FileReader.prototype.onloadstart
+FileReader.prototype.onprogress
+FileReader.prototype.readAsArrayBuffer
+FileReader.prototype.readAsBinaryString
+FileReader.prototype.readAsDataURL
+FileReader.prototype.readAsText
+FileReader.prototype.readyState
+FileReader.prototype.result
 FocusEvent
 FocusEvent.prototype.relatedTarget
 FontFace
@@ -1222,6 +1278,7 @@ HTMLInputElement.prototype.defaultChecked
 HTMLInputElement.prototype.defaultValue
 HTMLInputElement.prototype.dirName
 HTMLInputElement.prototype.disabled
+HTMLInputElement.prototype.files
 HTMLInputElement.prototype.form
 HTMLInputElement.prototype.formAction
 HTMLInputElement.prototype.formEnctype
@@ -1933,6 +1990,7 @@ Navigator
 Navigator.prototype.appCodeName
 Navigator.prototype.appName
 Navigator.prototype.appVersion
+Navigator.prototype.clipboard
 Navigator.prototype.cookieEnabled
 Navigator.prototype.hardwareConcurrency
 Navigator.prototype.javaEnabled
@@ -2455,6 +2513,7 @@ UIEvent.prototype.view
 UIEvent.prototype.which
 URL
 URL.canParse
+URL.createObjectURL
 URL.parse
 URL.prototype.hash
 URL.prototype.host
@@ -2467,6 +2526,7 @@ URL.prototype.protocol
 URL.prototype.search
 URL.prototype.searchParams
 URL.prototype.toJSON
+URL.revokeObjectURL
 URLSearchParams
 URLSearchParams.prototype.append
 URLSearchParams.prototype.delete
