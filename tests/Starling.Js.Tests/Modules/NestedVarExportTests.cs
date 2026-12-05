@@ -17,8 +17,8 @@ public class NestedVarExportTests
         public string? Resolve(string specifier, string? referrer) =>
             modules.ContainsKey(specifier) ? specifier : null;
 
-        public string? FetchSource(string resolvedUrl) =>
-            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var src) ? src : null);
     }
 
     private static string Run(string lib, string main)
