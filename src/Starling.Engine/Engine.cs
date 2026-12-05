@@ -11,6 +11,7 @@ using Starling.Bindings.Backend;
 using Starling.Css;
 using Starling.Css.FontLoading;
 using Starling.Css.Parser;
+using Starling.Css.Cssom;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.IndexedDb;
@@ -75,6 +76,7 @@ public sealed partial class StarlingEngine
         var csp = new CspList(CspSelfOrigin.Of(windowState.Origin, url), policies);
         DocumentCsp.Set(doc, csp);
         DocumentCsp.ApplyParsedMetaPolicies(doc);
+        InlineCsp.Enforce(doc);
         return new FetchClient(url, windowState.Origin, csp);
     }
 
@@ -1542,6 +1544,7 @@ public sealed partial class StarlingEngine
             if (node is Element element)
             {
                 DocumentCsp.MetaInserted(element);
+                InlineCsp.ElementConnected(element);
             }
 
             links.OnConnected(node);
@@ -2016,7 +2019,7 @@ public sealed partial class StarlingEngine
             }
 
             var source = styleElement.TextContent;
-            if (string.IsNullOrWhiteSpace(source))
+            if (string.IsNullOrWhiteSpace(source) || !InlineStylePolicy.Allows(styleElement, InlineStyleKind.StyleElement, source))
             {
                 continue;
             }

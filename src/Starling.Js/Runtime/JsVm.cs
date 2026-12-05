@@ -457,6 +457,8 @@ public sealed partial class JsVm
             return x;
         }
 
+        _runtime.Realm.EnsureCanCompileStrings(x.AsString);
+
         // §19.2.1.1 steps 4-6: derive the early-error context from the caller.
         // A [[HomeObject]] ⇒ the caller is a method (inMethod). A class
         // constructor (HomeObject + [[Construct]]) ⇒ inConstructor (derived-ctor

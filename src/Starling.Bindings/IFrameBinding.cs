@@ -585,6 +585,10 @@ public static partial class IFrameBinding
             {
                 source = sc.TextContent;
                 label = "<inline:" + frameUrl + ">";
+                if (!InlineCsp.AllowsScript(sc, source))
+                {
+                    continue;
+                }
             }
 
             if (session is not null)

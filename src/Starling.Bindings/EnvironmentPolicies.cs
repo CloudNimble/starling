@@ -47,6 +47,7 @@ public static class EnvironmentPolicies
             : new CspSelfOrigin(Origin.NewOpaque(), null);
         DocumentCsp.Set(document, new CspList(self, policies));
         DocumentCsp.ApplyParsedMetaPolicies(document);
+        InlineCsp.Enforce(document);
     }
 
     private static CspList Create(Document document, string url, Func<Origin> origin)
@@ -84,6 +85,7 @@ public static class EnvironmentPolicies
             }
 
             DocumentCsp.Set(document, fresh);
+            InlineCsp.Enforce(document);
             return fresh;
         }
     }

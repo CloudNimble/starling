@@ -16,6 +16,8 @@ public abstract record CspResource
 
     public sealed record Eval : CspResource;
 
+    public sealed record WasmEval : CspResource;
+
     public sealed record TrustedTypesPolicy : CspResource;
 
     public sealed record TrustedTypesSink : CspResource;
@@ -26,6 +28,7 @@ public abstract record CspResource
         Url url => StripForReport(url.Value),
         Inline => "inline",
         Eval => "eval",
+        WasmEval => "wasm-eval",
         TrustedTypesPolicy => "trusted-types-policy",
         _ => "trusted-types-sink",
     };

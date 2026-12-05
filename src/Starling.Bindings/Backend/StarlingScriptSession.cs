@@ -217,6 +217,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             if (node is Element element)
             {
                 DocumentCsp.MetaInserted(element);
+                InlineCsp.ElementConnected(element);
             }
 
             frame.OnScriptElementConnected(node);
@@ -456,6 +457,12 @@ internal sealed class StarlingScriptSession : IScriptSession
         // element"): document.currentScript is the element while it runs, then
         // the previous value. Shadow-root scripts would report null, but this
         // DOM has no shadow roots.
+        // HTML "prepare the script element" step 19: an inline script runs only if CSP allows it.
+        if (element is { LocalName: "script" } script && !script.HasAttribute("src") && !InlineCsp.AllowsScript(script, source))
+        {
+            return;
+        }
+
         var previousScript = _document.CurrentScript;
         _document.CurrentScript = element;
         try
@@ -531,6 +538,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         // (url == baseUrl with source provided) is registered under a synthetic
         // key so its imports resolve against the document base.
         var isInline = string.Equals(url.ToString(), _baseUrl.ToString(), StringComparison.Ordinal);
+        if (isInline && !InlineCsp.AllowsScript(element, source))
+        {
+            return;
+        }
 
         Exception? captured = null;
         var fetched = true;

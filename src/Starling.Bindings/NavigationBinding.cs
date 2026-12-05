@@ -1473,6 +1473,12 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return;
         }
 
+        // CSP §4.2.4 "Should navigation request of type be blocked": a javascript: URL is inline script.
+        if (!InlineCsp.AllowsJavaScriptUrl(Document, url))
+        {
+            return;
+        }
+
         var source = Uri.UnescapeDataString(url["javascript:".Length..]);
         QueueTask(() =>
         {

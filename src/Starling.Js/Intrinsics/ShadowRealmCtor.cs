@@ -93,6 +93,8 @@ public static class ShadowRealmCtor
     /// realm escapes.</summary>
     private static JsValue Evaluate(JsRealm callerRealm, JsRuntime evalRuntime, string source)
     {
+        // A shadow realm's settings take the policies of the realm that created it.
+        callerRealm.EnsureCanCompileStrings(source);
         Chunk chunk;
         try
         {

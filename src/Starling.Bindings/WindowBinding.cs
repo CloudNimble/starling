@@ -187,6 +187,7 @@ public static class WindowBinding
         TrustedTypesBindings.Install(realm);
         // Trusted Types §4.9: eval runs the code of a TrustedScript.
         realm.HostGetCodeForEval = static value => IdlInterfaces.Unwrap<Hosting.TrustedScript>(JsValue.Object(value))?.Data;
+        StringCompilation.Install(realm, () => EnvironmentPolicies.Of(realm, document));
         InstallNavigatorExtras(realm, navigator);
         InstallEventTargetWrapper<Hosting.MediaQueryList>(realm);
         InstallEventTargetWrapper<Hosting.VisualViewport>(realm);

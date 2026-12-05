@@ -72,11 +72,10 @@ public sealed record CspSelfOrigin(Origin Origin, StarlingUrl? Url)
 
 /// <summary>The element facts an inline check reads (CSP §6.7.3).</summary>
 /// <param name="Nonce">The element's nonce, or null when it is not nonceable.</param>
-/// <param name="ParserInserted">Whether the HTML parser inserted the element.</param>
-public readonly record struct InlineElement(string? Nonce, bool ParserInserted)
+public readonly record struct InlineElement(string? Nonce)
 {
     /// <summary>For checks with no element: attributes, <c>javascript:</c> URLs.</summary>
-    public static InlineElement None => new(null, false);
+    public static InlineElement None => new(null);
 }
 
 /// <summary>The outcome of a check: whether an enforced policy blocks, and
@@ -128,6 +127,23 @@ public sealed class CspList
     /// <summary>A new list with the same policies, as a document or worker
     /// inherits a copy of its creator's policy container.</summary>
     public CspList Clone() => new(SelfOrigin, _policies);
+
+    /// <summary>Whether an enforced policy has <c>require-trusted-types-for 'script'</c>.</summary>
+    public bool RequiresTrustedTypesForScript
+    {
+        get
+        {
+            foreach (var policy in _policies)
+            {
+                if (policy.Disposition == CspDisposition.Enforce && policy.RequiresTrustedTypesForScript)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>A fixed copy of the current policies that reports through this list.</summary>
     public CspList Snapshot() => new(SelfOrigin, _policies) { _reportsThrough = this };
@@ -390,6 +406,34 @@ public sealed class CspList
             {
                 Sample = list.Has(CspKeyword.ReportSample) ? Sample(source) : "",
             });
+            blocked |= policy.Disposition == CspDisposition.Enforce;
+        }
+
+        return new CspVerdict(blocked, violations.ToImmutable());
+    }
+
+    /// <summary>CSP §4.5.1 "EnsureCSPDoesNotBlockWasmByteCompilation": whether
+    /// the <c>script-src</c> (or <c>default-src</c>) of each policy allows
+    /// <c>'unsafe-eval'</c> or <c>'wasm-unsafe-eval'</c>.</summary>
+    public CspVerdict CheckWasm()
+    {
+        var policies = _policies;
+        if (policies.IsEmpty)
+        {
+            return CspVerdict.Allowed;
+        }
+
+        var blocked = false;
+        var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        foreach (var policy in policies)
+        {
+            var list = policy.SourceListOf(CspDirective.ScriptSrc) ?? policy.SourceListOf(CspDirective.DefaultSrc);
+            if (list is null || list.Has(CspKeyword.UnsafeEval) || list.Has(CspKeyword.WasmUnsafeEval))
+            {
+                continue;
+            }
+
+            violations.Add(new CspViolation(policy, "script-src", new CspResource.WasmEval()));
             blocked |= policy.Disposition == CspDisposition.Enforce;
         }
 
@@ -696,11 +740,6 @@ public sealed class CspList
         if (!(type is InlineCheckType.Script or InlineCheckType.Style || list.Has(CspKeyword.UnsafeHashes)))
         {
             return false;
-        }
-
-        if (type == InlineCheckType.Script && !element.ParserInserted && list.Has(CspKeyword.StrictDynamic))
-        {
-            return true;
         }
 
         if (!list.HasNonceOrHash)

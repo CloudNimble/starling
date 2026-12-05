@@ -47,6 +47,7 @@ public static class Globals
             return x;
         }
 
+        realm.EnsureCanCompileStrings(x.AsString);
         return RunGlobalSource(realm, x.AsString, "<eval>");
     }
 

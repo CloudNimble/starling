@@ -255,6 +255,16 @@ internal static class EventHandlers
             return JsValue.Null;
         }
 
+        // HTML "getting the current value of the event handler" step 1.3: CSP may block the attribute.
+        if (handler.RawElement is { } attributeOwner && !InlineCsp.AllowsEventHandler(attributeOwner, body))
+        {
+            handler.Callback = JsValue.Null;
+            handler.RawBody = null;
+            handler.RawElement = null;
+            handler.RawDocument = null;
+            return JsValue.Null;
+        }
+
         // The scope chain is the global environment, then the document, the
         // form owner of a form-associated element, and the element.
         JsObject[] scopes = [];

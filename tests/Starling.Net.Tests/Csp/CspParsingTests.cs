@@ -111,7 +111,7 @@ public sealed class CspParsingTests
         watch.Stop();
 
         var overLimit = new CspList(Self("https://site.example/"), [tokens]);
-        overLimit.CheckInline(InlineCheckType.Script, new InlineElement(null, true), "x()").Blocked.Should().BeTrue("a list over the limit allows nothing");
+        overLimit.CheckInline(InlineCheckType.Script, new InlineElement(null), "x()").Blocked.Should().BeTrue("a list over the limit allows nothing");
         overLimit.UrlMatches(UrlParser.Parse("https://a.example/").Value, tokens.SourceListOf(CspDirective.ScriptSrc)!, 0).Should().BeFalse();
         semicolons.SourceListOf(CspDirective.ImgSrc)!.IsNone.Should().BeTrue();
         directives.SourceListOf(CspDirective.FontSrc)!.IsNone.Should().BeTrue();
@@ -166,13 +166,13 @@ public sealed class CspParsingTests
         var hash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(Code)));
         var list = Csp($"script-src 'nonce-n1' 'sha256-{hash}'", "http://site.example/");
 
-        list.CheckInline(InlineCheckType.Script, new InlineElement("n1", true), "other()").Blocked.Should().BeFalse();
-        list.CheckInline(InlineCheckType.Script, new InlineElement("n2", true), "other()").Blocked.Should().BeTrue();
-        list.CheckInline(InlineCheckType.Script, new InlineElement(null, true), Code).Blocked.Should().BeFalse();
+        list.CheckInline(InlineCheckType.Script, new InlineElement("n1"), "other()").Blocked.Should().BeFalse();
+        list.CheckInline(InlineCheckType.Script, new InlineElement("n2"), "other()").Blocked.Should().BeTrue();
+        list.CheckInline(InlineCheckType.Script, new InlineElement(null), Code).Blocked.Should().BeFalse();
         list.CheckInline(InlineCheckType.ScriptAttribute, InlineElement.None, Code).Blocked.Should().BeTrue("hashes need 'unsafe-hashes' for attributes");
 
         var unsafeInline = Csp("script-src 'unsafe-inline' 'nonce-x'", "http://site.example/");
-        unsafeInline.CheckInline(InlineCheckType.Script, new InlineElement(null, true), "x()").Blocked.Should().BeTrue("a nonce disables 'unsafe-inline'");
+        unsafeInline.CheckInline(InlineCheckType.Script, new InlineElement(null), "x()").Blocked.Should().BeTrue("a nonce disables 'unsafe-inline'");
         Csp("script-src 'unsafe-inline'", "http://site.example/").CheckInline(InlineCheckType.ScriptAttribute, InlineElement.None, "x()").Blocked.Should().BeFalse();
     }
 
@@ -195,10 +195,13 @@ public sealed class CspParsingTests
     [Spec(Spec, InlineUrl, InlineSection)]
     public void Strict_dynamic_trusts_script_inserted_but_not_parser_inserted_scripts()
     {
-        var list = Csp("script-src 'strict-dynamic' 'nonce-a'", "http://site.example/");
+        var list = Csp("script-src 'strict-dynamic' 'nonce-a' 'unsafe-inline' https:", "http://site.example/");
+        var url = UrlParser.Parse("https://cdn.example/a.js").Value;
 
-        list.CheckInline(InlineCheckType.Script, new InlineElement(null, false), "x()").Blocked.Should().BeFalse();
-        list.CheckInline(InlineCheckType.Script, new InlineElement(null, true), "x()").Blocked.Should().BeTrue();
+        list.BlocksRequest(new RequestMetadata(RequestDestination.Script, "", ParserMetadata.NotParserInserted), "", url, url, 0).Should().BeFalse();
+        list.BlocksRequest(new RequestMetadata(RequestDestination.Script, "", ParserMetadata.ParserInserted), "", url, url, 0).Should().BeTrue();
+        list.CheckInline(InlineCheckType.Script, InlineElement.None, "x()").Blocked.Should().BeTrue("'strict-dynamic' disables 'unsafe-inline'");
+        list.CheckInline(InlineCheckType.Script, new InlineElement("a"), "x()").Blocked.Should().BeFalse();
     }
 
     [SpecFact]
