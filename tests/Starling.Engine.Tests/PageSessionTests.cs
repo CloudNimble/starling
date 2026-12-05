@@ -1215,6 +1215,29 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#attr-popover-hint", "6.12")]
+    public async Task Escape_closes_the_hint_popover_before_the_auto_popover()
+    {
+        using var files = new Pages();
+        var url = files.Write("hint.html", """
+            <div id=a popover>a</div><div id=h popover=hint>h</div>
+            <script>
+            document.getElementById('a').showPopover();
+            document.getElementById('h').showPopover();
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.PressKeyAsync("Escape");
+        var afterFirst = (await session.QueryAsync(":popover-open")).Select(static e => e.Text.Trim()).ToList();
+        await session.PressKeyAsync("Escape");
+
+        afterFirst.Should().Equal("a");
+        (await session.QueryAsync(":popover-open")).Should().BeEmpty();
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-user-invalid", "4.16.3")]
     public async Task An_edited_field_matches_user_invalid_once_focus_leaves_it()
     {
