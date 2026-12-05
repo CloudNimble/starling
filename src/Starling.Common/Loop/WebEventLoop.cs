@@ -33,6 +33,10 @@ public sealed class WebEventLoop
     public int PendingAnimationFrameCount => _animationCallbacks.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
 
+    /// <summary>The clock time at which the earliest pending timer is due, or
+    /// null when no timer is pending.</summary>
+    public long? NextTimerDueMilliseconds => _timers.TryPeek(out _, out var key) ? key.DueMilliseconds : null;
+
     public void QueueMicrotask(Action callback)
     {
         ArgumentNullException.ThrowIfNull(callback);
