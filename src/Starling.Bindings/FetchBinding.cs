@@ -245,6 +245,13 @@ public static class FetchBinding
             return;
         }
 
+        if (EnvironmentPolicies.Of(realm, document).BlocksRequest(
+            RequestMetadata.ScriptApi(RequestDestination.Empty), "", request.ParsedUrl, request.ParsedUrl, 0))
+        {
+            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {CspList.BlockedMessage}"));
+            return;
+        }
+
         if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri))
         {
             StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {request.Url} is not a valid file URL"));

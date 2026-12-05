@@ -161,8 +161,15 @@ internal static class FontFaceBinding
     private static async Task<byte[]?> FetchAsync(Net.Http.HttpRequest request, StarlingHttpClient? http, bool allowFiles, Origin origin, Net.Csp.CspList csp)
     {
         var url = request.Url;
+        var metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font);
         try
         {
+            // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
+            if ((url.IsData || url.IsFile) && csp.BlocksRequest(metadata, "", url, url, 0))
+            {
+                return null;
+            }
+
             if (url.IsData)
             {
                 return DataUrl.TryDecode(url, out var payload) ? payload.Bytes : null;
@@ -195,7 +202,7 @@ internal static class FontFaceBinding
                         Cache = Net.Fetch.RequestCache.Default,
                         Integrity = "",
                         UnsafeRequest = false,
-                        Metadata = Net.Csp.RequestMetadata.ScriptApi(Net.Csp.RequestDestination.Font),
+                        Metadata = metadata,
                         Csp = csp,
                     },
                     MaxFontBytes,

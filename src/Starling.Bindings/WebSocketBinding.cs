@@ -164,7 +164,7 @@ internal static partial class WebSocketsBindings
             }
 
             ScriptWebSocket? socket = null;
-            socket = ScriptWebSocket.Open(target.Value, EnvironmentOrigins.Of(realm, page.Document).Serialize(), page.Host,
+            socket = ScriptWebSocket.Open(target.Value, EnvironmentOrigins.Of(realm, page.Document).Serialize(), EnvironmentPolicies.Of(realm, page.Document), page.Host,
                 ev => Dispatch(realm, socket!, ev));
             return socket;
         };

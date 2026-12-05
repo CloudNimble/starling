@@ -21,9 +21,10 @@ public sealed partial class StarlingHttpClient
     /// </summary>
     /// <remarks><paramref name="url"/> is a <c>ws</c> or <c>wss</c> URL.
     /// <paramref name="origin"/> is the ASCII serialization of the document's
-    /// origin, which is <c>null</c> for an opaque origin.</remarks>
+    /// origin, which is <c>null</c> for an opaque origin. <paramref name="csp"/>
+    /// is the document's CSP list, which connect-src of decides.</remarks>
     public async Task<Result<WebSocketConnection, NetworkError>> ConnectWebSocketAsync(
-        StarlingUrl url, IReadOnlyList<string> protocols, string origin, CancellationToken ct)
+        StarlingUrl url, IReadOnlyList<string> protocols, string origin, Csp.CspList csp, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(protocols);
@@ -43,6 +44,12 @@ public sealed partial class StarlingHttpClient
 
         // Cookies and their scope are those of the equivalent HTTP request.
         var httpUrl = url with { Scheme = secure ? "https" : "http" };
+
+        // [Fetch] "establish a WebSocket connection" fetches the http(s) form of the URL, so CSP sees that.
+        if (csp.BlocksRequest(Csp.RequestMetadata.ScriptApi(Csp.RequestDestination.Empty), "", httpUrl, httpUrl, 0))
+        {
+            return Result<WebSocketConnection, NetworkError>.Err(NetworkError.BlockedByContentSecurityPolicy);
+        }
         var host = url.Host;
         var socket = new ClientWebSocket();
         var options = socket.Options;
