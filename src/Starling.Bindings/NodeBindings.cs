@@ -64,179 +64,6 @@ public static class NodeBindings
         var nodeProto = new JsObject(realm.EventTargetPrototype);
         realm.NodePrototype = nodeProto;
 
-        // ---- ChildNode + ParentNode mixins (DOM §4.2.1). Defined on Node.prototype
-        // so Element/CharacterData/etc. inherit them; node-or-string args coerce to
-        // Text nodes. Built on the host insert/remove primitives.
-        // The Node methods run as one DOM operation each, so custom element
-        // reactions run once, after the last insertion.
-        EventTargetBinding.DefineMethod(realm, nodeProto, "before", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: not null } node)
-            {
-                node.Before(CoerceNodes(realm, node, args));
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "after", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: not null } node)
-            {
-                node.After(CoerceNodes(realm, node, args));
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "replaceWith", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { ParentNode: not null } node)
-            {
-                node.ReplaceWith(CoerceNodes(realm, node, args));
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "remove", (thisV, _) =>
-        {
-            DomWrappers.UnwrapNode(thisV)?.RemoveFromParent();
-            return JsValue.Undefined;
-        }, length: 0);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "append", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { } node)
-            {
-                node.Append(CoerceNodes(realm, node, args));
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "prepend", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { } node)
-            {
-                node.Prepend(CoerceNodes(realm, node, args));
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "replaceChildren", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { } node)
-            {
-                node.ReplaceChildren(CoerceNodes(realm, node, args));
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-
-        // ---- CharacterData mixin (DOM §4.9) — exposed on Node.prototype so
-        // Text/Comment/CData/ProcessingInstruction inherit them. Methods that
-        // don't apply to non-CharacterData nodes simply return undefined.
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "data",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV) is CharacterData cd
-                ? JsValue.String(cd.Data) : JsValue.Undefined,
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapNode(thisV) is CharacterData cd)
-                {
-                    cd.Data = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                }
-
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "length",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV) is CharacterData cd
-                ? JsValue.Number(cd.Data.Length) : JsValue.Undefined);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "substringData", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not CharacterData cd)
-            {
-                return JsValue.Undefined;
-            }
-
-            var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
-            var count = args.Length > 1 ? (int)JsValue.ToNumber(args[1]) : 0;
-            offset = Math.Max(0, Math.Min(offset, cd.Data.Length));
-            count = Math.Max(0, Math.Min(count, cd.Data.Length - offset));
-            return JsValue.String(cd.Data.Substring(offset, count));
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "appendData", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is CharacterData cd)
-            {
-                var s = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                cd.AppendData(s);
-            }
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "insertData", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not CharacterData cd)
-            {
-                return JsValue.Undefined;
-            }
-
-            var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
-            var s = args.Length > 1 ? IdlMarshal.ToDomString(realm, args[1]) : "";
-            offset = Math.Max(0, Math.Min(offset, cd.Data.Length));
-            cd.InsertData((uint)offset, s);
-            return JsValue.Undefined;
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "deleteData", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not CharacterData cd)
-            {
-                return JsValue.Undefined;
-            }
-
-            var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
-            var count = args.Length > 1 ? (int)JsValue.ToNumber(args[1]) : 0;
-            offset = Math.Max(0, Math.Min(offset, cd.Data.Length));
-            count = Math.Max(0, Math.Min(count, cd.Data.Length - offset));
-            cd.DeleteData((uint)offset, (uint)count);
-            return JsValue.Undefined;
-        }, length: 2);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "replaceData", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not CharacterData cd)
-            {
-                return JsValue.Undefined;
-            }
-
-            if (args.Length < 3)
-            {
-                throw new JsThrow(realm.NewTypeError("replaceData requires 3 arguments"));
-            }
-
-            var offset = CdataOffset(args[0]);
-            var count = CdataOffset(args[1]);
-            var s = IdlMarshal.ToDomString(realm, args[2]);
-            var len = cd.Data.Length;
-            if (offset > len)
-            {
-                throw DomExceptionBinding.Throw(realm, "IndexSizeError", $"Offset {offset} is outside the data length {len}");
-            }
-
-            var o = (int)offset;
-            var realCount = (int)Math.Min(count, len - o);
-            cd.ReplaceData((uint)o, (uint)realCount, s);
-            return JsValue.Undefined;
-        }, length: 3);
-        EventTargetBinding.DefineMethod(realm, nodeProto, "splitText", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is not Text text)
-            {
-                return JsValue.Null;
-            }
-
-            var offset = args.Length > 0 ? (int)JsValue.ToNumber(args[0]) : 0;
-            offset = Math.Max(0, Math.Min(offset, text.Data.Length));
-            return JsValue.Object(DomWrappers.Wrap(realm, text.SplitText((uint)offset)));
-        }, length: 1);
-        // Text.wholeText — concatenation of adjacent text nodes. Simple approximation.
-        EventTargetBinding.DefineAccessor(realm, nodeProto, "wholeText",
-            (thisV, _) => DomWrappers.UnwrapNode(thisV) is Text t ? JsValue.String(t.Data) : JsValue.Undefined);
-
         // Web IDL interface objects are constructors, so a class can extend
         // them; constructing one without a constructor operation throws.
         var nodeCtor = new JsNativeFunction(realm, "Node", 0, (_, _) =>
@@ -259,13 +86,6 @@ public static class NodeBindings
         var elProto = new JsObject(realm.NodePrototype);
         realm.ElementPrototype = elProto;
 
-        InstallFormControlAccessors(realm, elProto);
-        EventTargetBinding.DefineMethod(realm, elProto, "appendChild", (thisV, args) =>
-        {
-            // Inherits from Node — re-stamped here so JS-level instanceof tests
-            // see the property on Element.prototype too. Reuse Node impl via lookup.
-            return CallInherited(realm, thisV, args, realm.NodePrototype!, "appendChild");
-        }, length: 1);
         var elCtor = new JsNativeFunction(realm, "Element", 0, (_, _) =>
             throw new JsThrow(realm.NewTypeError("Illegal constructor")), isConstructor: true);
         elCtor.SetPrototypeOf(realm.NodeConstructor);
@@ -603,73 +423,11 @@ public static class NodeBindings
     internal static JsValue BuildNodeList(JsRealm realm, Func<IReadOnlyList<Node>> source)
         => JsValue.Object(CollectionsBindings.NodeListProperties.Wrap(realm, NodeListPrototype(realm), new(source)));
 
-    private static void InstallFormControlAccessors(JsRealm realm, JsObject proto)
-    {
-        EventTargetBinding.DefineMethod(realm, proto, "serialize", (thisV, _) =>
-            DomWrappers.UnwrapElement(thisV) is { LocalName: "form" } form ? JsValue.String(HtmlFormControls.UrlEncodedFormData(form)) : JsValue.String(""), length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "autocompleteSuggestions", (thisV, _) =>
-            DomWrappers.UnwrapElement(thisV) is { } e ? IdlMarshal.WrapStringArray(realm, HtmlFormControls.AutocompleteSuggestions(e)) : MakeArray(realm, Array.Empty<JsValue>()), length: 0);
-    }
-
-    /// <summary>Coerce ChildNode/ParentNode varargs to host nodes: a node arg
-    /// passes through; anything else becomes a Text node (DOM §4.2.1).</summary>
-    private static List<Node> CoerceNodes(JsRealm realm, Node context, JsValue[] args)
-    {
-        var doc = context.OwnerDocument ?? context as Document ?? new Document();
-        var list = new List<Node>(args.Length);
-        foreach (var a in args)
-        {
-            list.Add(DomWrappers.UnwrapNode(a) is { } n ? n : doc.CreateTextNode(IdlMarshal.ToDomString(realm, a)));
-        }
-
-        return list;
-    }
-
-    // =====================================================================
-    //                          CharacterData
-    // =====================================================================
-    /// <summary>WebIDL <c>unsigned long</c> conversion for CharacterData offsets
-    /// (ToUint32): NaN/Infinity become 0, negatives wrap modulo 2^32. So
-    /// -0x100000000 + 2 becomes 2 (in bounds), -1 becomes 4294967295 (clamped).</summary>
-    private static long CdataOffset(JsValue v)
-    {
-        var d = JsValue.ToNumber(v);
-        if (double.IsNaN(d) || double.IsInfinity(d))
-        {
-            return 0;
-        }
-
-        return unchecked((uint)(long)Math.Truncate(d));
-    }
-
     private static void InstallCharacterData(JsRealm realm)
     {
         // CharacterData prototype inherits from Node.prototype.
         var cdProto = new JsObject(realm.NodePrototype!);
         realm.CharacterDataPrototype = cdProto;
-
-        EventTargetBinding.DefineAccessor(realm, cdProto, "nodeValue",
-            (thisV, _) => DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd ? JsValue.String(cd.Data) : JsValue.Null,
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
-                {
-                    var s = args.Length > 0 && !args[0].IsNullish ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                    cd.Data = s;
-                }
-                return JsValue.Undefined;
-            });
-        EventTargetBinding.DefineAccessor(realm, cdProto, "textContent",
-            (thisV, _) => DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd ? JsValue.String(cd.Data) : JsValue.String(""),
-            (thisV, args) =>
-            {
-                if (DomWrappers.UnwrapAs<CharacterData>(thisV) is { } cd)
-                {
-                    var s = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                    cd.Data = s;
-                }
-                return JsValue.Undefined;
-            });
 
         // CharacterData interface constructor (illegal per spec — abstract type).
         var cdCtor = new JsNativeFunction(realm, "CharacterData", 0, (_, _) =>
@@ -795,16 +553,6 @@ public static class NodeBindings
         realm.DocumentTypeConstructor = dtCtor;
         realm.GlobalObject.DefineOwnProperty("DocumentType",
             PropertyDescriptor.Data(JsValue.Object(dtCtor), writable: true, enumerable: false, configurable: true));
-    }
-
-    /// <summary>Lookup a method on a parent prototype and call it bound to
-    /// <paramref name="thisV"/>. Used when a subclass re-stamps a method that
-    /// has the same body as its parent's (purely cosmetic).</summary>
-    private static JsValue CallInherited(JsRealm realm, JsValue thisV, JsValue[] args,
-        JsObject parentProto, string name)
-    {
-        var fn = parentProto.Get(name);
-        return AbstractOperations.Call(realm.ActiveVm, fn, thisV, args);
     }
 
     /// <summary>Shared argument parsing for <c>scroll()</c>/<c>scrollTo()</c>/

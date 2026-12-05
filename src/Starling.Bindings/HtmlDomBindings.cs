@@ -156,6 +156,17 @@ internal static partial class HtmlDomBindings
         return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(realm, runtime.Realm)) : JsValue.Null;
     }
 
+    private static partial JsValue HTMLFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
+        HTMLIFrameElementContentDocument(realm, self, wrapper);
+
+    private static partial JsValue HTMLFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
+        HTMLIFrameElementContentWindow(realm, self, wrapper);
+
+    // Starling creates no nested navigable for object elements, so they have no content document.
+    private static partial JsValue HTMLObjectElementContentDocument(JsRealm realm, Element self, JsObject wrapper) => JsValue.Null;
+
+    private static partial JsValue HTMLObjectElementContentWindow(JsRealm realm, Element self, JsObject wrapper) => JsValue.Null;
+
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {
         self.Focus();

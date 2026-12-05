@@ -6,9 +6,12 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings;
 
 // The SVG members that take a DOMMatrix2DInit dictionary or a Trusted Types
-// union. The generator converts neither.
+// union, which the generator converts neither of, and the CSSOM members.
 internal static partial class SvgBindings
 {
+    private static partial JsValue SVGStyleElementSheet(JsRealm realm, SvgStyleElement self, JsObject wrapper) =>
+        CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
+
     // Starling has no Trusted Types, so the TrustedScriptURL arm of the union
     // never matches and the value converts to a string.
     private static partial JsValue GetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper) =>

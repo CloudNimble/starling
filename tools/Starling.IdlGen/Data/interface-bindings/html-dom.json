@@ -27,11 +27,12 @@
     { "interface": "HTMLDataListElement", "members": ["options"] },
     { "interface": "HTMLProgressElement", "members": ["value", "position", "labels"] },
     { "interface": "HTMLMeterElement", "members": ["labels"] },
-    { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity"] },
-    { "interface": "HTMLIFrameElement", "target": "Element", "members": ["contentDocument", "contentWindow"] },
+    { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "contentDocument", "contentWindow"] },
+    { "interface": "HTMLIFrameElement", "members": ["contentDocument", "contentWindow"] },
+    { "interface": "HTMLFrameElement", "members": ["contentDocument", "contentWindow"] },
     { "interface": "HTMLTemplateElement", "members": ["content"] },
-    { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
-    { "interface": "HTMLLinkElement", "target": "Element", "members": ["sheet"] },
+    { "interface": "HTMLStyleElement", "members": ["sheet"] },
+    { "interface": "HTMLLinkElement", "members": ["sheet"] },
     { "interface": "HTMLScriptElement", "members": ["async"] },
     { "interface": "HTMLImageElement", "members": ["naturalWidth", "naturalHeight", "complete", "currentSrc", "decode"] }
   ],
@@ -47,7 +48,7 @@
     "HTMLButtonElement.labels", "HTMLSelectElement.options", "HTMLSelectElement.add", "HTMLSelectElement.remove", "HTMLSelectElement.selectedOptions", "HTMLSelectElement.labels",
     "HTMLTextAreaElement.labels", "HTMLTextAreaElement.setRangeText", "HTMLOutputElement.labels", "HTMLFormElement.elements", "HTMLFormElement.requestSubmit", "HTMLFieldSetElement.elements",
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
-    "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLImageElement.decode"
+    "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLFrameElement.contentWindow", "HTMLFrameElement.contentDocument", "HTMLObjectElement.contentWindow", "HTMLObjectElement.contentDocument", "HTMLImageElement.decode"
   ],
   "implementedAs": {
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",

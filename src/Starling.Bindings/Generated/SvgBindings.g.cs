@@ -605,7 +605,9 @@ internal static partial class SvgBindings
 
     private static void InstallSVGStyleElement(JsRealm realm)
     {
-        IdlInterfaces.Define<SvgStyleElement>(realm, "SVGStyleElement", "SVGElement");
+        var prototype = IdlInterfaces.Define<SvgStyleElement>(realm, "SVGStyleElement", "SVGElement");
+        IdlInterfaces.Getter(realm, prototype, "sheet", thisValue =>
+            SVGStyleElementSheet(realm, IdlMarshal.Receiver<SvgStyleElement>(realm, thisValue, "SVGStyleElement", "sheet"), thisValue.AsObject));
     }
 
     private static void InstallSVGTransform(JsRealm realm)
@@ -1197,6 +1199,8 @@ internal static partial class SvgBindings
     private static partial void SetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper, JsValue value);
 
     private static partial JsValue SVGSVGElementCreateSVGTransformFromMatrix(JsRealm realm, SvgSvgElement self, JsValue[] args);
+
+    private static partial JsValue SVGStyleElementSheet(JsRealm realm, SvgStyleElement self, JsObject wrapper);
 
     private static partial JsValue SVGTransformSetMatrix(JsRealm realm, SvgTransform self, JsValue[] args);
 

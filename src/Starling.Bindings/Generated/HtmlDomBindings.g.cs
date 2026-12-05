@@ -45,6 +45,7 @@ internal static partial class HtmlDomBindings
         InstallHTMLMeterElement(realm);
         InstallHTMLObjectElement(realm);
         InstallHTMLIFrameElement(realm);
+        InstallHTMLFrameElement(realm);
         InstallHTMLTemplateElement(realm);
         InstallHTMLStyleElement(realm);
         InstallHTMLLinkElement(realm);
@@ -1118,15 +1119,28 @@ internal static partial class HtmlDomBindings
             self.SetCustomValidity(arg0);
             return JsValue.Undefined;
         });
+        IdlInterfaces.Getter(realm, prototype, "contentDocument", thisValue =>
+            HTMLObjectElementContentDocument(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLObjectElement", "contentDocument"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "contentWindow", thisValue =>
+            HTMLObjectElementContentWindow(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLObjectElement", "contentWindow"), thisValue.AsObject));
     }
 
     private static void InstallHTMLIFrameElement(JsRealm realm)
     {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLIFrameElement");
         IdlInterfaces.Getter(realm, prototype, "contentDocument", thisValue =>
-            HTMLIFrameElementContentDocument(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLIFrameElement", "contentDocument"), thisValue.AsObject));
+            HTMLIFrameElementContentDocument(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLIFrameElement", "contentDocument"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "contentWindow", thisValue =>
-            HTMLIFrameElementContentWindow(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLIFrameElement", "contentWindow"), thisValue.AsObject));
+            HTMLIFrameElementContentWindow(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLIFrameElement", "contentWindow"), thisValue.AsObject));
+    }
+
+    private static void InstallHTMLFrameElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLFrameElement");
+        IdlInterfaces.Getter(realm, prototype, "contentDocument", thisValue =>
+            HTMLFrameElementContentDocument(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFrameElement", "contentDocument"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "contentWindow", thisValue =>
+            HTMLFrameElementContentWindow(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLFrameElement", "contentWindow"), thisValue.AsObject));
     }
 
     private static void InstallHTMLTemplateElement(JsRealm realm)
@@ -1138,16 +1152,16 @@ internal static partial class HtmlDomBindings
 
     private static void InstallHTMLStyleElement(JsRealm realm)
     {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLStyleElement");
         IdlInterfaces.Getter(realm, prototype, "sheet", thisValue =>
-            HTMLStyleElementSheet(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLStyleElement", "sheet"), thisValue.AsObject));
+            HTMLStyleElementSheet(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLStyleElement", "sheet"), thisValue.AsObject));
     }
 
     private static void InstallHTMLLinkElement(JsRealm realm)
     {
-        var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLLinkElement");
         IdlInterfaces.Getter(realm, prototype, "sheet", thisValue =>
-            HTMLLinkElementSheet(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLLinkElement", "sheet"), thisValue.AsObject));
+            HTMLLinkElementSheet(realm, IdlMarshal.ElementReceiver(realm, thisValue, "HTMLLinkElement", "sheet"), thisValue.AsObject));
     }
 
     private static void InstallHTMLScriptElement(JsRealm realm)
@@ -1378,9 +1392,17 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue HTMLMeterElementLabels(JsRealm realm, Element self, JsObject wrapper);
 
+    private static partial JsValue HTMLObjectElementContentDocument(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLObjectElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
+
     private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
 

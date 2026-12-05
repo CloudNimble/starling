@@ -79,7 +79,8 @@
     "SVGAnimatedString.baseVal",
     "SVGTransform.setMatrix",
     "SVGTransformList.createSVGTransformFromMatrix",
-    "SVGSVGElement.createSVGTransformFromMatrix"
+    "SVGSVGElement.createSVGTransformFromMatrix",
+    "SVGStyleElement.sheet"
   ],
   "notImplemented": [
     "SVGAElement.download", "SVGAElement.ping", "SVGAElement.rel", "SVGAElement.relList", "SVGAElement.hreflang",
@@ -95,7 +96,7 @@
     "SVGSVGElement.getIntersectionList", "SVGSVGElement.getEnclosureList",
     "SVGSVGElement.checkIntersection", "SVGSVGElement.checkEnclosure",
     "SVGUseElement.instanceRoot", "SVGUseElement.animatedInstanceRoot",
-    "SVGStyleElement.disabled", "SVGStyleElement.sheet",
+    "SVGStyleElement.disabled",
     "SVGTextContentElement.getNumberOfChars", "SVGTextContentElement.getComputedTextLength",
     "SVGTextContentElement.getSubStringLength", "SVGTextContentElement.getStartPositionOfChar",
     "SVGTextContentElement.getEndPositionOfChar", "SVGTextContentElement.getExtentOfChar",
