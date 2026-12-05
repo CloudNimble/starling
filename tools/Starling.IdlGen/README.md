@@ -104,7 +104,7 @@ Where the member lands:
 | Static operation of an `interfaces` entry | The interface object |
 | `extensions` entry | The existing `Interface.prototype` |
 | `extensions` entry with `"target": "Element"` | `Element.prototype`. The IDL of `interface` sets the conversions. |
-| `extensions` entry for a `[Global]` interface, such as `Window` | The global object |
+| `extensions` entry for a `[Global]` interface, such as `Window` | The global object. `[LegacyUnforgeable]` does not apply. |
 | `"static.name"` in an extension's `members` | The interface object |
 | `instanceMembers` entry | The object passed to the generated `Install{Interface}(realm, prototype, implementation)`, with a captured receiver |
 
@@ -118,6 +118,12 @@ A group binds for `Window` and for dedicated workers. When an interface is
 exposed in both, a member that `[Exposed]` limits to one of them is installed
 only there. `emit` fails for a member of an exposed interface that is exposed
 in neither.
+
+`[SecureContext]` works the same way. A group does not install an interface
+marked `[SecureContext]` in a non-secure realm. A member marked directly, or
+through its partial definition or an included mixin, is installed only when
+`IdlInterfaces.IsSecureContext(realm)` is true. The generated code checks both
+guards when the group installs, so one group serves every realm.
 
 Static operations must be escape hatches. Static attributes are not
 supported.
@@ -138,6 +144,9 @@ IDL exposes on `Window`. Do not bind them in a group file or in a bridge.
 - `ARIAMixin` attributes on `ElementInternals`,
 - the `@@unscopables` object of an interface with `[Unscopable]` members,
 - the HTML element interfaces, with their parents and their tag names.
+
+A declarative member is defined only in a secure context when its interface,
+the member, its partial definition or its mixin has `[SecureContext]`.
 
 `src/Starling.Bindings/DeclarativeMembers.cs` defines them at run time. It
 skips an interface that Starling does not expose. It does not replace a
@@ -463,7 +472,8 @@ becomes an array created in the callback's realm.
 | --- | --- |
 | `[Exposed]` | Selects the `Window` and dedicated worker surfaces. A group member exposed in only one of them is installed only there. |
 | `[Global]` | Extension members and declarative members go on the global object |
-| `[LegacyUnforgeable]` | Own property of each instance, except on a `[Global]` interface |
+| `[LegacyUnforgeable]` | Own property of each instance, except on a `[Global]` interface. `WindowBinding.cs` defines `window`, `document`, `location` and `top` as own non-configurable accessors of the global object. |
+| `[SecureContext]` | On an interface: not installed in a non-secure realm. On a member, its partial or an included mixin: installed only when `IdlInterfaces.IsSecureContext(realm)` is true. Declarative members follow the same rule. |
 | `[Replaceable]` | Assignment to the read-only attribute defines an own data property on the receiver. Applies to escape-hatch attributes too. |
 | `[PutForwards]` | Assignment sets the named attribute of the current value. Applies to escape-hatch attributes too. |
 | `[SameObject]` | The getter returns its first value for each receiver on every later read |
@@ -477,8 +487,8 @@ becomes an array created in the callback's realm.
 | `[LegacyNullToEmptyString]` | Null converts to the empty string |
 | `[Reflect…]`, `[ReflectSetter]` | Declarative reflection, as above |
 
-The generator ignores `[SecureContext]`, `[CEReactions]`,
-`[LegacyFactoryFunction]` and `[LegacyWindowAlias]`.
+The generator ignores `[CEReactions]`, `[LegacyFactoryFunction]` and
+`[LegacyWindowAlias]`.
 
 Every generated operation is writable, enumerable and configurable, as Web IDL
 §3.7.7 requires. When two IDL fragments define the same attribute, the first
@@ -501,7 +511,7 @@ Each file in `Data/interface-bindings/` is one group:
 | `dom-string-list.json` | `DomStringListBindings` | `DOMStringList` |
 | `dom-tree.json` | `DomTreeBindings` | Node, element, document and character data members |
 | `element-internals.json` | `ElementInternalsBindings` | `ElementInternals`, `CustomStateSet` and `attachInternals` |
-| `events.json` | `EventsBindings` | `Event` members and the UI, pointer, keyboard, touch, page and progress events |
+| `events.json` | `EventsBindings` | `Event` members, the UI, pointer, keyboard, touch, page and progress events, and `SecurityPolicyViolationEvent` |
 | `file-api.json` | `FileApiBindings` | `FileList`, `FileReader`, drag and drop, and the clipboard |
 | `fonts.json` | `FontFaceBindings` | `FontFace`, `FontFaceSet` and `document.fonts` |
 | `form-data-event.json` | `FormDataEventBindings` | `FormDataEvent` |
