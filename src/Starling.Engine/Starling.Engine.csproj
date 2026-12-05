@@ -13,18 +13,6 @@
          sidebar footer (mirrors the InternalsVisibleTo Starling.Paint already grants). -->
   </ItemGroup>
   <ItemGroup>
-    <!-- AddStarlingEngine(IServiceCollection) registers the engine's shared
-         services (Painter, StarlingEngine, BrowserSession) for hosts that use DI. -->
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
-  </ItemGroup>
-  <ItemGroup>
-    <!-- Pure-managed legacy single-byte / CJK encodings (Rule-0 clean).
-         NU1510: .NET 10 ships an in-box copy of this assembly, but the
-         encoding provider must still be registered explicitly at startup
-         (see StarlingEngine static ctor). Suppress the prune warning. -->
-    <PackageReference Include="System.Text.Encoding.CodePages" NoWarn="NU1510" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="..\Starling.Common\Starling.Common.csproj" />
     <ProjectReference Include="..\Starling.Codecs\Starling.Codecs.csproj" />
     <ProjectReference Include="..\Starling.Url\Starling.Url.csproj" />

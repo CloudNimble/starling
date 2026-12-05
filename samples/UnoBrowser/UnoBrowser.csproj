@@ -3,7 +3,6 @@
   <PropertyGroup>
     <!-- Singular: the repository's Directory.Build.props sets TargetFramework, which overrides TargetFrameworks. -->
     <TargetFramework>net11.0-desktop</TargetFramework>
-    <LangVersion>preview</LangVersion>
     <OutputType>Exe</OutputType>
     <UnoSingleProject>true</UnoSingleProject>
     <RootNamespace>Starling.Samples.UnoBrowser</RootNamespace>

@@ -5,15 +5,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Provided transitively by the Aspire host SDK; the repo-wide global ref
-         (Directory.Build.props) would otherwise trip NU1510. -->
-    <PackageReference Remove="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Aspire.Hosting.Yarp" />
   </ItemGroup>
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UserSecretsId>d05a8b79-454f-4a74-8a5c-c50efbcf087f</UserSecretsId>

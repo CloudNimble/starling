@@ -14,9 +14,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Provided by the ASP.NET Core shared framework here; the repo-wide global
-         ref (Directory.Build.props) would otherwise trip NU1510. -->
-    <PackageReference Remove="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Grpc.AspNetCore" />
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />

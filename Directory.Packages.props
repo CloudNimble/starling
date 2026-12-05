@@ -43,14 +43,6 @@
     <!-- 10.0.8+ required transitively by Aspire.Hosting.Yarp 13.4.0 (NU1109 otherwise). -->
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
 
-    <!-- Logging is the engine's single structured-log surface. Libraries depend
-         only on the Abstractions package (ILogger + the [LoggerMessage] source
-         generator); concrete providers are registered at the host. ActivitySource
-         and Meter for StarlingTelemetry come from the net10.0 shared framework. -->
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
-    <!-- IServiceCollection + AddSingleton/AddTransient for AddStarlingEngine; the
-         engine library registers its services without pulling the full DI host. -->
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
     <!-- Console provider: only the Headless CLI host references it, to print
          engine logs to stderr on plain `dotnet run` (no OTLP endpoint). -->
     <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="10.0.14" />
@@ -59,10 +51,6 @@
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.5.0" />
 
     <PackageVersion Include="Wasmtime" Version="44.0.0" />
-
-    <!-- Legacy single-byte / CJK encodings (pure-managed; Rule-0 clean).
-         Consumed by Starling.Engine for WHATWG-table charset support. -->
-    <PackageVersion Include="System.Text.Encoding.CodePages" Version="9.0.0" />
 
     <!-- Aspire orchestration + observability (Starling.AppHost + Starling.ServiceDefaults). -->
     <!-- YARP hosting integration: serves the repo-root sites/ directory at stable

@@ -78,7 +78,7 @@ public sealed partial class StarlingEngine
         // Register the .NET base class library CodePages provider once so WHATWG legacy
         // single-byte (windows-1250…1258, ISO-8859-2…16, KOI8-*, mac*)
         // and CJK (Shift_JIS, GBK, gb18030, Big5, EUC-KR, …) labels
-        // resolve. CodePages is a pure-managed NuGet package.
+        // resolve. The provider ships with .NET but is not registered by default.
         System.Text.Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 

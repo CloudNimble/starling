@@ -1,6 +1,6 @@
 # Build and check Starling
 
-Use the SDK selected by [global.json](../global.json). Projects target .NET 10 or .NET 11 through [Directory.Build.props](../Directory.Build.props). RegExp is included in the source tree.
+Use the SDK selected by [global.json](../global.json). All projects target .NET 11 through [Directory.Build.props](../Directory.Build.props). RegExp is included in the source tree.
 
 ## Build and test
 
