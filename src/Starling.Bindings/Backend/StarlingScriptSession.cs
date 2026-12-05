@@ -45,7 +45,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _moduleLoader;
     private readonly Func<int, bool> _traverseHistory;
-    private readonly Js.Hosting.IndexedDb.IdbFactory _indexedDb;
+    private readonly Js.Hosting.IndexedDb.IdbFactory? _indexedDb;
     private readonly IDisposable _animationClock;
     private readonly ScriptSessionOptions _options;
     private readonly StarlingScriptSession? _parent;
@@ -144,7 +144,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
         MessagingBinding.Install(_runtime);
         WorkerBinding.Install(_runtime, options.Http, _document);
-        _indexedDb = IndexedDbBinding.Install(_runtime, options.WindowState);
+        // Frame windows have no storage partition of their own yet, so they get no indexedDB.
+        _indexedDb = parent is null ? IndexedDbBinding.Install(_runtime, options.WindowState) : null;
         IdleCallbackBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
@@ -929,7 +930,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
         ScriptSrcHook.Register(_runtime.Realm, null);
-        _indexedDb.Discard();
+        _indexedDb?.Discard();
         _document.CustomElementHost = null;
     }
 
