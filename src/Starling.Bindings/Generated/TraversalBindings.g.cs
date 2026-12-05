@@ -27,8 +27,8 @@ internal static partial class TraversalBindings
     private static void InstallTreeWalker(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<TreeWalker>(realm, "TreeWalker", null);
-        IdlInterfaces.Getter(realm, prototype, "root", thisValue =>
-            IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<TreeWalker>(realm, thisValue, "TreeWalker", "root").Root));
+        IdlInterfaces.Getter(realm, prototype, "root", IdlInterfaces.SameObject(thisValue =>
+            IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<TreeWalker>(realm, thisValue, "TreeWalker", "root").Root)));
         IdlInterfaces.Getter(realm, prototype, "whatToShow", thisValue =>
             JsValue.Number(unchecked((uint)IdlMarshal.Receiver<TreeWalker>(realm, thisValue, "TreeWalker", "whatToShow").WhatToShow)));
         IdlInterfaces.Getter(realm, prototype, "filter", thisValue =>
@@ -75,8 +75,8 @@ internal static partial class TraversalBindings
     private static void InstallNodeIterator(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<NodeIterator>(realm, "NodeIterator", null);
-        IdlInterfaces.Getter(realm, prototype, "root", thisValue =>
-            IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<NodeIterator>(realm, thisValue, "NodeIterator", "root").Root));
+        IdlInterfaces.Getter(realm, prototype, "root", IdlInterfaces.SameObject(thisValue =>
+            IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<NodeIterator>(realm, thisValue, "NodeIterator", "root").Root)));
         IdlInterfaces.Getter(realm, prototype, "referenceNode", thisValue =>
             IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<NodeIterator>(realm, thisValue, "NodeIterator", "referenceNode").ReferenceNode));
         IdlInterfaces.Getter(realm, prototype, "pointerBeforeReferenceNode", thisValue =>

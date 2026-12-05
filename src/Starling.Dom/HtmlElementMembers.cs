@@ -199,7 +199,7 @@ public static class HtmlElementMembers
 
         public void Focus()
         {
-            if (element.OwnerDocument is { } doc)
+            if (element.OwnerDocument is { } doc && !HtmlDialog.IsInert(element))
             {
                 doc.FocusedElement = element;
             }

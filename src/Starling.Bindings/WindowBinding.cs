@@ -343,7 +343,7 @@ public static class WindowBinding
             return JsValue.Object(CssomBinding.BuildDeclaration(realm, ComputedStyle(realm, element, pseudoElement)));
         }, isConstructor: false);
         global.DefineOwnProperty("getComputedStyle",
-            PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
+            EventTargetBinding.IdlOperationProperty(JsValue.Object(fn)));
     }
 
     // CSSOM §9 getComputedStyle steps 3 and 4: a pseudoElt that starts with a
@@ -382,7 +382,8 @@ public static class WindowBinding
 
         var location = new Hosting.WindowLocation(
             () => UrlFor(realm, doc),
-            (url, replace) => LocationNavigate(realm, doc, url, replace),
+            // Only script of the window's own origin reaches this Location: other origins get a CrossOriginLocation.
+            (url, replace) => LocationNavigate(realm, doc, url, replace, WindowProxies.OriginOf(realm)),
             () =>
             {
                 var outcome = NavigationOutcome.CrossDocument;
@@ -457,11 +458,12 @@ public static class WindowBinding
             || IFrameBinding.WindowForDocument(realm, doc) is not null;
 
     /// <summary>HTML "Location-object navigate" for <paramref name="doc"/>, whose window is
-    /// <paramref name="realm"/>. <paramref name="url"/> is absolute.</summary>
-    internal static void LocationNavigate(JsRealm realm, Document doc, string url, bool replace)
+    /// <paramref name="realm"/>. <paramref name="url"/> is absolute. <paramref name="initiator"/> is the
+    /// origin of the script that asked for the navigation.</summary>
+    internal static void LocationNavigate(JsRealm realm, Document doc, string url, bool replace, Url.Origin initiator)
     {
         if (NavigationBindings.For(doc) is not { } navigation
-            || navigation.NavigateLocation(url, replace) != NavigationOutcome.Handled)
+            || navigation.NavigateLocation(url, replace, initiator) != NavigationOutcome.Handled)
         {
             realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
         }

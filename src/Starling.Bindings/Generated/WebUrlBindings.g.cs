@@ -70,8 +70,8 @@ internal static partial class WebUrlBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "pathname").Pathname), (thisValue, value) => IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "pathname").Pathname = IdlMarshal.ToUsvString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "search", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "search").Search), (thisValue, value) => IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "search").Search = IdlMarshal.ToUsvString(realm, value));
-        IdlInterfaces.Getter(realm, prototype, "searchParams", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "searchParams").SearchParams));
+        IdlInterfaces.Getter(realm, prototype, "searchParams", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "searchParams").SearchParams)));
         IdlInterfaces.Accessor(realm, prototype, "hash", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "hash").Hash), (thisValue, value) => IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "hash").Hash = IdlMarshal.ToUsvString(realm, value));
         IdlInterfaces.Operation(realm, prototype, "toJSON", 0, (thisValue, args) =>

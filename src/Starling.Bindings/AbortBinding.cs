@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
-using Starling.Bindings.Streams;
 using Starling.Dom.Events;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
@@ -41,7 +40,7 @@ internal static class AbortBinding
         IdlInterfaces.Operation(realm, signalInterface, "timeout", 1, (_, args) =>
         {
             IdlMarshal.RequireArguments(realm, args, 1, "AbortSignal", "timeout");
-            var milliseconds = ByteStreamSupport.EnforceRangeUnsignedLongLong(realm, args[0]);
+            var milliseconds = IdlMarshal.ToUnsignedLongLongEnforceRange(realm, args[0]);
             var signal = AbortSignalObject.Create(realm);
             if (Timers.TryGetValue(realm, out var timers) && timers.Value is { } setTimeout)
             {

@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 403 of 492
-# members: 3563 of 4214
+# objects: 404 of 492
+# members: 3618 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -563,6 +563,10 @@ DOMException.VALIDATION_ERR
 DOMException.WRONG_DOCUMENT_ERR
 DOMException.prototype.code
 DOMImplementation
+DOMImplementation.prototype.createDocument
+DOMImplementation.prototype.createDocumentType
+DOMImplementation.prototype.createHTMLDocument
+DOMImplementation.prototype.hasFeature
 DOMMatrix
 DOMMatrix.fromFloat32Array
 DOMMatrix.fromFloat64Array
@@ -1260,6 +1264,8 @@ FormData.prototype.get
 FormData.prototype.getAll
 FormData.prototype.has
 FormData.prototype.set
+FormDataEvent
+FormDataEvent.prototype.formData
 HTMLAllCollection
 HTMLAllCollection.prototype.item
 HTMLAllCollection.prototype.length
@@ -1287,6 +1293,7 @@ HTMLAnchorElement.prototype.rev
 HTMLAnchorElement.prototype.search
 HTMLAnchorElement.prototype.shape
 HTMLAnchorElement.prototype.target
+HTMLAnchorElement.prototype.text
 HTMLAnchorElement.prototype.type
 HTMLAnchorElement.prototype.username
 HTMLAreaElement
@@ -1737,6 +1744,7 @@ HTMLLinkElement.prototype.blocking
 HTMLLinkElement.prototype.charset
 HTMLLinkElement.prototype.crossOrigin
 HTMLLinkElement.prototype.disabled
+HTMLLinkElement.prototype.fetchPriority
 HTMLLinkElement.prototype.href
 HTMLLinkElement.prototype.hreflang
 HTMLLinkElement.prototype.imageSizes
@@ -1751,6 +1759,7 @@ HTMLLinkElement.prototype.sizes
 HTMLLinkElement.prototype.target
 HTMLLinkElement.prototype.type
 HTMLMapElement
+HTMLMapElement.prototype.areas
 HTMLMapElement.prototype.name
 HTMLMarqueeElement
 HTMLMarqueeElement.prototype.behavior
@@ -1878,16 +1887,21 @@ HTMLProgressElement.prototype.value
 HTMLQuoteElement
 HTMLQuoteElement.prototype.cite
 HTMLScriptElement
+HTMLScriptElement.prototype.async
 HTMLScriptElement.prototype.blocking
 HTMLScriptElement.prototype.charset
 HTMLScriptElement.prototype.crossOrigin
 HTMLScriptElement.prototype.defer
 HTMLScriptElement.prototype.event
+HTMLScriptElement.prototype.fetchPriority
 HTMLScriptElement.prototype.htmlFor
 HTMLScriptElement.prototype.integrity
 HTMLScriptElement.prototype.noModule
+HTMLScriptElement.prototype.referrerPolicy
 HTMLScriptElement.prototype.src
+HTMLScriptElement.prototype.text
 HTMLScriptElement.prototype.type
+HTMLScriptElement.supports
 HTMLSelectElement
 HTMLSelectElement.prototype.add
 HTMLSelectElement.prototype.autocomplete
@@ -1916,6 +1930,9 @@ HTMLSelectElement.prototype.value
 HTMLSelectElement.prototype.willValidate
 HTMLSelectedContentElement
 HTMLSlotElement
+HTMLSlotElement.prototype.assign
+HTMLSlotElement.prototype.assignedElements
+HTMLSlotElement.prototype.assignedNodes
 HTMLSlotElement.prototype.name
 HTMLSourceElement
 HTMLSourceElement.prototype.height
@@ -1937,6 +1954,7 @@ HTMLTableCellElement.prototype.abbr
 HTMLTableCellElement.prototype.align
 HTMLTableCellElement.prototype.axis
 HTMLTableCellElement.prototype.bgColor
+HTMLTableCellElement.prototype.cellIndex
 HTMLTableCellElement.prototype.ch
 HTMLTableCellElement.prototype.chOff
 HTMLTableCellElement.prototype.colSpan
@@ -1958,28 +1976,53 @@ HTMLTableElement
 HTMLTableElement.prototype.align
 HTMLTableElement.prototype.bgColor
 HTMLTableElement.prototype.border
+HTMLTableElement.prototype.caption
 HTMLTableElement.prototype.cellPadding
 HTMLTableElement.prototype.cellSpacing
+HTMLTableElement.prototype.createCaption
+HTMLTableElement.prototype.createTBody
+HTMLTableElement.prototype.createTFoot
+HTMLTableElement.prototype.createTHead
+HTMLTableElement.prototype.deleteCaption
+HTMLTableElement.prototype.deleteRow
+HTMLTableElement.prototype.deleteTFoot
+HTMLTableElement.prototype.deleteTHead
 HTMLTableElement.prototype.frame
+HTMLTableElement.prototype.insertRow
+HTMLTableElement.prototype.rows
 HTMLTableElement.prototype.rules
 HTMLTableElement.prototype.summary
+HTMLTableElement.prototype.tBodies
+HTMLTableElement.prototype.tFoot
+HTMLTableElement.prototype.tHead
 HTMLTableElement.prototype.width
 HTMLTableRowElement
 HTMLTableRowElement.prototype.align
 HTMLTableRowElement.prototype.bgColor
+HTMLTableRowElement.prototype.cells
 HTMLTableRowElement.prototype.ch
 HTMLTableRowElement.prototype.chOff
+HTMLTableRowElement.prototype.deleteCell
+HTMLTableRowElement.prototype.insertCell
+HTMLTableRowElement.prototype.rowIndex
+HTMLTableRowElement.prototype.sectionRowIndex
 HTMLTableRowElement.prototype.vAlign
 HTMLTableSectionElement
 HTMLTableSectionElement.prototype.align
 HTMLTableSectionElement.prototype.ch
 HTMLTableSectionElement.prototype.chOff
+HTMLTableSectionElement.prototype.deleteRow
+HTMLTableSectionElement.prototype.insertRow
+HTMLTableSectionElement.prototype.rows
 HTMLTableSectionElement.prototype.vAlign
 HTMLTemplateElement
+HTMLTemplateElement.prototype.content
 HTMLTemplateElement.prototype.shadowRootClonable
 HTMLTemplateElement.prototype.shadowRootCustomElementRegistry
 HTMLTemplateElement.prototype.shadowRootDelegatesFocus
+HTMLTemplateElement.prototype.shadowRootMode
 HTMLTemplateElement.prototype.shadowRootSerializable
+HTMLTemplateElement.prototype.shadowRootSlotAssignment
 HTMLTextAreaElement
 HTMLTextAreaElement.prototype.autocomplete
 HTMLTextAreaElement.prototype.checkValidity
@@ -2014,6 +2057,7 @@ HTMLTextAreaElement.prototype.wrap
 HTMLTimeElement
 HTMLTimeElement.prototype.dateTime
 HTMLTitleElement
+HTMLTitleElement.prototype.text
 HTMLTrackElement
 HTMLTrackElement.ERROR
 HTMLTrackElement.LOADED
@@ -3408,6 +3452,7 @@ Selection.prototype.setBaseAndExtent
 Selection.prototype.setPosition
 Selection.prototype.type
 ShadowRoot
+ShadowRoot.prototype.activeElement
 ShadowRoot.prototype.adoptedStyleSheets
 ShadowRoot.prototype.clonable
 ShadowRoot.prototype.delegatesFocus
@@ -3421,6 +3466,7 @@ ShadowRoot.prototype.onslotchange
 ShadowRoot.prototype.serializable
 ShadowRoot.prototype.setHTMLUnsafe
 ShadowRoot.prototype.slotAssignment
+ShadowRoot.prototype.styleSheets
 StaticRange
 Storage
 Storage.prototype.clear
@@ -3430,6 +3476,12 @@ Storage.prototype.length
 Storage.prototype.removeItem
 Storage.prototype.setItem
 StorageEvent
+StorageEvent.prototype.initStorageEvent
+StorageEvent.prototype.key
+StorageEvent.prototype.newValue
+StorageEvent.prototype.oldValue
+StorageEvent.prototype.storageArea
+StorageEvent.prototype.url
 StorageManager
 StorageManager.prototype.persist
 StorageManager.prototype.persisted
@@ -3493,6 +3545,8 @@ TextEncoderStream.prototype.encoding
 TextEncoderStream.prototype.readable
 TextEncoderStream.prototype.writable
 TextEvent
+TextEvent.prototype.data
+TextEvent.prototype.initTextEvent
 TextMetrics
 TextMetrics.prototype.actualBoundingBoxAscent
 TextMetrics.prototype.actualBoundingBoxDescent
@@ -3959,6 +4013,7 @@ console.count
 console.countReset
 console.debug
 console.dir
+console.dirxml
 console.error
 console.group
 console.groupCollapsed
@@ -3968,5 +4023,6 @@ console.log
 console.table
 console.time
 console.timeEnd
+console.timeLog
 console.trace
 console.warn

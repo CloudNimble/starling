@@ -13,7 +13,7 @@ internal static class RenderingAttributes
         // Selector matching and the cascade.
         "class", "id", "style", "lang", "dir", "hidden", "open", "contenteditable",
         "href", "type", "value", "checked", "selected", "disabled", "readonly", "required",
-        "placeholder", "indeterminate", "multiple", "name",
+        "placeholder", "indeterminate", "multiple", "name", "pattern", "minlength", "step", "form",
 
         // Intrinsic size and painted content of replaced elements, controls and list items.
         "src", "srcset", "sizes", "width", "height", "alt", "title", "aria-label", "size", "start",

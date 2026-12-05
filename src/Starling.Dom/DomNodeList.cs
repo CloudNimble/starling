@@ -3,10 +3,16 @@ namespace Starling.Dom;
 
 public class DomNodeList(Func<IReadOnlyList<Node>> source)
 {
-    public IReadOnlyList<Node> Items => source();
-    public int Length => Items.Count;
+    protected DomNodeList()
+        : this(static () => [])
+    {
+    }
 
-    public Node? Item(int index)
+    public virtual IReadOnlyList<Node> Items => source();
+
+    public virtual int Length => Items.Count;
+
+    public virtual Node? Item(int index)
     {
         var items = Items;
         return (uint)index < (uint)items.Count ? items[index] : null;

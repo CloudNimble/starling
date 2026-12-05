@@ -192,14 +192,14 @@ internal static partial class GeometryBindings
         {
             return DOMQuadStaticFromQuad(realm, args);
         });
-        IdlInterfaces.Getter(realm, prototype, "p1", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p1").P1));
-        IdlInterfaces.Getter(realm, prototype, "p2", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p2").P2));
-        IdlInterfaces.Getter(realm, prototype, "p3", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p3").P3));
-        IdlInterfaces.Getter(realm, prototype, "p4", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p4").P4));
+        IdlInterfaces.Getter(realm, prototype, "p1", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p1").P1)));
+        IdlInterfaces.Getter(realm, prototype, "p2", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p2").P2)));
+        IdlInterfaces.Getter(realm, prototype, "p3", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p3").P3)));
+        IdlInterfaces.Getter(realm, prototype, "p4", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "p4").P4)));
         IdlInterfaces.Operation(realm, prototype, "getBounds", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<DomQuad>(realm, thisValue, "DOMQuad", "getBounds");

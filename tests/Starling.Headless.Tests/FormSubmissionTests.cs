@@ -128,8 +128,53 @@ public sealed class FormSubmissionTests
         var mail = Loaded(await driver.OpenAsync(Page("m.html", Form("<form action='mailto:a@b.test'><button>Mail</button></form>")), CancellationToken.None));
         var mailResult = await driver.ActivateAsync(RowOf(mail, AccessibilityRole.Button, "Mail"), CancellationToken.None);
 
-        dialogResult.Should().Be(new DriveResult.Failed("Form not sent: dialog forms are not supported."));
+        dialogResult.Should().Be(new DriveResult.Failed("Form not sent: the form has no dialog to close."));
         mailResult.Should().Be(new DriveResult.Failed("Form not sent: cannot submit to mailto: URLs."));
+    }
+
+    [TestMethod]
+    public async Task A_formdata_listener_changes_the_submitted_entries()
+    {
+        var results = Page("results.html", "<!doctype html><title>Results</title>");
+        var url = Page("f.html", """
+            <!doctype html><title>Search</title>
+            <form id=f action="results.html">
+              <input name="q" aria-label="Query" value="cats">
+              <input name="drop" aria-label="Drop" value="x">
+              <button>Search</button>
+            </form>
+            <script>
+            document.getElementById('f').addEventListener('formdata', function (e) {
+              e.formData.delete('drop');
+              e.formData.append('extra', '1');
+            });
+            </script>
+            """);
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(url, CancellationToken.None));
+
+        var after = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Search"), CancellationToken.None));
+
+        after.Url.Should().Be(results + "?q=cats&extra=1");
+    }
+
+    [TestMethod]
+    public async Task A_dialog_form_inside_an_open_dialog_closes_it_with_the_submitter_value()
+    {
+        using var driver = NewDriver();
+        var first = Loaded(await driver.OpenAsync(Page("o.html", Form("""
+            <dialog id=d open><form method=dialog><button value=yes>Close</button></form></dialog>
+            <p id=out>none</p>
+            <script>
+            var d = document.getElementById('d');
+            d.addEventListener('close', function () { document.getElementById('out').textContent = 'closed:' + d.returnValue; });
+            </script>
+            """)), CancellationToken.None));
+
+        var closed = Loaded(await driver.ActivateAsync(RowOf(first, AccessibilityRole.Button, "Close"), CancellationToken.None));
+
+        closed.Rows.Should().NotContain(r => r.Role == AccessibilityRole.Button && r.Name == "Close");
+        Paragraphs(closed).Should().Equal("closed:yes");
     }
 
     private async Task<PageOutline> SubmitAsync(string form)

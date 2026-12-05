@@ -5,6 +5,51 @@ namespace Starling.Dom.Tests;
 [TestClass]
 public class DomTreeTests
 {
+    // Walking the moved subtree on each append visits 2 * 10^10 nodes for
+    // this chain. Skipping a subtree already in the document visits none.
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-adopt", "4.2.3")]
+    public void Wrapping_a_deep_chain_in_a_parent_does_not_walk_the_chain()
+    {
+        const int depth = 200_000;
+        var doc = new Document();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var chain = doc.CreateElement("b");
+        var leaf = chain;
+        for (var i = 1; i < depth; i++)
+        {
+            var parent = doc.CreateElement("b");
+            parent.AppendChild(chain);
+            chain = parent;
+        }
+
+        doc.AppendChild(chain);
+        clock.Stop();
+
+        leaf.OwnerDocument.Should().BeSameAs(doc);
+        leaf.IsConnected.Should().BeTrue();
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-node-adopt", "4.2.3")]
+    public void Appending_a_subtree_from_another_document_adopts_every_node()
+    {
+        var source = new Document();
+        var target = new Document();
+        var outer = source.CreateElement("div");
+        var inner = source.CreateElement("span");
+        var text = source.CreateText("t");
+        outer.AppendChild(inner);
+        inner.AppendChild(text);
+
+        target.AppendChild(outer);
+
+        outer.OwnerDocument.Should().BeSameAs(target);
+        inner.OwnerDocument.Should().BeSameAs(target);
+        text.OwnerDocument.Should().BeSameAs(target);
+    }
+
     [TestMethod]
     public void AppendChild_sets_parent_and_owner_document()
     {

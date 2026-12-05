@@ -306,14 +306,9 @@ public class Element : Node
             }
 
             _inputValue = value;
-            OnTreeMutated();
-            // The synthesized label box reads InputValue, but unlike an attribute
-            // write this is not a DOM mutation, so the incremental layout session
-            // would drain an empty batch and reuse the stale input box (the typed
-            // text never repaints). Record a layout mutation so the reconciler
-            // rebuilds this element's box subtree — or falls back to a full
-            // rebuild — and the new value reaches the box tree.
-            OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+            // Not a DOM mutation, but the value restyles value pseudo-classes and
+            // the synthesized label box reads it.
+            NoteStatePseudoClassChange(ElementStatePseudoClass.FormValue);
         }
     }
 
@@ -546,6 +541,10 @@ public class Element : Node
         AttributeChangedSteps(attribute);
         SlotChangeSignals.AttributeChanged(this, attribute.Namespace, attribute.LocalName);
 
+        // DOM "change an attribute" handles a set to the same value like any
+        // other change. Rendering cannot change, so invalidation skips it.
+        var changed = oldValue is null || !ReferenceEquals(attribute.OwnerElement, this)
+            || !string.Equals(attribute.Value, oldValue, StringComparison.Ordinal);
         if (OwnerDocument is { } d)
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
@@ -562,20 +561,23 @@ public class Element : Node
                 d.NoteEventHandlerAttribute(this, attribute.LocalName);
             }
 
-            if (attrName == "style")
+            if (changed)
             {
-                d.NoteInlineStyleWrite(this);
-            }
-            else
-            {
-                d.NoteAttributeWrite(this, attribute, oldValue);
+                if (attrName == "style")
+                {
+                    d.NoteInlineStyleWrite(this);
+                }
+                else
+                {
+                    d.NoteAttributeWrite(this, attribute, oldValue);
+                }
             }
 
             d.NoteAttributeMutation(attrName);
             // Observers and live collections see every attribute write. Layout and frames
             // only see the ones that can change what is rendered.
             d.BumpMutationVersion();
-            if (d.AttributeAffectsRendering(this, attrName))
+            if (changed && d.AttributeAffectsRendering(this, attrName))
             {
                 d.BumpLayoutInvalidationVersion();
                 d.BumpRenderInvalidationVersion();
@@ -584,14 +586,14 @@ public class Element : Node
 
             // DOM §4.2.2.1 and §4.2.2.2: a slottable's `slot` and a slot's
             // `name` decide which slot renders which child of the host.
-            if (attrName == "slot")
+            if (changed && attrName == "slot")
             {
                 if (ParentNode is Element { ShadowRoot: not null } shadowHost)
                 {
                     d.RecordSlotAssignmentChange(shadowHost);
                 }
             }
-            else if (attrName == "name" && FlatTree.IsSlotElement(this) && GetRootNode(default) is ShadowRoot shadow)
+            else if (changed && attrName == "name" && FlatTree.IsSlotElement(this) && GetRootNode(default) is ShadowRoot shadow)
             {
                 d.RecordSlotAssignmentChange(shadow.Host);
             }

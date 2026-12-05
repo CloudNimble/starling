@@ -105,8 +105,8 @@ internal static partial class FileApiBindings
             IdlMarshal.WrapString(IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "dropEffect").DropEffect), (thisValue, value) => IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "dropEffect").DropEffect = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Accessor(realm, prototype, "effectAllowed", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "effectAllowed").EffectAllowed), (thisValue, value) => IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "effectAllowed").EffectAllowed = IdlMarshal.ToDomString(realm, value));
-        IdlInterfaces.Getter(realm, prototype, "items", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "items").Items));
+        IdlInterfaces.Getter(realm, prototype, "items", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "items").Items)));
         IdlInterfaces.Operation(realm, prototype, "setDragImage", 3, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "setDragImage");
@@ -143,8 +143,8 @@ internal static partial class FileApiBindings
             self.ClearData(arg0);
             return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "files", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "files").Files));
+        IdlInterfaces.Getter(realm, prototype, "files", IdlInterfaces.SameObject(thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<DataTransfer>(realm, thisValue, "DataTransfer", "files").Files)));
     }
 
     private static void InstallDataTransferItemList(JsRealm realm)

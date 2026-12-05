@@ -1093,7 +1093,7 @@ public sealed class LogicalMappingTests
     [SpecFact]
     public void Border_inline_width_shorthand_maps_to_left_and_right_in_horizontal_tb_ltr()
     {
-        var style = Compute("writing-mode: horizontal-tb; direction: ltr; border-inline-width: 3px 5px;");
+        var style = Compute("writing-mode: horizontal-tb; direction: ltr; border-style: solid; border-inline-width: 3px 5px;");
         style.GetLength(PropertyId.BorderLeftWidth).Should().Be(new CssLength(3, CssLengthUnit.Px));
         style.GetLength(PropertyId.BorderRightWidth).Should().Be(new CssLength(5, CssLengthUnit.Px));
     }
@@ -1106,7 +1106,7 @@ public sealed class LogicalMappingTests
     [SpecFact]
     public void Border_block_width_shorthand_maps_to_top_and_bottom_in_horizontal_tb()
     {
-        var style = Compute("writing-mode: horizontal-tb; border-block-width: 3px 5px;");
+        var style = Compute("writing-mode: horizontal-tb; border-style: solid; border-block-width: 3px 5px;");
         style.GetLength(PropertyId.BorderTopWidth).Should().Be(new CssLength(3, CssLengthUnit.Px));
         style.GetLength(PropertyId.BorderBottomWidth).Should().Be(new CssLength(5, CssLengthUnit.Px));
     }

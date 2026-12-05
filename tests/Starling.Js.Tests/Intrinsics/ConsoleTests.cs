@@ -8,7 +8,7 @@ namespace Starling.Js.Tests.Intrinsics;
 public class ConsoleTests
 {
     [TestMethod]
-    public void Console_is_registered_as_non_enumerable_global_with_builtin_methods()
+    public void Console_is_a_non_enumerable_global_with_enumerable_operations()
     {
         var rt = new JsRuntime();
         var console = rt.GetGlobal("console");
@@ -25,7 +25,7 @@ public class ConsoleTests
             var desc = console.AsObject.GetOwnPropertyDescriptor(name);
             desc.Should().NotBeNull(name);
             desc!.Value.Writable.Should().BeTrue(name);
-            desc.Value.Enumerable.Should().BeFalse(name);
+            desc.Value.Enumerable.Should().BeTrue(name);
             desc.Value.Configurable.Should().BeTrue(name);
             desc.Value.Value.IsObject.Should().BeTrue(name);
         }

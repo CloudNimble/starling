@@ -15,6 +15,58 @@ namespace Starling.Bindings.Tests;
 [TestClass]
 public sealed class MutationObserverTests
 {
+    [SpecFact]
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-setproperty", "6.7")]
+    public void Style_declarations_that_change_nothing_queue_no_record()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var element = document.createElement('p');
+            element.style.color = 'red';
+            var records = [];
+            new MutationObserver(function (list) {
+                list.forEach(function (r) { records.push(r.oldValue); });
+                log(records.join('|'));
+            }).observe(element, { attributes: true, attributeOldValue: true });
+            element.style.color = 'red';
+            element.style.removeProperty('width');
+            element.style.cssText = element.style.cssText;
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("color: red");
+    }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#concept-element-attributes-change", "4.9")]
+    public void Setting_an_attribute_to_its_value_queues_a_record_and_a_reaction()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var calls = [];
+            customElements.define('x-same', class extends HTMLElement {
+                static observedAttributes = ['a'];
+                attributeChangedCallback(name, oldValue, newValue) { calls.push(oldValue + '>' + newValue); }
+            });
+            var element = document.createElement('x-same');
+            element.setAttribute('a', 'v');
+            var records = [];
+            new MutationObserver(function (list) {
+                list.forEach(function (r) { records.push(r.attributeName + ':' + r.oldValue); });
+                log(records.join());
+                log(calls.join());
+            }).observe(element, { attributes: true, attributeOldValue: true });
+            element.setAttribute('a', 'v');
+            element.getAttributeNode('a').value = 'v';
+            element.setAttributeNS(null, 'a', 'v');
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("a:v,a:v,a:v", "null>v,v>v,v>v,v>v");
+    }
+
     [TestMethod]
     public void Constructor_is_installed_globally_with_correct_name()
     {

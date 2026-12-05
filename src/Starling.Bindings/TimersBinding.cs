@@ -98,7 +98,7 @@ public static class TimersBinding
     private static void DefineGlobal(JsRealm realm, string name, JsNativeFunction fn)
     {
         realm.GlobalObject.DefineOwnProperty(name,
-            PropertyDescriptor.Data(JsValue.Object(fn), writable: true, enumerable: false, configurable: true));
+            EventTargetBinding.IdlOperationProperty(JsValue.Object(fn)));
     }
 
     // Web IDL conversions for (TimerHandler handler, optional long timeout = 0, any... arguments).
