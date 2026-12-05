@@ -53,6 +53,10 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly IDisposable _animationClock;
     private readonly ScriptSessionOptions _options;
     private readonly StarlingScriptSession? _parent;
+
+    // HTML "scripting is disabled": the document's flags are fixed when it is created,
+    // and a session serves one document.
+    private readonly bool _scriptingDisabled;
     private readonly List<StarlingScriptSession> _frames = [];
     private readonly Lock _frameLoadLock = new();
     private readonly List<Task> _frameFetches = [];
@@ -87,6 +91,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _options = options;
         _parent = parent;
         _document = options.Document;
+        _scriptingDisabled = DocumentSandboxing.ScriptingDisabled(_document);
         _baseUrl = options.BaseUrl;
         _fetcher = options.Fetcher;
         _loggerFactory = options.LoggerFactory ?? NullLoggerFactory.Instance;
@@ -169,7 +174,13 @@ internal sealed class StarlingScriptSession : IScriptSession
             _loggerFactory, _runtime, _baseUrl,
             (url, cors, token) => _fetcher(url, cors, token),
             RunModuleScriptAsync);
-        ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
+        ScriptSrcHook.Register(_runtime.Realm, script =>
+        {
+            if (!_scriptingDisabled)
+            {
+                _dynamicRunner.OnSrcSet(script);
+            }
+        });
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
         _moduleHost = new StarlingModuleHost(
@@ -198,7 +209,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             Document = context.Document,
             BaseUrl = url,
             LayoutHost = null,
-            WindowState = _options.WindowState.ForFrame(context.DocumentUrl),
+            WindowState = _options.WindowState.ForFrame(context.Context),
             ViewportWidth = width,
             ViewportHeight = height,
             CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
@@ -361,14 +372,14 @@ internal sealed class StarlingScriptSession : IScriptSession
         },
         RunBlockingExternalScript = script =>
         {
-            if (IsClassicJavascriptType(script))
+            if (!_scriptingDisabled && IsClassicJavascriptType(script))
             {
                 CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
             }
         },
         QueueExternalScript = script =>
         {
-            if (IsClassicJavascriptType(script))
+            if (!_scriptingDisabled && IsClassicJavascriptType(script))
             {
                 _dynamicRunner.EnqueueParserInserted(script);
             }
@@ -413,6 +424,12 @@ internal sealed class StarlingScriptSession : IScriptSession
     public void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false)
     {
         ArgumentNullException.ThrowIfNull(source);
+        // HTML "run a classic script": a script does not run while scripting is disabled.
+        if (_scriptingDisabled)
+        {
+            return;
+        }
+
         // Per-script span so `STARLING_DIAG_TRACE=1` reveals which inline tag
         // or external URL is responsible for the run_scripts wall time. The
         // label is the source url (or "<inline>") set by the engine.
@@ -512,6 +529,10 @@ internal sealed class StarlingScriptSession : IScriptSession
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(element);
         ct.ThrowIfCancellationRequested();
+        if (_scriptingDisabled)
+        {
+            return;
+        }
 
         // Entry modules with a real URL load from that URL; an inline module
         // (url == baseUrl with source provided) is registered under a synthetic
@@ -910,7 +931,9 @@ internal sealed class StarlingScriptSession : IScriptSession
         // HTML §4.12.1 "prepare the script element" step 1: a started script
         // (parser batch, fragment parser, or an earlier insertion) never runs
         // again.
-        if (script.ScriptAlreadyStarted)
+        // HTML "prepare the script element": a script of a document whose scripting is
+        // disabled is neither fetched nor run.
+        if (script.ScriptAlreadyStarted || _scriptingDisabled)
         {
             return;
         }

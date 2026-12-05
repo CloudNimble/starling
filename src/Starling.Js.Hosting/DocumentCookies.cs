@@ -20,16 +20,37 @@ public static class DocumentCookies
 
     extension(Document document)
     {
+        /// <summary>HTML <c>document.cookie</c>. A cookie-averse document reads the empty
+        /// string and ignores writes. Any other document whose origin is opaque, which only a
+        /// sandbox gives an http(s) document, throws <c>SecurityError</c>.</summary>
         public string Cookie
         {
-            get => Jars.TryGetValue(document, out var jar) && CookieUrl(document) is { } url ? jar.BuildNonHttpCookieString(url) : "";
+            get
+            {
+                if (!Jars.TryGetValue(document, out var jar) || CookieUrl(document) is not { } url)
+                {
+                    return "";
+                }
+
+                ThrowIfOpaque(document);
+                return jar.BuildNonHttpCookieString(url);
+            }
             set
             {
                 if (Jars.TryGetValue(document, out var jar) && CookieUrl(document) is { } url)
                 {
+                    ThrowIfOpaque(document);
                     jar.StoreFromNonHttpApi(url, value);
                 }
             }
+        }
+    }
+
+    private static void ThrowIfOpaque(Document document)
+    {
+        if (document.SandboxedOrigin is not null)
+        {
+            throw DomException.Create("SecurityError", "The document is sandboxed and lacks the 'allow-same-origin' flag.");
         }
     }
 
