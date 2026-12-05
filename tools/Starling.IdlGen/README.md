@@ -176,8 +176,9 @@ Rules for each kind:
     document's URL,
   - the `meter` values, `option.label` and `option.value`, and `autocomplete`
     on input, select and textarea,
-  - `width` and `height` of `img`, `input` and `canvas`, `input.size` and
-    `iframe.srcdoc`,
+  - `width` and `height` of `img`, `input` and `canvas`, and `input.size`,
+  - `iframe.srcdoc` and `script.src`, which pass the Trusted Types sink check
+    before the attribute changes,
   - `popoverTargetElement` on button and input, which reflects
     `popovertarget`,
   - `commandForElement` on button, which reflects `commandfor`,
@@ -190,8 +191,9 @@ Rules for each kind:
 - An enumerated row can name a `[ReflectSetter]` attribute. The row then
   supplies the getter.
 - Not generated: other attributes with `[ReflectSetter]`, enumerated attributes
-  without a row, reflected types without a rule, and the four legacy touch
-  handlers. A user agent without touch input does not expose those handlers.
+  without a row, reflected types without a rule, reflected Trusted Types unions
+  without an own call, and the four legacy touch handlers. A user agent
+  without touch input does not expose those handlers.
 
 ### Add an enumerated attribute
 
@@ -227,6 +229,9 @@ The generator writes the property, the receiver check and the required
 argument count check. The escape hatch gets the converted arguments when the
 operation has one overload and every argument converts. Otherwise it gets the
 raw `JsValue[]` and converts the arguments itself.
+
+On an `eventTargets` interface, the argument count error names only the
+member. This holds for typed members and raw-argument escape hatches alike.
 
 | Key in `escapeHatches` | Partial method to write |
 | --- | --- |
@@ -425,7 +430,8 @@ Arguments and attribute setters:
 | `AllowSharedBufferSource`, `[AllowShared] Uint8Array` | `ReadOnlySpan<byte>`, `Span<byte>` |
 | Variadic `DOMString` | `string[]` |
 | Variadic `(Node or DOMString)` on an `eventTargets` interface | `List<Node>` |
-| A union of Trusted Types and one string type | The trusted value's own data, or the string conversion |
+| A non-nullable union: `TrustedHTML` with `DOMString` or `[LegacyNullToEmptyString] DOMString`, `TrustedScript` with `DOMString`, or `TrustedScriptURL` with `USVString` | `TrustedTypeSinks.Html`, `HtmlNullAsEmpty`, `Script` or `ScriptUrl`, with the sink name `"{Interface} {member}"`. The result is the trusted value's own data, or the string after the Trusted Types check. |
+| Any other union with a Trusted Type | No conversion. `emit` asks for an escape hatch. |
 
 Results and attribute getters:
 
@@ -450,10 +456,11 @@ enum with Pascal-case values. Its setter ignores unknown strings. Enumeration
 arguments have no conversion.
 
 Union types lose each member interface that has no implementation type. A
-union with one member left becomes that member. Trusted Types setters use this
-rule. A setter typed `(TrustedHTML or DOMString)` takes a C# `string`. The
-generated code passes a `TrustedHTML` value's own data, never its script
-`toString`.
+union with one member left becomes that member. Trusted Types unions do not
+use this rule. A setter typed `(TrustedHTML or DOMString)` takes a C# `string`
+that passed the sink check. That string is a `TrustedHTML` value's own data,
+never its script `toString`, or the string the check returned. When the check
+refuses a string, it throws `TypeError` before the setter runs.
 
 Overloads register one operation with the shortest required argument count.
 One overload shape is generated, as in `FormData.append`. A two-argument
@@ -566,5 +573,10 @@ Notes on some groups:
 - `History` binds `length` and `scrollRestoration` to `SessionHistory`. Its
   six other members are escape hatches for structured cloning, state identity
   and `popstate` delivery.
+- `Element.setAttribute` and `setAttributeNS` are raw-argument escape hatches.
+  Their Trusted Types check depends on the attribute name.
+  `Node.nodeValue`, `Node.textContent`, `Attr.value`, `HTMLScriptElement.text`,
+  `setAttributeNode`, `setAttributeNodeNS`, `setNamedItem` and `setNamedItemNS`
+  are escape hatches for the same check.
 - `IdleDeadline` binds to `IdleDeadline` in `Starling.Common`. The two `Window`
   operations are escape hatches that reach the session's event loop.
