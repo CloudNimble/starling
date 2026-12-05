@@ -11,7 +11,7 @@
     { "interface": "Document", "members": ["implementation", "createElement", "createElementNS", "createAttribute", "createAttributeNS", "createCDATASection", "createEvent", "adoptNode", "importNode", "head", "body", "activeElement", "title", "URL", "documentURI", "domain", "referrer", "lastModified", "dir", "location", "defaultView", "characterSet", "charset", "inputEncoding", "readyState", "compatMode", "hidden", "visibilityState", "hasFocus", "styleSheets", "getAnimations", "images", "forms", "scripts", "embeds", "plugins", "links", "anchors", "getElementsByName", "scrollingElement", "elementFromPoint", "elementsFromPoint", "applets", "all", "clear", "captureEvents", "releaseEvents", "execCommand", "queryCommandEnabled", "queryCommandIndeterm", "queryCommandState", "queryCommandSupported", "queryCommandValue"] },
     { "interface": "Element", "members": ["cloneNode", "innerHTML", "outerHTML", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "getAttributeNode", "getAttributeNodeNS", "setAttributeNode", "setAttributeNodeNS", "removeAttributeNode", "getBoundingClientRect", "getClientRects", "checkVisibility", "clientTop", "clientLeft", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft", "scroll", "scrollTo", "scrollBy", "scrollIntoView", "computedStyleMap", "animate", "getAnimations"] },
     { "interface": "ShadowRoot", "members": ["mode", "delegatesFocus", "slotAssignment", "clonable", "serializable", "host", "innerHTML"] },
-    { "interface": "HTMLElement", "members": ["click", "focus", "blur", "translate", "draggable", "spellcheck", "autocorrect", "writingSuggestions", "autocapitalize", "innerText", "outerText", "style", "attributeStyleMap", "dataset", "offsetParent", "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "contentEditable", "isContentEditable"] },
+    { "interface": "HTMLElement", "members": ["click", "focus", "blur", "translate", "draggable", "spellcheck", "autocorrect", "writingSuggestions", "autocapitalize", "innerText", "outerText", "style", "attributeStyleMap", "dataset", "offsetParent", "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "contentEditable", "isContentEditable", "accessKeyLabel"] },
     { "interface": "SVGElement", "members": ["focus", "blur", "style", "attributeStyleMap", "dataset"] },
     { "interface": "MathMLElement", "members": ["focus", "blur", "style", "attributeStyleMap", "dataset"] },
     { "interface": "HTMLInputElement", "members": ["checked", "form", "indeterminate", "list", "value", "valueAsDate", "valueAsNumber", "stepUp", "stepDown", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "labels", "select", "selectionStart", "selectionEnd", "selectionDirection", "setRangeText", "setSelectionRange", "showPicker"] },
@@ -30,7 +30,7 @@
     { "interface": "HTMLObjectElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity"] },
     { "interface": "HTMLIFrameElement", "target": "Element", "members": ["contentDocument", "contentWindow"] },
     { "interface": "HTMLTemplateElement", "members": ["content"] },
-    { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
+    { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet", "disabled"] },
     { "interface": "HTMLLinkElement", "target": "Element", "members": ["sheet"] },
     { "interface": "HTMLScriptElement", "members": ["async"] },
     { "interface": "HTMLImageElement", "members": ["naturalWidth", "naturalHeight", "complete", "currentSrc", "decode"] }
@@ -47,7 +47,7 @@
     "HTMLButtonElement.labels", "HTMLSelectElement.options", "HTMLSelectElement.add", "HTMLSelectElement.remove", "HTMLSelectElement.selectedOptions", "HTMLSelectElement.labels",
     "HTMLTextAreaElement.labels", "HTMLTextAreaElement.setRangeText", "HTMLOutputElement.labels", "HTMLFormElement.elements", "HTMLFormElement.requestSubmit", "HTMLFieldSetElement.elements",
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
-    "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLImageElement.decode"
+    "HTMLStyleElement.sheet", "HTMLStyleElement.disabled", "HTMLElement.accessKeyLabel", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLImageElement.decode"
   ],
   "implementedAs": {
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",

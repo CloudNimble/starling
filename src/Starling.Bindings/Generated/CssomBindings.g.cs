@@ -264,6 +264,8 @@ internal static partial class CssomBindings
         var prototype = IdlInterfaces.Define<CssomMediaRule>(realm, "CSSMediaRule", "CSSConditionRule");
         IdlInterfaces.Accessor(realm, prototype, "media", IdlInterfaces.SameObject(thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media)), (thisValue, value) => IdlInterfaces.PutForwards(realm, IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "media").Media), "mediaText", value));
+        IdlInterfaces.Getter(realm, prototype, "matches", thisValue =>
+            CSSMediaRuleMatches(realm, IdlMarshal.Receiver<CssomMediaRule>(realm, thisValue, "CSSMediaRule", "matches"), thisValue.AsObject));
     }
 
     private static void InstallCSSSupportsRule(JsRealm realm)
@@ -648,6 +650,8 @@ internal static partial class CssomBindings
     private static partial JsValue CSSStyleSheetAddRule(JsRealm realm, CssomStyleSheet self, JsObject wrapper, string @selector, string @style, int? @index);
 
     private static partial Func<CssomStyleSheet> ConstructCSSStyleSheet(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue CSSMediaRuleMatches(JsRealm realm, CssomMediaRule self, JsObject wrapper);
 
     private static partial JsValue CSSLayerStatementRuleNameList(JsRealm realm, CssomLayerStatementRule self, JsObject wrapper);
 

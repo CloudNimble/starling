@@ -36,6 +36,24 @@ public sealed class HtmlElementMemberTests
     }
 
     [SpecFact]
+    [Spec("html", Html + "input.html#dom-input-colorspace", "4.10.5 The input element")]
+    [Spec("html", Html + "interaction.html#dom-accesskeylabel", "6.7.2 The accessKey attribute")]
+    public void Input_color_space_is_limited_to_known_values_and_access_key_label_is_empty()
+    {
+        Run("""
+            var input = document.createElement('input');
+            log(input.colorSpace);
+            input.setAttribute('colorspace', 'DISPLAY-P3');
+            log(input.colorSpace);
+            input.colorSpace = 'bogus';
+            log(input.getAttribute('colorspace') + ' ' + input.colorSpace);
+            var b = document.createElement('button');
+            b.accessKey = 'k';
+            log(JSON.stringify(b.accessKeyLabel) + ' ' + has(HTMLElement.prototype, 'accessKeyLabel'));
+            """).Should().Equal("limited-srgb", "display-p3", "bogus limited-srgb", "\"\" true");
+    }
+
+    [SpecFact]
     [Spec("html", Html + "scripting.html#dom-script-async", "4.12.1 The script element")]
     public void Script_async_follows_the_force_async_flag()
     {

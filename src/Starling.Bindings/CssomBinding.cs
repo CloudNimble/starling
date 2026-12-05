@@ -1,4 +1,5 @@
 using Starling.Css.Cssom;
+using Starling.Dom;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -20,6 +21,22 @@ internal static class CssomBinding
             ? JsValue.Object(CssomBindings.BuildStyleSheet(realm, sheet)) : JsValue.Null;
     }
 
+    /// <summary>HTML §4.2.6 style <c>disabled</c> getter: false without an
+    /// associated sheet, otherwise the sheet's disabled flag.</summary>
+    public static JsValue GetStyleElementDisabled(Element style) =>
+        JsValue.Boolean(style.IsConnected && style.Sheet is { Disabled: true });
+
+    /// <summary>HTML §4.2.6 style <c>disabled</c> setter: sets the associated
+    /// sheet's disabled flag, which restyles; does nothing without a sheet.</summary>
+    public static void SetStyleElementDisabled(Element style, JsValue value)
+    {
+        var disabled = JsValue.ToBoolean(value);
+        if (style.IsConnected && style.Sheet is { } sheet)
+        {
+            sheet.Disabled = disabled;
+        }
+    }
+
     /// <summary>document.styleSheets accessor body.</summary>
     public static JsValue StyleSheetsAccessor(JsRealm realm, JsValue thisV)
     {
@@ -38,6 +55,11 @@ internal static class CssomBinding
 
 internal static partial class CssomBindings
 {
+    // CSS Conditional 3 §7.2: an empty media list matches every environment.
+    // The other lists evaluate like window.matchMedia against the realm's layout.
+    private static partial JsValue CSSMediaRuleMatches(JsRealm realm, CssomMediaRule self, JsObject wrapper) =>
+        JsValue.Boolean(self.Media.MediaText.Length == 0 || WindowBinding.LayoutHostForRealm(realm)?.MatchMedia(self.Media.MediaText) == true);
+
     internal static JsObject BuildStyleSheet(JsRealm realm, CssomStyleSheet sheet)
     {
         InstallWithStyleAttributes(realm);
