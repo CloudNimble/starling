@@ -1,0 +1,25 @@
+{
+  "name": "FileApi",
+  "namespaces": ["Starling.Net"],
+  "exotics": [
+    { "interface": "FileList", "implementation": "WebFileList" },
+    { "interface": "DataTransferItemList", "implementation": "DataTransferItemList", "indexedGetter": "ItemAt" }
+  ],
+  "interfaces": [
+    { "name": "FileList", "implementation": "WebFileList" },
+    { "name": "DataTransfer", "implementation": "DataTransfer" },
+    { "name": "DataTransferItemList", "implementation": "DataTransferItemList" },
+    { "name": "DataTransferItem", "implementation": "DataTransferItem" },
+    { "name": "ClipboardEvent", "implementation": "ClipboardEvent" },
+    { "name": "ClipboardItem", "implementation": "ScriptClipboardItem" },
+    { "name": "Clipboard", "implementation": "WindowClipboard", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "DataTransfer.types", "DataTransferItemList.add", "DataTransferItem.getAsString",
+    "ClipboardEvent.constructor", "ClipboardItem.constructor", "ClipboardItem.types", "ClipboardItem.getType", "ClipboardItem.static.supports",
+    "Clipboard.read", "Clipboard.readText", "Clipboard.write", "Clipboard.writeText"
+  ],
+  "notImplemented": []
+}

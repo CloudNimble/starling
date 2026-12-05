@@ -41,6 +41,8 @@ internal static partial class WindowServicesBindings
     private static void InstallNavigator(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<WindowNavigator>(realm, "Navigator", null);
+        IdlInterfaces.Getter(realm, prototype, "clipboard", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "clipboard").Clipboard));
         IdlInterfaces.Getter(realm, prototype, "userActivation", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userActivation").UserActivation));
         IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>

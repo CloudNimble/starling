@@ -260,6 +260,15 @@ public static class FetchBinding
                 return;
             }
 
+            if (FileApiBinding.WithBlobUrlEntry(realm, wire) is not { } blobChecked)
+            {
+                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+                    AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, [realm.NewTypeError($"Failed to fetch: {req.Url} names no blob this page may read")])));
+                return;
+            }
+
+            wire = blobChecked;
+
             // Wire AbortSignal -> CTS.
             var cts = new CancellationTokenSource();
             if (Signal(req) is { } sig)

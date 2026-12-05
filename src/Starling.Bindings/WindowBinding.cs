@@ -92,6 +92,7 @@ public static class WindowBinding
         NodeBindings.Install(realm);
         DomExceptionBinding.Install(realm);
         CoreWebApiBinding.Install(runtime);
+        FileApiBinding.Install(runtime, options.HttpClient?.BlobUrls);
         CustomElementsBinding.Install(runtime, document);
 
         // 2) Window interface: Web IDL §3.7.4 puts the named properties object between
@@ -161,7 +162,7 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock));
+        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), state.Clipboard);
         var host = new Hosting.WindowHost(state, navigator);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
         DomStringListBindings.Install(realm);

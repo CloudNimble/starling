@@ -159,7 +159,7 @@ internal static partial class WebXhrBindings
     private static void SendImpl(JsRuntime runtime, StarlingHttpClient client, XhrObject x, byte[] body)
     {
         var realm = runtime.Realm;
-        var wire = x.Request.ToWire(body);
+        var wire = x.Request.ToWire(body) is { } request ? FileApiBinding.WithBlobUrlEntry(realm, request) : null;
         if (wire is null)
         {
             x.Request.Fail();
