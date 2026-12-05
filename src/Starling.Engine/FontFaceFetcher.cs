@@ -37,11 +37,11 @@ internal sealed class FontFaceFetcher : IDisposable
     private StarlingHttpClient? _sharedHttp;
     private readonly bool _ownsHttp;
 
-    private readonly StarlingUrl _documentUrl;
+    private readonly FetchClient _client;
 
-    public FontFaceFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, StarlingUrl documentUrl)
+    public FontFaceFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client)
     {
-        _documentUrl = documentUrl;
+        _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<FontFaceFetcher>();
         _httpFactory = httpFactory;
@@ -54,9 +54,9 @@ internal sealed class FontFaceFetcher : IDisposable
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// </summary>
-    public FontFaceFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, StarlingUrl documentUrl)
+    public FontFaceFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client)
     {
-        _documentUrl = documentUrl;
+        _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<FontFaceFetcher>();
         _sharedHttp = sharedHttp;
@@ -308,7 +308,7 @@ internal sealed class FontFaceFetcher : IDisposable
 
         // CSS Fonts 4 §4.8.2: font requests are CORS requests with same-origin credentials.
         var fetched = await SubresourceFetch.FetchAsync(
-            () => _sharedHttp ??= _httpFactory(), absolute, _documentUrl, CorsSettings.Anonymous, "*/*", ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), absolute, _client, CorsSettings.Anonymous, "*/*", ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             FontFaceFetcherLog.FontFetchFailed(_log, key, fetched.Error);

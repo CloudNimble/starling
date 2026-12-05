@@ -14,9 +14,9 @@ namespace Starling.Engine;
 /// fonts, and the page's fetched <c>&lt;img&gt;</c> images.</summary>
 internal static class EngineCanvasHost
 {
-    public static CanvasHost Create(ImageFetcher images, FontFaceRegistry webFonts, Document document, StarlingUrl documentUrl)
+    public static CanvasHost Create(ImageFetcher images, FontFaceRegistry webFonts, Document document, FetchClient client)
     {
-        var documentOrigin = Origin.Of(documentUrl);
+        var (documentUrl, documentOrigin) = client;
         return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
             HtmlImageElements.HasRequests(element) ? RequestState(element)
             : images.TryResolve(element, out var resolved)

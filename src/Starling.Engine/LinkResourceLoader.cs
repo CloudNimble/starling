@@ -52,6 +52,7 @@ internal sealed class LinkResourceLoader
     private readonly ScriptFetcher _scripts;
     private readonly StarlingHttpClient _http;
     private readonly StarlingUrl _baseUrl;
+    private readonly FetchClient _client;
     private readonly IScriptSession _session;
     // Ends with the navigation or with the page, whichever comes first.
     private readonly CancellationTokenSource _lifetime;
@@ -64,13 +65,14 @@ internal sealed class LinkResourceLoader
     private readonly Dictionary<Element, Request> _current = new(ReferenceEqualityComparer.Instance);
 
     public LinkResourceLoader(
-        StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, StarlingUrl baseUrl, IScriptSession session,
+        StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, StarlingUrl baseUrl, FetchClient client, IScriptSession session,
         CancellationToken ct)
     {
         _stylesheets = stylesheets;
         _scripts = scripts;
         _http = http;
         _baseUrl = baseUrl;
+        _client = client;
         _session = session;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _ct = _lifetime.Token;
@@ -278,7 +280,7 @@ internal sealed class LinkResourceLoader
             cors = CorsSettings.Anonymous;
         }
 
-        var fetched = await SubresourceFetch.FetchAsync(() => _http, url, _baseUrl, cors, "*/*", _ct).ConfigureAwait(false);
+        var fetched = await SubresourceFetch.FetchAsync(() => _http, url, _client, cors, "*/*", _ct).ConfigureAwait(false);
         return fetched.IsOk;
     }
 

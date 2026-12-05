@@ -20,8 +20,7 @@ public sealed partial class StarlingEngine
     private const int MaxFrameDepth = 3;
 
     /// <summary>
-    /// Builds the <see cref="FrameRasterizer"/> for a page at
-    /// <paramref name="documentUrl"/>. Each same-origin <c>&lt;iframe src&gt;</c>
+    /// Builds the <see cref="FrameRasterizer"/> for the page <paramref name="parent"/>. Each same-origin <c>&lt;iframe src&gt;</c>
     /// child is laid out and painted as its own page at the frame size, with its
     /// own stylesheets, fonts, images and nested frames. Child scripts do not run
     /// here; a child document that the parent's script session already loaded is
@@ -30,7 +29,7 @@ public sealed partial class StarlingEngine
     /// the frame is not upscaled.
     /// </summary>
     private FrameRasterizer? CreateFrameRasterizer(
-        StarlingUrl documentUrl, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth = 0)
+        FetchClient parent, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth = 0)
     {
         if (depth >= MaxFrameDepth)
         {
@@ -38,14 +37,14 @@ public sealed partial class StarlingEngine
         }
 
         return (frame, url, width, height, ct) =>
-            RasterizeFrameAsync(documentUrl, frame, url, width, height, options, rasterScale, http, depth, ct);
+            RasterizeFrameAsync(parent, frame, url, width, height, options, rasterScale, http, depth, ct);
     }
 
     private async Task<DecodedImage?> RasterizeFrameAsync(
-        StarlingUrl parentUrl, Element frame, StarlingUrl url, int width, int height,
+        FetchClient parent, Element frame, StarlingUrl url, int width, int height,
         RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, CancellationToken ct)
     {
-        if (!IsSameOrigin(parentUrl, url))
+        if (!MayPaint(parent, url))
         {
             return null;
         }
@@ -60,12 +59,14 @@ public sealed partial class StarlingEngine
                 return null;
             }
 
-            using var images = new ImageFetcher(_loggerFactory, http, ImageLoadLimits.Default, CreateFrameRasterizer(baseUrl, options, rasterScale, http, depth + 1));
-            using var stylesheets = new StylesheetFetcher(_loggerFactory, http, baseUrl);
+            // A frame document painted here has no window, so its fetches share one origin record.
+            var client = new FetchClient(baseUrl, Origin.Of(baseUrl));
+            using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateFrameRasterizer(client, options, rasterScale, http, depth + 1));
+            using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
             using var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);
             doc.Fonts.Media = Painter.CreateMediaContext(new LayoutSize(width, height), options.PreferredColorScheme, options.DeviceScaleFactor);
-            using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, baseUrl);
+            using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http, client);
 
             async Task FetchSheetsThenFontsAsync()
             {
@@ -149,21 +150,10 @@ public sealed partial class StarlingEngine
 
     // Gates painting a frame into the page image only, never script access, so
     // every file: frame of a file: page paints.
-    private static bool IsSameOrigin(StarlingUrl a, StarlingUrl b)
-    {
-        if (!string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (a.IsFile)
-        {
-            return true;
-        }
-
-        return string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase)
-            && (a.Port ?? a.DefaultPort) == (b.Port ?? b.DefaultPort);
-    }
+    // Only same-origin frames are painted here. A file: frame has an opaque
+    // origin, so it is painted only inside a page that is itself a local file.
+    private static bool MayPaint(FetchClient parent, StarlingUrl url)
+        => url.IsFile ? parent.Url.IsFile : Origin.Of(url) == parent.Origin;
 }
 
 internal static partial class StarlingEngineFrameLog

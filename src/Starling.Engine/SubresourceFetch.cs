@@ -9,6 +9,11 @@ using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Engine;
 
+/// <summary>The document a subresource is fetched for.</summary>
+/// <param name="Url">The document's URL. Only a <c>file:</c> document reads <c>file:</c> URLs.</param>
+/// <param name="Origin">The document's one origin record, so an opaque origin matches only itself.</param>
+internal sealed record FetchClient(StarlingUrl Url, Origin Origin);
+
 /// <summary>A subresource response body.</summary>
 /// <param name="Bytes">The body, at most <see cref="SubresourceFetch.MaxResponseBytes"/> long.</param>
 /// <param name="ContentType">The Content-Type header, or null without one.</param>
@@ -29,7 +34,7 @@ internal static class SubresourceFetch
     public static CorsSettings ModeOf(Element element) => CorsSettingsAttribute.Parse(element.GetAttribute("crossorigin"));
 
     public static async Task<Result<SubresourceBody, string>> FetchAsync(
-        Func<StarlingHttpClient> http, StarlingUrl url, StarlingUrl documentUrl, CorsSettings mode, string accept,
+        Func<StarlingHttpClient> http, StarlingUrl url, FetchClient client, CorsSettings mode, string accept,
         CancellationToken ct)
     {
         if (url.IsData)
@@ -41,7 +46,7 @@ internal static class SubresourceFetch
 
         if (url.IsFile)
         {
-            return await ReadFileAsync(url, documentUrl, ct).ConfigureAwait(false);
+            return await ReadFileAsync(url, client.Url, ct).ConfigureAwait(false);
         }
 
         if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
@@ -58,8 +63,8 @@ internal static class SubresourceFetch
             BlobUrlEntry = null,
             Headers = headers,
             Body = null,
-            Origin = Origin.Of(documentUrl),
-            Referrer = documentUrl is { IsHttp: true } or { IsHttps: true } ? documentUrl : null,
+            Origin = client.Origin,
+            Referrer = client.Url is { IsHttp: true } or { IsHttps: true } ? client.Url : null,
             ReferrerPolicy = ReferrerPolicy.Unset,
             Mode = mode == CorsSettings.NoCors ? RequestMode.NoCors : RequestMode.Cors,
             Credentials = mode == CorsSettings.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include,

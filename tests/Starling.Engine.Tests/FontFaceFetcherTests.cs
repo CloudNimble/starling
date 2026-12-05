@@ -205,7 +205,7 @@ public sealed class FontFaceFetcherTests
         using var fetcher = new FontFaceFetcher(
             NullLoggerFactory.Instance,
             () => throw new InvalidOperationException("file: sources must not reach the HTTP client"),
-            sheetUrl);
+            new FetchClient(sheetUrl, Origin.Of(sheetUrl)));
 
         await fetcher.FetchAllAsync([(CssParser.ParseStyleSheet(css), sheetUrl)], MediaContext.Default, registry, CancellationToken.None);
         return registry;

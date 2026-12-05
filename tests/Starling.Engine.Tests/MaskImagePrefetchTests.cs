@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Css;
 using Starling.Css.Parser;
 using StarlingUrl = Starling.Url.Url;
+using Starling.Url;
 
 namespace Starling.Engine.Tests;
 
@@ -28,7 +29,7 @@ public sealed class MaskImagePrefetchTests
 
     private static ImageFetcher NewFetcher()
         => new(NullLoggerFactory.Instance,
-            () => throw new InvalidOperationException("data: URIs must not hit the network"), ImageLoadLimits.Default);
+            () => throw new InvalidOperationException("data: URIs must not hit the network"), new FetchClient(UrlParser.Parse("about:blank").Value, Origin.NewOpaque()), ImageLoadLimits.Default);
 
     private static async Task PrefetchAsync(ImageFetcher fetcher, string css)
     {

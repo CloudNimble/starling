@@ -287,4 +287,38 @@ public sealed class LocalFileSubresourceTests
 
         (await SettleAsync(session)).Should().Be("classic open import:rejected");
     }
+
+    [SpecFact]
+    [Spec("fileapi", "https://w3c.github.io/FileAPI/#blob-url-resolve", "8.4")]
+    public async Task A_file_page_loads_its_own_blob_urls_as_style_sheets_and_images()
+    {
+        var page = Path.Combine(_directory, "page.html");
+        File.WriteAllText(page, """
+            <style>html,body{margin:0;background:#fff} #box{width:40px;height:40px}</style><div id=box></div><p id=out>waiting</p>
+            <script>
+              var events = [];
+              var css = URL.createObjectURL(new Blob(['#box { background: rgb(0, 0, 255) }'], { type: 'text/css' }));
+              var svg = URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'], { type: 'image/svg+xml' }));
+              var link = document.createElement('link');
+              link.rel = 'stylesheet';
+              link.href = css;
+              link.onload = function () { add('sheet:load'); };
+              link.onerror = function () { add('sheet:error'); };
+              document.head.appendChild(link);
+              var img = new Image();
+              img.onload = function () { add('img:load'); };
+              img.onerror = function () { add('img:error'); };
+              img.src = svg;
+              function add(e) {
+                events.push(e);
+                if (events.length === 2) { document.getElementById('out').textContent = events.sort().join(' '); }
+              }
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(new Uri(page).AbsoluteUri)).IsOk.Should().BeTrue();
+
+        (await SettleAsync(session)).Should().Be("img:load sheet:load");
+        (await session.GetComputedStyleAsync("#box", PropertyId.BackgroundColor)).Should().Be("rgb(0, 0, 255)");
+    }
 }

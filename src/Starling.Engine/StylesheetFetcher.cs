@@ -50,11 +50,11 @@ internal sealed class StylesheetFetcher : IDisposable
     private StarlingHttpClient? _sharedHttp;
     private readonly bool _ownsHttp;
 
-    private readonly StarlingUrl _documentUrl;
+    private readonly FetchClient _client;
 
-    public StylesheetFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, StarlingUrl documentUrl)
+    public StylesheetFetcher(ILoggerFactory loggerFactory, Func<StarlingHttpClient> httpFactory, FetchClient client)
     {
-        _documentUrl = documentUrl;
+        _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<StylesheetFetcher>();
         _httpFactory = httpFactory;
@@ -67,9 +67,9 @@ internal sealed class StylesheetFetcher : IDisposable
     /// transport instead of paying a fresh DNS+TCP+TLS handshake each time. The
     /// shared client is owned by the caller and is not disposed by this fetcher.
     /// </summary>
-    public StylesheetFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, StarlingUrl documentUrl)
+    public StylesheetFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, FetchClient client)
     {
-        _documentUrl = documentUrl;
+        _client = client;
         _loggerFactory = loggerFactory;
         _log = _loggerFactory.CreateLogger<StylesheetFetcher>();
         _sharedHttp = sharedHttp;
@@ -228,7 +228,7 @@ internal sealed class StylesheetFetcher : IDisposable
         Activity.Current?.SetTag("url", key);
 
         var fetched = await SubresourceFetch.FetchAsync(
-            () => _sharedHttp ??= _httpFactory(), url, _documentUrl, mode, "text/css,*/*;q=0.1", ct).ConfigureAwait(false);
+            () => _sharedHttp ??= _httpFactory(), url, _client, mode, "text/css,*/*;q=0.1", ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             StylesheetFetcherLog.StylesheetFetchFailed(_log, url.ToString(), fetched.Error);
