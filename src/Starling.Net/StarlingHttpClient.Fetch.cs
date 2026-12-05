@@ -149,7 +149,12 @@ public sealed partial class StarlingHttpClient
                 return null;
             }
 
-            if (_tainting == Tainting.Basic && Referrers.SameOrigin(UrlComponents.Origin(Current), request.Origin))
+            // [URL] A blob URL's origin is its entry's environment's origin, which
+            // the client resolved for this request, so an opaque origin matches too.
+            var sameOrigin = Current.IsBlob && request.BlobUrlEntry is { } entry
+                ? entry.Origin == request.Origin
+                : Referrers.SameOrigin(UrlComponents.Origin(Current), request.Origin);
+            if (_tainting == Tainting.Basic && sameOrigin)
             {
                 return Current.IsHttp || Current.IsHttps || Current.IsBlob ? null : $"The scheme '{Current.Scheme}' is not supported.";
             }
