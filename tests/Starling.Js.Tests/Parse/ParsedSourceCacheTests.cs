@@ -87,7 +87,8 @@ public class ParsedSourceCacheTests
     {
         public string? Resolve(string specifier, string? referrer) => modules.ContainsKey(specifier) ? specifier : null;
 
-        public string? FetchSource(string resolvedUrl) => modules.TryGetValue(resolvedUrl, out var source) ? source : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var source) ? source : null);
     }
 
     [TestMethod]
