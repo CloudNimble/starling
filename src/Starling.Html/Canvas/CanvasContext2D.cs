@@ -101,7 +101,9 @@ public abstract class CanvasContext2D
     private readonly Stack<DrawingState> _stack = new();
     private readonly CanvasPathBuilder _path = new();
     private DrawingState _state = new();
-    private ICanvasSurface? _surface;
+    // The bitmap, made at the first draw. Null until then and after a resize.
+    // Its pixels are null once the realm that made it is gone.
+    private PixelLease<ICanvasSurface>? _bitmap;
 
     private protected CanvasContext2D(CanvasHost host, CanvasContextSettings settings, int width, int height)
     {
@@ -125,7 +127,8 @@ public abstract class CanvasContext2D
 
     private protected CanvasHost Host { get; }
 
-    public DecodedImage? Snapshot() => Surface?.Snapshot();
+    /// <summary>The bitmap's pixels, or null while it is transparent black.</summary>
+    public DecodedImage? Snapshot() => _bitmap?.Pixels?.Snapshot();
 
     /// <summary>Encodes <paramref name="image"/> as <c>toBlob</c> and
     /// <c>convertToBlob</c> do: as JPEG or WebP when <paramref name="type"/>
@@ -153,16 +156,23 @@ public abstract class CanvasContext2D
         ResetState();
     }
 
-    /// <summary>Gives the bitmap away and starts a new transparent one of the
-    /// same size, keeping the drawing state. Null when the bitmap cannot hold
-    /// pixels.</summary>
-    private protected CanvasImage? TakeBitmap()
+    /// <summary>Gives the bitmap away with its charge and starts a new
+    /// transparent one of the same size, keeping the drawing state. Null when
+    /// the bitmap cannot hold pixels.</summary>
+    private protected (PixelLease<DecodedImage> Pixels, bool OriginClean)? TakeBitmap()
     {
-        var image = Surface?.Snapshot();
         var originClean = OriginClean;
+        if (Surface is not { } surface || _bitmap is not { } bitmap)
+        {
+            return null;
+        }
+
+        var image = surface.Snapshot();
+        _bitmap = null;
+        var moved = bitmap.MoveTo(image, ImageBitmap.BytesOf(image));
         NewBitmap();
         Changed();
-        return image is null ? null : new CanvasImage(image, originClean);
+        return moved is null ? null : (moved, originClean);
     }
 
     public bool IsContextLost() => false;
@@ -179,7 +189,7 @@ public abstract class CanvasContext2D
 
     public void Reset()
     {
-        _surface?.ClearAll();
+        _bitmap?.Pixels?.ClearAll();
         ResetState();
         Changed();
     }
@@ -309,7 +319,8 @@ public abstract class CanvasContext2D
 
     /// <summary>
     /// HTML §4.12.5.1.8 <c>createPattern</c>. Returns null while the image is
-    /// not available. Throws <c>InvalidStateError</c> for a broken image or a
+    /// not available and when the page's pixel budget has no room for its
+    /// pixels. Throws <c>InvalidStateError</c> for a broken image or a
     /// canvas without pixels, and <c>SyntaxError</c> for an unknown repetition.
     /// </summary>
     public CanvasPattern? CreatePattern(CanvasSource image, string repetition)
@@ -328,7 +339,10 @@ public abstract class CanvasContext2D
             "no-repeat" => (false, false),
             _ => throw DomException.Create("SyntaxError", $"'{repetition}' is not a pattern repetition."),
         };
-        return new CanvasPattern(source.Image, repeatX, repeatY, source.OriginClean);
+        // The source pixels never change, so the pattern shares them. Pixels
+        // another holder pays for are not charged again.
+        var lease = Host.Pixels.TryLease(source.Image, ImageBitmap.BytesOf(source.Image));
+        return lease is null ? null : new CanvasPattern(lease, repeatX, repeatY, source.OriginClean);
     }
 
     public double ShadowOffsetX
@@ -529,12 +543,12 @@ public abstract class CanvasContext2D
 
     /// <summary>New transparent pixels of |sw| by |sh|.</summary>
     public ImageData CreateImageData(long sw, long sh, PredefinedColorSpace? colorSpace) =>
-        ImageData.Create(Math.Abs(sw), Math.Abs(sh), colorSpace ?? PredefinedColorSpace.Srgb);
+        ImageData.Create(Math.Abs(sw), Math.Abs(sh), colorSpace ?? PredefinedColorSpace.Srgb, Host.Pixels);
 
     public ImageData CreateImageData(ImageData imageData)
     {
         ArgumentNullException.ThrowIfNull(imageData);
-        return ImageData.Create(imageData.Width, imageData.Height, imageData.ColorSpace);
+        return ImageData.Create(imageData.Width, imageData.Height, imageData.ColorSpace, Host.Pixels);
     }
 
     /// <summary>
@@ -566,8 +580,8 @@ public abstract class CanvasContext2D
             sh = -sh;
         }
 
-        var result = ImageData.Create(sw, sh, PredefinedColorSpace.Srgb);
-        if (Surface is { } surface && sx < BitmapWidth && sy < BitmapHeight && sx + sw > 0 && sy + sh > 0)
+        var result = ImageData.Create(sw, sh, PredefinedColorSpace.Srgb, Host.Pixels);
+        if (_bitmap?.Pixels is { } surface && sx < BitmapWidth && sy < BitmapHeight && sx + sw > 0 && sy + sh > 0)
         {
             surface.ReadPixels((int)sx, (int)sy, (int)sw, (int)sh, result.Pixels);
         }
@@ -781,24 +795,32 @@ public abstract class CanvasContext2D
     public void Ellipse(double x, double y, double radiusX, double radiusY, double rotation, double startAngle, double endAngle, bool counterclockwise) =>
         _path.Ellipse(x, y, radiusX, radiusY, rotation, startAngle, endAngle, counterclockwise, _state.Transform);
 
+    // The bitmap to draw on, made when first needed. Null when it is too
+    // large, when the page's pixel budget has no room, which a later draw
+    // tries again, and once the realm that made it is gone. A bitmap that
+    // cannot be made draws nothing and reads back transparent black.
     private ICanvasSurface? Surface
     {
         get
         {
-            if (_surface is null && CanvasSources.IsDrawableSize(BitmapWidth, BitmapHeight))
+            if (_bitmap is null && CanvasSources.IsDrawableSize(BitmapWidth, BitmapHeight))
             {
-                _surface = Host.Rasterizer.CreateSurface(BitmapWidth, BitmapHeight, opaque: !Settings.Alpha);
+                _bitmap = Host.Pixels.TryLease(SurfaceBytes, () => Host.Rasterizer.CreateSurface(BitmapWidth, BitmapHeight, opaque: !Settings.Alpha));
             }
 
-            return _surface;
+            return _bitmap?.Pixels;
         }
     }
+
+    // A surface holds its pixels and one snapshot of them.
+    private long SurfaceBytes => 2L * BitmapWidth * BitmapHeight * 4;
 
     // HTML §4.12.5.4: a new bitmap starts origin-clean. The drawing state may
     // outlive the bitmap, so Paint taints again when a kept pattern is used.
     private void NewBitmap()
     {
-        _surface = null;
+        _bitmap?.Release();
+        _bitmap = null;
         OriginClean = true;
     }
 

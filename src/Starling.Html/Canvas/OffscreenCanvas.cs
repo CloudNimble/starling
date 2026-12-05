@@ -91,8 +91,8 @@ public sealed class OffscreenCanvas
             throw DomException.Create("InvalidStateError", "The OffscreenCanvas has no rendering context.");
         }
 
-        return Context.TransferBitmap() is { } image
-            ? ImageBitmap.Wrap(image)
+        return Context.TransferBitmap() is var (pixels, originClean)
+            ? ImageBitmap.Wrap(pixels, originClean)
             : throw DomException.Create("InvalidStateError", "The OffscreenCanvas bitmap holds no pixels.");
     }
 
@@ -140,9 +140,7 @@ public sealed class OffscreenCanvas
             return null;
         }
 
-        return Context is { } context
-            ? context.Snapshot() is { } snapshot ? new CanvasImage(snapshot, context.OriginClean) : null
-            : new CanvasImage(DecodedImage.FromBuffer(width, height, new byte[width * height * 4]), OriginClean: true);
+        return new CanvasImage(Context?.Snapshot() ?? DecodedImage.FromBuffer(width, height, new byte[width * height * 4]), Context?.OriginClean ?? true);
     }
 
     private static long Check(long value) =>
@@ -166,7 +164,7 @@ public sealed class OffscreenCanvasRenderingContext2D : CanvasContext2D
 
     internal void Resize(int width, int height) => ResizeBitmap(width, height);
 
-    internal CanvasImage? TransferBitmap() => TakeBitmap();
+    internal (PixelLease<DecodedImage> Pixels, bool OriginClean)? TransferBitmap() => TakeBitmap();
 
     // Nothing paints an offscreen bitmap on its own, so no frame goes stale.
     private protected override void Changed()

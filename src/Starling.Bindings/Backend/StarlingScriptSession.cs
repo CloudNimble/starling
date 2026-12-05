@@ -201,6 +201,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             WindowState = _options.WindowState.ForFrame(context.DocumentUrl),
             ViewportWidth = width,
             ViewportHeight = height,
+            CanvasHost = _options.CanvasHost is { } canvasHost ? canvasHost with { Pixels = canvasHost.Pixels.CreateChild() } : null,
         }, this);
         _frames.Add(frame);
         // HTML "prepare the script element" for scripts that frame script inserts.
@@ -1195,6 +1196,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         _loop.Discard();
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
+        CanvasBindings.EndRealm(_runtime.Realm);
         WindowBinding.ReleaseLocks(_runtime);
         IFrameBinding.EndFrames(_document);
         WorkerBinding.Shutdown(_runtime);

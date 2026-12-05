@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Image;
 using Starling.Dom;
 
 namespace Starling.Html.Canvas;
@@ -25,6 +26,22 @@ public enum ImageDataPixelFormat
 public abstract class ImageDataPixels
 {
     public abstract Span<byte> Span { get; }
+}
+
+/// <summary>Image data pixels leased from the page's pixel budget.</summary>
+public sealed class LeasedImageDataPixels : ImageDataPixels
+{
+    internal LeasedImageDataPixels(PixelLease<byte[]> lease)
+    {
+        Lease = lease;
+    }
+
+    /// <summary>The lease that holds the bytes. Script memory that takes the
+    /// bytes over takes the lease with them.</summary>
+    public PixelLease<byte[]> Lease { get; }
+
+    /// <summary>Empty once the lease is released.</summary>
+    public override Span<byte> Span => Lease.Pixels;
 }
 
 /// <summary>
@@ -60,13 +77,25 @@ public sealed class ImageData
     /// array's buffer.</summary>
     public Span<byte> Pixels => _data.Span;
 
-    /// <summary>New transparent black pixels. Throws <c>IndexSizeError</c>
-    /// when a side is zero and <see cref="ArgumentOutOfRangeException"/>,
-    /// which script sees as a <c>RangeError</c>, past <see cref="MaxPixels"/>.</summary>
-    public static ImageData Create(long width, long height, PredefinedColorSpace colorSpace)
+    /// <summary>Where the pixels live.</summary>
+    public ImageDataPixels Data => _data;
+
+    /// <summary>
+    /// HTML §4.12.5.1.17 "initialize an ImageData" with new transparent black
+    /// pixels, charged to <paramref name="pixels"/>. Throws
+    /// <c>IndexSizeError</c> when a side is zero. Throws
+    /// <see cref="ArgumentOutOfRangeException"/>, which script sees as the
+    /// <c>RangeError</c> of a storage that could not be allocated, past
+    /// <see cref="MaxPixels"/> or when the budget has no room.
+    /// </summary>
+    public static ImageData Create(long width, long height, PredefinedColorSpace colorSpace, PixelScope pixels)
     {
+        ArgumentNullException.ThrowIfNull(pixels);
         CheckSize(width, height);
-        return new ImageData((int)width, (int)height, new ArrayPixels(new byte[width * height * 4]), colorSpace);
+        var bytes = width * height * 4;
+        var lease = pixels.TryLease(bytes, () => new byte[bytes], PixelTeardown.PassToParent)
+            ?? throw new ArgumentOutOfRangeException(nameof(width), "The page has no room for the image data.");
+        return new ImageData((int)width, (int)height, new LeasedImageDataPixels(lease), colorSpace);
     }
 
     /// <summary>
@@ -101,11 +130,6 @@ public sealed class ImageData
 
         CheckSize(width, rows);
         return new ImageData((int)width, (int)rows, data, colorSpace);
-    }
-
-    private sealed class ArrayPixels(byte[] bytes) : ImageDataPixels
-    {
-        public override Span<byte> Span => bytes;
     }
 
     private static void CheckSize(long width, long height)

@@ -242,7 +242,8 @@ public sealed partial class StarlingEngine
         }
 
         // RenderAsync rasters the page at one device pixel per CSS pixel.
-        using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0));
+        var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
+        using var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, rasterScale: 1, http, depth: 0, pagePixels), pagePixels);
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
         using var scripts = new ScriptFetcher(_loggerFactory, http, client);
 
@@ -730,7 +731,8 @@ public sealed partial class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0));
+            var pagePixels = new Starling.Common.Image.PixelBudget(ImageLoadLimits.Default.MaxDecodedBytes);
+            var images = new ImageFetcher(_loggerFactory, http, client, ImageLoadLimits.Default, CreateLiveFrames(options, (float)options.DeviceScaleFactor, http, depth: 0, pagePixels), pagePixels);
             var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
             var webFonts = new FontFaceRegistry();
             webFonts.Track(doc.Fonts);

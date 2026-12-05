@@ -90,9 +90,11 @@ public sealed class JsArrayBuffer : JsObject
     }
 
     /// <summary>§25.1.3.5 DetachArrayBuffer — zero the data block. Callers must
-    /// reject immutable buffers first.</summary>
+    /// reject immutable buffers first. Disposes a storage that is
+    /// <see cref="IDisposable"/>, since the buffer no longer reaches it.</summary>
     public void Detach()
     {
+        (Storage as IDisposable)?.Dispose();
         Storage = DetachedStorage;
         IsDetached = true;
     }

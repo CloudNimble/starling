@@ -23,8 +23,8 @@ public sealed partial class StarlingEngine
     /// nesting cap. <paramref name="rasterScale"/> is the device pixels per CSS pixel the
     /// page paints at. Frames paint at it so they are not upscaled.
     /// </summary>
-    private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth)
-        => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth);
+    private LiveFrames? CreateLiveFrames(RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
+        => depth >= MaxFrameDepth ? null : new LiveFrames(this, options, rasterScale, http, depth, pixels);
 
     private static bool IsFile(string url) => UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.IsFile;
 
@@ -43,15 +43,17 @@ public sealed partial class StarlingEngine
         private readonly float _rasterScale;
         private readonly StarlingHttpClient _http;
         private readonly int _depth;
+        private readonly PixelBudget _pixels;
         private readonly FrameSurfaceHost _host;
         private readonly Dictionary<Element, LiveFrame> _frames = new(ReferenceEqualityComparer.Instance);
         private readonly Lock _lock = new();
         private Document? _document;
         private bool _disposed;
 
-        public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth)
+        public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
         {
             _engine = engine;
+            _pixels = pixels;
             _options = options;
             _rasterScale = rasterScale;
             _http = http;
@@ -288,7 +290,7 @@ public sealed partial class StarlingEngine
                 var url = baseUrl ?? UrlParser.Parse("about:blank").Value;
                 var client = new FetchClient(url, Origin.Of(url));
                 _images = new ImageFetcher(engine._loggerFactory, owner._http, client, ImageLoadLimits.Default,
-                    engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1));
+                    engine.CreateLiveFrames(owner._options, owner._rasterScale, owner._http, owner._depth + 1, owner._pixels), owner._pixels);
                 _stylesheets = new StylesheetFetcher(engine._loggerFactory, owner._http, client);
                 _webFonts = new FontFaceRegistry();
                 _webFonts.Track(document.Fonts);
