@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+[TestClass]
+public sealed class PageSessionScriptNavigationTests
+{
+    private const string Html = "https://html.spec.whatwg.org/multipage/";
+
+    // rec() appends to a log in sessionStorage, which same-origin documents of one session share, and shows the log
+    // as the title.
+    private const string Log = """
+        <title></title><script>
+        function rec(x) { sessionStorage.log = (sessionStorage.log ? sessionStorage.log + ',' : '') + x; document.title = sessionStorage.log; }
+        </script>
+        """;
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#dom-location-href", "7.2.4")]
+    public async Task Setting_location_href_loads_the_document_after_the_old_one_unloads()
+    {
+        using var server = RoutedHttpServer.Start();
+        var first = server.Page("/first", Log + """
+            <button id=go onclick="location.href = 'second'">Go</button>
+            <script>
+            addEventListener('beforeunload', () => rec('beforeunload'));
+            addEventListener('pagehide', () => rec('pagehide'));
+            addEventListener('unload', () => rec('unload'));
+            navigation.addEventListener('navigate', e => rec('navigate ' + e.navigationType + ' ' + e.destination.sameDocument));
+            </script>
+            """);
+        var second = server.Page("/second", Log + "<script>rec('second script')</script>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#go")).Value;
+
+        state.Url.Should().Be(second);
+        state.History.Should().Equal(first, second);
+        state.Title.Should().Be("navigate push false,beforeunload,pagehide,unload,second script");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#dom-location-replace", "7.2.4")]
+    public async Task Assign_adds_an_entry_and_replace_reuses_it()
+    {
+        using var server = RoutedHttpServer.Start();
+        var first = server.Page("/first", "<button id=assign onclick=\"location.assign('/second')\">A</button>");
+        var second = server.Page("/second", "<button id=replace onclick=\"location.replace('/third')\">R</button>");
+        var third = server.Page("/third", "<p>third</p>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+
+        var assigned = (await session.ClickAsync("#assign")).Value;
+        var replaced = (await session.ClickAsync("#replace")).Value;
+
+        assigned.History.Should().Equal(first, second);
+        replaced.History.Should().Equal(first, third);
+        replaced.HistoryIndex.Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#location-object-navigate", "7.2.4")]
+    public async Task A_location_change_before_the_document_loads_replaces_its_entry()
+    {
+        using var server = RoutedHttpServer.Start();
+        var start = server.Page("/start", "<p>start</p>");
+        var moving = server.Page("/moving", "<script>location.href = '/moved'</script>");
+        var moved = server.Page("/moved", "<title>moved</title>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(start)).IsOk.Should().BeTrue();
+
+        var state = (await session.NavigateAsync(moving)).Value;
+
+        state.Url.Should().Be(moved);
+        state.Title.Should().Be("moved");
+        state.History.Should().Equal(start, moved);
+        server.Hits("/moving").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#dom-location-reload", "7.2.4")]
+    public async Task Location_reload_loads_the_document_again_in_the_same_entry()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", Log + """
+            <button id=reload onclick="location.reload()">Reload</button>
+            <script>rec('loaded ' + navigation.activation.navigationType)</script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#reload")).Value;
+
+        state.Title.Should().Be("loaded push,loaded reload");
+        state.History.Should().Equal(page);
+        server.Hits("/page").Should().Be(2);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#dom-navigation-navigate", "7.2.6.4")]
+    public async Task Navigation_navigate_and_reload_load_documents()
+    {
+        using var server = RoutedHttpServer.Start();
+        var first = server.Page("/first", """
+            <button id=push onclick="navigation.navigate('/second', { history: 'push' })">Push</button>
+            """);
+        var second = server.Page("/second", Log + """
+            <button id=reload onclick="navigation.reload()">Reload</button>
+            <script>rec(navigation.activation.navigationType)</script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
+
+        var pushed = (await session.ClickAsync("#push")).Value;
+        var reloaded = (await session.ClickAsync("#reload")).Value;
+
+        pushed.Url.Should().Be(second);
+        reloaded.Title.Should().Be("push,reload");
+        reloaded.History.Should().Equal(first, second);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#dom-history-go", "7.2.3")]
+    public async Task History_traversal_from_script_loads_other_documents()
+    {
+        using var server = RoutedHttpServer.Start();
+        var controls = """
+            <button id=back onclick="history.back()">B</button>
+            <button id=forward onclick="history.forward()">F</button>
+            <button id=go2 onclick="history.go(-2)">G</button>
+            <button id=go0 onclick="history.go(0)">R</button>
+            <button id=navback onclick="navigation.back()">NB</button>
+            <button id=navforward onclick="navigation.forward()">NF</button>
+            <button id=first onclick="navigation.traverseTo(navigation.entries()[0].key)">T</button>
+            """;
+        var one = server.Page("/one", controls);
+        var two = server.Page("/two", controls);
+        var three = server.Page("/three", controls);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
+        (await session.NavigateAsync(two)).IsOk.Should().BeTrue();
+        (await session.NavigateAsync(three)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync("#back")).Value.Url.Should().Be(two);
+        (await session.ClickAsync("#forward")).Value.Url.Should().Be(three);
+        (await session.ClickAsync("#go2")).Value.Url.Should().Be(one);
+        // Navigation API traversals run in a later task.
+        (await TraverseAsync(session, "#navforward")).Url.Should().Be(two);
+        (await TraverseAsync(session, "#navforward")).Url.Should().Be(three);
+        (await TraverseAsync(session, "#navback")).Url.Should().Be(two);
+        var traversed = await TraverseAsync(session, "#first");
+        var reloaded = (await session.ClickAsync("#go0")).Value;
+
+        traversed.Url.Should().Be(one);
+        traversed.History.Should().Equal(one, two, three);
+        reloaded.Url.Should().Be(one);
+        server.Hits("/one").Should().Be(4);
+    }
+
+    // The session moves the page clock by at most one second per frame.
+    private static async Task<PageState> StepClockAsync(PageSession session, long fromMs, long toMs)
+    {
+        PageState? state = null;
+        for (var time = fromMs; time <= toMs; time += 1000)
+        {
+            state = await session.AdvanceAsync(time);
+        }
+
+        return state!;
+    }
+
+    private static async Task<PageState> TraverseAsync(PageSession session, string selector)
+    {
+        (await session.ClickAsync(selector)).IsOk.Should().BeTrue();
+        return await session.AdvanceAsync();
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "form-control-infrastructure.html#form-submission-algorithm", "4.10.21.3")]
+    public async Task A_GET_form_loads_the_action_with_the_entries_as_its_query()
+    {
+        using var server = RoutedHttpServer.Start();
+        var form = server.Page("/form", """
+            <form action="/echo"><input name=q value="a b&c"><button id=send>Send</button></form>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(form)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#send")).Value;
+
+        state.Url.Should().Be(server.Url("/echo?q=a+b%26c"));
+        (await session.QueryAsync("#line")).Single().Text.Should().Be("GET /echo?q=a+b%26c");
+        state.History.Should().Equal(form, state.Url);
+    }
+
+    [TestMethod]
+    [DataRow("", "application/x-www-form-urlencoded", "q=a+b&n=1")]
+    [DataRow("multipart/form-data", "multipart/form-data; boundary=", "name=\"q\"")]
+    // The echo page's parser turns each CR LF of the body into LF.
+    [DataRow("text/plain", "text/plain", "q=a b\nn=1\n")]
+    [Spec("html", Html + "form-control-infrastructure.html#form-submission-algorithm", "4.10.21.3")]
+    public async Task A_POST_form_sends_its_entries_in_the_enctype_body(string enctype, string contentType, string bodyPart)
+    {
+        using var server = RoutedHttpServer.Start();
+        var form = server.Page("/form", $"""
+            <form method=post action="/echo" enctype="{enctype}"><input name=q value="a b"><input name=n value=1>
+            <button id=send>Send</button></form>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(form)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#send")).Value;
+
+        state.Url.Should().Be(server.Url("/echo"));
+        (await session.QueryAsync("#line")).Single().Text.Should().Be("POST /echo");
+        (await session.QueryAsync("#type")).Single().Text.Should().StartWith(contentType);
+        (await session.QueryAsync("#body")).Single().Text.Should().Contain(bodyPart);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "form-control-infrastructure.html#form-submission-attributes", "4.10.19.6")]
+    public async Task Submitter_attributes_override_the_form_and_script_submits_navigate()
+    {
+        using var server = RoutedHttpServer.Start();
+        server.Page("/elsewhere", "<p>elsewhere</p>");
+        var form = server.Page("/form", """
+            <form id=f action="/elsewhere" method=get target=_self><input name=q value=x>
+            <button id=send formaction="/echo" formmethod=post formenctype="text/plain">Send</button></form>
+            <button id=script onclick="document.getElementById('f').submit()">Script</button>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(form)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync("#send")).IsOk.Should().BeTrue();
+        var sent = (await session.QueryAsync("#line")).Single().Text;
+        var type = (await session.QueryAsync("#type")).Single().Text;
+        (await session.NavigateAsync(form)).IsOk.Should().BeTrue();
+        var scripted = (await session.ClickAsync("#script")).Value;
+
+        sent.Should().Be("POST /echo");
+        type.Should().Be("text/plain");
+        scripted.Url.Should().Be(server.Url("/elsewhere?q=x"));
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "document-sequences.html#the-rules-for-choosing-a-navigable", "7.3.1.7")]
+    public async Task Link_targets_follow_only_the_navigables_that_exist()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <a id=blank target=_blank href="/next">Blank</a>
+            <a id=named target=other href="/next">Named</a>
+            <a id=top target=_top href="/next">Top</a>
+            """);
+        var next = server.Page("/next", "<p>next</p>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var blank = (await session.ClickAsync("#blank")).Value;
+        var named = (await session.ClickAsync("#named")).Value;
+        var top = (await session.ClickAsync("#top")).Value;
+
+        blank.Url.Should().Be(page);
+        named.Url.Should().Be(page);
+        top.Url.Should().Be(next);
+        server.Hits("/next").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "semantics.html#shared-declarative-refresh-steps", "4.2.5.3")]
+    public async Task A_meta_refresh_replaces_the_entry_after_its_delay()
+    {
+        using var server = RoutedHttpServer.Start();
+        var start = server.Page("/start", "<p>start</p>");
+        var waiting = server.Page("/waiting", "<meta http-equiv=refresh content=\"10; url='/done'\"><p>waiting</p>");
+        var done = server.Page("/done", "<title>done</title>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(start)).IsOk.Should().BeTrue();
+        (await session.NavigateAsync(waiting)).IsOk.Should().BeTrue();
+
+        var early = await StepClockAsync(session, 1000, 4000);
+        var late = await StepClockAsync(session, 5000, 15000);
+
+        early.Url.Should().Be(waiting);
+        late.Url.Should().Be(done);
+        late.History.Should().Equal(start, done);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#navigate-to-a-javascript:-url", "7.4.2.3.3")]
+    public async Task A_javascript_link_runs_in_its_own_document_and_keeps_the_url()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", "<title>before</title><a id=run href=\"javascript:document.title='ran%20it'\">Run</a>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        (await session.ClickAsync("#run")).IsOk.Should().BeTrue();
+        var state = await session.AdvanceAsync();
+
+        state.Title.Should().Be("ran it");
+        state.Url.Should().Be(page);
+        state.History.Should().Equal(page);
+    }
+
+    [TestMethod]
+    [DataRow("127.0.0.1", "ran")]
+    [DataRow("localhost", "parent")]
+    [Spec("html", Html + "browsing-the-web.html#navigate-to-a-javascript:-url", "7.4.2.3.3")]
+    public async Task A_javascript_url_runs_only_for_a_same_origin_initiator(string frameHost, string title)
+    {
+        using var server = RoutedHttpServer.Start();
+        server.Page("/frame", """
+            <script>try { parent.location.href = "javascript:document.title='ran'"; } catch (e) { }</script>
+            """);
+        var page = server.Page("/parent", $"<title>parent</title><iframe src=\"http://{frameHost}:{server.Port}/frame\"></iframe>");
+        await using var session = new PageSession();
+
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+        var state = await session.AdvanceAsync();
+
+        state.Title.Should().Be(title);
+        state.Url.Should().Be(page);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#navigate", "7.4.2.2")]
+    public async Task An_http_page_cannot_navigate_to_a_file_url()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", "<button id=go onclick=\"location.href = 'file:///etc/hosts'\">Go</button>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var state = (await session.ClickAsync("#go")).Value;
+
+        state.Url.Should().Be(page);
+        (await session.GetConsoleAsync()).Should().Contain(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("file:"));
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#dom-location-reload", "7.2.4")]
+    public async Task A_page_that_reloads_itself_while_loading_stops_at_the_navigation_budget()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/loop", "<script>location.reload()</script>");
+        await using var session = new PageSession();
+
+        var state = await session.NavigateAsync(page);
+        var again = await session.AdvanceAsync();
+
+        state.IsOk.Should().BeTrue();
+        server.Hits("/loop").Should().Be(PageSession.MaxPageNavigationsPerCall + 1);
+        again.History.Should().Equal(page);
+        (await session.GetConsoleAsync()).Should().Contain(entry => entry.Message.Contains("stopped following page navigations"));
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "nav-history-apis.html#dom-location-href", "7.2.4")]
+    public async Task Pages_that_send_each_other_back_and_forth_stop_at_the_navigation_budget()
+    {
+        using var server = RoutedHttpServer.Start();
+        var a = server.Page("/a", "<script>location.href = '/b'</script>");
+        server.Page("/b", "<script>location.href = '/a'</script>");
+        await using var session = new PageSession();
+
+        var state = (await session.NavigateAsync(a)).Value;
+
+        (server.Hits("/a") + server.Hits("/b")).Should().Be(PageSession.MaxPageNavigationsPerCall + 1);
+        state.History.Should().HaveCount(1);
+    }
+
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#http-redirect-fetch", "4.4")]
+    public async Task A_page_navigation_follows_redirects_and_stops_a_redirect_loop()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <button id=moved onclick="location.href = '/moved'">Moved</button>
+            <button id=loop onclick="location.href = '/a'">Loop</button>
+            """);
+        var final = server.Page("/final", "<title>final</title>");
+        server.Redirect("/moved", "/final");
+        server.Redirect("/a", "/b");
+        server.Redirect("/b", "/a");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var looped = (await session.ClickAsync("#loop")).Value;
+        var moved = (await session.ClickAsync("#moved")).Value;
+
+        looped.Url.Should().Be(page);
+        (server.Hits("/a") + server.Hits("/b")).Should().BeLessThan(25);
+        (await session.GetConsoleAsync()).Should().Contain(entry => entry.Message.StartsWith("Page navigation not loaded"));
+        moved.Title.Should().Be("final");
+        moved.Url.Should().Be(final);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#navigate", "7.4.2.2")]
+    public async Task Navigation_api_results_reject_when_the_other_document_cannot_load()
+    {
+        using var server = RoutedHttpServer.Start();
+        var buttons = """
+            <title></title>
+            <button id=navigate onclick="navigation.navigate('/loop').finished.catch(e => document.title += 'navigate ' + e.name)">N</button>
+            <button id=back onclick="navigation.back().finished.catch(e => document.title += ' back ' + e.name)">B</button>
+            """;
+        var one = server.Page("/one", buttons);
+        var two = server.Page("/two", buttons);
+        server.Redirect("/loop", "/loop");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
+        (await session.NavigateAsync(two)).IsOk.Should().BeTrue();
+        server.Redirect("/one", "/loop");
+
+        (await session.ClickAsync("#navigate")).IsOk.Should().BeTrue();
+        (await session.ClickAsync("#back")).IsOk.Should().BeTrue();
+        var state = await session.AdvanceAsync();
+
+        state.Url.Should().Be(two);
+        state.Title.Should().Be("navigate AbortError back AbortError");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "document-lifecycle.html#unload-a-document", "7.5")]
+    public async Task The_outgoing_document_runs_no_callbacks_after_it_unloads()
+    {
+        using var server = RoutedHttpServer.Start();
+        var old = server.Page("/old", """
+            <button id=go onclick="location.href = '/new'">Go</button>
+            <script>
+            sessionStorage.ticks = 0;
+            setInterval(() => sessionStorage.ticks = Number(sessionStorage.ticks) + 1, 10);
+            setTimeout(() => sessionStorage.late = 'timeout', 5000);
+            requestAnimationFrame(function frame() { sessionStorage.frames = 'old'; requestAnimationFrame(frame); });
+            new IntersectionObserver(() => sessionStorage.observed = 'old').observe(document.body);
+            </script>
+            """);
+        server.Page("/new", "<title></title><script>sessionStorage.removeItem('frames'); sessionStorage.removeItem('observed'); sessionStorage.atLoad = sessionStorage.ticks;</script>");
+        await using var session = new PageSession();
+        (await session.NavigateAsync(old)).IsOk.Should().BeTrue();
+        (await session.ClickAsync("#go")).IsOk.Should().BeTrue();
+
+        await StepClockAsync(session, 1000, 3000);
+        await session.ScrollToAsync(0, 10);
+        await StepClockAsync(session, 4000, 10000);
+        server.Page("/report", "<title></title><script>document.title = [sessionStorage.ticks === sessionStorage.atLoad, sessionStorage.late, sessionStorage.frames, sessionStorage.observed].join(' ')</script>");
+        var report = (await session.NavigateAsync(server.Url("/report"))).Value;
+
+        report.Title.Should().Be("true   ");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#navigate-fragid", "7.4.2.3.3")]
+    public async Task A_host_navigation_to_a_fragment_stays_in_the_live_document()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", """
+            <title></title><p id=part>part</p>
+            <script>navigation.addEventListener('navigate', e => document.title = e.navigationType + ' ' + e.userInitiated + ' ' + e.cancelable);</script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var state = (await session.NavigateAsync(page + "#part")).Value;
+
+        state.Title.Should().Be("push true true");
+        state.History.Should().Equal(page, page + "#part");
+        server.Hits("/page").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "browsing-the-web.html#navigate", "7.4.2.2")]
+    public async Task Host_navigation_and_reload_to_a_document_fire_no_navigate_event()
+    {
+        using var server = RoutedHttpServer.Start();
+        var page = server.Page("/page", Log + """
+            <script>
+            navigation.addEventListener('navigate', () => rec('navigate'));
+            addEventListener('beforeunload', () => rec('beforeunload'));
+            rec('loaded');
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(page)).IsOk.Should().BeTrue();
+
+        var reloaded = (await session.ReloadAsync()).Value;
+
+        reloaded.Title.Should().Be("loaded,beforeunload,loaded");
+    }
+}
