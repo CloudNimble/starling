@@ -10,10 +10,11 @@ namespace Starling.Bench;
 
 /// <summary>
 /// Free-identifier and property reads on a Window global, as page scripts make
-/// them. Each operation runs 800,000 reads: eight read sites in a loop of
-/// 100,000 iterations inside a function, so the reads outweigh the loop. The
-/// page has 1,000 elements with an id, so a named element read resolves
-/// through the Window's named properties.
+/// them. Each operation runs eight copies of a statement in a loop of 100,000
+/// iterations inside a function, so the reads outweigh the loop. The page has
+/// 1,000 elements with an id, so a named element read resolves through the
+/// Window's named properties. Loops compile to IL unless <c>STARLING_JS_JIT=off</c>
+/// is set, which measures the interpreter that an ahead-of-time build runs.
 /// </summary>
 [MemoryDiagnoser]
 [MedianColumn]
@@ -29,6 +30,12 @@ public class WindowGlobalReadBench
     private Chunk _location = null!;
     private Chunk _top = null!;
     private Chunk _windowDocument = null!;
+    private Chunk _windowThenTop = null!;
+    private Chunk _selfDocument = null!;
+    private Chunk _globalThisDocument = null!;
+    private Chunk _documentBody = null!;
+    private Chunk _getElementById = null!;
+    private Chunk _documentFromFunction = null!;
 
     [GlobalSetup]
     public void Setup()
@@ -45,7 +52,7 @@ public class WindowGlobalReadBench
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, document, Js.Hosting.WindowState.Create("https://example.com/"));
         _vm = new JsVm(runtime);
-        _vm.Run(JsCompiler.Compile(new JsParser("var g = 1;").ParseProgram()));
+        _vm.Run(JsCompiler.Compile(new JsParser("var g = 1; function once() { return document; }").ParseProgram()));
         _declared = Case("declared", "g");
         _inherited = Case("inherited", "addEventListener");
         _unmatchedTypeof = Case("unmatchedTypeof", "typeof notThere");
@@ -55,6 +62,12 @@ public class WindowGlobalReadBench
         _location = Case("locationRead", "location");
         _top = Case("topRead", "top");
         _windowDocument = Case("windowDocument", "window.document");
+        _windowThenTop = Case("windowThenTop", "window; x = top");
+        _selfDocument = Case("selfDocument", "self.document");
+        _globalThisDocument = Case("globalThisDocument", "globalThis.document");
+        _documentBody = Case("documentBody", "document.body");
+        _getElementById = Case("getElementById", "document.getElementById('el500')");
+        _documentFromFunction = Case("documentFromFunction", "once()");
     }
 
     private Chunk Case(string name, string read)
@@ -97,4 +110,22 @@ public class WindowGlobalReadBench
 
     [Benchmark]
     public JsValue Window_dot_document() => _vm.Run(_windowDocument);
+
+    [Benchmark]
+    public JsValue Window_then_top() => _vm.Run(_windowThenTop);
+
+    [Benchmark]
+    public JsValue Self_dot_document() => _vm.Run(_selfDocument);
+
+    [Benchmark]
+    public JsValue GlobalThis_dot_document() => _vm.Run(_globalThisDocument);
+
+    [Benchmark]
+    public JsValue Document_body() => _vm.Run(_documentBody);
+
+    [Benchmark]
+    public JsValue Get_element_by_id() => _vm.Run(_getElementById);
+
+    [Benchmark]
+    public JsValue Document_from_function() => _vm.Run(_documentFromFunction);
 }
