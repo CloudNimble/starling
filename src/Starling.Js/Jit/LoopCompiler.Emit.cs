@@ -50,6 +50,7 @@ internal sealed partial class LoopCompiler
     private readonly List<LocalBuilder> _boolLocals = [];
     private readonly Dictionary<int, LocalBuilder> _freshCells = [];
     private readonly HashSet<int> _rawLoadedSlots = [];
+    private readonly Dictionary<int, LocalBuilder> _slotLocals = [];
     private ILGenerator _il = null!;
     private LocalBuilder _locals = null!;
     private LocalBuilder _upvalues = null!;
@@ -122,6 +123,12 @@ internal sealed partial class LoopCompiler
             _il.Emit(OpCodes.Stloc, _tdz);
         }
 
+        if (_promoted.Count > 0)
+        {
+            EmitLoadPromotedLocals();
+            _il.BeginExceptionBlock();
+        }
+
         var fallsThrough = true;
         foreach (var insn in ordered)
         {
@@ -150,6 +157,15 @@ internal sealed partial class LoopCompiler
         for (var i = 0; i < _cold.Count; i++)
         {
             _cold[i]();
+        }
+
+        if (_promoted.Count > 0)
+        {
+            // A throw leaves through here, so the interpreter's handler sees
+            // the locals as the interpreter would have left them.
+            _il.BeginFaultBlock();
+            EmitWriteBackPromotedLocals();
+            _il.EndExceptionBlock();
         }
 
         _il.MarkLabel(_return);
@@ -294,17 +310,46 @@ internal sealed partial class LoopCompiler
                 break;
 
             case Opcode.LoadLocal:
-                _il.Emit(OpCodes.Ldloc, _locals);
-                _il.Emit(OpCodes.Ldc_I4, insn.A);
-                _il.Emit(OpCodes.Ldelem, typeof(JsValue));
-                PushResult(LocalKind.Value);
-                break;
             case Opcode.LoadLocalChecked:
-                _il.Emit(OpCodes.Ldloc, _locals);
-                _il.Emit(OpCodes.Ldc_I4, insn.A);
-                _il.Emit(OpCodes.Ldelem, typeof(JsValue));
-                PushResult(LocalKind.Value);
-                EmitTdzCheck(ValueLocal(top + 1), insn);
+                if (_promoted.TryGetValue(insn.A, out var loadsNumber))
+                {
+                    _il.Emit(OpCodes.Ldloc, _slotLocals[insn.A]);
+                    PushResult(loadsNumber ? LocalKind.Number : LocalKind.Value);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldloc, _locals);
+                    _il.Emit(OpCodes.Ldc_I4, insn.A);
+                    _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                    PushResult(LocalKind.Value);
+                }
+
+                // A Number is never the uninitialized-binding sentinel.
+                if (insn.Op == Opcode.LoadLocalChecked && !loadsNumber)
+                {
+                    EmitTdzCheck(ValueLocal(top + 1), insn);
+                }
+
+                break;
+            case Opcode.StoreLocal when _promoted.TryGetValue(insn.A, out var storesNumber):
+                if (!storesNumber)
+                {
+                    EmitLoadValue(top);
+                    _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                    _stack.RemoveAt(top);
+                    break;
+                }
+
+                if (!CanBeNumber(_stack[top]))
+                {
+                    EmitExit(_stack, insn.Ip);
+                    return false;
+                }
+
+                EmitNumberCheck(_stack[top], top, ColdExit([.. _stack], insn.Ip));
+                EmitLoadDouble(_stack[top], top);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                _stack.RemoveAt(top);
                 break;
             case Opcode.StoreLocal:
                 EmitStoreTop(() =>
@@ -312,6 +357,10 @@ internal sealed partial class LoopCompiler
                     _il.Emit(OpCodes.Ldloc, _locals);
                     _il.Emit(OpCodes.Ldc_I4, insn.A);
                 }, () => _il.Emit(OpCodes.Stelem, typeof(JsValue)));
+                break;
+            case Opcode.DeclareLocal when _promoted.ContainsKey(insn.A):
+                EmitConstant(JsValue.Undefined);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
                 break;
             case Opcode.DeclareLocal:
                 _il.Emit(OpCodes.Ldloc, _locals);
@@ -787,9 +836,71 @@ internal sealed partial class LoopCompiler
             }
         }
 
+        EmitWriteBackPromotedLocals();
         _il.Emit(OpCodes.Ldc_I4, resumeIp);
         _il.Emit(OpCodes.Stloc, _resume);
+        _il.Emit(OpCodes.Leave, _return);
+    }
+
+    /// <summary>Loads the promoted locals from the frame. Returns to the
+    /// interpreter at the header, before any work, when the frame's locals
+    /// have escaped or a Number-typed slot holds another value.</summary>
+    private void EmitLoadPromotedLocals()
+    {
+        var bail = _il.DefineLabel();
+        var start = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocalsEscaped);
+        _il.Emit(OpCodes.Brtrue, bail);
+        foreach (var (slot, isNumber) in _promoted)
+        {
+            var local = _il.DeclareLocal(isNumber ? typeof(double) : typeof(JsValue));
+            _slotLocals.Add(slot, local);
+            _il.Emit(OpCodes.Ldloc, _locals);
+            _il.Emit(OpCodes.Ldc_I4, slot);
+            if (isNumber)
+            {
+                _il.Emit(OpCodes.Ldelema, typeof(JsValue));
+                _il.Emit(OpCodes.Dup);
+                _il.Emit(OpCodes.Ldfld, JitMembers.ValueKind);
+                _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+                var isNumberLabel = _il.DefineLabel();
+                _il.Emit(OpCodes.Beq, isNumberLabel);
+                _il.Emit(OpCodes.Pop);
+                _il.Emit(OpCodes.Br, bail);
+                _il.MarkLabel(isNumberLabel);
+                _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+            }
+            else
+            {
+                _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+            }
+
+            _il.Emit(OpCodes.Stloc, local);
+        }
+
+        _il.Emit(OpCodes.Br, start);
+        _il.MarkLabel(bail);
+        _il.Emit(OpCodes.Ldc_I4, _header);
+        _il.Emit(OpCodes.Stloc, _resume);
         _il.Emit(OpCodes.Br, _return);
+        _il.MarkLabel(start);
+    }
+
+    private void EmitWriteBackPromotedLocals()
+    {
+        foreach (var (slot, isNumber) in _promoted)
+        {
+            _il.Emit(OpCodes.Ldloc, _locals);
+            _il.Emit(OpCodes.Ldc_I4, slot);
+            _il.Emit(OpCodes.Ldloc, _slotLocals[slot]);
+            if (isNumber)
+            {
+                _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+            }
+
+            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+        }
     }
 
     /// <summary>A label, placed after the main code, that exits with the given slots.</summary>

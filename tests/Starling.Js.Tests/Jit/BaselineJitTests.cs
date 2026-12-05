@@ -396,6 +396,22 @@ public class BaselineJitTests
     }
 
     [TestMethod]
+    public void Function_locals_keep_their_values_across_exits_and_type_changes()
+    {
+        AssertSameUnderJit("""
+            function sum(start, n) { var acc = start; for (var i = 0; i < n; i++) { acc = acc * 1 + i; } return acc; }
+            function mixed(n) { var x = 0, log = ''; for (var i = 0; i < n; i++) { x = i % 3 ? 'a' + i : i * 2; log += x; } return log; }
+            function early(n) { var acc = 0; for (var i = 0; i < n; i++) { acc += i; if (i === 7) return acc + ':' + i; } return 'end'; }
+            function after(n) { var acc = 0, i = 0; while (true) { acc += i++; if (acc > n) break; } return acc + ':' + i; }
+            function swap(n) { var a = 1, b = 2, t; for (var i = 0; i < n; i++) { t = a; a = b; b = t + a; } return a + ':' + b + ':' + t; }
+            function scale(f, n) { var acc = 0; for (var i = 0; i < n; i++) { acc += i * f; } return acc; }
+            var calls = [sum(0, 10), sum('5', 10), sum(1.5, 3), mixed(7), early(20), after(100), swap(30), scale(2, 10), scale('3', 10), scale({ valueOf: function () { return 4; } }, 10), scale(2, 10)];
+            for (var k = 0; k < 10; k++) { calls.push(sum(k % 2 ? 'x' : k, 4)); }
+            var result = calls.join('|');
+            """);
+    }
+
+    [TestMethod]
     public void Default_tier_compiles_a_hot_loop_with_the_same_result()
     {
         const string source = """

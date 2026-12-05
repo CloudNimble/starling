@@ -28,6 +28,7 @@ internal static class JitMembers
 
     public static readonly FieldInfo FrameLocals = Required(typeof(CallFrame).GetField(nameof(CallFrame.Locals), Instance));
     public static readonly FieldInfo FrameUpvalues = Required(typeof(CallFrame).GetField(nameof(CallFrame.Upvalues), Instance));
+    public static readonly FieldInfo FrameLocalsEscaped = Required(typeof(CallFrame).GetField(nameof(CallFrame.LocalsEscaped), Instance));
     public static readonly FieldInfo FrameIp = Required(typeof(CallFrame).GetField(nameof(CallFrame.Ip), Instance));
     public static readonly FieldInfo FrameThis = Required(typeof(CallFrame).GetField(nameof(CallFrame.ThisV), Instance));
 

@@ -39,7 +39,7 @@ public sealed partial class JsVm
                 return;
             }
 
-            compiled = CompileLoop(region, frame.Chunk, ip, backEdgeEnd, sp, tier);
+            compiled = CompileLoop(region, frame, ip, backEdgeEnd, sp, tier);
             if (compiled is null)
             {
                 return;
@@ -94,8 +94,13 @@ public sealed partial class JsVm
         }
     }
 
-    private static CompiledLoop? CompileLoop(JitRegion region, Chunk chunk, int header, int backEdgeEnd, int entrySp, LoopTier previous)
+    private static CompiledLoop? CompileLoop(JitRegion region, CallFrame frame, int header, int backEdgeEnd, int entrySp, LoopTier previous)
     {
+        var chunk = frame.Chunk;
+
+        // Direct eval and a mapped arguments object read the frame's locals
+        // while the loop runs; the compiled code guards LocalsEscaped again.
+        var liveLocals = chunk.HasDirectEval || frame.LocalsEscaped ? null : frame.Locals;
         var end = previous is CompiledLoop old ? Math.Max(old.End, backEdgeEnd) : backEdgeEnd;
         CompiledLoopBody? body = null;
         if (RuntimeFeature.IsDynamicCodeSupported)
@@ -103,7 +108,7 @@ public sealed partial class JsVm
             if (RuntimeFeature.IsDynamicCodeCompiled && region.Compilations < JitRegion.MaxCompilations)
             {
                 region.Compilations++;
-                body = LoopCompiler.TryCompile(chunk, header, end, entrySp, MaxStack, out _);
+                body = LoopCompiler.TryCompile(chunk, header, end, entrySp, MaxStack, liveLocals, out _);
             }
         }
 

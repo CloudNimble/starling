@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection.Emit;
 using Starling.Js.Bytecode;
+using Starling.Js.Runtime;
 
 namespace Starling.Js.Jit;
 
@@ -52,15 +53,30 @@ internal sealed partial class LoopCompiler
 
     /// <summary>Compiles the loop whose header is <paramref name="header"/> and
     /// whose furthest back-edge ends at <paramref name="end"/>, entered with the
-    /// operand stack at <paramref name="entrySp"/>. Returns null, with the
-    /// reason in <paramref name="failure"/>, when the region cannot compile.</summary>
-    public static CompiledLoopBody? TryCompile(Chunk chunk, int header, int end, int entrySp, int maxStack, out string? failure)
+    /// operand stack at <paramref name="entrySp"/>. With
+    /// <paramref name="liveLocals"/>, the locals of the frame that reached the
+    /// back-edge, plain locals live in IL locals; the caller passes them only
+    /// where nothing else reads the frame's locals while the loop runs. Returns
+    /// null, with the reason in <paramref name="failure"/>, when the region
+    /// cannot compile.</summary>
+    public static CompiledLoopBody? TryCompile(Chunk chunk, int header, int end, int entrySp, int maxStack,
+        JsValue[]? liveLocals, out string? failure)
     {
         try
         {
             var compiler = new LoopCompiler(chunk, header, end, entrySp, maxStack);
             failure = compiler.Analyze();
-            return failure is null ? compiler.Emit() : null;
+            if (failure is not null)
+            {
+                return null;
+            }
+
+            if (liveLocals is not null)
+            {
+                compiler.ChoosePromotedLocals(liveLocals);
+            }
+
+            return compiler.Emit();
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or ArgumentException)
         {
@@ -102,6 +118,140 @@ internal sealed partial class LoopCompiler
     }
 
     private bool InRegion(int ip) => ip >= _header && ip < _end;
+
+    /// <summary>Plain local slots the region keeps in IL locals, mapped to
+    /// whether every value the region stores in them is a Number.</summary>
+    private readonly Dictionary<int, bool> _promoted = [];
+
+    /// <summary>Chooses the plain locals to keep in IL locals. A slot qualifies
+    /// when the region touches it only through the plain local opcodes; the
+    /// interpreter's own code cannot see the slot while compiled code runs,
+    /// because the frame has no direct eval and no mapped arguments. A slot is
+    /// Number-typed when it holds a Number in <paramref name="liveLocals"/> and,
+    /// assuming every Number-typed slot holds a Number, each store in the region
+    /// stores one. The entry guard checks the assumption on every entry.</summary>
+    private void ChoosePromotedLocals(JsValue[] liveLocals)
+    {
+        var excluded = new HashSet<int>();
+        foreach (var insn in _insns.Values)
+        {
+            if (insn.IsExit)
+            {
+                continue;
+            }
+
+            switch (insn.Op)
+            {
+                case Opcode.LoadLocal:
+                case Opcode.LoadLocalChecked:
+                case Opcode.StoreLocal:
+                    _promoted.TryAdd(insn.A, liveLocals[insn.A].IsNumber);
+                    break;
+                case Opcode.DeclareLocal:
+                    _promoted[insn.A] = false;
+                    break;
+                case Opcode.DeclareLocalTdz:
+                case Opcode.InitCellLocal:
+                case Opcode.InitCellLocalTdz:
+                case Opcode.LoadCellLocal:
+                case Opcode.LoadCellLocalChecked:
+                case Opcode.StoreCellLocal:
+                case Opcode.StoreCellLocalChecked:
+                case Opcode.RefreshLetBinding:
+                    excluded.Add(insn.A);
+                    break;
+            }
+        }
+
+        foreach (var slot in excluded)
+        {
+            _promoted.Remove(slot);
+        }
+
+        var ordered = new List<Insn>(_insns.Values);
+        ordered.Sort((x, y) => x.Ip.CompareTo(y.Ip));
+        while (RemoveNonNumberSlots(ordered))
+        {
+        }
+    }
+
+    /// <summary>One pass of the Number typing: tracks which operand-stack
+    /// slots hold a Number, as the emitter will, and demotes a slot that
+    /// receives anything else. Returns true when it demoted a slot.</summary>
+    private bool RemoveNonNumberSlots(List<Insn> ordered)
+    {
+        var changed = false;
+        var stack = new List<bool>();
+        var fallsThrough = false;
+        foreach (var insn in ordered)
+        {
+            if (insn.IsLabel || !fallsThrough)
+            {
+                stack.Clear();
+                for (var d = 0; d < insn.DepthIn; d++)
+                {
+                    stack.Add(false);
+                }
+            }
+
+            fallsThrough = !insn.IsExit && insn.Op != Opcode.Jump && _insns.ContainsKey(insn.Next);
+            if (insn.IsExit)
+            {
+                continue;
+            }
+
+            var top = stack.Count - 1;
+            switch (insn.Op)
+            {
+                case Opcode.LoadConst:
+                    stack.Add(_chunk.Constants[insn.A] is double);
+                    continue;
+                case Opcode.LoadZero:
+                    stack.Add(true);
+                    continue;
+                case Opcode.LoadLocal:
+                case Opcode.LoadLocalChecked:
+                    stack.Add(_promoted.TryGetValue(insn.A, out var isNumber) && isNumber);
+                    continue;
+                case Opcode.StoreLocal:
+                    if (!stack[top] && _promoted.TryGetValue(insn.A, out var wasNumber) && wasNumber)
+                    {
+                        _promoted[insn.A] = false;
+                        changed = true;
+                    }
+
+                    stack.RemoveAt(top);
+                    continue;
+                case Opcode.Dup:
+                    stack.Add(stack[top]);
+                    continue;
+                case Opcode.Dup2:
+                    stack.Add(stack[top - 1]);
+                    stack.Add(stack[top]);
+                    continue;
+                case Opcode.Swap:
+                    (stack[top], stack[top - 1]) = (stack[top - 1], stack[top]);
+                    continue;
+                case Opcode.Add:
+                    var both = stack[top] && stack[top - 1];
+                    stack.RemoveRange(top - 1, 2);
+                    stack.Add(both);
+                    continue;
+            }
+
+            var (pops, pushes) = StackEffect(insn);
+            stack.RemoveRange(stack.Count - pops, pops);
+            var number = insn.Op is Opcode.Sub or Opcode.Mul or Opcode.Div or Opcode.Mod or Opcode.Pow
+                or Opcode.BitOr or Opcode.BitAnd or Opcode.BitXor or Opcode.Shl or Opcode.Shr or Opcode.Ushr
+                or Opcode.Neg or Opcode.UnaryPlus or Opcode.ToNumeric or Opcode.Inc or Opcode.Dec or Opcode.BitNot;
+            for (var i = 0; i < pushes; i++)
+            {
+                stack.Add(number);
+            }
+        }
+
+        return changed;
+    }
 
     /// <summary>Finds the region's instructions and their stack depths.
     /// Returns null on success, else why the region cannot compile.</summary>
