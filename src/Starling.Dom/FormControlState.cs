@@ -47,6 +47,10 @@ internal sealed class FormControlState
     /// <summary>A form's elements collection.</summary>
     public HtmlFormControlsCollection? ControlsCollection { get; set; }
 
+    /// <summary>A form's past names map (HTML §4.10.3): the element each name last
+    /// resolved to through the form's named getter.</summary>
+    public Dictionary<string, Element>? PastNames { get; set; }
+
     public void SetSelectedness(bool selected, bool dirty)
     {
         Selectedness = selected;

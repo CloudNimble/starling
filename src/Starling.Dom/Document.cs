@@ -753,7 +753,7 @@ public sealed class Document : Node
     }
 
     // The document tree excludes shadow trees, so the walk stops at a shadow root.
-    private bool IsInDocumentTree(Node node)
+    internal bool IsInDocumentTree(Node node)
     {
         var current = node;
         while (current.ParentNode is { } parent)
