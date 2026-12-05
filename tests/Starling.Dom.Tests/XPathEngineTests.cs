@@ -336,7 +336,7 @@ public sealed class XPathEngineTests
 
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/infrastructure.html#interactions-with-xpath-and-xslt", "Interactions with XPath and XSLT")]
-    public void Html_document_name_tests_use_the_html_namespace_and_ignore_ascii_case()
+    public void Html_document_unprefixed_name_tests_use_the_html_namespace_and_fold_case_like_browsers()
     {
         var document = Document.CreateHtmlDocument();
         var body = document.Body!;
@@ -354,7 +354,8 @@ public sealed class XPathEngineTests
 
         Evaluate("count(//div)", document).NumberValue.Should().Be(1);
         Evaluate("count(//DIV)", document).NumberValue.Should().Be(1);
-        Evaluate("count(//h:DiV)", document, resolver: Resolve).NumberValue.Should().Be(1);
+        Evaluate("count(//h:div)", document, resolver: Resolve).NumberValue.Should().Be(1);
+        Evaluate("count(//h:DIV)", document, resolver: Resolve).NumberValue.Should().Be(0);
         Evaluate("count(//svg)", document).NumberValue.Should().Be(0);
         Evaluate("count(//s:svg)", document, resolver: Resolve).NumberValue.Should().Be(1);
         Evaluate("count(//plain)", document).NumberValue.Should().Be(0);
@@ -675,6 +676,19 @@ public sealed class XPathEngineTests
     }
 
     [SpecFact]
+    [Spec("xpath", "https://www.w3.org/TR/xpath-10/#function-id", "4.1 id()")]
+    public void Id_finds_the_root_element_of_a_detached_tree()
+    {
+        var document = new DomImplementation(new Document()).CreateDocument(null, "", null);
+        var top = document.CreateElementNS(null, "top");
+        top.SetAttribute("id", "t");
+        var child = document.CreateElementNS(null, "child");
+        top.AppendChild(child);
+
+        Evaluate("id('t')", child, XPathResult.FirstOrderedNodeType).SingleNodeValue.Should().BeSameAs(top);
+    }
+
+    [SpecFact]
     [Spec("xpath", "https://www.w3.org/TR/xpath-10/#function-lang", "4.3 lang()")]
     public void Lang_matches_the_nearest_xml_lang_ignoring_case_and_subtags()
     {
@@ -884,6 +898,20 @@ public sealed class XPathEngineTests
         first.Should().BeSameAs(doc["i1"]);
         result.InvalidIteratorState.Should().BeTrue();
         result.Invoking(r => r.IterateNext()).Should().Throw<DomException>().Which.Name.Should().Be("InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec("dom-xpath", "https://www.w3.org/TR/DOM-Level-3-XPath/xpath.html#XPathResult-iterateNext", "iterateNext")]
+    public void Attribute_and_text_changes_also_invalidate_iterators()
+    {
+        var doc = new ChapterDocument();
+        var byAttribute = Evaluate("//item", doc.Document, XPathResult.OrderedNodeIteratorType);
+        ((Element)doc["i1"]).SetAttribute("n", "1");
+        var byText = Evaluate("//item", doc.Document, XPathResult.OrderedNodeIteratorType);
+        ((Text)doc["i2"].FirstChild!).Data = "changed";
+
+        byAttribute.InvalidIteratorState.Should().BeTrue();
+        byText.InvalidIteratorState.Should().BeTrue();
     }
 
     [SpecFact]

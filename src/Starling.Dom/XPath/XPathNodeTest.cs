@@ -40,17 +40,17 @@ internal abstract record XPathNodeTest
             _ => false,
         };
 
-        // HTML §2.1 "Interactions with XPath and XSLT": for a context node from an HTML DOM, an
-        // unprefixed element name test uses the HTML namespace as its default element namespace.
-        // Browsers compare HTML elements in HTML documents ASCII case-insensitively (see the WHATWG
-        // wiki "DOM XPath" page); attribute tests stay case-sensitive.
+        // The HTML Standard's "Interactions with XPath and XSLT" makes the HTML namespace the
+        // default element namespace when the context node is from an HTML DOM. The standard does not
+        // fold case. Browsers do fold it for unprefixed tests against HTML elements in HTML documents,
+        // so //DIV finds div elements. Prefixed tests and attribute tests stay case-sensitive.
         private bool MatchesElement(Element element)
         {
             if (element.OwnerDocument?.IsHtml == true)
             {
-                if (element.Namespace == Element.HtmlNamespace)
+                if (Namespace is null && element.Namespace == Element.HtmlNamespace)
                 {
-                    return (Namespace is null || Namespace == Element.HtmlNamespace) && AsciiEqualsIgnoreCase(element.LocalName, LocalName);
+                    return AsciiEqualsIgnoreCase(element.LocalName, LocalName);
                 }
 
                 if (Namespace is null)

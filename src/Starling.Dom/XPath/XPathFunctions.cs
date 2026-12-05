@@ -104,7 +104,7 @@ internal static class XPathFunctions
         return string.IsNullOrEmpty(prefix) ? LocalName(node) : prefix + ":" + LocalName(node);
     }
 
-    // §4.1 id(): a node-set argument contributes the string-value of each node; any other argument
+    // §4.1 id(): a node-set argument contributes the string-value of each node. Any other argument
     // is converted to a string. Each whitespace-separated token names an element by its ID.
     private static XPathNodeSet Id(XPathContext context, XPathExpr[] args)
     {
@@ -131,7 +131,7 @@ internal static class XPathFunctions
         var found = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<Node>();
         var root = XPathTree.Root(context.Node);
-        foreach (var node in XPathTree.Descendants(root))
+        foreach (var node in XPathTree.Axis(XPathAxis.DescendantOrSelf, root))
         {
             if (node is Element element && element.GetAttributeNS(null, "id") is { Length: > 0 } id
                 && wanted.Contains(id) && found.Add(id))

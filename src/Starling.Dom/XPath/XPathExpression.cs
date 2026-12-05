@@ -10,7 +10,7 @@ public sealed class XPathExpression
     private XPathExpression(XPathExpr expr) => _expr = expr;
 
     /// <summary>Parses <paramref name="expression"/>. <paramref name="lookupNamespace"/> maps each
-    /// prefix to a namespace URI or null; a null resolver resolves no prefix. Exceptions from the
+    /// prefix to a namespace URI or null. A null resolver resolves no prefix. Exceptions from the
     /// resolver propagate.</summary>
     /// <exception cref="DomException">"SyntaxError" for an invalid expression, including unknown
     /// functions and variable references, or "NamespaceError" for an unresolved prefix.</exception>

@@ -42,7 +42,7 @@ internal enum XPathTokenKind
 }
 
 /// <summary>One XPath 1.0 expression token. <see cref="Prefix"/> and <see cref="Name"/> hold the
-/// parts of a QName for name tests, function names and variables; a wildcard name test has
+/// parts of a QName for name tests, function names and variables. A wildcard name test has
 /// <see cref="Name"/> "*". <see cref="Name"/> also holds a literal's text or a node type.</summary>
 internal readonly record struct XPathToken(XPathTokenKind Kind, string Name, string? Prefix = null, double Number = 0)
 {

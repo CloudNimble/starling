@@ -283,7 +283,7 @@ internal sealed class XPathStep(XPathAxis axis, XPathNodeTest test, XPathExpr[] 
         return nodes;
     }
 
-    // §2.4: a number selects the node at that proximity position; anything else converts to boolean.
+    // §2.4: a number selects the node at that proximity position. Anything else converts to boolean.
     public static List<Node> ApplyPredicate(IReadOnlyList<Node> nodes, XPathExpr predicate)
     {
         var kept = new List<Node>();

@@ -112,8 +112,9 @@ internal sealed class XPathNumber(double value) : XPathValue
         return double.Parse(body, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
     }
 
-    /// <summary>§4.2 string() of a number: NaN, Infinity and -Infinity by name; integers without
-    /// a decimal point; other values in decimal notation without an exponent. Negative zero is "0".</summary>
+    /// <summary>§4.2 string() of a number. NaN, Infinity and -Infinity are written by name. Integers
+    /// have no decimal point. Other values use decimal notation without an exponent. Negative zero
+    /// is "0".</summary>
     public static string Format(double value)
     {
         if (double.IsNaN(value))
