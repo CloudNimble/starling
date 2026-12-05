@@ -285,6 +285,10 @@ public static class WindowBinding
     internal static JsRuntime? RuntimeForRealm(JsRealm realm)
         => RealmToRuntime.TryGetValue(realm, out var r) ? r : null;
 
+    /// <summary>Make <see cref="RuntimeForRealm"/> find a realm that has no
+    /// Window, such as a worker's.</summary>
+    internal static void RegisterRuntime(JsRuntime runtime) => RealmToRuntime.AddOrUpdate(runtime.Realm, runtime);
+
     /// <summary>Resolve the optional layout host for the realm. Bindings
     /// that surface layout-readback APIs (rect, offsets, computed style)
     /// call this; a null result means no snapshot was supplied, and the

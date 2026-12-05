@@ -38,6 +38,7 @@ public static class FetchBinding
 {
     private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingFetches = new();
     private static readonly ConditionalWeakTable<FetchRequest, AbortSignalObject> Signals = new();
+    private static readonly ConditionalWeakTable<JsRealm, Document> ClientDocuments = new();
     private static readonly ILogger Log = NullLoggerFactory.Instance.CreateLogger(typeof(FetchBinding));
 
     /// <summary>Install fetch + Headers + Request + Response + AbortController.
@@ -54,6 +55,7 @@ public static class FetchBinding
             return;
         }
 
+        ClientDocuments.AddOrUpdate(realm, document);
         HeadersBindings.Install(realm);
         realm.HeadersConstructor = realm.GlobalObject.Get("Headers").AsObject;
         realm.HeadersPrototype = realm.HeadersConstructor.Get("prototype").AsObject;
@@ -65,6 +67,13 @@ public static class FetchBinding
         realm.ResponsePrototype = realm.ResponseConstructor.Get("prototype").AsObject;
         InstallFetch(runtime, client, document);
     }
+
+    /// <summary>The document whose URL is the base and the origin of this
+    /// realm's requests: the page's document, or a worker's stand-in.</summary>
+    internal static Document ClientDocument(JsRealm realm) =>
+        ClientDocuments.TryGetValue(realm, out var document)
+            ? document
+            : throw new InvalidOperationException("FetchBinding.Install has not run for this realm.");
 
     /// <summary>True while fetch, XMLHttpRequest, or an iframe load can still
     /// enqueue a completion in this runtime. A request stays counted until its

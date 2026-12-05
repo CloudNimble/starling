@@ -4,7 +4,9 @@ namespace Starling.Js.Hosting;
 public sealed class WindowNavigator(string? userAgent)
 {
     public string UserAgent { get; } = userAgent ?? "Mozilla/5.0 (Starling) StarlingBrowser/0.1";
+    public string AppCodeName => "Mozilla";
     public string AppName => "Netscape";
+    public string Product => "Gecko";
     public string AppVersion => "5.0 (Starling)";
     public string Platform => Environment.OSVersion.Platform.ToString();
     public string Language => "en-US";

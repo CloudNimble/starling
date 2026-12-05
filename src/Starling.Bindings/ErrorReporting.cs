@@ -16,6 +16,10 @@ internal sealed class ErrorEventHost(string type, EventInit init) : Event(type, 
     public JsValue Error { get; init; } = JsValue.Undefined;
 }
 
+/// <summary>The fields of an <c>ErrorEvent</c> without its realm-bound
+/// <c>error</c> value, so a worker can send them to its owner.</summary>
+internal sealed record ErrorInfo(string Message, string Filename, uint Lineno, uint Colno);
+
 /// <summary>Host event behind a <c>PromiseRejectionEvent</c> wrapper.</summary>
 internal sealed class PromiseRejectionEventHost(string type, EventInit init, JsObject promise, JsValue reason) : Event(type, init)
 {
@@ -41,6 +45,7 @@ internal static class ErrorReporting
     }
 
     private static readonly ConditionalWeakTable<JsRealm, RealmState> States = [];
+    private static readonly ConditionalWeakTable<JsRealm, Action<ErrorInfo>> UnhandledSinks = [];
     private static readonly object Present = new();
 
     public static void Install(JsRealm realm, JsObject eventPrototype)
@@ -97,37 +102,84 @@ internal static class ErrorReporting
     /// console unless a handler canceled the event.</summary>
     public static void Report(JsRealm realm, JsValue error, JsThrow? thrown, string consolePrefix)
     {
-        if (!FireError(realm, error, thrown))
+        var ev = ErrorEventFor(error, thrown);
+        if (!Fire(realm, ev))
         {
-            realm.ConsoleSink(ConsoleLevel.Error, $"{consolePrefix} {Describe(error)}");
+            Unhandled(realm, ev, $"{consolePrefix} {Describe(error)}");
         }
     }
 
     /// <summary>Fire the <c>ErrorEvent</c> part of "report an exception".
     /// Returns true when a handler canceled it. An exception thrown while an
     /// error is being reported is not reported again.</summary>
-    public static bool FireError(JsRealm realm, JsValue error, JsThrow? thrown)
-    {
-        var (file, line, column) = thrown?.Location ?? ("", 0, 0);
-        return Fire(realm, new ErrorEventHost("error", new EventInit(Cancelable: true))
-        {
-            Message = "Uncaught " + StarlingScriptSession.DescribeThrow(error),
-            Filename = file,
-            Lineno = (uint)Math.Max(line, 0),
-            Colno = (uint)Math.Max(column, 0),
-            Error = error,
-        });
-    }
+    public static bool FireError(JsRealm realm, JsValue error, JsThrow? thrown) => Fire(realm, ErrorEventFor(error, thrown));
 
     /// <summary>Report an error that the platform raises with no thrown value:
     /// fire <c>error</c> at the global with <paramref name="message"/>, then
     /// write it to the console unless a handler canceled the event.</summary>
-    public static void ReportMessage(JsRealm realm, string message)
+    public static void ReportMessage(JsRealm realm, string message) =>
+        ReportError(realm, new ErrorInfo(message, "", 0, 0));
+
+    /// <summary>"Report an exception" with no error value: fire <c>error</c> at
+    /// the global with <paramref name="info"/>, then write its message to the
+    /// console unless a handler canceled the event.</summary>
+    public static void ReportError(JsRealm realm, ErrorInfo info)
     {
-        if (!Fire(realm, new ErrorEventHost("error", new EventInit(Cancelable: true)) { Message = message }))
+        var ev = ErrorEventFor(info, JsValue.Null);
+        if (!Fire(realm, ev))
         {
-            realm.ConsoleSink(ConsoleLevel.Error, message);
+            Unhandled(realm, ev, info.Message);
         }
+    }
+
+    /// <summary>An error that reaches the global of <paramref name="realm"/>
+    /// and that no handler cancels goes to <paramref name="sink"/> instead of
+    /// the console. A dedicated worker uses it to tell its <c>Worker</c> object
+    /// (HTML §8.1.4.6 "report an exception", step 7).</summary>
+    public static void ForwardUnhandledErrors(JsRealm realm, Action<ErrorInfo> sink) => UnhandledSinks.AddOrUpdate(realm, sink);
+
+    /// <summary>Fire a cancelable <c>ErrorEvent</c> whose <c>error</c> is null
+    /// at <paramref name="target"/>. Returns true when a handler canceled it.</summary>
+    public static bool DispatchError(JsRealm realm, EventTarget target, ErrorInfo info)
+    {
+        if (!States.TryGetValue(realm, out var state))
+        {
+            return false;
+        }
+
+        var ev = ErrorEventFor(info, JsValue.Null);
+        ev.IsTrusted = true;
+        EventTargetBinding.Track(new JsEventWrapper(state.ErrorEventPrototype, ev));
+        RunWithVm(realm, () => target.DispatchEvent(ev));
+        return ev.DefaultPrevented;
+    }
+
+    private static ErrorEventHost ErrorEventFor(JsValue error, JsThrow? thrown)
+    {
+        var (file, line, column) = thrown?.Location ?? ("", 0, 0);
+        return ErrorEventFor(new ErrorInfo("Uncaught " + StarlingScriptSession.DescribeThrow(error), file,
+            (uint)Math.Max(line, 0), (uint)Math.Max(column, 0)), error);
+    }
+
+    private static ErrorEventHost ErrorEventFor(ErrorInfo info, JsValue error) =>
+        new("error", new EventInit(Cancelable: true))
+        {
+            Message = info.Message,
+            Filename = info.Filename,
+            Lineno = info.Lineno,
+            Colno = info.Colno,
+            Error = error,
+        };
+
+    private static void Unhandled(JsRealm realm, ErrorEventHost ev, string consoleLine)
+    {
+        if (UnhandledSinks.TryGetValue(realm, out var sink))
+        {
+            sink(new ErrorInfo(ev.Message, ev.Filename, ev.Lineno, ev.Colno));
+            return;
+        }
+
+        realm.ConsoleSink(ConsoleLevel.Error, consoleLine);
     }
 
     private static bool Fire(JsRealm realm, ErrorEventHost ev)
