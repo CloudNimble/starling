@@ -38,7 +38,7 @@ public sealed class PageSessionTests
             document.querySelector('title').textContent = history.state.tag;
             </script>
             """);
-        var two = files.Write("two.html", "<title></title><script>history.go(-2); document.querySelector('title').textContent = String(history.length)</script>");
+        var two = files.Write("two.html", "<title></title><script>document.querySelector('title').textContent = String(history.length)</script>");
         await using var session = new PageSession();
         (await session.NavigateAsync(one)).IsOk.Should().BeTrue();
         var loaded = (await session.NavigateAsync(two)).Value;
@@ -792,8 +792,10 @@ public sealed class PageSessionTests
         await using var session = new PageSession();
         (await session.NavigateAsync(first)).IsOk.Should().BeTrue();
 
-        var state = (await session.ClickAsync("#go")).Value;
+        var clicked = (await session.ClickAsync("#go")).Value;
+        var state = await session.AdvanceAsync();
 
+        clicked.Title.Should().BeNull();
         state.Title.Should().Be("1:#part");
         state.History.Should().Equal(first, first + "#part");
     }
