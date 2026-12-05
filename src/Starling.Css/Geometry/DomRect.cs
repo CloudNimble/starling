@@ -17,6 +17,18 @@ public class DomRectReadOnly
     private protected double width;
     private protected double height;
 
+    /// <summary>The value this object reflects, or null for a plain object.</summary>
+    internal GeometryReflection? Reflection { get; set; }
+
+    /// <summary>Sets the rectangle without notifying <see cref="Reflection"/>.</summary>
+    internal void Assign(double newX, double newY, double newWidth, double newHeight)
+    {
+        x = newX;
+        y = newY;
+        width = newWidth;
+        height = newHeight;
+    }
+
     public DomRectReadOnly(double x, double y, double width, double height)
     {
         this.x = x;
@@ -56,25 +68,45 @@ public sealed class DomRect : DomRectReadOnly
     public new double X
     {
         get => x;
-        set => x = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            x = value;
+            Reflection?.Changed();
+        }
     }
 
     public new double Y
     {
         get => y;
-        set => y = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            y = value;
+            Reflection?.Changed();
+        }
     }
 
     public new double Width
     {
         get => width;
-        set => width = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            width = value;
+            Reflection?.Changed();
+        }
     }
 
     public new double Height
     {
         get => height;
-        set => height = value;
+        set
+        {
+            Reflection?.CheckWritable();
+            height = value;
+            Reflection?.Changed();
+        }
     }
 
     public static new DomRect FromRect(DomRectInit other) => new(other.X, other.Y, other.Width, other.Height);
