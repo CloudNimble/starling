@@ -1758,12 +1758,12 @@ public sealed partial class StarlingEngine
             if (script.Disposition == ScriptDisposition.None)
             {
                 using var parserScript = markup.EnterPageParserScript(script.Element, external: !script.IsInline);
-                s.Session.RunClassicScript(script.Source, label, script.Element);
+                s.Session.RunClassicScript(script.Source, label, script.Element, script.MutedErrors);
             }
             else
             {
                 using var external = markup.EnterExternalScript();
-                s.Session.RunClassicScript(script.Source, label, script.Element);
+                s.Session.RunClassicScript(script.Source, label, script.Element, script.MutedErrors);
             }
 
             StarlingTelemetry.Counter("engine.script.ok", 1);
