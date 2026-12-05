@@ -182,6 +182,16 @@ internal static class IdlMarshal
             : throw new JsThrow(realm.NewTypeError("The value is not a finite double."));
     }
 
+    /// <summary>Web IDL §3.2.8: a restricted <c>float</c>. A value that is not
+    /// finite, or that rounds to an infinite single, throws a TypeError.</summary>
+    public static float ToFloat(JsRealm realm, JsValue value)
+    {
+        float number = (float)AbstractOperations.ToNumber(realm, value);
+        return float.IsFinite(number)
+            ? number
+            : throw new JsThrow(realm.NewTypeError("The value is not a finite float."));
+    }
+
     /// <summary>Web IDL §3.2.17: the object that holds the members of a
     /// dictionary, or null for null and undefined, which give a dictionary with
     /// no member.</summary>

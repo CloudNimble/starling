@@ -238,6 +238,23 @@ internal static class IdlInterfaces
         return JsValue.Object(wrapper);
     }
 
+    /// <summary>The prototype of the interface bound to <paramref name="type"/>
+    /// or its nearest base type that derives from <paramref name="root"/>; null
+    /// when none is bound in this realm.</summary>
+    public static JsObject? PrototypeBelow(JsRealm realm, Type type, Type root)
+    {
+        var byType = State(realm).PrototypeByImplementation;
+        for (Type? current = type; current is not null && current != root; current = current.BaseType)
+        {
+            if (byType.TryGetValue(current, out var prototype))
+            {
+                return prototype;
+            }
+        }
+
+        return null;
+    }
+
     private static TValue? Nearest<TValue>(Dictionary<Type, TValue> byType, Type? type)
         where TValue : class
     {
@@ -275,6 +292,10 @@ internal static class IdlInterfaces
             catch (DomRangeException ex)
             {
                 throw DomExceptionBinding.Throw(RelevantRealm(realm, thisValue), ex.DomName, ex.Message);
+            }
+            catch (WebIdlTypeError ex)
+            {
+                throw new JsThrow(realm.NewTypeError(ex.Message));
             }
             catch (Net.Http.InvalidHeaderException ex)
             {
