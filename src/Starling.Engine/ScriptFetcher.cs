@@ -49,7 +49,7 @@ internal sealed class ScriptFetcher : IDisposable
     private readonly ConcurrentDictionary<string, (string Source, StarlingUrl ResponseUrl)> _byUrl = new(StringComparer.Ordinal);
     // A second request for a URL joins the fetch in flight, so the server
     // sees one request. Lazy: GetOrAdd can build a value it then discards.
-    private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _inFlight = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<(string? Source, bool PolicyBlocked)>>> _inFlight = new(StringComparer.Ordinal);
     private readonly List<LoadedScript> _scripts = new();
     private readonly List<LoadedScript> _moduleScripts = new();
     private readonly HashSet<Element> _loadedElements = new(ReferenceEqualityComparer.Instance);
@@ -454,14 +454,25 @@ internal sealed class ScriptFetcher : IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client with { Csp = csp }, metadata, url, cached.ResponseUrl) ? null : cached.Source;
             }
 
-            var started = new Lazy<Task<string?>>(() => FetchOnceAsync(url, key, cors, metadata, csp, ct));
+            var started = new Lazy<Task<(string? Source, bool PolicyBlocked)>>(() => FetchOnceAsync(url, key, cors, metadata, csp, ct));
             var fetch = _inFlight.GetOrAdd(key, started);
             try
             {
-                var source = await fetch.Value.WaitAsync(ct).ConfigureAwait(false);
-                if (ReferenceEquals(fetch, started) || source is null)
+                var (source, policyBlocked) = await fetch.Value.WaitAsync(ct).ConfigureAwait(false);
+                if (ReferenceEquals(fetch, started))
                 {
                     return source;
+                }
+
+                if (source is null)
+                {
+                    if (policyBlocked)
+                    {
+                        // The starter's policy blocked it; this request has its own policy.
+                        continue;
+                    }
+
+                    return null;
                 }
 
                 // Another request started this fetch, under its own policy check.
@@ -478,7 +489,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<string?> FetchOnceAsync(StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
+    private async Task<(string? Source, bool PolicyBlocked)> FetchOnceAsync(StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
     {
         try
         {
@@ -490,7 +501,7 @@ internal sealed class ScriptFetcher : IDisposable
         }
     }
 
-    private async Task<string?> FetchUncachedAsync(StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
+    private async Task<(string? Source, bool PolicyBlocked)> FetchUncachedAsync(StarlingUrl url, string key, CorsSettings cors, RequestMetadata metadata, CspList csp, CancellationToken ct)
     {
         using var _ = StarlingTelemetry.Span("engine", "fetch_script");
         Activity.Current?.SetTag("url", key);
@@ -501,14 +512,14 @@ internal sealed class ScriptFetcher : IDisposable
         {
             ScriptFetcherLog.ScriptFetchFailed(_log, url.ToString(), fetched.Error);
             StarlingTelemetry.Counter("engine.fetch.script.failed", 1);
-            return null;
+            return (null, fetched.Error == SubresourceFetch.CspBlocked);
         }
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
         var source = Decode(fetched.Value.ContentType, fetched.Value.Bytes);
         _byUrl[key] = (source, fetched.Value.Url);
         StarlingTelemetry.Counter("engine.fetch.script", 1);
-        return source;
+        return (source, false);
     }
 
     private static string Decode(string? contentType, byte[] bytes)

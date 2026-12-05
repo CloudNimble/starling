@@ -33,7 +33,7 @@ internal static class SubresourceFetch
 {
     public const int MaxResponseBytes = 64 * 1024 * 1024;
 
-    public const string CspBlocked = "Content Security Policy blocked the request.";
+    public const string CspBlocked = CspList.BlockedMessage;
 
     /// <summary>The metadata of a request an element starts: its nonce, and
     /// <see cref="ParserMetadata.None"/>, which only scripts read.</summary>

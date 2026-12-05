@@ -144,7 +144,7 @@ public sealed partial class StarlingHttpClient
                 // [Fetch] main fetch step 7 runs the CSP request check for the first URL and after each redirect.
                 if (request.Csp.BlocksRequest(request, Current, _urlList.Count - 1))
                 {
-                    return Blocked("Content Security Policy blocked the request.");
+                    return Blocked(Csp.CspList.BlockedMessage);
                 }
 
                 if (MainFetchRefusal() is { } refusal)

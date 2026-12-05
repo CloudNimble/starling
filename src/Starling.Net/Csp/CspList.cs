@@ -94,6 +94,9 @@ public readonly record struct CspVerdict(bool Blocked, ImmutableArray<CspViolati
 /// </summary>
 public sealed class CspList
 {
+    /// <summary>The network error message of a request that a policy blocked.</summary>
+    public const string BlockedMessage = "Content Security Policy blocked the request.";
+
     private ImmutableArray<ContentSecurityPolicy> _policies;
 
     public CspList(CspSelfOrigin selfOrigin, IEnumerable<ContentSecurityPolicy> policies)

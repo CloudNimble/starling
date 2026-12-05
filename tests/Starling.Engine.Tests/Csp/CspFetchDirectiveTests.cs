@@ -112,7 +112,7 @@ public sealed class CspFetchDirectiveTests
 
     [SpecFact]
     [Spec(Spec, MetaUrl, MetaSection)]
-    public async Task A_meta_policy_outside_head_and_frame_ancestors_in_meta_are_ignored()
+    public async Task A_meta_policy_outside_head_is_ignored()
     {
         await using var page = CspTestServer.Start();
         await using var other = CspTestServer.Start();
