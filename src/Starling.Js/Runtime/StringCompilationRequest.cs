@@ -4,6 +4,9 @@ namespace Starling.Js.Runtime;
 /// <summary>What HostEnsureCanCompileStrings is asked to allow.</summary>
 public enum StringCompilationType
 {
+    /// <summary>No compilation: the value of an uninitialized request.</summary>
+    Unset = 0,
+
     /// <summary>Direct or indirect <c>eval</c>, or <c>ShadowRealm.prototype.evaluate</c>.</summary>
     Eval = 1,
 
