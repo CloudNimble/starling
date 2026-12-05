@@ -596,8 +596,20 @@ internal static partial class WebFetchBindings
 
     private static string BlobType(HttpHeaders headers) => headers.Get("Content-Type") is { } type ? WebBlob.NormalizeType(type) : "";
 
-    private static JsValue FormData(JsRealm realm, HttpHeaders headers, byte[] bytes) =>
-        FetchHeaderRules.MimeEssence(headers.Get("Content-Type") ?? "") == "application/x-www-form-urlencoded"
-            ? IdlInterfaces.Wrap(realm, WebFormData.Parse(Utf8Decode(bytes)))
-            : throw new JsThrow(realm.NewTypeError("Only an application/x-www-form-urlencoded body can be read as FormData."));
+    private static JsValue FormData(JsRealm realm, HttpHeaders headers, byte[] bytes)
+    {
+        var contentType = headers.Get("Content-Type") ?? "";
+        switch (FetchHeaderRules.MimeEssence(contentType))
+        {
+            case "application/x-www-form-urlencoded":
+                return IdlInterfaces.Wrap(realm, WebFormData.Parse(Utf8Decode(bytes)));
+            case "multipart/form-data":
+                var parsed = MultipartFormData.Parse(bytes, contentType, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                return parsed.IsOk
+                    ? IdlInterfaces.Wrap(realm, parsed.Value)
+                    : throw new JsThrow(realm.NewTypeError(parsed.Error));
+            default:
+                throw new JsThrow(realm.NewTypeError("Only a multipart/form-data or application/x-www-form-urlencoded body can be read as FormData."));
+        }
+    }
 }
