@@ -210,7 +210,7 @@ public sealed class LocalFileSubresourceTests
                 using var frame = await session.RenderAsync();
                 var i = (20 * frame.Width + 20) * 4;
 
-                outcome.Should().Be("doc:null", "the file is never loaded, so no script runs and no load fires");
+                outcome.Should().Be("load doc:null", "the frame shows an empty error document, so no script of the file runs");
                 beacon.Hits("/beacon").Should().Be(0);
                 $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}".Should().NotBe("255,0,0");
             }
@@ -247,7 +247,7 @@ public sealed class LocalFileSubresourceTests
                 var missingOutcome = await SettleAsync(missing);
 
                 existingOutcome.Should().Be(missingOutcome);
-                existingOutcome.Should().Be("0,true,1,false");
+                existingOutcome.Should().Be("1,true,1,false");
             }
         }
     }

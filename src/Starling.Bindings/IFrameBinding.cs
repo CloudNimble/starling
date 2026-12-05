@@ -386,8 +386,19 @@ public static partial class IFrameBinding
         var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
         if (!MayRead(parentEnv.DocumentUrl, resolved))
         {
+            // HTML "display an error": the error document completes like any other, so
+            // the frame fires load whether or not the path exists.
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
             ShowErrorDocument(EnsureContext(frame));
+            if (WindowEventLoop.For(parentRealm) is { } errorLoop)
+            {
+                errorLoop.Post(() => FireLoad(parentRealm, frame));
+            }
+            else
+            {
+                FireLoad(parentRealm, frame);
+            }
+
             return;
         }
 
@@ -630,6 +641,7 @@ public static partial class IFrameBinding
         {
             IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
             ShowErrorDocument(EnsureContext(frame));
+            FireLoad(parentRealm, frame);
             return;
         }
 
