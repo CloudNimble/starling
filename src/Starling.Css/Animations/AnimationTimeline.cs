@@ -71,4 +71,13 @@ public sealed class AnimationTimeline
         Document.DispatchPendingEvents();
         AnimationEventDispatcher.DispatchPending(Animations, Transitions);
     }
+
+    /// <summary>HTML "update animations and send events" at the current clock
+    /// time. Each half runs in the document's script scope, so promise
+    /// reactions from the update run before the events dispatch.</summary>
+    public void UpdateAnimationsAndSendEvents()
+    {
+        Document.RunInScriptScope(UpdateAnimations);
+        Document.RunInScriptScope(SendEvents);
+    }
 }

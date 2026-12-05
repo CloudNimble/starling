@@ -68,6 +68,22 @@ public sealed class DocumentAnimations
     /// animation. Without a dispatcher, events are dropped.</summary>
     public Action<AnimationPlaybackEventRecord>? EventDispatcher { get; set; }
 
+    /// <summary>Runs a frame step in the page's script context, which ends
+    /// with a microtask checkpoint. Without one, steps run directly.</summary>
+    public Action<Action>? ScriptScope { get; set; }
+
+    internal void RunInScriptScope(Action step)
+    {
+        if (ScriptScope is { } scope)
+        {
+            scope(step);
+        }
+        else
+        {
+            step();
+        }
+    }
+
     /// <summary>Moves the clock to <paramref name="time"/> on
     /// <paramref name="source"/>'s scale. The clock never moves backwards.
     /// When the source changes, the clock keeps the new source's time if that

@@ -57,6 +57,7 @@ internal static class WebAnimationsBinding
             }
         };
         animations.EventDispatcher = record => Dispatch(realm, record);
+        animations.ScriptScope = step => runtime.WithActiveVm(step);
     }
 
     /// <summary>Makes <paramref name="loop"/> the document's animation clock:
@@ -72,10 +73,7 @@ internal static class WebAnimationsBinding
         void Update(double now)
         {
             timeline.Document.AdvanceClock(FrameClockSource.Script, now);
-            // WithActiveVm runs the microtask checkpoint on exit: finished
-            // promises settle before the events below dispatch.
-            runtime.WithActiveVm(timeline.UpdateAnimations);
-            runtime.WithActiveVm(timeline.SendEvents);
+            timeline.UpdateAnimationsAndSendEvents();
         }
 
         loop.UpdateAnimations = Update;

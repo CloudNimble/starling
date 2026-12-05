@@ -1192,14 +1192,10 @@ public sealed partial class StarlingEngine
             timeline.Document.AdvanceClock(Css.WebAnimations.FrameClockSource.Host, nowMs);
         }
 
-        timeline.UpdateAnimations();
-
-        // Dispatch the animation DOM events queued by the update above and by
-        // the previous frame's style pass. This runs before this frame's
-        // style/paint work and never from inside Compose (listeners mutate
-        // the DOM). JS listeners run on this thread, the one that pumps rAF
-        // callbacks.
-        timeline.SendEvents();
+        // The events include those queued by the previous frame's style pass.
+        // This runs before this frame's style and paint work and never from
+        // inside Compose, because listeners mutate the DOM.
+        timeline.UpdateAnimationsAndSendEvents();
     }
 
     // The page's style engine outlives layouts, so a CSSOM edit must reach it
