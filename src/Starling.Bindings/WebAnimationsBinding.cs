@@ -31,6 +31,10 @@ internal static class WebAnimationsBinding
     // animatable.
     private static readonly Dictionary<string, string> CssNameByIdlName = BuildIdlNames();
 
+    // Keyframes and per-property value lists past this length are rejected,
+    // so a script iterator cannot grow an effect without bound.
+    internal const int MaxKeyframeListLength = 10_000;
+
     /// <summary>Installs the interfaces and connects the document's animation
     /// model to the realm's microtask queue and event dispatch.</summary>
     public static void Install(JsRuntime runtime, Document document)
@@ -432,6 +436,7 @@ internal static class WebAnimationsBinding
             var list = new List<KeyframeInput>();
             while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
             {
+                CheckListLength(realm, vm, record, list.Count);
                 var item = AbstractOperations.IteratorValue(vm, step);
                 if (!item.IsNullish && !item.IsObject)
                 {
@@ -562,10 +567,20 @@ internal static class WebAnimationsBinding
         var record = new IteratorRecord(iterator, AbstractOperations.Get(vm, iterator.AsObject, "next"), Done: false);
         while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
         {
+            CheckListLength(realm, vm, record, items.Count);
             items.Add(AbstractOperations.IteratorValue(vm, step));
         }
 
         return true;
+    }
+
+    private static void CheckListLength(JsRealm realm, JsVm? vm, IteratorRecord record, int count)
+    {
+        if (count >= MaxKeyframeListLength)
+        {
+            AbstractOperations.IteratorClose(vm, record, isThrowing: true);
+            throw new JsThrow(realm.NewRangeError($"A keyframe list may have at most {MaxKeyframeListLength} entries."));
+        }
     }
 
     // The animatable properties and custom properties among the object's own
