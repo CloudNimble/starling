@@ -203,9 +203,7 @@ internal static partial class HtmlDomBindings
 
     private static partial void SetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper, JsValue value) => CssomBinding.SetStyleElementDisabled(self, value);
 
-    // HTML §6.7.2: Starling assigns no access keys, so every element's
-    // assigned access key, and therefore its label, is empty.
-    private static partial JsValue HTMLElementAccessKeyLabel(JsRealm realm, Element self, JsObject wrapper) => JsValue.String(string.Empty);
+    private static partial JsValue HTMLElementAccessKeyLabel(JsRealm realm, Element self, JsObject wrapper) => JsValue.String(HtmlAccessKeys.Label(self));
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForInlineStyle(self));
