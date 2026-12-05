@@ -288,6 +288,7 @@ public sealed class SizingKeywordsTests
     [DataRow("漢字漢字漢字", "漢")]
     [DataRow("漢字。漢字", "字。")]
     [DataRow("漢「字」漢", "「字」")]
+    [DataRow("漢字<b>。</b>漢字", "字。")]
     public void Width_min_content_of_cjk_text_is_its_widest_unbreakable_cluster(string text, string widest)
     {
         // Each ideograph is a wrap opportunity, but punctuation that may not
