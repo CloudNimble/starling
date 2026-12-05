@@ -223,6 +223,33 @@ public sealed class CoreWebApiTests
     }
 
     [TestMethod]
+    [Starling.Spec.Spec("fetch", "https://fetch.spec.whatwg.org/#dom-body-formdata", "Body mixin: formData()")]
+    public async Task FormData_reads_a_multipart_body_and_rejects_a_malformed_one()
+    {
+        var env = FetchTests.NewEnv("https://example.test/");
+        FetchTests.Eval(env.Runtime, """
+            globalThis.parsed = null;
+            var fd = new FormData();
+            fd.append('t', 'text');
+            fd.append('f', new Blob(['bytes'], { type: 'text/csv' }), 'a.csv');
+            var bad = new Response('--B\r\nno headers', { headers: { 'Content-Type': 'multipart/form-data; boundary=B' } });
+            Promise.all([
+              new Request('https://example.test/', { method: 'POST', body: fd }).formData(),
+              bad.formData().then(function () { return 'resolved'; }, function (e) { return e.name; }),
+            ]).then(function (results) {
+              var form = results[0];
+              var file = form.get('f');
+              return file.text().then(function (text) {
+                globalThis.parsed = [form.get('t'), file instanceof File, file.name, file.type, text, results[1]].join(',');
+              });
+            });
+            """);
+
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("parsed").IsString);
+        env.Runtime.GetGlobal("parsed").AsString.Should().Be("text,true,a.csv,text/csv,bytes,TypeError");
+    }
+
+    [TestMethod]
     [Starling.Spec.Spec("html", "https://html.spec.whatwg.org/multipage/structured-data.html#structureddeserialize", "2.7.7")]
     public void Structured_clone_keeps_each_typed_array_kind_and_backing_buffer()
     {

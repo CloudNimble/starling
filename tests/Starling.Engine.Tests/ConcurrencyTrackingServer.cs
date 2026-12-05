@@ -80,6 +80,8 @@ internal sealed class ConcurrencyTrackingServer : IDisposable
                         $"HTTP/1.1 {status}\r\n" +
                         $"Content-Type: {route.ContentType}\r\n" +
                         $"Content-Length: {bodyBytes.Length}\r\n" +
+                        // Test pages load from file: URLs, an opaque origin, so script reads need CORS.
+                        "Access-Control-Allow-Origin: *\r\n" +
                         "Connection: keep-alive\r\n\r\n";
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(header), _cts.Token).ConfigureAwait(false);
                     await stream.WriteAsync(bodyBytes, _cts.Token).ConfigureAwait(false);

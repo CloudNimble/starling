@@ -157,7 +157,7 @@ public sealed partial class StarlingHttpClient
             {
                 StoreResponseCookies(head, url);
             }
-            var result = new HttpStreamResponse(head.StatusCode, head.Headers, body, response, message, lifetime);
+            var result = new HttpStreamResponse(head.StatusCode, head.ReasonPhrase, head.Headers, body, response, message, lifetime);
             return Result<HttpStreamResponse, NetworkError>.Ok(result);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -254,9 +254,10 @@ public sealed class HttpStreamResponse : IAsyncDisposable
     private readonly HttpRequestMessage _request;
     private readonly CancellationTokenSource _lifetime;
 
-    internal HttpStreamResponse(int statusCode, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime)
+    internal HttpStreamResponse(int statusCode, string reasonPhrase, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime)
     {
         StatusCode = statusCode;
+        ReasonPhrase = reasonPhrase;
         Headers = headers;
         Body = body;
         _response = response;
@@ -265,6 +266,9 @@ public sealed class HttpStreamResponse : IAsyncDisposable
     }
 
     public int StatusCode { get; }
+
+    /// <summary>The status message, empty when the response had none (as in HTTP/2).</summary>
+    public string ReasonPhrase { get; }
 
     public HttpHeaders Headers { get; }
 

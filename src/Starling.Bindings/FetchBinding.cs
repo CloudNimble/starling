@@ -1,48 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using System.Text;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Bindings.Streams;
+using Starling.Common;
 using Starling.Dom;
 using Starling.Js.Runtime;
 using Starling.Net;
+using Starling.Net.Fetch;
 using Starling.Net.Http;
+using Starling.Url;
 
 namespace Starling.Bindings;
 
 /// <summary>
-/// B5-3 — installs the WHATWG Fetch surface (<c>fetch</c>, <c>Headers</c>,
-/// <c>Request</c>, <c>Response</c>, <c>AbortController</c>, <c>AbortSignal</c>)
-/// against a <see cref="StarlingHttpClient"/>.
+/// Installs the Fetch Standard's <c>fetch()</c>, <c>Headers</c>, <c>Request</c>
+/// and <c>Response</c> against a <see cref="StarlingHttpClient"/>.
 /// </summary>
 /// <remarks>
-/// <para><b>Cross-thread completion contract.</b> The actual HTTP send runs on
-/// a thread-pool task via <c>Task.Run</c>. On completion we enqueue a
-/// resolve/reject job onto <see cref="JsRealm.Microtasks"/> — the queue is
-/// now thread-safe (MicrotaskQueue.cs locks around Enqueue/Drain). The host
-/// MUST periodically pump microtasks by either calling
-/// <see cref="JsRuntime.DrainMicrotasks"/> or running another top-level
-/// <see cref="JsVm.Run"/> (which drains automatically at the bottom). Tests
-/// drive the pump synchronously after each fetch.</para>
-///
-/// <para><b>Simplifications.</b>
-/// <list type="bullet">
-///   <item>No <c>ReadableStream</c>: response bodies are buffered byte arrays.</item>
-///   <item><c>response.formData()</c> supports URL-encoded bodies. Multipart parsing is still pending.</item>
-///   <item><c>mode</c>, <c>credentials</c>, <c>cache</c> accepted but ignored.</item>
-///   <item><c>redirect: "follow"</c> is the underlying client's default; <c>"manual"</c>
-///   and <c>"error"</c> aren't actively distinguishable today — we accept all
-///   three and document.</item>
-/// </list></para>
+/// The network work runs on the thread pool. Its results reach script through
+/// <see cref="JsRealm.Microtasks"/>, which is thread-safe; the host pumps it.
 /// </remarks>
 public static class FetchBinding
 {
     private static readonly ConditionalWeakTable<JsRuntime, PendingFetchCounter> PendingFetches = new();
-    private static readonly ConditionalWeakTable<FetchRequest, AbortSignalObject> Signals = new();
     private static readonly ConditionalWeakTable<JsRealm, Document> ClientDocuments = new();
-    private static readonly ILogger Log = NullLoggerFactory.Instance.CreateLogger(typeof(FetchBinding));
 
-    /// <summary>Install fetch + Headers + Request + Response + AbortController.
-    /// Idempotent per realm.</summary>
+    /// <summary>Install fetch, Headers, Request and Response. Idempotent per realm.</summary>
     public static void Install(JsRuntime runtime, StarlingHttpClient client, Document document)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -59,7 +42,6 @@ public static class FetchBinding
         HeadersBindings.Install(realm);
         realm.HeadersConstructor = realm.GlobalObject.Get("Headers").AsObject;
         realm.HeadersPrototype = realm.HeadersConstructor.Get("prototype").AsObject;
-        InstallAbort(realm);
         WebFetchBindings.Install(realm);
         realm.RequestConstructor = realm.GlobalObject.Get("Request").AsObject;
         realm.RequestPrototype = realm.RequestConstructor.Get("prototype").AsObject;
@@ -84,394 +66,228 @@ public static class FetchBinding
         return PendingFetches.TryGetValue(runtime, out var counter) && counter.Count > 0;
     }
 
-    // =====================================================================
-    // AbortController / AbortSignal
-    // =====================================================================
-
-    /// <summary>Install <c>AbortController</c> and <c>AbortSignal</c>. Idempotent per realm.</summary>
-    internal static void InstallAbort(JsRealm realm)
-    {
-        if (realm.AbortSignalPrototype is not null)
-        {
-            return;
-        }
-
-        // AbortSignal.prototype inherits EventTarget so addEventListener('abort', fn) works.
-        var signalProto = new JsObject(realm.EventTargetPrototype ?? realm.ObjectPrototype);
-        realm.AbortSignalPrototype = signalProto;
-
-        EventTargetBinding.DefineAccessor(realm, signalProto, "aborted",
-            (thisV, _) => JsValue.Boolean(AbortSignalObject.Require(realm, thisV).Aborted));
-        EventTargetBinding.DefineAccessor(realm, signalProto, "reason",
-            (thisV, _) => AbortSignalObject.Require(realm, thisV).Reason);
-
-        var signalCtor = new JsNativeFunction(realm, "AbortSignal", 0, (_, _) =>
-            throw new JsThrow(realm.NewTypeError("AbortSignal cannot be constructed directly")),
-            isConstructor: true);
-        signalCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(signalProto), false, false, false));
-        signalProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(signalCtor), true, false, true));
-        realm.AbortSignalConstructor = signalCtor;
-        realm.GlobalObject.DefineOwnProperty("AbortSignal",
-            PropertyDescriptor.Data(JsValue.Object(signalCtor), true, false, true));
-
-        // Mint a fresh AbortSignal wired into the EventTarget machinery so
-        // addEventListener('abort', …) reaches the listener registry.
-        AbortSignalObject NewSignal()
-        {
-            var s = new AbortSignalObject(signalProto);
-            EventTargetBinding.BindWrapper(s, s.HostTarget);
-            return s;
-        }
-
-        void AddStatic(string name, int length, Func<JsValue[], JsValue> impl)
-            => signalCtor.DefineOwnProperty(name, PropertyDescriptor.Data(
-                JsValue.Object(new JsNativeFunction(realm, name, length, (_, a) => impl(a))),
-                writable: true, enumerable: false, configurable: true));
-
-        // AbortSignal.abort(reason?) — an already-aborted signal.
-        AddStatic("abort", 0, args =>
-        {
-            var s = NewSignal();
-            var reason = args.Length > 0 ? args[0] : JsValue.Undefined;
-            s.DoAbort(realm, MakeAbortError(realm, reason));
-            return JsValue.Object(s);
-        });
-
-        // AbortSignal.timeout(ms): "run steps after a timeout" on the timer
-        // task source, through the realm's loop rather than the page's
-        // replaceable setTimeout. A realm without a loop never aborts.
-        AddStatic("timeout", 1, args =>
-        {
-            var ms = IdlMarshal.ToUnsignedLongLongEnforceRange(realm, IdlMarshal.Argument(args, 0));
-            var s = NewSignal();
-            TimersBinding.RunStepsAfterTimeout(realm, ms, () =>
-                s.DoAbort(realm, DomExceptionBinding.Make(realm, "TimeoutError", "The operation timed out.")));
-            return JsValue.Object(s);
-        });
-
-        // AbortSignal.any(iterable) — aborts when any source signal aborts.
-        AddStatic("any", 1, args =>
-        {
-            var result = NewSignal();
-            if (args.Length > 0 && args[0].IsObject)
-            {
-                foreach (var item in IterateSignals(realm, args[0]))
-                {
-                    if (item.Aborted) { result.DoAbort(realm, item.Reason); break; }
-                    var captured = item;
-                    captured.OnAbort(_ => result.DoAbort(realm, captured.Reason));
-                }
-            }
-            return JsValue.Object(result);
-        });
-
-        // throwIfAborted() — throw the abort reason if already aborted.
-        EventTargetBinding.DefineMethod(realm, signalProto, "throwIfAborted", (thisV, _) =>
-        {
-            var s = AbortSignalObject.Require(realm, thisV);
-            if (s.Aborted)
-            {
-                throw new JsThrow(s.Reason);
-            }
-
-            return JsValue.Undefined;
-        }, length: 0);
-
-        // AbortController.prototype
-        var ctlProto = new JsObject(realm.ObjectPrototype);
-        realm.AbortControllerPrototype = ctlProto;
-
-        EventTargetBinding.DefineAccessor(realm, ctlProto, "signal",
-            (thisV, _) => JsValue.Object(AbortControllerObject.Require(realm, thisV).Signal));
-
-        EventTargetBinding.DefineMethod(realm, ctlProto, "abort", (thisV, args) =>
-        {
-            var ctl = AbortControllerObject.Require(realm, thisV);
-            var reason = args.Length > 0 && !args[0].IsUndefined
-                ? args[0]
-                : MakeAbortError(realm, JsValue.Undefined);
-            ctl.Abort(realm, reason);
-            return JsValue.Undefined;
-        }, length: 0);
-
-        var ctlCtor = new JsNativeFunction(realm, "AbortController", 0, (newTarget, _) =>
-        {
-            var prototype = IdlInterfaces.NewTargetPrototype(realm, newTarget, "AbortController", ctlProto);
-            var signal = new AbortSignalObject(signalProto);
-            // Wire it into the EventTarget machinery: AbortSignal inherits
-            // from EventTarget, so it needs a host EventTarget bound to it
-            // so addEventListener('abort', fn) reaches the listener registry.
-            EventTargetBinding.BindWrapper(signal, signal.HostTarget);
-            var ctl = new AbortControllerObject(prototype, signal);
-            return JsValue.Object(ctl);
-        }, isConstructor: true);
-        ctlCtor.DefineOwnProperty("prototype",
-            PropertyDescriptor.Data(JsValue.Object(ctlProto), false, false, false));
-        ctlProto.DefineOwnProperty("constructor",
-            PropertyDescriptor.Data(JsValue.Object(ctlCtor), true, false, true));
-        realm.AbortControllerConstructor = ctlCtor;
-        realm.GlobalObject.DefineOwnProperty("AbortController",
-            PropertyDescriptor.Data(JsValue.Object(ctlCtor), true, false, true));
-    }
-
     private static void InstallFetch(JsRuntime runtime, StarlingHttpClient client, Document document)
     {
         var realm = runtime.Realm;
         var fetch = new JsNativeFunction(realm, "fetch", 1, (_, args) =>
-        {
-            try
-            {
-                var input = args.Length > 0 ? args[0] : JsValue.Undefined;
-                var init = args.Length > 1 ? args[1] : JsValue.Undefined;
-                var req = PrepareRequest(realm, input, init, document)();
-                return StartFetch(runtime, client, req, document);
-            }
-            catch (JsThrow ex)
-            {
-                return RejectedPromise(realm, ex.Value);
-            }
-        }, isConstructor: false);
+            JsValue.Object(Fetch(runtime, client, document, IdlMarshal.Argument(args, 0), IdlMarshal.Argument(args, 1))),
+            isConstructor: false);
 
         realm.GlobalObject.DefineOwnProperty("fetch",
             PropertyDescriptor.Data(JsValue.Object(fetch), true, false, true));
     }
 
-    /// <summary>Kick off the actual HTTP request on the thread pool and return
-    /// a JS Promise that settles on the next microtask drain.</summary>
-    private static JsValue StartFetch(JsRuntime runtime, StarlingHttpClient client, FetchRequest req, Document document)
+    /// <summary>The <c>fetch(input, init)</c> method steps.</summary>
+    private static JsPromise Fetch(JsRuntime runtime, StarlingHttpClient client, Document document, JsValue input, JsValue init)
     {
         var realm = runtime.Realm;
-        return MakePromise(realm, (resolve, reject) =>
+        var promise = StreamPromises.New(realm);
+        FetchRequest request;
+        try
         {
-            req.TryConsume();
+            request = WebFetchBindings.CreateRequest(realm, input, init, document);
+        }
+        catch (JsThrow ex)
+        {
+            StreamPromises.Reject(realm, promise, ex.Value);
+            return promise;
+        }
 
-            if (TryStartFileFetch(runtime, req, document, resolve, reject))
+        var signal = WebFetchBindings.Signal(request);
+        var requestBody = FetchBodies.Of(request);
+        if (signal.Aborted)
+        {
+            requestBody?.Cancel(signal.Reason);
+            StreamPromises.Reject(realm, promise, signal.Reason);
+            return promise;
+        }
+
+        if (requestBody is { Source: null })
+        {
+            StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch: Starling cannot upload a ReadableStream body."));
+            return promise;
+        }
+
+        if (request.ParsedUrl.IsFile)
+        {
+            FetchFile(runtime, request, document, promise);
+            return promise;
+        }
+
+        BlobUrlEntry? blobEntry = null;
+        if (request.ParsedUrl.IsBlob && (blobEntry = FileApiBinding.ResolveSameOrigin(realm, request.ParsedUrl)) is null)
+        {
+            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {request.Url} names no blob this page may read"));
+            return promise;
+        }
+
+        var networkRequest = new NetworkRequest
+        {
+            Method = request.Method,
+            Url = request.ParsedUrl,
+            BlobUrlEntry = blobEntry,
+            Headers = request.Headers.Clone(),
+            Body = requestBody?.Source,
+            Origin = WebSocketBinding.DocumentOrigin(realm, document),
+            Referrer = request.ReferrerValue switch
             {
-                return;
+                RequestReferrer.Url url => url.Value,
+                RequestReferrer.Client => UrlParser.Parse(WindowBinding.UrlFor(realm, document)) is { IsOk: true } documentUrl ? documentUrl.Value : null,
+                _ => null,
+            },
+            ReferrerPolicy = request.ReferrerPolicy,
+            Mode = request.Mode,
+            Credentials = request.Credentials,
+            Redirect = request.Redirect,
+            Cache = request.Cache,
+            Integrity = request.Integrity,
+            UnsafeRequest = true,
+        };
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(WebSocketBinding.Lifetime(runtime));
+        var settled = false;
+        FetchBodies.NetworkBody? responseBody = null;
+        var abortAlgorithm = signal.Add(reason =>
+        {
+            cts.Cancel();
+            requestBody?.Cancel(reason);
+            responseBody?.Abort(reason);
+            if (!settled)
+            {
+                settled = true;
+                StreamPromises.Reject(realm, promise, reason);
             }
-
-            // Build wire request synchronously to surface URL errors as rejections.
-            var wire = req.ToWire();
-            if (wire is null)
-            {
-                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                    AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, [realm.NewTypeError($"Invalid URL: {req.Url}")])));
-                return;
-            }
-
-            if (FileApiBinding.WithBlobUrlEntry(realm, wire) is not { } blobChecked)
-            {
-                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                    AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, [realm.NewTypeError($"Failed to fetch: {req.Url} names no blob this page may read")])));
-                return;
-            }
-
-            wire = blobChecked;
-
-            // Wire AbortSignal -> CTS.
-            var cts = new CancellationTokenSource();
-            if (Signal(req) is { } sig)
-            {
-                if (sig.Aborted)
-                {
-                    realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                        AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined,
-                            new[] { MakeAbortError(realm, sig.Reason) })));
-                    return;
-                }
-                sig.OnAbort(_ => { try { cts.Cancel(); } catch (Exception ex) { FetchBindingLog.AbortSignalCancelFailed(Log, ex); } });
-            }
-
-            // Dispatch on the thread pool; settle via microtask queue.
-            var pending = TrackFetch(runtime);
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    var result = await client.SendAsync(wire, cts.Token).ConfigureAwait(false);
-                    if (result.IsErr)
-                    {
-                        realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                        {
-                            // If the signal aborted while the request was in flight,
-                            // the SendAsync may surface as a generic transport error
-                            // rather than throwing OperationCanceledException — route
-                            // to AbortError in that case.
-                            if (Signal(req) is { Aborted: true } sig2)
-                            {
-                                AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined,
-                                    new[] { MakeAbortError(realm, sig2.Reason) });
-                                return;
-                            }
-                            var err = realm.NewTypeError($"Failed to fetch: {result.Error}");
-                            AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { err });
-                        }));
-                        return;
-                    }
-                    var resp = result.Value;
-                    realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                    {
-                        var respObj = FetchResponse.FromWire(resp, wire.Url.ToString());
-                        AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined, new[] { IdlInterfaces.Wrap(realm, respObj) });
-                    }));
-                }
-                catch (OperationCanceledException)
-                {
-                    realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                    {
-                        var reason = Signal(req)?.Reason ?? MakeAbortError(realm, JsValue.Undefined);
-                        AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { reason });
-                    }));
-                }
-                catch (Exception ex)
-                {
-                    realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-                    {
-                        var err = realm.NewTypeError($"Failed to fetch: {ex.Message}");
-                        AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { err });
-                    }));
-                }
-                finally
-                {
-                    pending.Dispose();
-                }
-            });
         });
-    }
 
-    private static bool TryStartFileFetch(JsRuntime runtime, FetchRequest req, Document document, JsValue resolve, JsValue reject)
-    {
-        var realm = runtime.Realm;
-        if (!Uri.TryCreate(req.Url, UriKind.Absolute, out var uri) || uri.Scheme != "file")
-        {
-            return false;
-        }
-
-        // Fetch §4.2 scheme fetch leaves file: URLs to the implementation. Only a
-        // page that was itself loaded from a file may read local files; any
-        // other origin gets a network error.
-        if (!WindowBinding.UrlFor(realm, document).StartsWith("file:", StringComparison.OrdinalIgnoreCase))
-        {
-            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-            {
-                var err = realm.NewTypeError($"Failed to fetch: {req.Url} is a local file and the page is not");
-                AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { err });
-            }));
-            return true;
-        }
-
-        if (!req.Method.Equals("GET", StringComparison.OrdinalIgnoreCase)
-            && !req.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
-        {
-            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
-            {
-                var err = realm.NewTypeError($"Failed to fetch: file URL only supports GET or HEAD ({req.Method})");
-                AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { err });
-            }));
-            return true;
-        }
-
-        var path = uri.LocalPath;
         var pending = TrackFetch(runtime);
         _ = Task.Run(async () =>
         {
+            Result<NetworkResponse, FetchFailure> result;
             try
             {
-                if (!File.Exists(path))
+                result = await client.FetchAsync(networkRequest, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                result = Result<NetworkResponse, FetchFailure>.Err(new FetchFailure(FetchFailureKind.Transport, "The fetch was aborted."));
+            }
+
+            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+            {
+                if (settled)
                 {
-                    realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+                    if (result.IsOk)
                     {
-                        var err = realm.NewTypeError($"Failed to fetch: File not found: {path}");
-                        AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { err });
-                    }));
+                        _ = result.Value.DisposeAsync().AsTask();
+                    }
+
                     return;
                 }
 
-                var bytes = req.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
-                    ? Array.Empty<byte>()
-                    : await File.ReadAllBytesAsync(path).ConfigureAwait(false);
-                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+                settled = true;
+                if (result.IsErr)
                 {
-                    var response = FetchResponse.FromFile(req.Url, path, bytes);
-                    AbstractOperations.Call(realm.ActiveVm, resolve, JsValue.Undefined,
-                        new[] { IdlInterfaces.Wrap(realm, response) });
-                }));
-            }
-            catch (Exception ex)
-            {
-                realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
+                    if (result.Error.Kind == FetchFailureKind.Blocked)
+                    {
+                        realm.ConsoleSink(ConsoleLevel.Error, $"Fetch API cannot load {request.Url}. {result.Error.Message}");
+                    }
+
+                    abortAlgorithm?.Remove();
+                    StreamPromises.Reject(realm, promise, realm.NewTypeError("Failed to fetch"));
+                    return;
+                }
+
+                var network = result.Value;
+                network.Headers.Guard = HeadersGuard.Immutable;
+                var response = new FetchResponse
                 {
-                    var err = realm.NewTypeError($"Failed to fetch: {ex.Message}");
-                    AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { err });
-                }));
-            }
-            finally
-            {
-                pending.Dispose();
-            }
-        });
-        return true;
+                    Type = network.Type,
+                    Status = network.Status,
+                    StatusText = network.StatusText,
+                    Headers = network.Headers,
+                    UrlList = network.UrlList,
+                };
+                if (network.Body is { } body)
+                {
+                    responseBody = FetchBodies.FromNetwork(runtime, network, body, () => abortAlgorithm?.Remove());
+                    FetchBodies.Set(response, responseBody.Body);
+                }
+                else
+                {
+                    abortAlgorithm?.Remove();
+                    _ = network.DisposeAsync().AsTask();
+                }
+
+                StreamPromises.Resolve(realm, promise, IdlInterfaces.Wrap(realm, response));
+            }));
+            pending.Dispose();
+        }, CancellationToken.None);
+        return promise;
     }
 
-    // =====================================================================
-    // Building requests / responses
-    // =====================================================================
-
-    internal static Func<FetchRequest> PrepareRequest(JsRealm realm, JsValue input, JsValue init, Document document)
+    /// <summary>Fetch §4.2 leaves file: URLs to the implementation. Only a page
+    /// loaded from a file may read local files, and only with GET or HEAD.</summary>
+    private static void FetchFile(JsRuntime runtime, FetchRequest request, Document document, JsPromise promise)
     {
-        var existing = IdlInterfaces.Unwrap<FetchRequest>(input);
-        string url = existing?.Url ?? IdlMarshal.ToUsvString(realm, input);
-        var options = IdlMarshal.ToDictionary(realm, init, "RequestInit");
-        JsValue Get(string name) => IdlMarshal.DictionaryMember(realm, options, name);
-
-        var b = Get("body");
-        var readBody = b.IsNullish ? null : PrepareBody(realm, b);
-        var credentials = Get("credentials");
-        var h = Get("headers");
-        var fillHeaders = h.IsNullish ? null : HeadersBindings.Prepare(realm, h);
-        var m = Get("method");
-        string method = m.IsUndefined ? existing?.Method ?? "GET" : IdlMarshal.ToByteString(realm, m).ToUpperInvariant();
-        var mode = Get("mode");
-        var redirect = Get("redirect");
-        var sig = Get("signal");
-        var signal = sig.IsObject && sig.AsObject is AbortSignalObject s ? s : existing is null ? null : Signal(existing);
-
-        return () =>
+        var realm = runtime.Realm;
+        if (!WindowBinding.UrlFor(realm, document).StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
-            var headers = fillHeaders?.Invoke() ?? existing?.Headers.Clone() ?? new HttpHeaders();
-            var body = existing?.BodyBytes ?? default;
-            if (readBody is not null)
+            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {request.Url} is a local file and the page is not"));
+            return;
+        }
+
+        if (request.Method is not ("GET" or "HEAD"))
+        {
+            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: file URL only supports GET or HEAD ({request.Method})"));
+            return;
+        }
+
+        if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri))
+        {
+            StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {request.Url} is not a valid file URL"));
+            return;
+        }
+
+        var path = uri.LocalPath;
+        var head = request.Method == "HEAD";
+        var pending = TrackFetch(runtime);
+        _ = Task.Run(async () =>
+        {
+            byte[]? bytes = null;
+            string? error = null;
+            if (!File.Exists(path))
             {
-                var (bytes, contentType) = readBody();
-                body = bytes;
-                if (contentType is not null && !headers.Has("content-type"))
+                error = $"File not found: {path}";
+            }
+            else
+            {
+                try
                 {
-                    headers.Set("content-type", contentType);
+                    bytes = head ? [] : await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    error = ex.Message;
                 }
             }
 
-            var request = new FetchRequest
+            realm.Microtasks.Enqueue(() => runtime.WithActiveVm(() =>
             {
-                Url = FetchRequest.ResolveUrl(url, NodeBindings.DocumentBaseUri(realm, document)),
-                Method = method,
-                Headers = headers,
-                BodyBytes = body,
-                Credentials = credentials.IsString ? credentials.AsString : existing?.Credentials ?? "same-origin",
-                Mode = mode.IsString ? mode.AsString : existing?.Mode ?? "cors",
-                Redirect = redirect.IsString ? redirect.AsString : existing?.Redirect ?? "follow",
-            };
-            if (signal is not null)
-            {
-                Signals.Add(request, signal);
-            }
-            return request;
-        };
+                if (bytes is null)
+                {
+                    StreamPromises.Reject(realm, promise, realm.NewTypeError($"Failed to fetch: {error}"));
+                    return;
+                }
+
+                var response = FetchResponse.FromFile(request.ParsedUrl, path);
+                FetchBodies.Set(response, head ? null : FetchBody.FromBytes(bytes));
+                StreamPromises.Resolve(realm, promise, IdlInterfaces.Wrap(realm, response));
+            }));
+            pending.Dispose();
+        }, CancellationToken.None);
     }
 
-    internal static AbortSignalObject? Signal(FetchRequest request) => Signals.TryGetValue(request, out var signal) ? signal : null;
-
+    /// <summary>"Extract" a body that is not a stream: its bytes and Content-Type, if any.</summary>
     internal static Func<(byte[] Bytes, string? Type)> PrepareBody(JsRealm realm, JsValue body)
     {
         if (body.IsNullish)
@@ -489,7 +305,9 @@ public static class FetchBinding
             return () => (Encoding.UTF8.GetBytes(searchParams.Stringify()), "application/x-www-form-urlencoded;charset=UTF-8");
         }
 
-        string? type = IdlInterfaces.Unwrap<WebBlob>(body) is { Type.Length: > 0 } blob ? blob.Type : null;
+        string? type = IdlInterfaces.Unwrap<WebBlob>(body) is { } blob
+            ? (blob.Type.Length > 0 ? blob.Type : null)
+            : (body.IsObject && body.AsObject is JsArrayBuffer or JsTypedArray or JsDataView ? null : "text/plain;charset=UTF-8");
         var read = CoreWebApiBinding.PrepareBlobPart(realm, body);
         return () => (read(), type);
     }
@@ -525,32 +343,6 @@ public static class FetchBinding
     internal static JsValue RejectedPromise(JsRealm realm, JsValue reason)
         => MakePromise(realm, (_, reject) =>
             AbstractOperations.Call(realm.ActiveVm, reject, JsValue.Undefined, new[] { reason }));
-
-    // Yield AbortSignal objects from an array-like value (AbortSignal.any).
-    private static IEnumerable<AbortSignalObject> IterateSignals(JsRealm realm, JsValue iterable)
-    {
-        if (!iterable.IsObject)
-        {
-            yield break;
-        }
-
-        var obj = iterable.AsObject;
-        var lenVal = obj.Get("length");
-        if (!lenVal.IsNumber)
-        {
-            yield break;
-        }
-
-        var len = (int)JsValue.ToNumber(lenVal);
-        for (var i = 0; i < len; i++)
-        {
-            if (obj.Get(i.ToString(System.Globalization.CultureInfo.InvariantCulture)) is { IsObject: true } v
-                && v.AsObject is AbortSignalObject s)
-            {
-                yield return s;
-            }
-        }
-    }
 
     internal static JsValue MakeAbortError(JsRealm realm, JsValue reason)
     {
@@ -591,87 +383,4 @@ public static class FetchBinding
 
         public void Dispose() => _counter.Decrement();
     }
-}
-
-// =========================================================================
-// Backing types
-// =========================================================================
-
-internal sealed class AbortSignalObject : JsObject
-{
-    private static readonly ILogger s_log = NullLoggerFactory.Instance.CreateLogger(typeof(AbortSignalObject));
-
-    public bool Aborted { get; private set; }
-    public JsValue Reason { get; private set; } = JsValue.Undefined;
-    public InMemoryEventTarget HostTarget { get; } = new();
-    private readonly List<Action<JsValue>> _abortCallbacks = new();
-
-    public AbortSignalObject(JsObject? proto) : base(proto) { }
-
-    public void OnAbort(Action<JsValue> cb)
-    {
-        lock (_abortCallbacks)
-        {
-            if (Aborted) { cb(Reason); return; }
-            _abortCallbacks.Add(cb);
-        }
-    }
-
-    public void DoAbort(JsRealm realm, JsValue reason)
-    {
-        Action<JsValue>[] toFire;
-        lock (_abortCallbacks)
-        {
-            if (Aborted)
-            {
-                return;
-            }
-
-            Aborted = true;
-            Reason = reason;
-            toFire = _abortCallbacks.ToArray();
-            _abortCallbacks.Clear();
-        }
-        // Fire the 'abort' event on the signal.
-        var ev = new Starling.Dom.Events.Event("abort");
-        HostTarget.DispatchEvent(ev);
-        foreach (var cb in toFire) { try { cb(reason); } catch (Exception ex) { FetchBindingLog.AbortCallbackFailed(s_log, ex); } }
-    }
-
-    public static AbortSignalObject Require(JsRealm realm, JsValue thisV)
-    {
-        if (thisV.IsObject && thisV.AsObject is AbortSignalObject s)
-        {
-            return s;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not an AbortSignal"));
-    }
-}
-
-internal sealed class AbortControllerObject : JsObject
-{
-    public AbortSignalObject Signal { get; }
-    public AbortControllerObject(JsObject? proto, AbortSignalObject signal) : base(proto) { Signal = signal; }
-
-    public void Abort(JsRealm realm, JsValue reason) => Signal.DoAbort(realm, reason);
-
-    public static AbortControllerObject Require(JsRealm realm, JsValue thisV)
-    {
-        if (thisV.IsObject && thisV.AsObject is AbortControllerObject c)
-        {
-            return c;
-        }
-
-        throw new JsThrow(realm.NewTypeError("'this' is not an AbortController"));
-    }
-}
-
-internal static partial class FetchBindingLog
-{
-    [LoggerMessage(Level = LogLevel.Debug, Message = "abort-signal CancellationTokenSource.Cancel() failed (best-effort)")]
-    public static partial void AbortSignalCancelFailed(ILogger logger, Exception ex);
-
-    [LoggerMessage(Level = LogLevel.Debug, Message = "abort callback threw (fan-out, swallowed)")]
-    public static partial void AbortCallbackFailed(ILogger logger, Exception ex);
 }

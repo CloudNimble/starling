@@ -26,8 +26,8 @@ internal static partial class ReadableStreamOps
         private readonly WritableStreamDefaultWriter _writer;
         private readonly JsPromise _promise;
         private bool _shuttingDown;
-        private bool _finalized;
         private JsPromise _currentWrite;
+        private Bindings.AbortAlgorithm? _abortAlgorithm;
 
         public PipeToState(ReadableStream source, WritableStream dest, bool preventClose, bool preventAbort, bool preventCancel,
             AbortSignalObject? signal)
@@ -56,15 +56,7 @@ internal static partial class ReadableStreamOps
                     return _promise;
                 }
 
-                // An abort algorithm cannot be removed from the signal, so a
-                // finished pipe ignores it.
-                signal.OnAbort(reason =>
-                {
-                    if (!_finalized)
-                    {
-                        AbortAlgorithm(reason);
-                    }
-                });
+                _abortAlgorithm = signal.Add(AbortAlgorithm);
             }
 
             // Errors must be propagated forward.
@@ -271,7 +263,7 @@ internal static partial class ReadableStreamOps
 
         private void Finalize(JsValue? error)
         {
-            _finalized = true;
+            _abortAlgorithm?.Remove();
             WritableStreamOps.WritableStreamDefaultWriterRelease(_writer);
             ReadableStreamDefaultReaderRelease(_reader);
             if (error is { } reason)

@@ -438,8 +438,8 @@ public static class EventTargetBinding
         // runs) even if the callback is null. The listener may be a callable
         // (a function) OR any object with a callable `handleEvent` method; a null
         // or non-object callback adds nothing.
-        var (capture, once, passiveOpt) = ParseListenerOptions(args.Length > 2 ? args[2] : JsValue.Undefined);
-        if (!args[1].IsObject)
+        var (capture, once, passiveOpt, signal) = ParseListenerOptions(realm, args.Length > 2 ? args[2] : JsValue.Undefined);
+        if (signal is { Aborted: true } || !args[1].IsObject)
         {
             return JsValue.Undefined;
         }
@@ -471,6 +471,14 @@ public static class EventTargetBinding
         };
         byListener[listenerObj] = wrapper;
         host.AddEventListener(type, wrapper, new AddEventListenerOptions(capture, once, passive));
+        signal?.Add(_ =>
+        {
+            if (byListener.TryGetValue(listenerObj, out var current) && current == wrapper)
+            {
+                byListener.Remove(listenerObj);
+                host.RemoveEventListener(type, wrapper, new RemoveEventListenerOptions(capture));
+            }
+        });
         return JsValue.Undefined;
     }
 
@@ -485,7 +493,8 @@ public static class EventTargetBinding
         var type = IdlMarshal.ToDomString(realm, args[0]);
         // Flatten options (running any `capture` getter) before bailing on a
         // null/non-object callback, matching addEventListener.
-        var (capture, _, _) = ParseListenerOptions(args.Length > 2 ? args[2] : JsValue.Undefined);
+        var options = args.Length > 2 ? args[2] : JsValue.Undefined;
+        var capture = options.IsObject ? JsValue.ToBoolean(options.AsObject.Get("capture")) : JsValue.ToBoolean(options);
         if (!args[1].IsObject)
         {
             return JsValue.Undefined;
@@ -722,7 +731,7 @@ public static class EventTargetBinding
 
     // passive is null when the `passive` member was omitted/undefined, so the
     // caller can substitute the DOM default-passive value.
-    private static (bool capture, bool once, bool? passive) ParseListenerOptions(JsValue opt)
+    private static (bool capture, bool once, bool? passive, AbortSignalObject? signal) ParseListenerOptions(JsRealm realm, JsValue opt)
     {
         // DOM §flatten options: an object form reads capture/once/passive; any
         // other value (boolean, number, string, …) is coerced to the capture
@@ -730,18 +739,23 @@ public static class EventTargetBinding
         if (opt.IsObject)
         {
             var o = opt.AsObject;
+            var capture = JsValue.ToBoolean(o.Get("capture"));
+            var once = JsValue.ToBoolean(o.Get("once"));
             var passiveVal = o.Get("passive");
-            return (
-                JsValue.ToBoolean(o.Get("capture")),
-                JsValue.ToBoolean(o.Get("once")),
-                passiveVal.IsUndefined ? null : JsValue.ToBoolean(passiveVal));
+            var signalVal = o.Get("signal");
+            AbortSignalObject? signal = signalVal.IsUndefined
+                ? null
+                : signalVal.IsObject && signalVal.AsObject is AbortSignalObject s
+                    ? s
+                    : throw new JsThrow(realm.NewTypeError("Failed to read the 'signal' property from 'AddEventListenerOptions': The provided value is not of type 'AbortSignal'."));
+            return (capture, once, passiveVal.IsUndefined ? null : JsValue.ToBoolean(passiveVal), signal);
         }
         if (opt.IsUndefined || opt.IsNull)
         {
-            return (false, false, null);
+            return (false, false, null, null);
         }
 
-        return (JsValue.ToBoolean(opt), false, null);
+        return (JsValue.ToBoolean(opt), false, null, null);
     }
 
     /// <summary>DOM "default passive value": touch/wheel listeners on the Window,
