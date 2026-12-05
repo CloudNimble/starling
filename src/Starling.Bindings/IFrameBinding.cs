@@ -37,7 +37,14 @@ public static partial class IFrameBinding
     // HTML lets an implementation bound nesting; a page that frames itself stops here.
     internal const int MaxFrameDepth = 8;
 
+    // Each loaded frame has its own window, realm and painted surface. A page holds
+    // at most this many frame windows and frame loads in flight, across all levels.
+    // A frame past the cap stays unloaded on its initial about:blank and fires no load.
+    internal const int MaxFrameWindows = 100;
+
     private static readonly ConditionalWeakTable<Element, BrowsingContext> Contexts = new();
+    private static readonly ConditionalWeakTable<Document, object> ErrorDocuments = new();
+    private static readonly object ErrorDocumentMark = new();
     private static readonly ConditionalWeakTable<JsRealm, ParentEnv> Parents = new();
     private static readonly ConditionalWeakTable<JsRealm, Func<BrowsingContext, JsRuntime>> WindowFactories = new();
 
@@ -157,6 +164,8 @@ public static partial class IFrameBinding
         if (Contexts.TryGetValue(frame, out var context))
         {
             EndWindows(context.Document, context);
+            // A frame that is inserted again gets a new navigable.
+            Contexts.Remove(frame);
         }
     }
 
@@ -331,7 +340,7 @@ public static partial class IFrameBinding
         }
 
         var context = EnsureContext(frame);
-        if (!IsSameOrigin(realm, context.Document))
+        if (ErrorDocuments.TryGetValue(context.Document, out _) || !IsSameOrigin(realm, context.Document))
         {
             return JsValue.Null;
         }
@@ -373,30 +382,30 @@ public static partial class IFrameBinding
 
         var parentEnv = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
-        if (!MayLoad(frame, resolved))
+        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        if (!MayLoad(frame, resolved) || session?.TryBeginFrameLoad() == false)
         {
+            ShowRefusal(frame);
             return;
         }
 
         var ctx = EnsureContext(frame);
         var parentRuntime = WindowBinding.RuntimeForRealm(parentRealm);
+        var loop = WindowEventLoop.For(parentRealm);
 
-        // Fetch on a worker; settle through the parent's microtask queue so
-        // the load event ordering matches what the test driver expects.
+        // HTML runs the load as a navigation: the fetch runs on a worker, and only
+        // its completion, posted as a task to the page's event loop, touches a realm.
         var pending = parentRuntime is null ? null : FetchBinding.TrackFetch(parentRuntime);
-        _ = Task.Run(async () =>
+        var load = Task.Run(async () =>
         {
             using var pendingFetch = pending;
             DecodedHtml? body = null;
             string contentType = "text/html";
+            var refused = false;
+            IReadOnlyList<string> xFrameOptions = [];
             try
             {
-                (body, contentType, var xFrameOptions) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
-                if (!AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
-                {
-                    IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
-                    body = null;
-                }
+                (body, contentType, xFrameOptions) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -405,9 +414,20 @@ public static partial class IFrameBinding
 
             void Settle()
             {
+                session?.EndFrameLoad();
                 try
                 {
-                    if (body is not null)
+                    if (body is not null && !AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
+                    {
+                        IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+                        refused = true;
+                    }
+
+                    if (refused)
+                    {
+                        ShowErrorDocument(ctx);
+                    }
+                    else if (body is not null)
                     {
                         LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
                     }
@@ -421,7 +441,11 @@ public static partial class IFrameBinding
                 }
             }
 
-            if (parentRuntime is { } pr)
+            if (loop is not null)
+            {
+                loop.Post(Settle);
+            }
+            else if (parentRuntime is { } pr)
             {
                 parentRealm.Microtasks.Enqueue(() => pr.WithActiveVm(Settle));
             }
@@ -430,6 +454,27 @@ public static partial class IFrameBinding
                 Settle();
             }
         });
+        session?.TrackFrameLoad(load);
+    }
+
+    // A load that the page may not make leaves a new frame unloaded on its initial
+    // about:blank. A frame that already shows a document shows an error document
+    // instead, so the old one is never read as the refused one.
+    private static void ShowRefusal(Element frame)
+    {
+        if (TryGetContext(frame) is { } context && context.DocumentUrl != "about:blank")
+        {
+            ShowErrorDocument(context);
+        }
+    }
+
+    // HTML "display an error": an empty document with an opaque origin.
+    private static void ShowErrorDocument(BrowsingContext context)
+    {
+        var document = Html.HtmlParser.Parse("<!DOCTYPE html><html><head></head><body></body></html>", scriptingEnabled: false);
+        EnvironmentOrigins.Set(document, Url.Origin.NewOpaque());
+        ErrorDocuments.AddOrUpdate(document, ErrorDocumentMark);
+        AssignDocument(context, document, "about:blank");
     }
 
     private static void LoadIntoFrame(
@@ -549,8 +594,10 @@ public static partial class IFrameBinding
         }
 
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
-        if (!MayLoad(frame, resolved))
+        var session = Backend.StarlingScriptSession.ForRealm(parentRealm);
+        if (!MayLoad(frame, resolved) || session?.TryBeginFrameLoad() == false)
         {
+            ShowRefusal(frame);
             return;
         }
 
@@ -558,6 +605,8 @@ public static partial class IFrameBinding
         try
         {
             var (body, contentType, xFrameOptions) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
+            session?.EndFrameLoad();
+            session = null;
             if (AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
             {
                 LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
@@ -565,6 +614,7 @@ public static partial class IFrameBinding
             else
             {
                 IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
+                ShowErrorDocument(ctx);
             }
         }
         catch (Exception ex)

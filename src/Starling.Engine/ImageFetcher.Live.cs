@@ -293,7 +293,8 @@ internal sealed partial class ImageFetcher
         /// <summary>Completes when the fetches in flight now have finished, whatever their outcome.</summary>
         public Task WhenFetchesSettle()
         {
-            var fetches = _inFlight.Select(static f => (Task)f.Fetch).Concat(_cssInFlight.Select(static f => (Task)f.Fetch)).ToArray();
+            var fetches = _inFlight.Select(static f => (Task)f.Fetch).Concat(_cssInFlight.Select(static f => (Task)f.Fetch))
+                .Append(_owner._frames?.WhenLoadsSettle() ?? Task.CompletedTask).ToArray();
             return fetches.Length == 0 ? Task.CompletedTask : Task.WhenAll(fetches).ContinueWith(
                 static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }

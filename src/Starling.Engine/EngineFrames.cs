@@ -70,6 +70,81 @@ public sealed partial class StarlingEngine
                     await frame.LoadAsync(ct).ConfigureAwait(false);
                 }
             }
+
+            Prune();
+        }
+
+        /// <summary>Loads the resources of the frame documents shown now, and completes
+        /// when those loads have finished.</summary>
+        public Task WhenLoadsSettle()
+        {
+            Document? document;
+            lock (_lock)
+            {
+                document = _document;
+            }
+
+            if (document is null)
+            {
+                return Task.CompletedTask;
+            }
+
+            var loads = new List<Task>();
+            foreach (var element in document.GetElementsByTagName("iframe"))
+            {
+                if (Frame(element) is { } frame)
+                {
+                    loads.Add(frame.LoadAsync(CancellationToken.None));
+                }
+            }
+
+            Prune();
+            return Task.WhenAll(loads);
+        }
+
+        /// <summary>The frames whose documents this keeps resources and paints for.</summary>
+        internal int Count
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _frames.Count;
+                }
+            }
+        }
+
+        // HTML "destroy a child navigable": a frame removed from the document, or one
+        // whose window ended, releases its layout, resources and painted surface.
+        private void Prune()
+        {
+            List<LiveFrame>? removed = null;
+            lock (_lock)
+            {
+                foreach (var (element, frame) in _frames)
+                {
+                    if (!element.IsConnected || !ReferenceEquals(element.OwnerDocument, _document)
+                        || IFrameBinding.TryGetContext(element) is not { } context || !ReferenceEquals(context.Document, frame.Document))
+                    {
+                        (removed ??= []).Add(frame);
+                    }
+                }
+
+                if (removed is null)
+                {
+                    return;
+                }
+
+                foreach (var frame in removed)
+                {
+                    _frames.Remove(frame.Element);
+                }
+            }
+
+            foreach (var frame in removed)
+            {
+                frame.Dispose();
+            }
         }
 
         private void Show(Document document)
@@ -114,7 +189,7 @@ public sealed partial class StarlingEngine
                 }
 
                 frame?.Dispose();
-                frame = new LiveFrame(this, context.Document, url);
+                frame = new LiveFrame(this, element, context.Document, url);
                 _frames[element] = frame;
                 return frame;
             }
@@ -152,6 +227,7 @@ public sealed partial class StarlingEngine
                 version.Add(Frame(element)?.ContentVersion ?? 0);
             }
 
+            Prune();
             return version.ToHashCode();
         }
 
@@ -193,9 +269,10 @@ public sealed partial class StarlingEngine
             private int _loadedCount;
             private (int Version, int Width, int Height, DecodedImage Image)? _painted;
 
-            public LiveFrame(LiveFrames owner, Document document, StarlingUrl? baseUrl)
+            public LiveFrame(LiveFrames owner, Element element, Document document, StarlingUrl? baseUrl)
             {
                 _owner = owner;
+                Element = element;
                 Document = document;
                 _baseUrl = baseUrl;
                 var engine = owner._engine;
@@ -206,6 +283,8 @@ public sealed partial class StarlingEngine
                 _webFonts.Track(document.Fonts);
                 _fontFaces = new FontFaceFetcher(engine._loggerFactory, owner._http);
             }
+
+            public Element Element { get; }
 
             public Document Document { get; }
 

@@ -162,6 +162,22 @@ public sealed class PageSessionFrameScriptTests
         (await FrameCount(session)).Should().BeGreaterThan(loaded);
     }
 
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-window-innerwidth", "4")]
+    public async Task A_frame_window_reports_its_content_box_as_its_inner_size()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/child.html", "<script>parent.note(innerWidth + 'x' + innerHeight);</script>");
+        var parent = origins.OnA("/parent.html", ParentLog + """
+            <iframe src="/child.html" width="300" height="150" style="width: 120px; height: 70px; padding: 5px; border: 3px solid"></iframe>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(400, 300), 16));
+
+        var loaded = await session.NavigateAsync(parent);
+
+        loaded.Value.Title.Should().Be("120x70");
+    }
+
     private static async Task<int> FrameCount(PageSession session)
     {
         return int.Parse((await session.QueryAsync("body"))[0].Html.Split("data-frames=\"")[1].Split('"')[0], System.Globalization.CultureInfo.InvariantCulture);

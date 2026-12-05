@@ -189,9 +189,11 @@ public sealed class PageScripting : IDisposable
         return _session.UpdateIntersectionObservations(viewportX, viewportY, viewportWidth, viewportHeight) | mutated;
     }
 
+    internal int FrameWindowCount => _disposed ? 0 : _session.FrameWindowCount;
+
     /// <summary>Completes when the image, link and script fetches in flight now have finished.</summary>
     internal Task WhenFetchesSettle() => _disposed ? Task.CompletedTask
-        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle());
+        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle(), _session.WhenFrameFetchesSettle());
 
     private void FireImageEvent(Element image, string type) => _session.DispatchEvent(image, new Event(type));
 

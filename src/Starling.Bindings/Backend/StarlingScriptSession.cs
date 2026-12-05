@@ -53,6 +53,9 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly ScriptSessionOptions _options;
     private readonly StarlingScriptSession? _parent;
     private readonly List<StarlingScriptSession> _frames = [];
+    private readonly Lock _frameLoadLock = new();
+    private readonly List<Task> _frameFetches = [];
+    private int _frameLoads;
     private bool _disposed;
 
     // The window of each realm a session owns, so a frame's window can be ended by realm.
@@ -180,19 +183,95 @@ internal sealed class StarlingScriptSession : IScriptSession
     private JsRuntime CreateFrameWindow(IFrameBinding.BrowsingContext context)
     {
         var url = global::Starling.Url.UrlParser.Parse(context.DocumentUrl) is { IsOk: true } parsed ? parsed.Value : _baseUrl;
+        // A frame's viewport is its content box. Only the page's own window has a layout
+        // to measure it in; a nested frame falls back to the width and height attributes.
+        var (width, height) = _options.LayoutHost is { } layout && layout.TryGetBoxSizes(context.Frame, out var box)
+            ? ((int)Math.Round(box.ContentWidth), (int)Math.Round(box.ContentHeight))
+            : (FrameSize(context.Frame, "width", 300), FrameSize(context.Frame, "height", 150));
         var frame = new StarlingScriptSession(_options with
         {
             Document = context.Document,
             BaseUrl = url,
             LayoutHost = null,
             WindowState = _options.WindowState.ForFrame(context.DocumentUrl),
-            ViewportWidth = FrameSize(context.Frame, "width", 300),
-            ViewportHeight = FrameSize(context.Frame, "height", 150),
+            ViewportWidth = width,
+            ViewportHeight = height,
         }, this);
         _frames.Add(frame);
         // HTML "prepare the script element" for scripts that frame script inserts.
         context.Document.NodeConnected = frame.OnScriptElementConnected;
         return frame._runtime;
+    }
+
+    /// <summary>Reserves one of the page's <see cref="IFrameBinding.MaxFrameWindows"/> frame
+    /// slots for a frame load. False when the page is at the cap. A true result must be
+    /// followed by <see cref="EndFrameLoad"/>.</summary>
+    internal bool TryBeginFrameLoad()
+    {
+        var root = Root;
+        lock (root._frameLoadLock)
+        {
+            if (root._disposed || root.FrameWindowCount + root._frameLoads >= IFrameBinding.MaxFrameWindows)
+            {
+                return false;
+            }
+
+            root._frameLoads++;
+            return true;
+        }
+    }
+
+    internal void EndFrameLoad()
+    {
+        var root = Root;
+        lock (root._frameLoadLock)
+        {
+            root._frameLoads--;
+        }
+    }
+
+    /// <summary>Counts <paramref name="load"/> as host work until it completes, so
+    /// <see cref="WhenFrameFetchesSettle"/> waits for it.</summary>
+    internal void TrackFrameLoad(Task load)
+    {
+        var root = Root;
+        lock (root._frameLoadLock)
+        {
+            root._frameFetches.RemoveAll(static task => task.IsCompleted);
+            root._frameFetches.Add(load);
+        }
+    }
+
+    /// <summary>Completes when the frame document fetches in flight now have finished.
+    /// Their completions are then tasks on this page's event loop.</summary>
+    public Task WhenFrameFetchesSettle()
+    {
+        var root = Root;
+        lock (root._frameLoadLock)
+        {
+            return Task.WhenAll(root._frameFetches);
+        }
+    }
+
+    /// <summary>The frame windows of this window and of every frame nested in it.</summary>
+    public int FrameWindowCount
+    {
+        get
+        {
+            var count = 0;
+            var pending = new Stack<StarlingScriptSession>();
+            pending.Push(this);
+            while (pending.TryPop(out var session))
+            {
+                foreach (var frame in session._frames)
+                {
+                    count++;
+                    pending.Push(frame);
+                }
+            }
+
+            return count;
+        }
     }
 
     private static int FrameSize(Element frame, string attribute, int fallback) =>

@@ -416,6 +416,10 @@ public sealed partial class PageSession : IAsyncDisposable
     private Element First(string selector)
         => Query(selector).FirstOrDefault() ?? throw new InvalidOperationException($"No element matches '{selector}'.");
 
+    /// <summary>The page's frame windows at all depths, and the frames whose documents it paints.</summary>
+    internal Task<(int Windows, int Painted)> CountFramesAsync(CancellationToken ct = default)
+        => ReadAsync(() => (RequirePage().Scripting?.FrameWindowCount ?? 0, RequirePage().Images.FrameCount), ct);
+
     private Task<T> ReadAsync<T>(Func<T> work, CancellationToken ct)
         => RunAsync(() => Task.FromResult(work()), ct);
 

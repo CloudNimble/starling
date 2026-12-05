@@ -92,6 +92,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// <c>frames</c> paints the documents the page's <c>&lt;iframe&gt;</c> elements
     /// show, and this fetcher owns it. Null leaves iframes empty.
     /// </summary>
+    /// <summary>The frames whose documents this fetcher keeps resources and paints for.</summary>
+    internal int FrameCount => _frames?.Count ?? 0;
+
     internal ImageFetcher(ILoggerFactory loggerFactory, StarlingHttpClient sharedHttp, ImageLoadLimits limits, StarlingEngine.LiveFrames? frames = null)
     {
         _loggerFactory = loggerFactory;
