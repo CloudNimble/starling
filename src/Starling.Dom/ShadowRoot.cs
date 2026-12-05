@@ -49,6 +49,7 @@ public sealed class ShadowRoot : DocumentFragment
         Clonable = init.Clonable;
         Serializable = init.Serializable;
         OwnerDocument = host.OwnerDocument;
+        SetConnected(host.IsConnectedToDocument);
     }
 
     public Element Host { get; }
