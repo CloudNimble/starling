@@ -12,7 +12,7 @@ public sealed class CssTypedOmNumericTests
 
     private static CssUnitValue U(double value, string unit) => new(value, unit);
 
-    [Spec("css-typed-om-1", Spec + "#numeric-typing", "4.4")]
+    [Spec("css-typed-om-1", Spec + "#numeric-typing", "4.3.2")]
     [SpecFact]
     public void Adding_a_length_and_a_percentage_gives_a_length_type_with_a_percent_hint()
     {
@@ -24,7 +24,7 @@ public sealed class CssTypedOmNumericTests
         sum.Stringify().Should().Be("calc(1px + 10%)");
     }
 
-    [Spec("css-typed-om-1", Spec + "#numeric-typing", "4.4")]
+    [Spec("css-typed-om-1", Spec + "#numeric-typing", "4.3.2")]
     [SpecFact]
     public void Multiplying_lengths_adds_their_exponents_and_inverting_negates_them()
     {
@@ -150,7 +150,7 @@ public sealed class CssTypedOmNumericTests
         missing.Should().Throw<CssTypeError>();
     }
 
-    [Spec("css-typed-om-1", Spec + "#serialize-a-cssnumericvalue", "6.6")]
+    [Spec("css-typed-om-1", Spec + "#calc-serialization", "6.5")]
     [SpecFact]
     public void Nested_math_values_serialize_with_parentheses_inside_calc()
     {
@@ -162,7 +162,7 @@ public sealed class CssTypedOmNumericTests
         new CssMathMin([new CssMathSum([U(1, "px"), U(2, "em")]), U(3, "px")]).Stringify().Should().Be("min(1px + 2em, 3px)");
     }
 
-    [Spec("css-typed-om-1", Spec + "#unitvalue-serialization", "6.5")]
+    [Spec("css-typed-om-1", Spec + "#unitvalue-serialization", "6.4")]
     [SpecFact]
     public void Non_finite_unit_values_serialize_as_calc_keywords()
     {
@@ -171,7 +171,7 @@ public sealed class CssTypedOmNumericTests
         U(double.NaN, "percent").Stringify().Should().Be("calc(NaN * 1%)");
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-cssunitvalue-cssunitvalue", "4.3.2")]
+    [Spec("css-typed-om-1", Spec + "#dom-cssunitvalue-cssunitvalue", "4.3.3")]
     [SpecFact]
     public void Unit_names_are_case_insensitive_and_unknown_units_throw()
     {
@@ -182,7 +182,7 @@ public sealed class CssTypedOmNumericTests
         act.Should().Throw<CssTypeError>();
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-cssmathsum-cssmathsum", "4.3.3")]
+    [Spec("css-typed-om-1", Spec + "#dom-cssmathsum-cssmathsum", "4.3.4")]
     [SpecFact]
     public void Math_constructors_reject_empty_operands_with_SyntaxError()
     {
@@ -206,7 +206,7 @@ public sealed class CssTypedOmNumericTests
         value.Stringify().Should().Be("calc(1px - (2 * 3em))");
     }
 
-    [Spec("css-typed-om-1", Spec + "#reify-a-math-expression", "5.6")]
+    [Spec("css-typed-om-1", Spec + "#reify-a-math-expression", "5")]
     [SpecFact]
     public void A_calc_with_one_value_reifies_as_a_one_term_sum()
     {
@@ -215,6 +215,7 @@ public sealed class CssTypedOmNumericTests
         value.Should().BeOfType<CssMathSum>().Which.Values.Length.Should().Be(1);
         CssNumericValue.Parse("calc(1px + 2px + 3px)").Should().BeOfType<CssMathSum>().Which.Values.Length.Should().Be(3);
         CssNumericValue.Parse("min(1px, 2em)").Should().BeOfType<CssMathMin>();
+        CssNumericValue.Parse("calc(2 * 3px)").Should().BeOfType<CssMathProduct>().Which.Stringify().Should().Be("calc(2 * 3px)");
     }
 
     [Spec("css-typed-om-1", Spec + "#dom-cssnumericvalue-parse", "4.3.1")]
@@ -228,7 +229,7 @@ public sealed class CssTypedOmNumericTests
         }
     }
 
-    [Spec("css-typed-om-1", Spec + "#cssnumericvalue", "4.3")]
+    [Spec("css-typed-om-1", Spec + "#numeric-objects", "4.3")]
     [SpecFact]
     public void Math_trees_deeper_than_the_limit_throw_TypeError()
     {
@@ -245,7 +246,7 @@ public sealed class CssTypedOmNumericTests
         value.Stringify().Should().StartWith("calc(");
     }
 
-    [Spec("css-typed-om-1", Spec + "#cssnumericvalue", "4.3")]
+    [Spec("css-typed-om-1", Spec + "#numeric-objects", "4.3")]
     [SpecFact]
     public void Math_trees_that_reuse_operands_are_limited_by_visited_nodes()
     {

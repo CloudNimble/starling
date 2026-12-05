@@ -199,12 +199,12 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForInlineStyle(self));
 
-    private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper)
-    {
-        var host = WindowBinding.LayoutHostForRealm(realm);
-        return IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForComputedStyle(
-            new ComputedStyleDeclaration(name => host?.GetComputedProperty(self, name) ?? string.Empty)));
-    }
+    // [SameObject]: one live map per element wrapper, reading the realm's layout host on each access.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsObject, StylePropertyMapReadOnly> ComputedStyleMaps = new();
+
+    private static partial JsValue ElementComputedStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
+        IdlInterfaces.Wrap(realm, ComputedStyleMaps.GetValue(wrapper, _ => StylePropertyMapReadOnly.ForComputedStyle(
+            new ComputedStyleDeclaration(name => WindowBinding.LayoutHostForRealm(realm)?.GetComputedProperty(self, name) ?? string.Empty))));
 
     private static partial JsValue ElementAnimate(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.Animate(realm, self, args);
     private static partial JsValue ElementGetAnimations(JsRealm realm, Element self, JsValue[] args) => WebAnimationsBinding.GetAnimations(realm, self);

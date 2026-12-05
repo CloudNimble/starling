@@ -229,7 +229,7 @@ internal static class CssStyleValueParser
             case "calc":
                 {
                     var expression = Sum(function.Values);
-                    return expression is null or CssMathSum || insideCalc ? expression : new CssMathSum([expression]);
+                    return expression is null or CssMathSum or CssMathProduct || insideCalc ? expression : new CssMathSum([expression]);
                 }
 
             case "min" or "max":

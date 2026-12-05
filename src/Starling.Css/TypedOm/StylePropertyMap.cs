@@ -191,19 +191,7 @@ public sealed class StylePropertyMap : StylePropertyMapReadOnly
             case StylePropertyInput.Value { StyleValue: var value }:
                 {
                     string text = value.Stringify();
-                    if (Valid(property, text))
-                    {
-                        return text;
-                    }
-
-                    // A unit value outside the property's range is wrapped in calc(),
-                    // which clamps it at computed-value time instead of rejecting it.
-                    if (value is CssUnitValue unit && Valid(property, $"calc({unit.Stringify()})"))
-                    {
-                        return $"calc({unit.Stringify()})";
-                    }
-
-                    throw new CssTypeError($"'{text}' is not a valid value for '{property}'.");
+                    return Valid(property, text) ? text : throw new CssTypeError($"'{text}' is not a valid value for '{property}'.");
                 }
 
             default:

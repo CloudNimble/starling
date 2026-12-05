@@ -22,10 +22,11 @@ public abstract record CssUnparsedSegment
 /// </summary>
 public sealed class CssUnparsedValue : CssStyleValue
 {
-    // A fallback can hold the value that contains it, so serialization bounds
-    // its nesting and the work that shared fallbacks multiply.
+    // A fallback can hold the value that contains it, and shared fallbacks
+    // repeat their text, so serialization bounds nesting, work and output size.
     private const int MaxNesting = 64;
     private const int MaxSegments = 100_000;
+    private const int MaxLength = 1 << 24;
 
     private readonly List<CssUnparsedSegment> _tokens;
 
@@ -84,10 +85,11 @@ public sealed class CssUnparsedValue : CssStyleValue
             switch (segment)
             {
                 case CssUnparsedSegment.Text { Value: var s }:
-                    text.Append(s);
+                    Bounded(text, s);
                     break;
                 case CssUnparsedSegment.Variable { Reference: var reference }:
-                    text.Append("var(").Append(reference.Variable);
+                    Bounded(text, "var(");
+                    Bounded(text, reference.Variable);
                     if (reference.Fallback is { } fallback)
                     {
                         text.Append(", ");
@@ -98,6 +100,16 @@ public sealed class CssUnparsedValue : CssStyleValue
                     break;
             }
         }
+    }
+
+    private static void Bounded(StringBuilder text, string value)
+    {
+        if (text.Length + (long)value.Length > MaxLength)
+        {
+            throw new CssRangeError("The CSSUnparsedValue is too long to serialize.");
+        }
+
+        text.Append(value);
     }
 }
 

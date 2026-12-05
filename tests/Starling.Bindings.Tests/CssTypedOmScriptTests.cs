@@ -38,7 +38,7 @@ public sealed class CssTypedOmScriptTests
 
     private static string Run(string body) => Run(NewSession().Runtime, body);
 
-    [Spec("css-typed-om-1", Spec + "#cssstylevalue", "2")]
+    [Spec("css-typed-om-1", Spec + "#stylevalue-objects", "2")]
     [SpecFact]
     public void Abstract_interfaces_are_not_constructible_and_values_have_IDL_prototypes()
     {
@@ -50,7 +50,7 @@ public sealed class CssTypedOmScriptTests
         Run("return new CSSUnitValue(2, 'em').toString();").Should().Be("2em");
     }
 
-    [Spec("css-typed-om-1", Spec + "#numeric-factory", "4.3.2")]
+    [Spec("css-typed-om-1", Spec + "#numeric-factory", "4.3.5")]
     [SpecFact]
     public void Every_unit_factory_returns_a_unit_value_in_its_unit()
     {
@@ -91,7 +91,7 @@ public sealed class CssTypedOmScriptTests
         Run("return CSS.px(1).add(CSS.in(1), CSS.em(1)).toSum('px', 'em').toString();").Should().Be("calc(97px + 1em)");
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-cssmathsum-cssmathsum", "4.3.3")]
+    [Spec("css-typed-om-1", Spec + "#dom-cssmathsum-cssmathsum", "4.3.4")]
     [SpecFact]
     public void Math_constructors_rectify_numbers_and_reject_empty_operands()
     {
@@ -103,7 +103,7 @@ public sealed class CssTypedOmScriptTests
         Run("return CSSNumericValue.parse('auto');").Should().Be("threw SyntaxError");
     }
 
-    [Spec("css-typed-om-1", Spec + "#cssunparsedvalue", "4.1")]
+    [Spec("css-typed-om-1", Spec + "#unparsedvalue-objects", "4.1")]
     [SpecFact]
     public void Unparsed_values_are_indexed_iterable_and_writable()
     {
@@ -118,7 +118,7 @@ public sealed class CssTypedOmScriptTests
         Run("return CSSStyleValue.parse('width', 'var(--w)') instanceof CSSUnparsedValue;").Should().Be("true");
     }
 
-    [Spec("css-typed-om-1", Spec + "#csstransformvalue", "4.5")]
+    [Spec("css-typed-om-1", Spec + "#transformvalue-objects", "4.4")]
     [SpecFact]
     public void Transform_values_compose_components_into_a_DOMMatrix()
     {
@@ -137,7 +137,7 @@ public sealed class CssTypedOmScriptTests
         Run("return CSSStyleValue.parse('transform', 'rotate(90deg)') instanceof CSSTransformValue;").Should().Be("true");
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-elementcssinlinestyle-attributestylemap", "3")]
+    [Spec("css-typed-om-1", Spec + "#declared-stylepropertymap-objects", "3.2")]
     [SpecFact]
     public void AttributeStyleMap_is_the_same_object_and_writes_the_style_attribute()
     {
@@ -159,17 +159,18 @@ public sealed class CssTypedOmScriptTests
         div.GetAttribute("style").Should().NotContain("color");
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-element-computedstylemap", "3")]
+    [Spec("css-typed-om-1", Spec + "#computed-stylepropertymapreadonly-objects", "3.1")]
     [SpecFact]
     public void ComputedStyleMap_is_read_only()
     {
         Run("""
-            var map = document.getElementById('d').computedStyleMap();
-            return [map instanceof StylePropertyMapReadOnly, map instanceof StylePropertyMap, typeof map.set].join('|');
-            """).Should().Be("true|false|undefined");
+            var el = document.getElementById('d');
+            var map = el.computedStyleMap();
+            return [map instanceof StylePropertyMapReadOnly, map instanceof StylePropertyMap, typeof map.set, map === el.computedStyleMap()].join('|');
+            """).Should().Be("true|false|undefined|true");
     }
 
-    [Spec("css-typed-om-1", Spec + "#dom-cssstylerule-stylemap", "3")]
+    [Spec("css-typed-om-1", Spec + "#declared-stylepropertymap-objects", "3.2")]
     [SpecFact]
     public void A_style_rule_styleMap_reads_and_writes_the_rule()
     {
@@ -183,7 +184,7 @@ public sealed class CssTypedOmScriptTests
             """).Should().Be("1|7px|true");
     }
 
-    [Spec("css-typed-om-1", Spec + "#cssunparsedvalue", "4.1")]
+    [Spec("css-typed-om-1", Spec + "#unparsedvalue-objects", "4.1")]
     [SpecFact]
     public void An_endless_sequence_argument_throws_RangeError()
     {

@@ -25,7 +25,7 @@ public sealed class CssTypedOmLayoutTests
         </script></body></html>
         """;
 
-    [Spec("css-typed-om-1", "https://drafts.css-houdini.org/css-typed-om-1/#dom-elementcssinlinestyle-attributestylemap", section: "3")]
+    [Spec("css-typed-om-1", "https://drafts.css-houdini.org/css-typed-om-1/#declared-stylepropertymap-objects", section: "3.2")]
     [SpecFact]
     public async Task AttributeStyleMap_writes_change_computed_style_and_computedStyleMap_reifies_it()
     {
