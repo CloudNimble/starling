@@ -9,8 +9,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Starling.Bindings\Starling.Bindings.csproj" />
-    <!-- Animation playback tests drive a fake IAnimationHost over the real
-         AnimationEngine/AnimationInstance with an injected clock. -->
     <ProjectReference Include="..\..\src\Starling.Css\Starling.Css.csproj" />
     <!-- Scroll-event tests lay fixtures out for real so the ScrollStateStore
          carries measured geometry, the way the engine session runs it. -->

@@ -36,6 +36,8 @@ public sealed class UserActivation(Func<double> nowMs)
         bool triggering = inputEvent switch
         {
             KeyboardEvent { Type: "keydown" } key => key.Key != "Escape",
+            PointerEvent { Type: "pointerdown", PointerType: "mouse" } => true,
+            PointerEvent { Type: "pointerup" } pointer => pointer.PointerType != "mouse",
             { Type: "mousedown" or "touchend" } => true,
             _ => false,
         };

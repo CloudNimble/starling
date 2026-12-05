@@ -252,6 +252,38 @@ public class InterfaceBindingsEmitterTests
     }
 
     [TestMethod]
+    public void Indexed_setters_floats_and_redeclared_attributes_bind()
+    {
+        const string idl = """
+            interface Item { attribute float value; attribute unrestricted float raw; };
+            interface ItemList {
+              readonly attribute unsigned long length;
+              getter Item getItem(unsigned long index);
+              Item replaceItem(Item newItem, unsigned long index);
+              setter undefined (unsigned long index, Item newItem);
+            };
+            interface mixin First { attribute DOMString href; };
+            interface mixin Second { stringifier attribute DOMString href; };
+            interface Link {};
+            Link includes First;
+            Link includes Second;
+            """;
+        var group = Labels with
+        {
+            Interfaces = [new("Item", "ItemImpl"), new("ItemList", "ItemListImpl"), new("Link", "LinkImpl")],
+            Exotics = [new("ItemList", "ItemListImpl") { IndexedSetter = "ReplaceItem" }],
+        };
+        var config = new InterfaceBindingsConfig(Shared, [group]);
+        string code = new InterfaceBindingsEmitter(IdlMerger.Merge([IdlParser.Parse(idl)]), config, group).Emit(out var members);
+
+        code.Should().Contain("SetIndex = (realm, self, index, value) => self.ReplaceItem(IdlMarshal.ToInterface<ItemImpl>(realm, value, \"Item\"), index),");
+        code.Should().Contain(".Value = IdlMarshal.ToFloat(realm, value)");
+        code.Should().Contain(".Raw = (float)AbstractOperations.ToNumber(realm, value)");
+        members.Where(m => m.Interface == "Link").Should().ContainSingle().Which.Member.Should().Be("href");
+        code.Should().NotContain("\"toString\"");
+    }
+
+    [TestMethod]
     public void Variadic_strings_are_converted_before_the_typed_call()
     {
         const string idl = "interface Tokens { undefined add(DOMString... tokens); };";
@@ -278,6 +310,25 @@ public class InterfaceBindingsEmitterTests
         prototype.Should().Contain("\"note\"").And.Contain("IdlInterfaces.RegisterUnforgeable<PlaceImpl>(realm, instance => InstallPlaceUnforgeable(realm, instance));")
             .And.NotContain("\"href\"").And.NotContain("\"toString\"");
         instance.Should().Contain("\"href\"").And.Contain("\"toString\"").And.NotContain("\"note\"");
+    }
+
+    [TestMethod]
+    public void An_anonymous_indexed_getter_binds_only_through_a_named_exotic_member()
+    {
+        const string idl = "interface Items { readonly attribute unsigned long length; getter Marker (unsigned long index); }; interface Marker {};";
+        var model = IdlMerger.Merge([IdlParser.Parse(idl)]);
+        var group = Labels with
+        {
+            Interfaces = [new("Items", "ItemsImpl"), new("Marker", "MarkerImpl")],
+            Exotics = [new("Items", "ItemsImpl") { IndexedGetter = "ItemAt" }],
+        };
+        string code = new InterfaceBindingsEmitter(model, new(Shared, [group]), group).Emit(out _);
+        code.Should().Contain("(uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.ItemAt(index)) : JsValue.Null");
+        code.Should().Contain("IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+
+        var unnamed = group with { Exotics = [new("Items", "ItemsImpl")] };
+        var act = () => new InterfaceBindingsEmitter(model, new(Shared, [unnamed]), unnamed).Emit(out _);
+        act.Should().Throw<InvalidOperationException>();
     }
 
     private static string FindRepoRoot()

@@ -1115,14 +1115,16 @@ public sealed class Selectors4Tests
     // :indeterminate
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-indeterminate-pseudo", section: "6.6")]
     [SpecFact]
-    public void Indeterminate_pseudo_matches_element_with_indeterminate_attribute()
+    public void Indeterminate_pseudo_matches_checkbox_with_indeterminate_flag()
     {
         var doc = new Document();
         var checkbox = doc.CreateElement("input");
-        checkbox.SetAttribute("indeterminate", "");
+        checkbox.SetAttribute("type", "checkbox");
+        HtmlFormControls.SetIndeterminate(checkbox, true);
         doc.AppendChild(checkbox);
         Matches(":indeterminate", checkbox).Should().BeTrue();
         var normal = doc.CreateElement("input");
+        normal.SetAttribute("type", "checkbox");
         doc.AppendChild(normal);
         Matches(":indeterminate", normal).Should().BeFalse();
     }
@@ -1141,13 +1143,18 @@ public sealed class Selectors4Tests
 
     [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#the-default-pseudo", section: "6.6")]
     [SpecFact]
-    public void Default_pseudo_matches_submit_button()
+    public void Default_pseudo_matches_the_default_button_of_a_form()
     {
         var doc = new Document();
+        var form = doc.CreateElement("form");
+        doc.AppendChild(form);
         var btn = doc.CreateElement("button");
         btn.SetAttribute("type", "submit");
-        doc.AppendChild(btn);
+        form.AppendChild(btn);
+        var second = doc.CreateElement("button");
+        form.AppendChild(second);
         Matches(":default", btn).Should().BeTrue();
+        Matches(":default", second).Should().BeFalse();
     }
 
     // ========================================================================

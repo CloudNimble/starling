@@ -45,6 +45,8 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _moduleLoader;
     private readonly Func<int, bool> _traverseHistory;
+    private readonly Js.Hosting.IndexedDb.IdbFactory _indexedDb;
+    private readonly IDisposable _animationClock;
     private bool _disposed;
 
     // Live-phase (post-load) clock tracking. The shell drives PumpFrame with a
@@ -95,7 +97,6 @@ internal sealed class StarlingScriptSession : IScriptSession
             InnerHeight: options.ViewportHeight,
             HttpClient: options.Http,
             LayoutHost: options.LayoutHost,
-            AnimationHost: options.AnimationHost,
             // Back performance.now() with the simulated loop clock so it shares a
             // timeline with rAF timestamps / setTimeout — page animations that ease
             // on (rafTimestamp - performance.now()) then progress correctly.
@@ -109,7 +110,9 @@ internal sealed class StarlingScriptSession : IScriptSession
         // WebEventLoop clock; PumpOnce advances it.
         TimersBinding.Install(_runtime, _loop);
         AnimationFrameBinding.Install(_runtime, _loop);
+        _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
         MessagingBinding.Install(_runtime);
+        _indexedDb = IndexedDbBinding.Install(_runtime, options.WindowState);
         IdleCallbackBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
@@ -714,7 +717,10 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _disposed = true;
         WebSocketBinding.Shutdown(_runtime);
+        FileApiBinding.Shutdown(_runtime);
+        _animationClock.Dispose();
         ScriptSrcHook.Register(_runtime.Realm, null);
+        _indexedDb.Discard();
         _document.CustomElementHost = null;
     }
 

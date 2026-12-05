@@ -27,19 +27,18 @@
     { "interface": "Window", "implementation": "DocumentAddress", "members": ["origin", "isSecureContext"] },
     { "interface": "Window", "implementation": "WindowHost",
       "members": ["navigator", "clientInformation", "locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "status", "close", "closed", "blur", "originAgentCluster", "crossOriginIsolated", "captureEvents", "releaseEvents", "external", "alert", "confirm", "prompt", "print"] },
-    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] },
-    { "interface": "Crypto", "implementation": "WindowCrypto", "members": ["getRandomValues", "randomUUID"] }
+    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] }
   ],
   "implementedAs": {
     "Window.pageXOffset": "ScrollX", "Window.pageYOffset": "ScrollY", "Window.screenLeft": "ScreenX", "Window.screenTop": "ScreenY"
   },
   "associatedDocumentConstructors": [],
   "escapeHatches": [
-    "Navigator.languages", "Crypto.getRandomValues", "Window.alert",
+    "Navigator.languages", "Window.alert",
     "MediaQueryList.addListener", "MediaQueryList.removeListener", "MediaQueryListEvent.constructor"
   ],
   "notImplemented": [
-    "Navigator.clipboard", "Navigator.preferences", "Navigator.storage", "Navigator.locks",
+    "Navigator.preferences", "Navigator.storage", "Navigator.locks",
     "Navigator.registerProtocolHandler", "Navigator.unregisterProtocolHandler", "Navigator.oscpu", "Navigator.taintEnabled",
     "VisualViewport.onresize", "VisualViewport.onscroll", "VisualViewport.onscrollend", "MediaQueryList.onchange"
   ]

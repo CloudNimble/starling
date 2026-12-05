@@ -37,6 +37,16 @@ public sealed class CompiledRegex
         }
     }
 
+    /// <summary>Exec with a budget of matcher steps. Thread safety matches <see cref="Exec(string, int)"/>.</summary>
+    /// <exception cref="RegexStepLimitException">The budget ran out before a result.</exception>
+    public RegexMatch? Exec(string input, int start, long maxSteps)
+    {
+        lock (_vm)
+        {
+            return _vm.Exec(input, start, maxSteps);
+        }
+    }
+
     /// <summary>Parse + compile + wrap. Throws <see cref="RegexSyntaxException"/>
     /// on invalid pattern.</summary>
     public static CompiledRegex Compile(string pattern, RegexFlags flags)

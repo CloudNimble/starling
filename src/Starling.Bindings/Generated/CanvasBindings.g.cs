@@ -772,16 +772,16 @@ internal static partial class CanvasBindings
         var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLCanvasElement");
         IdlInterfaces.Operation(realm, prototype, "getContext", 1, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLCanvasElement", "getContext");
-            IdlMarshal.RequireArguments(realm, args, 1, null, "getContext");
-            var arg0 = IdlMarshal.RequireString(realm, args, 0, "getContext", 1);
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "getContext");
+            IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "getContext");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             var value1 = IdlMarshal.Argument(args, 1);
             var arg1 = value1.IsUndefined ? JsValue.Null : value1;
             return HTMLCanvasElementGetContext(realm, self, thisValue.AsObject, arg0, arg1);
         });
         IdlInterfaces.Operation(realm, prototype, "toDataURL", 0, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLCanvasElement", "toDataURL");
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "toDataURL");
             var value0 = IdlMarshal.Argument(args, 0);
             var arg0 = value0.IsUndefined ? "image/png" : IdlMarshal.ToDomString(realm, value0);
             var value1 = IdlMarshal.Argument(args, 1);
@@ -790,7 +790,7 @@ internal static partial class CanvasBindings
         });
         IdlInterfaces.Operation(realm, prototype, "toBlob", 1, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLCanvasElement", "toBlob");
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLCanvasElement", "toBlob");
             IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "toBlob");
             return HTMLCanvasElementToBlob(realm, self, args);
         });

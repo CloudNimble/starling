@@ -9,10 +9,19 @@ public class Element : Node
     public const string HtmlNamespace = "http://www.w3.org/1999/xhtml";
     private string? _inputValue;
     private string _customValidationMessage = string.Empty;
+    private FormControlState? _formState;
 
+    /// <summary>An element whose local name is <paramref name="tagName"/> in
+    /// lowercase. The SVG namespace is rejected, because its elements need
+    /// their interface type: create them with <see cref="CreateNamespaced"/>.</summary>
     public Element(string tagName, string? @namespace = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tagName);
+        if (@namespace == Svg.SvgElement.SvgNamespace)
+        {
+            throw new ArgumentException("SVG elements need their interface type; use Element.CreateNamespaced.", nameof(@namespace));
+        }
+
         LocalName = tagName.ToLowerInvariant();
         Namespace = @namespace ?? HtmlNamespace;
         TagName = LocalName;
@@ -26,7 +35,7 @@ public class Element : Node
     // Namespace-aware construction (createElementNS / createDocument): unlike the
     // HTML ctor above it preserves the qualified name's case and splits the
     // prefix, so prefix/localName/tagName and namespace lookups are correct.
-    private Element(string qualifiedName, string localName, string? prefix, string @namespace)
+    private protected Element(string qualifiedName, string localName, string? prefix, string @namespace)
     {
         ArgumentException.ThrowIfNullOrEmpty(qualifiedName);
         TagName = qualifiedName;
@@ -52,7 +61,9 @@ public class Element : Node
         // A null/empty namespace stays the empty string (a null namespace per
         // DOM), not the HTML namespace — createElementNS(null, …) must report
         // namespaceURI === null.
-        return new Element(qualifiedName, local, prefix, @namespace ?? "");
+        return @namespace == Svg.SvgElement.SvgNamespace
+            ? Svg.SvgElement.Create(qualifiedName, local, prefix)
+            : new Element(qualifiedName, local, prefix, @namespace ?? "");
     }
 
     public override NodeKind Kind => NodeKind.Element;
@@ -221,6 +232,20 @@ public class Element : Node
     {
         get => _customValidationMessage;
         set => _customValidationMessage = value ?? string.Empty;
+    }
+
+    /// <summary>Form control state that no content attribute holds. Allocated on first write.</summary>
+    internal FormControlState FormState => _formState ??= new FormControlState();
+
+    internal FormControlState? FormStateIfAny => _formState;
+
+    /// <summary>Invalidates style and layout after a form control state change that is not an
+    /// attribute write, such as checkedness or option selectedness.</summary>
+    internal void NoteFormStateChanged()
+    {
+        OnTreeMutated();
+        OwnerDocument?.NoteFormStateChange(this);
+        OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
     }
 
     public string? GetAttribute(string name)
@@ -404,6 +429,13 @@ public class Element : Node
             CanvasElements.SizeAttributeChanged(this);
         }
 
+        if (attribute.Namespace is null && Namespace == HtmlNamespace)
+        {
+            HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
+        }
+
+        AttributeChangedSteps(attribute);
+
         if (OwnerDocument is { } d)
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
@@ -471,6 +503,12 @@ public class Element : Node
         }
         // Detached element — fall back to the parent walk in OnTreeMutated.
         OnTreeMutated();
+    }
+
+    /// <summary>DOM "attribute change steps" of the element's interface, run
+    /// after the attribute was set, changed or removed.</summary>
+    internal virtual void AttributeChangedSteps(AttrNode attribute)
+    {
     }
 
     // HTML §8.1.8.1: event handler content attributes are on* names with no namespace.

@@ -22,13 +22,24 @@ internal sealed class SessionPage : IDisposable
     private readonly Element _html;
 
     public SessionPage()
-        : this(static _ => null)
+        : this(WindowState.Create(Url), static _ => null)
+    {
+    }
+
+    /// <summary>A page whose window shares <paramref name="windowState"/>, and so its storage, with other pages.</summary>
+    public SessionPage(WindowState windowState)
+        : this(windowState, static _ => null)
     {
     }
 
     /// <summary>A page whose canvases draw the images <paramref name="resolveImage"/> finds.</summary>
     /// <param name="resolveImage">Finds the decoded image of an <c>&lt;img&gt;</c>.</param>
     public SessionPage(Func<Element, CanvasImage?> resolveImage)
+        : this(WindowState.Create(Url), resolveImage)
+    {
+    }
+
+    private SessionPage(WindowState windowState, Func<Element, CanvasImage?> resolveImage)
     {
         var document = new Document();
         Document = document;
@@ -45,7 +56,7 @@ internal sealed class SessionPage : IDisposable
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
-            WindowState = WindowState.Create(Url),
+            WindowState = windowState,
             DevicePixelRatio = 1,
             CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage),
         });
@@ -74,6 +85,26 @@ internal sealed class SessionPage : IDisposable
     public string[] Log => _html.GetAttribute("data-log")?.Split(';') ?? [];
 
     public void Run(string source) => Session.RunClassicScript(source, "https://example.test/app/test.js");
+
+    /// <summary>Pumps, waiting on real time while the session is idle, until
+    /// the log has <paramref name="count"/> entries. Network results arrive
+    /// from the thread pool.</summary>
+    public async Task PumpUntilLogged(int count, int timeoutMs = 10_000)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (Log.Length < count)
+        {
+            if (clock.ElapsedMilliseconds > timeoutMs)
+            {
+                throw new TimeoutException($"Log: {string.Join(" | ", Log)}. Errors: {string.Join(" | ", Errors)}");
+            }
+
+            if (!Session.PumpOnce())
+            {
+                await Task.Delay(5);
+            }
+        }
+    }
 
     /// <summary>Pump until the session reports idle.</summary>
     public void PumpUntilIdle()

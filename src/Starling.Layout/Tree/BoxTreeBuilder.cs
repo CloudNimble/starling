@@ -1422,7 +1422,7 @@ internal sealed class BoxTreeBuilder
             }
 
             first ??= option;
-            if (option.HasAttribute("selected"))
+            if (HtmlFormControls.OptionSelected(option))
             {
                 return option.TextContent.Trim();
             }
