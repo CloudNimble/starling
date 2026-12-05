@@ -336,4 +336,44 @@ public sealed class DynamicResourceLoadTests
 
         (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("first,second,third");
     }
+
+    [SpecFact]
+    [Spec("html", LinkType, "4.6.7.18")]
+    [DataRow("/late.css")]
+    [DataRow("/late-import.css")]
+    public async Task A_sheet_added_by_onload_loads_in_the_background(string held)
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        Css(server, "/late.css", "#box { background: rgb(0, 0, 255) }");
+        Css(server, "/late-import.css", "#box { background: rgb(0, 0, 255) }");
+        Css(server, "/importer.css", "@import 'late-import.css';");
+        server.Hold(held);
+        var href = held == "/late.css" ? "/late.css" : "/importer.css";
+        server.Page("/page", Base + $$"""
+            <script>
+              window.onload = function () {
+                var link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = '{{href}}';
+                link.onload = function () { document.getElementById('out').textContent = 'loaded'; };
+                link.onerror = function () { document.getElementById('out').textContent = 'error'; };
+                document.head.appendChild(link);
+              };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await session.AdvanceAsync();
+        using (var before = await session.RenderAsync())
+        {
+            Pixel(before, 20, 20).Should().Be("255,255,255");
+        }
+
+        (await TextAsync(session, "#out")).Should().Be("waiting");
+        server.Release(held);
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("loaded");
+        using var after = await session.RenderAsync();
+        Pixel(after, 20, 20).Should().Be("0,0,255");
+    }
 }
