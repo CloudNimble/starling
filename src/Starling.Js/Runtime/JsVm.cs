@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -986,18 +985,13 @@ public sealed partial class JsVm
         // very-rarely-taken branch per opcode. The token lives on the runtime so
         // every frame and barrier observes the same signal; the throw
         // unwinds through the C# stack and out of Run(), where the engine's
-        // navigation catch picks it up. The check sits OUTSIDE the JsThrow
-        // try/catch below so cancellation never masquerades as a script throw.
+        // navigation catch picks it up. The catch clause below takes only
+        // JsThrow, so cancellation never masquerades as a script throw.
         const int AbortCheckMask = 0x3FF;
         var stepCount = 0;
 
         while (true)
         {
-            if ((stepCount++ & AbortCheckMask) == 0)
-            {
-                _runtime.AbortToken.ThrowIfCancellationRequested();
-            }
-
             JsThrow? rethrow = null;
             try
             {
@@ -1033,6 +1027,15 @@ public sealed partial class JsVm
 
                         continue;
                     }
+                }
+
+            // A resume action is pending only when this barrier frame starts or
+            // resumes, and every caught throw re-enters the try above, so
+            // successive ops loop here without the prelude check.
+            NextOp:
+                if ((stepCount++ & AbortCheckMask) == 0)
+                {
+                    _runtime.AbortToken.ThrowIfCancellationRequested();
                 }
 
                 var op = (Opcode)code[ip++];
@@ -2581,6 +2584,8 @@ public sealed partial class JsVm
                         }
                         break;
                 }
+
+                goto NextOp;
             }
             catch (JsThrow ex)
             {
@@ -5217,10 +5222,13 @@ public sealed partial class JsVm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Pop(JsValue[] stack, ref int sp) => stack[--sp];
 
+    // Little-endian operand reads composed from bytes: unlike a span read they
+    // need no temporaries, so Dispatch can still inline them after its other
+    // inlines have used up the JIT's local-variable budget.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ReadU16(byte[] code, ref int ip)
     {
-        var v = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(ip, 2));
+        var v = code[ip] | (code[ip + 1] << 8);
         ip += 2;
         return v;
     }
@@ -5228,7 +5236,7 @@ public sealed partial class JsVm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ReadI32(byte[] code, ref int ip)
     {
-        var v = BinaryPrimitives.ReadInt32LittleEndian(code.AsSpan(ip, 4));
+        var v = code[ip] | (code[ip + 1] << 8) | (code[ip + 2] << 16) | (code[ip + 3] << 24);
         ip += 4;
         return v;
     }
