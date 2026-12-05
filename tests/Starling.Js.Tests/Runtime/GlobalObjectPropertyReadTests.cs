@@ -53,11 +53,13 @@ public sealed class GlobalObjectPropertyReadTests
         var realm = runtime.Realm;
         var held = new JsGetterValue();
         var current = realm.NewObjectWithProto(realm.ObjectPrototype);
-        var getter = new JsNativeFunction(realm, "get thing", 0, (_, _) =>
+        JsValue GetThing(JsValue thisValue, JsValue[] args)
         {
             held.Hold(current);
             return JsValue.Object(current);
-        }, isConstructor: false) { Result = held };
+        }
+
+        var getter = new JsNativeFunction(realm, "get thing", 0, GetThing, isConstructor: false) { Result = held };
         realm.GlobalObject.DefineOwnProperty("thing", PropertyDescriptor.Accessor(getter, null, enumerable: true, configurable: false));
         runtime.SetGlobal("swap", JsValue.Object(new JsNativeFunction(realm, "swap", 0, (_, _) =>
         {

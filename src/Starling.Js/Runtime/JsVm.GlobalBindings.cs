@@ -504,10 +504,13 @@ public sealed partial class JsVm
             return;
         }
 
-        caches[nameIndex] = global.GetOwnPropertyDescriptor(name) is
-            { IsAccessor: true, Configurable: false, Getter: JsNativeFunction { Result: { } held } getter } descriptor
-            ? new GlobalHeldCache(realm, name, getter, descriptor.Setter, held)
-            : new GlobalPropertyCache(realm, name, properties, index, layout, lexicalCount);
+        if (global.GetOwnPropertyDescriptor(name) is { IsAccessor: true, Configurable: false, Getter: JsNativeFunction { Result: { } held } getter } descriptor)
+        {
+            caches[nameIndex] = new GlobalHeldCache(realm, name, getter, descriptor.Setter, held);
+            return;
+        }
+
+        caches[nameIndex] = new GlobalPropertyCache(realm, name, properties, index, layout, lexicalCount);
     }
 
     private static GlobalBindingCache?[] GlobalBindingCachesOf(Chunk chunk)
