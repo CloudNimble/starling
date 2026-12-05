@@ -117,7 +117,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         var (font, factor) = ResolveFont(run.Font);
         var options = TextOptions(font, run.Font, run.Options);
         var ink = TextMeasurer.MeasureBounds(run.Text, options);
-        var pad = ((stroke?.LineWidth ?? 0) * Math.Max(1, stroke?.MiterLimit ?? 1) + 1) / factor;
+        var pad = (Math.Min(stroke?.LineWidth ?? 0, CanvasGeometry.MaxLineWidth) * Math.Max(1, stroke?.MiterLimit ?? 1) + 1) / factor;
         double left = ink.Left - pad, top = ink.Top - pad, right = ink.Right + pad, bottom = ink.Bottom + pad;
         var local = RunTransform(run, transform, factor);
         Span<(double X, double Y)> corners = [local.Apply(left, top), local.Apply(right, top), local.Apply(left, bottom), local.Apply(right, bottom)];
@@ -155,7 +155,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
                 return;
             }
 
-            var pen = new SolidPen(new PenOptions(Color.White, (float)(stroke.LineWidth / factor))
+            var pen = new SolidPen(new PenOptions(Color.White, (float)(Math.Min(stroke.LineWidth, CanvasGeometry.MaxLineWidth) / factor))
             {
                 StrokeOptions = new StrokeOptions
                 {

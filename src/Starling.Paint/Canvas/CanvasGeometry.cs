@@ -14,6 +14,9 @@ internal static class CanvasGeometry
     // and stay inside float range.
     private const double CoordinateLimit = 1e7;
 
+    /// <summary>The widest line a stroke uses: wide enough to cover every clamped coordinate.</summary>
+    public const double MaxLineWidth = 4 * CoordinateLimit;
+
     /// <summary>The path as ImageSharp figures, or null when it has no figure
     /// with more than one point.</summary>
     public static IPath? ToPath(CanvasPath path)
@@ -89,7 +92,9 @@ internal static class CanvasGeometry
             return null;
         }
 
-        var width = (float)style.LineWidth;
+        // Coordinates stop at the limit, so a wider line covers the same pixels.
+        var lineWidth = Math.Min(style.LineWidth, MaxLineWidth);
+        var width = (float)lineWidth;
         var options = new StrokeOptions
         {
             LineCap = style.LineCap switch
@@ -108,16 +113,16 @@ internal static class CanvasGeometry
         };
 
         IPath outline;
-        if (style.Dash.Count > 0)
+        if (style.Dash.Count > 0 && DashSegments(user, style) <= MaxDashSegments)
         {
             // ImageSharp measures dashes in multiples of the line width.
             var pattern = new float[style.Dash.Count];
             for (var i = 0; i < pattern.Length; i++)
             {
-                pattern[i] = (float)(style.Dash[i] / style.LineWidth);
+                pattern[i] = (float)(style.Dash[i] / lineWidth);
             }
 
-            outline = user.GenerateOutline(width, pattern, (float)(style.DashOffset / style.LineWidth), options);
+            outline = user.GenerateOutline(width, pattern, (float)(style.DashOffset / lineWidth), options);
         }
         else
         {
@@ -125,6 +130,41 @@ internal static class CanvasGeometry
         }
 
         return outline.Transform(ToMatrix(transform));
+    }
+
+    // A dash pattern far finer than the path would make one stroke build
+    // billions of segments. Past this count the stroke is drawn solid.
+    private const double MaxDashSegments = 1 << 16;
+
+    private static double DashSegments(IPath path, CanvasStrokeStyle style)
+    {
+        var period = 0d;
+        foreach (var dash in style.Dash)
+        {
+            period += dash;
+        }
+
+        if (!(period > 0))
+        {
+            return double.PositiveInfinity;
+        }
+
+        var length = 0d;
+        foreach (var figure in path.Flatten())
+        {
+            var points = figure.Points.Span;
+            for (var i = 1; i < points.Length; i++)
+            {
+                length += Vector2.Distance(points[i - 1], points[i]);
+            }
+
+            if (figure.IsClosed && points.Length > 1)
+            {
+                length += Vector2.Distance(points[^1], points[0]);
+            }
+        }
+
+        return length / period * style.Dash.Count;
     }
 
     private static PointF Point(double x, double y) =>

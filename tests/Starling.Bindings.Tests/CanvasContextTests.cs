@@ -438,8 +438,8 @@ public sealed class CanvasContextTests
     [Spec("html", Canvas + "#dom-path2d-addpath", "4.12.5.1.7")]
     public void Path_growth_stops_at_the_point_limit()
     {
-        // Each unit square holds 8 points. Doubling past 2^15 squares would pass
-        // 2^18 points, so no square starts at x = 2^15 or later.
+        // Doubling the path stops once it would pass 2^18 points, so the last
+        // square added starts at x = 2^14.
         Run("""
             var ctx = document.createElement('canvas').getContext('2d');
             var p = new Path2D();
@@ -478,5 +478,37 @@ public sealed class CanvasContextTests
             ctx.fillText('W', -20000, 50000);
             log([ctx.font, Math.abs(large / small - 100) < 0.5].join('|'));
             """).Should().Equal("100000px sans-serif|true");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-setlinedash", "4.12.5.1.4")]
+    public void Dense_dashes_and_wide_lines_stay_cheap()
+    {
+        Run("""
+            var c = document.createElement('canvas'); c.width = 20; c.height = 20;
+            var ctx = c.getContext('2d');
+            ctx.setLineDash([1e-6]);
+            ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(0, 10); ctx.lineTo(1e7, 10);
+            ctx.stroke();
+            var dashed = [ctx.getImageData(5, 10, 1, 1).data[3], ctx.isPointInStroke(5, 10)];
+            ctx.setLineDash([]);
+            ctx.lineWidth = 1e300;
+            var wide = ctx.isPointInStroke(5, 0);
+            ctx.stroke();
+            log(dashed.concat([wide, ctx.getImageData(19, 0, 1, 1).data[3]]).join('|'));
+            """).Should().Equal("255|true|true|255");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-canvas-getcontext", "4.12.5")]
+    public void Frame_documents_get_a_2d_context()
+    {
+        Run("""
+            var frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            var ctx = frame.contentWindow.document.createElement('canvas').getContext('2d');
+            log(ctx instanceof frame.contentWindow.CanvasRenderingContext2D);
+            """).Should().Equal("true");
     }
 }

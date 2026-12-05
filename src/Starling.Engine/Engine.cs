@@ -349,7 +349,7 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "run_scripts"))
                 {
-                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, u), ct).ConfigureAwait(false);
+                    await RunScriptsAsync(doc, u, scripts, stylesheets, jsLayoutHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
                 }
                 StarlingEngineLog.LayoutHostStats(_log, jsLayoutHost.RelayoutCount, jsLayoutHost.FreshHits);
                 // Surface which attribute names drove the mutation-version bumps
@@ -865,7 +865,7 @@ public sealed partial class StarlingEngine
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
-                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, u), ct);
+                        var session = BeginScripts(doc, u, scripts, stylesheets, progressiveHost, viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct);
                         var sessionEnded = false;
                         void EndSessionOnce() { if (!sessionEnded) { sessionEnded = true; EndScripts(session); } }
                         try
@@ -977,7 +977,7 @@ public sealed partial class StarlingEngine
                     // single returned page (snapshot semantics / no callback). ----
                     if (hasScripts)
                     {
-                        await RunScriptsAsync(doc, u, scripts, stylesheets, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, u), ct).ConfigureAwait(false);
+                        await RunScriptsAsync(doc, u, scripts, stylesheets, new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState), viewport, options.DeviceScaleFactor, windowState, EngineCanvasHost.Create(images, webFonts, doc, u), ct).ConfigureAwait(false);
                         DisposeScripts();
                         await FetchInjectedAndBackgroundsAsync().ConfigureAwait(false);
                     }
