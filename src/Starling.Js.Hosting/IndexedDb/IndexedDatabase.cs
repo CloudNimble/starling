@@ -16,8 +16,6 @@ public sealed class IndexedDatabase(string name)
 
     internal List<IdbConnection> Connections { get; } = [];
 
-    internal IdbTransaction? UpgradeTransaction { get; set; }
-
     // Unfinished transactions, oldest first.
     internal List<IdbTransaction> LiveTransactions { get; } = [];
 

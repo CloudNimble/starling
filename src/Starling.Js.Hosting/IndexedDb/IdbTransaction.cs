@@ -67,7 +67,7 @@ public sealed class IdbTransaction : EventTarget
         {
             State = IdbTransactionState.Inactive,
         };
-        database.UpgradeTransaction = transaction;
+        connection.UpgradeTransaction = transaction;
         transaction.Register();
         return transaction;
     }
@@ -405,7 +405,7 @@ public sealed class IdbTransaction : EventTarget
             _snapshots.Clear();
             if (IsUpgrade)
             {
-                Db.Database.UpgradeTransaction = null;
+                Db.UpgradeTransaction = null;
             }
 
             Finish();
@@ -457,7 +457,7 @@ public sealed class IdbTransaction : EventTarget
         {
             if (IsUpgrade)
             {
-                Db.Database.UpgradeTransaction = null;
+                Db.UpgradeTransaction = null;
             }
 
             Db.Loop.Dispatch(this, new Event("abort", new EventInit(Bubbles: true)));
@@ -466,9 +466,12 @@ public sealed class IdbTransaction : EventTarget
                 upgrade.Request.Transaction = null;
                 upgrade.Request.Reset();
             }
-
-            OnFinished?.Invoke(true);
         });
+
+        // The connection queue moves on now rather than in the task above,
+        // which never runs when the global has gone away. Its own tasks for
+        // the request are queued after the abort event.
+        OnFinished?.Invoke(true);
     }
 
     // IndexedDB §5.8 "abort an upgrade transaction", with the schema revert of §5.5.

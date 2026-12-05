@@ -769,6 +769,234 @@ public sealed class IndexedDbTests
     }
 
     [SpecFact]
+    [Spec(Spec, Base + "#opening", "5.1 Opening a database connection")]
+    public void Page_that_goes_away_mid_open_does_not_block_another_page()
+    {
+        var state = WindowState.Create(SessionPage.Url);
+        using var second = new SessionPage(state);
+        using (var first = new SessionPage(state))
+        {
+            first.Run("""
+                indexedDB.open('held', 1).onsuccess = function (e) { window.held = e.target.result; };
+                """);
+            PumpAll(first);
+            second.Run("""
+                var blocked = indexedDB.open('held', 2);
+                blocked.onblocked = function () { log('blocked'); };
+                blocked.onsuccess = function () { log('held:' + blocked.result.version); };
+                """);
+            PumpAll(first, second);
+            first.Run("""
+                indexedDB.open('fresh', 1);
+                indexedDB.open('fresh', 1);
+                """);
+        }
+
+        second.Run("""
+            var fresh = indexedDB.open('fresh', 2);
+            fresh.onupgradeneeded = function (e) { log('upgrade:' + e.oldVersion); };
+            fresh.onsuccess = function () { log('fresh:' + fresh.result.version); };
+            """);
+        PumpAll(second);
+
+        second.Log.Should().BeEquivalentTo("blocked", "held:2", "upgrade:0", "fresh:2");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#transaction-scheduling", "2.7.2 Transaction scheduling")]
+    public void Overlapping_readwrite_transactions_run_in_creation_order()
+    {
+        var log = Run("""
+            openDb('db', 1, function (db) { db.createObjectStore('a'); db.createObjectStore('b'); db.createObjectStore('c'); }, function (db) {
+                var first = db.transaction('a', 'readwrite');
+                var second = db.transaction(['a', 'b'], 'readwrite');
+                var disjoint = db.transaction('c', 'readonly');
+                first.objectStore('a').put('first', 1).onsuccess = function () { log('first-put'); };
+                second.objectStore('a').get(1).onsuccess = function (e) { log('second-read:' + e.target.result); };
+                disjoint.objectStore('c').count().onsuccess = function () { log('disjoint'); };
+                first.oncomplete = function () { log('first-complete'); };
+            });
+            """);
+
+        log.Should().Equal("first-put", "disjoint", "first-complete", "second-read:first");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#index-interface", "4.6 The IDBIndex interface")]
+    public void Index_and_cursor_methods_check_the_transaction_and_the_source()
+    {
+        var log = Run("""
+            openDb('db', 1, function (db) {
+                var store = db.createObjectStore('s');
+                store.createIndex('i', 'v');
+                store.put({ v: 1 }, 1);
+            }, function (db) {
+                var tx = db.transaction('s', 'readwrite');
+                var store = tx.objectStore('s'), index = store.index('i');
+                var open = index.openCursor();
+                open.onsuccess = function () { window.cursor = open.result; };
+                tx.oncomplete = function () {
+                    var methods = [
+                        function () { index.get(1); }, function () { index.getKey(1); }, function () { index.getAll(); },
+                        function () { index.getAllKeys(); }, function () { index.getAllRecords(); }, function () { index.count(); },
+                        function () { index.openCursor(); }, function () { index.openKeyCursor(); },
+                        function () { cursor.continue(); }, function () { cursor.advance(1); }, function () { cursor.update(1); },
+                        function () { cursor.delete(); }];
+                    log('inactive:' + methods.map(attempt).join(','));
+                    db.close();
+                    var up = indexedDB.open('db', 2);
+                    up.onupgradeneeded = function () {
+                        var upStore = up.transaction.objectStore('s'), upIndex = upStore.index('i');
+                        upStore.deleteIndex('i');
+                        log('deleted-index:' + [function () { upIndex.get(1); }, function () { upIndex.count(); },
+                                                function () { upIndex.openCursor(); }, function () { upIndex.name = 'x'; }].map(attempt).join(','));
+                    };
+                };
+            });
+            """);
+
+        log.Should().Equal(
+            "inactive:TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError,TransactionInactiveError",
+            "deleted-index:InvalidStateError,InvalidStateError,InvalidStateError,InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#dom-idbobjectstore-name", "4.5 The IDBObjectStore interface")]
+    public void Renames_and_schema_changes_need_an_active_upgrade()
+    {
+        var log = Run("""
+            openDb('db', 1, function (db, tx) {
+                var store = db.createObjectStore('s');
+                store.createIndex('a', 'a');
+                var index = store.createIndex('b', 'b');
+                log('clash:' + attempt(function () { index.name = 'a'; }));
+                index.name = 'c';
+                store.name = 'renamed';
+                log('renamed:' + Array.from(db.objectStoreNames).join(',') + ':' + Array.from(store.indexNames).join(',') + ':' + store.index('c').name);
+            }, function (db) {
+                var tx = db.transaction('renamed', 'readwrite');
+                var store = tx.objectStore('renamed');
+                log('outside:' + [function () { store.name = 'x'; }, function () { store.index('a').name = 'x'; },
+                                  function () { store.createIndex('x', 'x'); }, function () { store.deleteIndex('a'); },
+                                  function () { db.deleteObjectStore('renamed'); }].map(attempt).join(','));
+            });
+            """);
+
+        log.Should().Equal(
+            "clash:ConstraintError",
+            "renamed:renamed:a,c:c",
+            "outside:InvalidStateError,InvalidStateError,InvalidStateError,InvalidStateError,InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#dom-idbobjectstore-createindex", "4.5 The IDBObjectStore interface")]
+    public void Unique_index_over_duplicate_data_aborts_the_upgrade()
+    {
+        var log = Run("""
+            openDb('db', 1, function (db) {
+                var store = db.createObjectStore('s');
+                store.put({ v: 1 }, 1);
+                store.put({ v: 1 }, 2);
+            }, function (db) {
+                db.close();
+                var up = indexedDB.open('db', 2);
+                up.onupgradeneeded = function () {
+                    up.transaction.objectStore('s').createIndex('v', 'v', { unique: true });
+                    up.transaction.onabort = function () { log('abort:' + up.transaction.error.name); };
+                };
+                up.onerror = function () { log('open:' + up.error.name); };
+            });
+            """);
+
+        log.Should().Equal("abort:ConstraintError", "open:AbortError");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#object-store-interface", "4.5 The IDBObjectStore interface")]
+    public void Delete_clear_and_count_change_the_store_and_its_indexes()
+    {
+        var log = Run("""
+            openDb('db', 1, function (db) {
+                var store = db.createObjectStore('s');
+                store.createIndex('v', 'v');
+                for (var i = 1; i <= 6; i++) { store.put({ v: i % 3 }, i); }
+            }, function (db) {
+                var tx = db.transaction('s', 'readwrite');
+                var store = tx.objectStore('s');
+                store.delete(IDBKeyRange.bound(2, 4)).onsuccess = function (e) { log('delete:' + e.target.result); };
+                store.count().onsuccess = function (e) { log('count:' + e.target.result); };
+                store.index('v').count(0).onsuccess = function (e) { log('zeros:' + e.target.result); };
+                var keys = [], cursor = store.index('v').openKeyCursor(null, 'prev');
+                cursor.onsuccess = function () {
+                    var c = cursor.result;
+                    if (c) { keys.push(c.key + '/' + c.primaryKey); c.continue(); } else { log('index:' + keys.join(',')); }
+                };
+                tx.oncomplete = function () {
+                    var aborted = db.transaction('s', 'readwrite');
+                    aborted.objectStore('s').put({ v: 9 }, 9).onsuccess = function () { aborted.abort(); };
+                    aborted.onabort = function () {
+                        var next = db.transaction('s', 'readwrite'), s = next.objectStore('s');
+                        s.index('v').count(9).onsuccess = function (e) { log('after-abort:' + e.target.result); };
+                        s.clear().onsuccess = function (e) { log('clear:' + e.target.result); };
+                        s.index('v').count().onsuccess = function (e) { log('cleared:' + e.target.result); };
+                    };
+                };
+            });
+            """);
+
+        log.Should().Equal("delete:undefined", "count:3", "zeros:1", "index:2/5,1/1,0/6", "after-abort:0", "clear:undefined", "cleared:0");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#generate-a-key", "2.11 Key generators")]
+    public void Key_generator_past_two_to_the_53_gives_ConstraintError()
+    {
+        var log = Run("""
+            openDb('db', 1, function (db) { db.createObjectStore('s', { autoIncrement: true }); }, function (db) {
+                var store = db.transaction('s', 'readwrite').objectStore('s');
+                store.put('max', Math.pow(2, 53)).onsuccess = function (e) { log('explicit:' + (e.target.result === Math.pow(2, 53))); };
+                var next = store.add('next');
+                next.onerror = function (e) { log('generated:' + next.error.name); e.preventDefault(); };
+            });
+            """);
+
+        log.Should().Equal("explicit:true", "generated:ConstraintError");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#opening", "5.1 Opening a database connection")]
+    public void Closing_during_upgrade_fails_the_open_and_abort_bubbles_to_the_database()
+    {
+        var log = Run("""
+            var first = indexedDB.open('closing', 1);
+            first.onupgradeneeded = function () { first.result.close(); };
+            first.onsuccess = function () { log('unexpected success'); };
+            first.onerror = function (e) { log('close:' + first.error.name); e.preventDefault(); };
+            openDb('db', 1, function (db) { db.createObjectStore('s'); }, function (db) {
+                db.onabort = function (e) { log('db-abort:' + (e.target === tx) + ':' + e.bubbles); };
+                var tx = db.transaction('s');
+                tx.abort();
+            });
+            """);
+
+        log.Should().Equal("close:AbortError", "db-abort:true:true");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Base + "#dom-idbfactory-open", "4.3 The IDBFactory interface")]
+    public void Opaque_origin_throws_SecurityError()
+    {
+        using var page = new SessionPage(WindowState.Create("data:text/html,page"));
+        page.Run(Prelude + """
+            log([attempt(function () { indexedDB.open('db'); }), attempt(function () { indexedDB.deleteDatabase('db'); })].join(','));
+            indexedDB.databases().catch(function (e) { log('databases:' + e.name); });
+            """);
+        page.PumpUntilIdle();
+
+        page.Log.Should().Equal("SecurityError,SecurityError", "databases:SecurityError");
+    }
+
+    [SpecFact]
     [Spec(Spec, Base + "#request-api", "4.1 The IDBRequest interface")]
     public void Result_values_keep_their_identity_until_they_change()
     {

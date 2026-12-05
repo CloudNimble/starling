@@ -36,7 +36,7 @@ public sealed class IdbFactory
         }
 
         var request = new IdbOpenRequest(_loop);
-        _storage.Enqueue(StorageKey, name, new ConnectionQueue.OpenEntry(request, version, _connections.Add));
+        _storage.Enqueue(StorageKey, name, new ConnectionQueue.OpenEntry(request, this, version, _connections.Add));
         return request;
     }
 
@@ -44,7 +44,7 @@ public sealed class IdbFactory
     public IdbOpenRequest DeleteDatabase(string name)
     {
         var request = new IdbOpenRequest(_loop);
-        _storage.Enqueue(StorageKey, name, new ConnectionQueue.DeleteEntry(request));
+        _storage.Enqueue(StorageKey, name, new ConnectionQueue.DeleteEntry(request, this));
         return request;
     }
 
@@ -52,9 +52,14 @@ public sealed class IdbFactory
     public IReadOnlyList<IdbDatabaseInfo> Databases() =>
         _storage.Store.List(StorageKey).Where(d => d.Version != 0).Select(d => new IdbDatabaseInfo(d.Name, d.Version)).ToArray();
 
+    /// <summary>True once the global has gone away. Its requests still in a
+    /// connection queue are dropped.</summary>
+    internal bool Discarded { get; private set; }
+
     /// <summary>Closes every connection of this global, as when its document goes away.</summary>
     public void Discard()
     {
+        Discarded = true;
         foreach (var connection in _connections)
         {
             connection.Discard();

@@ -97,7 +97,9 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
     private readonly Queue<Entry> _entries = new();
     private Waiting _waiting = Waiting.None;
     private List<IdbConnection> _blockers = [];
-    private int _versionChangesPending;
+    private HashSet<IdbConnection> _awaitingVersionChange = [];
+    private IndexedDatabase? _changing;
+    private ulong? _newVersion;
 
     private enum Waiting
     {
@@ -107,12 +109,14 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
         Upgrade,
     }
 
-    internal abstract class Entry(IdbOpenRequest request)
+    internal abstract class Entry(IdbOpenRequest request, IdbFactory owner)
     {
         public IdbOpenRequest Request { get; } = request;
+
+        public IdbFactory Owner { get; } = owner;
     }
 
-    internal sealed class OpenEntry(IdbOpenRequest request, ulong? version, Action<IdbConnection> created) : Entry(request)
+    internal sealed class OpenEntry(IdbOpenRequest request, IdbFactory owner, ulong? version, Action<IdbConnection> created) : Entry(request, owner)
     {
         public ulong? Version { get; } = version;
 
@@ -123,7 +127,7 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
         public bool DatabaseCreated { get; set; }
     }
 
-    internal sealed class DeleteEntry(IdbOpenRequest request) : Entry(request);
+    internal sealed class DeleteEntry(IdbOpenRequest request, IdbFactory owner) : Entry(request, owner);
 
     public void Add(Entry entry)
     {
@@ -134,9 +138,20 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
         }
     }
 
+    /// <summary>Called when a connection to the database closes.</summary>
     public void Resume()
     {
-        if (_waiting == Waiting.ConnectionsClosed && _blockers.TrueForAll(c => c.Closed))
+        if (_waiting == Waiting.VersionChangeEvents)
+        {
+            // A closed connection gets no versionchange event, and the task
+            // for one whose global has gone away never runs.
+            _awaitingVersionChange.RemoveWhere(c => c.Closed);
+            if (_awaitingVersionChange.Count == 0)
+            {
+                VersionChangesFired();
+            }
+        }
+        else if (_waiting == Waiting.ConnectionsClosed && _blockers.TrueForAll(c => c.Closed))
         {
             Proceed();
         }
@@ -146,6 +161,12 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
     {
         if (!_entries.TryPeek(out var entry))
         {
+            return;
+        }
+
+        if (entry.Owner.Discarded)
+        {
+            Next();
             return;
         }
 
@@ -196,11 +217,12 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
     {
         var self = (entry as OpenEntry)?.Connection;
         _blockers = database.Connections.Where(c => c != self).ToList();
+        _changing = database;
+        _newVersion = newVersion;
         var oldVersion = database.Version;
-        var targets = _blockers.Where(c => !c.ClosePending).ToList();
-        _versionChangesPending = targets.Count;
+        _awaitingVersionChange = _blockers.Where(c => !c.ClosePending).ToHashSet();
         _waiting = Waiting.VersionChangeEvents;
-        foreach (var connection in targets)
+        foreach (var connection in _awaitingVersionChange.ToArray())
         {
             connection.Loop.QueueTask(() =>
             {
@@ -209,20 +231,20 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
                     connection.Loop.Dispatch(connection, new IdbVersionChangeEvent("versionchange", default, oldVersion, newVersion));
                 }
 
-                if (--_versionChangesPending == 0)
+                if (_waiting == Waiting.VersionChangeEvents && _awaitingVersionChange.Remove(connection) && _awaitingVersionChange.Count == 0)
                 {
-                    VersionChangesFired(database, entry, newVersion);
+                    VersionChangesFired();
                 }
             });
         }
 
-        if (targets.Count == 0)
+        if (_awaitingVersionChange.Count == 0)
         {
-            VersionChangesFired(database, entry, newVersion);
+            VersionChangesFired();
         }
     }
 
-    private void VersionChangesFired(IndexedDatabase database, Entry entry, ulong? newVersion)
+    private void VersionChangesFired()
     {
         _waiting = Waiting.ConnectionsClosed;
         if (_blockers.TrueForAll(c => c.Closed))
@@ -231,9 +253,11 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
             return;
         }
 
-        var oldVersion = database.Version;
-        entry.Request.Loop.QueueTask(() =>
-            entry.Request.Loop.Dispatch(entry.Request, new IdbVersionChangeEvent("blocked", default, oldVersion, newVersion)));
+        var request = _entries.Peek().Request;
+        var oldVersion = _changing!.Version;
+        var newVersion = _newVersion;
+        request.Loop.QueueTask(() =>
+            request.Loop.Dispatch(request, new IdbVersionChangeEvent("blocked", default, oldVersion, newVersion)));
     }
 
     private void Proceed()
@@ -241,6 +265,12 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
         _waiting = Waiting.None;
         var entry = _entries.Peek();
         var database = storage.Store.Find(storageKey, name)!;
+        if (entry is OpenEntry { Owner.Discarded: true })
+        {
+            Next();
+            return;
+        }
+
         if (entry is DeleteEntry)
         {
             var oldVersion = database.Version;
@@ -319,6 +349,8 @@ internal sealed class ConnectionQueue(IndexedDbStorage storage, string storageKe
     {
         _entries.Dequeue();
         _blockers = [];
+        _awaitingVersionChange = [];
+        _changing = null;
         Begin();
     }
 }

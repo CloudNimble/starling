@@ -32,6 +32,9 @@ public sealed class IdbConnection : EventTarget
 
     internal bool ClosePending { get; private set; }
 
+    /// <summary>The upgrade transaction of this connection until its abort or complete event.</summary>
+    internal IdbTransaction? UpgradeTransaction { get; set; }
+
     /// <summary>True once the close is pending and every transaction of the connection has finished.</summary>
     internal bool Closed { get; private set; }
 
@@ -41,7 +44,7 @@ public sealed class IdbConnection : EventTarget
     /// "readwrite" is an <see cref="IndexedDbTypeError"/>.</summary>
     public IdbTransaction Transaction(IReadOnlyList<string> storeNames, IDBTransactionMode mode, IDBTransactionDurability durability)
     {
-        if (Database.UpgradeTransaction is { } upgrade && upgrade.Db == this)
+        if (UpgradeTransaction is not null)
         {
             throw DomException.Create("InvalidStateError", "An upgrade transaction is running on this connection.");
         }
@@ -140,9 +143,8 @@ public sealed class IdbConnection : EventTarget
 
     private IdbTransaction RequireUpgrade()
     {
-        var transaction = Database.UpgradeTransaction is { } upgrade && upgrade.Db == this
-            ? upgrade
-            : throw DomException.Create("InvalidStateError", "The connection has no upgrade transaction.");
+        var transaction = UpgradeTransaction
+            ?? throw DomException.Create("InvalidStateError", "The connection has no upgrade transaction.");
         transaction.RequireActive();
         return transaction;
     }
