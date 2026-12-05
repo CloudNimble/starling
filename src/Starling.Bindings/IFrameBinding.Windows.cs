@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Dom;
+using Starling.Js.Hosting;
+using Starling.Js.Runtime;
+
+namespace Starling.Bindings;
+
+public static partial class IFrameBinding
+{
+    /// <summary>A window as script reaches it through another window: a frame's
+    /// navigable, which keeps its identity when the frame loads a new document, or
+    /// a top-level window.</summary>
+    internal abstract class WindowRef
+    {
+        /// <summary>Stable key for the cross-origin view of this window.</summary>
+        public abstract object Identity { get; }
+
+        /// <summary>The document the window shows now.</summary>
+        public abstract Document Document { get; }
+
+        public abstract bool IsClosed { get; }
+
+        /// <summary>The window's realm. A frame without one gets its window now.</summary>
+        public abstract JsRealm Realm();
+
+        /// <summary>The window that contains this one, or itself at the top.</summary>
+        public abstract WindowRef Parent();
+
+        public WindowRef Top()
+        {
+            // A frame inserted into its own document makes a cycle; the depth cap bounds the walk.
+            var current = this;
+            for (var steps = 0; steps < MaxFrameDepth + 1; steps++)
+            {
+                var parent = current.Parent();
+                if (ReferenceEquals(parent.Identity, current.Identity))
+                {
+                    break;
+                }
+
+                current = parent;
+            }
+
+            return current;
+        }
+
+        public int ChildCount() => ChildFrames(Document).Count;
+
+        public WindowRef? Child(int index)
+        {
+            var frames = ChildFrames(Document);
+            return index >= 0 && index < frames.Count ? new FrameRef(EnsureContext(frames[index])) : null;
+        }
+    }
+
+    private sealed class FrameRef(BrowsingContext context) : WindowRef
+    {
+        public override object Identity => context;
+
+        public override Document Document => context.Document;
+
+        public override bool IsClosed => !context.Frame.IsConnected;
+
+        public override JsRealm Realm()
+        {
+            var container = ContainerRealm(context) ?? throw new InvalidOperationException("The frame's container has no window.");
+            EnsureContentWindow(container, context);
+            return context.Runtime!.Realm;
+        }
+
+        public override WindowRef Parent()
+        {
+            var container = context.Frame.OwnerDocument;
+            if (container is null)
+            {
+                return this;
+            }
+
+            if (ContainerOf(container) is { } outer)
+            {
+                return new FrameRef(EnsureContext(outer));
+            }
+
+            return WindowBinding.ActiveRealm(container) is { } realm ? new RealmRef(realm) : this;
+        }
+    }
+
+    private sealed class RealmRef(JsRealm realm) : WindowRef
+    {
+        public override object Identity => realm;
+
+        public override Document Document => WindowBinding.AssociatedDocument(realm);
+
+        public override bool IsClosed => false;
+
+        public override JsRealm Realm() => realm;
+
+        public override WindowRef Parent() => this;
+    }
+
+    /// <summary>The window whose realm is <paramref name="realm"/>.</summary>
+    internal static WindowRef WindowOf(JsRealm realm)
+    {
+        foreach (var (_, context) in Contexts)
+        {
+            if (context.Runtime is { } runtime && ReferenceEquals(runtime.Realm, realm))
+            {
+                return new FrameRef(context);
+            }
+        }
+
+        return new RealmRef(realm);
+    }
+
+    /// <summary>HTML "document-tree child navigables": the connected frames of
+    /// <paramref name="document"/> in tree order.</summary>
+    internal static List<Element> ChildFrames(Document document)
+    {
+        var frames = new List<Element>();
+        if (document.DocumentElement is { } root)
+        {
+            foreach (var element in root.DescendantElements())
+            {
+                if (element.Namespace == Element.HtmlNamespace && IsFrameElement(element))
+                {
+                    frames.Add(element);
+                }
+            }
+        }
+
+        return frames;
+    }
+
+    /// <summary>HTML "same origin" between the document of <paramref name="accessor"/>
+    /// and <paramref name="target"/>. <c>document.domain</c> never relaxes it: the
+    /// engine keeps windows origin-keyed.</summary>
+    internal static bool IsSameOrigin(JsRealm accessor, Document target) =>
+        SecurityOrigin.Of(WindowBinding.AssociatedDocument(accessor)).IsSameOrigin(SecurityOrigin.Of(target));
+
+    /// <summary>What script in <paramref name="accessor"/> gets for <paramref name="target"/>:
+    /// the window itself when its document is same origin, else its cross-origin view.</summary>
+    internal static JsValue WindowValue(JsRealm accessor, WindowRef? target)
+    {
+        if (target is null)
+        {
+            return JsValue.Null;
+        }
+
+        return IsSameOrigin(accessor, target.Document)
+            ? JsValue.Object(target.Realm().GlobalObject)
+            : JsValue.Object(CrossOriginWindow.For(accessor, target));
+    }
+
+    /// <summary>The realm of the window whose document contains <paramref name="context"/>'s frame.</summary>
+    private static JsRealm? ContainerRealm(BrowsingContext context) =>
+        context.Frame.OwnerDocument is { } container ? WindowBinding.ActiveRealm(container) : null;
+}
+
+/// <summary>
+/// HTML §7.2.2.3 named properties object of a Window: the child frames by index and
+/// by name, each as the window that script of this realm may see. The indexed
+/// frames live here rather than on the window itself, so they resolve after the
+/// window's own properties.
+/// </summary>
+internal sealed class WindowPropertiesObject(JsRealm realm, JsObject? prototype) : JsObject(prototype)
+{
+    public override PropertyDescriptor? GetOwnPropertyDescriptor(string name) =>
+        base.GetOwnPropertyDescriptor(name) ?? (Frame(name) is { } frame
+            ? PropertyDescriptor.Data(IFrameBinding.ContentWindow(realm, frame), writable: false, enumerable: false, configurable: true)
+            : null);
+
+    public override JsValue Get(string name) =>
+        !base.HasOwn(name) && Frame(name) is { } frame ? IFrameBinding.ContentWindow(realm, frame) : base.Get(name);
+
+    public override bool HasOwn(string name) => base.HasOwn(name) || Frame(name) is not null;
+
+    private Element? Frame(string name)
+    {
+        if (name.Length == 0 || WindowBinding.AssociatedDocumentOrNull(realm) is not { } document)
+        {
+            return null;
+        }
+
+        var frames = IFrameBinding.ChildFrames(document);
+        if (JsArray.IsArrayIndex(name, out var index))
+        {
+            return index < (uint)frames.Count ? frames[(int)index] : null;
+        }
+
+        foreach (var frame in frames)
+        {
+            if (frame.GetAttribute("name") == name)
+            {
+                return frame;
+            }
+        }
+
+        return null;
+    }
+}

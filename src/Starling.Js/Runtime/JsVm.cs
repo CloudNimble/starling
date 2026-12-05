@@ -72,6 +72,10 @@ public sealed partial class JsVm
 
     internal static JsVm? ActiveOnThread => t_activeOnThread;
 
+    /// <summary>The realm of the script running on this thread, or null when no script
+    /// runs. A host function called from script reads it as its caller's realm.</summary>
+    public static JsRealm? RunningRealm => t_activeOnThread?.Realm;
+
     /// <summary>Number of live JS frames on this thread's chain (trampolined
     /// frames and barrier frames both count).</summary>
     [ThreadStatic] private static int t_frameDepth;

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Collections.Concurrent;
+using System.Text;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>Two loopback HTTP servers on different ports, so two origins. Each serves
+/// the pages added to it by path. A page's response can carry extra header lines.</summary>
+internal sealed class FrameOrigins : IDisposable
+{
+    private readonly ConcurrentDictionary<string, (string Headers, string Body)> _first = new();
+    private readonly ConcurrentDictionary<string, (string Headers, string Body)> _second = new();
+
+    private FrameOrigins(StubHttpServer first, StubHttpServer second)
+    {
+        First = first;
+        Second = second;
+    }
+
+    public StubHttpServer First { get; }
+
+    public StubHttpServer Second { get; }
+
+    /// <summary>The first origin, such as <c>http://127.0.0.1:1234</c>.</summary>
+    public string A => $"http://127.0.0.1:{First.Port}";
+
+    /// <summary>The second origin, on another port.</summary>
+    public string B => $"http://127.0.0.1:{Second.Port}";
+
+    /// <summary>Paths requested from either server, in order.</summary>
+    public ConcurrentQueue<string> Requests { get; } = new();
+
+    public static async Task<FrameOrigins> StartAsync()
+    {
+        var pages = new FrameOrigins[1];
+        var first = await StubHttpServer.StartAsync(request => pages[0].Respond(pages[0]._first, request));
+        var second = await StubHttpServer.StartAsync(request => pages[0].Respond(pages[0]._second, request));
+        pages[0] = new FrameOrigins(first, second);
+        return pages[0];
+    }
+
+    /// <summary>Serves <paramref name="html"/> at <paramref name="path"/> on the first origin.</summary>
+    public string OnA(string path, string html, string headers = "") => Add(_first, A, path, html, headers);
+
+    /// <summary>Serves <paramref name="html"/> at <paramref name="path"/> on the second origin.</summary>
+    public string OnB(string path, string html, string headers = "") => Add(_second, B, path, html, headers);
+
+    private static string Add(ConcurrentDictionary<string, (string, string)> pages, string origin, string path, string html, string headers)
+    {
+        pages[path] = (headers, html);
+        return origin + path;
+    }
+
+    private byte[] Respond(ConcurrentDictionary<string, (string Headers, string Body)> pages, string request)
+    {
+        var path = request.Split("\r\n")[0].Split(' ')[1];
+        Requests.Enqueue(path);
+        var query = path.IndexOf('?', StringComparison.Ordinal);
+        var key = query < 0 ? path : path[..query];
+        if (!pages.TryGetValue(key, out var page))
+        {
+            return Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+
+        var body = Encoding.UTF8.GetBytes(page.Body);
+        var type = key.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/html; charset=utf-8";
+        var head = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 200 OK\r\nContent-Type: {type}\r\n{page.Headers}Content-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+        return [.. head, .. body];
+    }
+
+    public void Dispose()
+    {
+        First.Dispose();
+        Second.Dispose();
+    }
+}

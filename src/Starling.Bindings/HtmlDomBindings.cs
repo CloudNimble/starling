@@ -130,10 +130,10 @@ internal static partial class HtmlDomBindings
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
     private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
-        IFrameBinding.IsFrameElement(self) ? IdlMarshal.Wrap(realm, IFrameBinding.EnsureContext(self).Document) : JsValue.Null;
+        IFrameBinding.ContentDocument(realm, self);
 
     private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
-        IFrameBinding.IsFrameElement(self) ? JsValue.Object(IFrameBinding.EnsureContentWindow(realm, IFrameBinding.EnsureContext(self))) : JsValue.Null;
+        IFrameBinding.ContentWindow(realm, self);
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {

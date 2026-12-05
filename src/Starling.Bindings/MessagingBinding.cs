@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Dom.Events;
+using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 using Value = Starling.Js.Hosting.SerializedValue;
 
@@ -207,56 +208,69 @@ internal static class MessagingBinding
         var state = States.TryGetValue(realm, out var s) ? s : throw new InvalidOperationException("MessageEvent is not installed.");
 
         // HTML §9.4.1 window.postMessage(message, targetOrigin, transfer) and
-        // window.postMessage(message, options), within this window only.
+        // window.postMessage(message, options). The caller may be script of another window.
         EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "postMessage", (_, args) =>
+            PostMessage(JsVm.RunningRealm ?? realm, realm, args), length: 1);
+    }
+
+    /// <summary>HTML "window post message steps": script in <paramref name="source"/>
+    /// posts to the window of <paramref name="target"/>. A target whose document is
+    /// not of the requested origin gets nothing.</summary>
+    internal static JsValue PostMessage(JsRealm source, JsRealm target, JsValue[] args)
+    {
+        if (!States.TryGetValue(target, out var state))
         {
-            var second = Arg(args, 1);
-            string targetOrigin;
-            JsValue transfer;
-            if (second.IsUndefined || (second.IsObject && !AbstractOperations.IsCallable(second)))
-            {
-                var origin = Member(second, "targetOrigin");
-                targetOrigin = origin.IsUndefined ? "/" : JsValue.ToStringValue(origin);
-                transfer = Member(second, "transfer");
-            }
-            else
-            {
-                targetOrigin = IdlMarshal.ToDomString(realm, second);
-                transfer = Arg(args, 2);
-            }
-
-            var own = OriginOf(WindowBinding.UrlFor(realm, WindowBinding.AssociatedDocument(realm)));
-            string? required = null;
-            if (targetOrigin == "/")
-            {
-                required = own;
-            }
-            else if (targetOrigin != "*")
-            {
-                required = Uri.TryCreate(targetOrigin, UriKind.Absolute, out var parsedTarget)
-                    ? OriginOf(parsedTarget.AbsoluteUri)
-                    : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
-            }
-
-            var message = Serialize(realm, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(realm, transfer), source: null);
-            if (required is not null && required != own)
-            {
-                return JsValue.Undefined;
-            }
-
-            QueueTask(realm, () =>
-            {
-                var ports = Adopt(realm, message.Ports);
-                ErrorReporting.DispatchAtGlobal(realm,
-                    new MessageEventHost("message", default, FrozenArray(realm, ports))
-                    {
-                        Data = StructuredClone.Deserialize(realm, message.Data, ports),
-                        Origin = own,
-                        Source = JsValue.Object(realm.GlobalObject),
-                    }, state.MessageEventPrototype);
-            });
             return JsValue.Undefined;
-        }, length: 1);
+        }
+
+        var second = Arg(args, 1);
+        string targetOrigin;
+        JsValue transfer;
+        if (second.IsUndefined || (second.IsObject && !AbstractOperations.IsCallable(second)))
+        {
+            var origin = Member(second, "targetOrigin");
+            targetOrigin = origin.IsUndefined ? "/" : JsValue.ToStringValue(origin);
+            transfer = Member(second, "transfer");
+        }
+        else
+        {
+            targetOrigin = IdlMarshal.ToDomString(source, second);
+            transfer = Arg(args, 2);
+        }
+
+        var sourceOrigin = SecurityOrigin.Of(WindowBinding.AssociatedDocument(source));
+        SecurityOrigin? required = null;
+        if (targetOrigin == "/")
+        {
+            required = sourceOrigin;
+        }
+        else if (targetOrigin != "*")
+        {
+            required = Url.UrlParser.Parse(targetOrigin) is { IsOk: true } parsedTarget
+                ? SecurityOrigin.ForUrl(parsedTarget.Value)
+                : throw DomExceptionBinding.Throw(source, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
+        }
+
+        var message = Serialize(source, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(source, transfer), source: null);
+        if (required is not null && !required.IsSameOrigin(SecurityOrigin.Of(WindowBinding.AssociatedDocument(target))))
+        {
+            return JsValue.Undefined;
+        }
+
+        var sender = IFrameBinding.WindowOf(source);
+        var serializedOrigin = sourceOrigin.Serialize();
+        PostTask(target, source, () =>
+        {
+            var ports = Adopt(target, message.Ports);
+            ErrorReporting.DispatchAtGlobal(target,
+                new MessageEventHost("message", default, FrozenArray(target, ports))
+                {
+                    Data = StructuredClone.Deserialize(target, message.Data, ports),
+                    Origin = serializedOrigin,
+                    Source = sender.IsClosed ? JsValue.Null : IFrameBinding.WindowValue(target, sender),
+                }, state.MessageEventPrototype);
+        });
+        return JsValue.Undefined;
     }
 
     /// <summary>Give the realm a task queue and define <c>MessageChannel</c>.

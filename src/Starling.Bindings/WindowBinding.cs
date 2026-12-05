@@ -125,8 +125,8 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.Object(global), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("frameElement",
             PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: true, configurable: true));
-        global.DefineOwnProperty("length",
-            PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: true, configurable: true));
+        EventTargetBinding.DefineAccessor(realm, global, "length",
+            (_, _) => JsValue.Number(IFrameBinding.ChildFrames(AssociatedDocument(realm)).Count));
         global.DefineOwnProperty("opener",
             PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("document",
@@ -431,6 +431,9 @@ public static class WindowBinding
             ? document
             : throw new InvalidOperationException("WindowBinding.Install has not run for this realm.");
 
+    internal static Document? AssociatedDocumentOrNull(JsRealm realm) =>
+        RealmToDocument.TryGetValue(realm, out var document) ? document : null;
+
     internal static bool IsAssociatedDocument(JsRealm realm, Document doc) =>
         RealmToDocument.TryGetValue(realm, out var document) && ReferenceEquals(document, doc);
 
@@ -481,7 +484,7 @@ public static class WindowBinding
         }
 
         var prototype = IdlInterfaces.Define<Hosting.WindowHost>(realm, "Window", "EventTarget");
-        var namedProperties = new JsObject(realm.EventTargetPrototype);
+        var namedProperties = new WindowPropertiesObject(realm, realm.EventTargetPrototype);
         namedProperties.DefineOwnProperty(SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("WindowProperties"), writable: false, enumerable: false, configurable: true));
         prototype.SetPrototypeOf(namedProperties);

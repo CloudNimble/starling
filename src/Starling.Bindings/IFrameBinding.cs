@@ -31,8 +31,11 @@ namespace Starling.Bindings;
 /// loopback test servers (WPT corpus) are reachable from inside frames
 /// without each frame standing up its own client.</para>
 /// </remarks>
-public static class IFrameBinding
+public static partial class IFrameBinding
 {
+    // HTML lets an implementation bound nesting; a page that frames itself stops here.
+    internal const int MaxFrameDepth = 8;
+
     private static readonly ConditionalWeakTable<Element, BrowsingContext> Contexts = new();
     private static readonly ConditionalWeakTable<JsRealm, ParentEnv> Parents = new();
 
@@ -128,12 +131,16 @@ public static class IFrameBinding
     /// </summary>
     public static BrowsingContext EnsureContext(Element frame) => Contexts.GetValue(frame, static element =>
     {
+        var context = new BrowsingContext(new FrameContext(element));
         if (element.OwnerDocument is { } owner)
         {
             owner.FrameElementRemoved ??= FrameRemoved;
+            // HTML "create a new child navigable": the initial about:blank document
+            // takes the origin of the document that contains the frame.
+            Js.Hosting.SecurityOrigin.Assign(context.Document, Js.Hosting.SecurityOrigin.Of(owner));
         }
 
-        return new BrowsingContext(new FrameContext(element));
+        return context;
     });
 
     // HTML "destroy a child navigable".
@@ -233,6 +240,11 @@ public static class IFrameBinding
         WindowBinding.DeactivateDocument(ctx.Document);
         EndWindows(ctx.Document, ctx);
 
+        if (Url.UrlParser.Parse(url) is { IsOk: true } parsed)
+        {
+            Js.Hosting.SecurityOrigin.Assign(doc, Js.Hosting.SecurityOrigin.ForUrl(parsed.Value));
+        }
+
         ctx.Context.Replace(doc, url);
         ctx.Runtime = null;
     }
@@ -248,7 +260,8 @@ public static class IFrameBinding
             return ctx.WindowObject;
         }
 
-        var parent = Parents.GetValue(parentRealm, static _ => throw new InvalidOperationException("The parent window has not been installed."));
+        var container = ContainerRealm(ctx) ?? parentRealm;
+        var parent = Parents.GetValue(container, static _ => throw new InvalidOperationException("The parent window has not been installed."));
         EnsureRuntime(ctx, parent);
         return ctx.WindowObject!;
     }
@@ -277,25 +290,50 @@ public static class IFrameBinding
         RegisterParent(runtime.Realm, ctx.DocumentUrl, state, parent.Http, parent.LoggerFactory);
     }
 
+    // HTML Window parent, top and frameElement, read at each access so a frame
+    // that moves or loads a cross-origin document is seen as it is now.
     private static void WireFrameWindow(BrowsingContext ctx, ParentEnv parent)
     {
         var child = ctx.WindowObject!;
-        var parentWindow = parent.Realm.GlobalObject;
-        var parentTop = parentWindow.Get("top");
-        if (parentTop.IsUndefined || !parentTop.IsObject)
+        var realm = ctx.Runtime!.Realm;
+        var self = new FrameRef(ctx);
+        EventTargetBinding.DefineAccessor(realm, child, "parent", (_, _) => WindowValue(realm, self.Parent()));
+        EventTargetBinding.DefineAccessor(realm, child, "top", (_, _) => WindowValue(realm, self.Top()));
+        EventTargetBinding.DefineAccessor(realm, child, "frameElement", (_, _) =>
+            ctx.Frame.OwnerDocument is { } container && IsSameOrigin(realm, container) && WindowBinding.ActiveRealm(container) is { } containerRealm
+                ? JsValue.Object(DomWrappers.Wrap(containerRealm, ctx.Frame))
+                : JsValue.Null);
+    }
+
+    /// <summary>HTML <c>contentDocument</c>: the frame's document when it is same
+    /// origin with <paramref name="realm"/>'s, else null.</summary>
+    public static JsValue ContentDocument(JsRealm realm, Element frame)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!IsFrameElement(frame))
         {
-            parentTop = JsValue.Object(parentWindow);
+            return JsValue.Null;
         }
 
-        child.DefineOwnProperty("parent",
-            PropertyDescriptor.Data(JsValue.Object(parentWindow), writable: true, enumerable: true, configurable: true));
-        child.DefineOwnProperty("top",
-            PropertyDescriptor.Data(parentTop, writable: true, enumerable: true, configurable: true));
-        child.DefineOwnProperty("frameElement",
-            PropertyDescriptor.Data(JsValue.Object(DomWrappers.Wrap(parent.Realm, ctx.Frame)),
-                writable: false, enumerable: true, configurable: true));
-        child.DefineOwnProperty("length",
-            PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: true, configurable: true));
+        var context = EnsureContext(frame);
+        if (!IsSameOrigin(realm, context.Document))
+        {
+            return JsValue.Null;
+        }
+
+        // A node has one wrapper, in its document's realm, so contentWindow.document is contentDocument.
+        EnsureContentWindow(realm, context);
+        return IdlMarshal.Wrap(context.Runtime!.Realm, context.Document);
+    }
+
+    /// <summary>HTML <c>contentWindow</c>: the frame's window, or its cross-origin
+    /// view when the frame's document is not same origin with <paramref name="realm"/>'s.</summary>
+    public static JsValue ContentWindow(JsRealm realm, Element frame)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(frame);
+        return IsFrameElement(frame) ? WindowValue(realm, new FrameRef(EnsureContext(frame))) : JsValue.Null;
     }
 
     /// <summary>HTML §iframe — "process the iframe attributes" for <c>src</c>.
