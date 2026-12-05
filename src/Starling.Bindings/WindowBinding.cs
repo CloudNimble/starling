@@ -254,6 +254,7 @@ public static class WindowBinding
         GeometryBindings.InstallWindow(realm);
         DomParsingBindings.Install(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
+        CanvasBindings.Install(realm, options.CanvasHost);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
         //    can fetch their src through the same HTTP client + resolve
@@ -748,6 +749,9 @@ public readonly record struct WindowInstallOptions(
 {
     /// <summary>Value of <c>window.devicePixelRatio</c>; null means 1.</summary>
     public double? DevicePixelRatio { get; init; }
+
+    /// <summary>Draws the realm's canvases; null makes <c>getContext('2d')</c> return null.</summary>
+    public CanvasHost? CanvasHost { get; init; }
 }
 
 internal static class ConditionalWeakTableExtensions

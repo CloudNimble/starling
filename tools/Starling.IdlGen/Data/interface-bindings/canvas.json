@@ -1,0 +1,33 @@
+{
+  "name": "Canvas",
+  "namespaces": ["Starling.Common.Canvas", "Starling.Css.Geometry", "Starling.Html.Canvas"],
+  "interfaces": [
+    { "name": "CanvasRenderingContext2D", "implementation": "CanvasRenderingContext2D" },
+    { "name": "CanvasGradient", "implementation": "CanvasGradient" },
+    { "name": "CanvasPattern", "implementation": "CanvasPattern" },
+    { "name": "TextMetrics", "implementation": "TextMetrics" },
+    { "name": "ImageData", "implementation": "ImageData" },
+    { "name": "Path2D", "implementation": "Path2D" }
+  ],
+  "extensions": [
+    { "interface": "HTMLCanvasElement", "members": ["getContext", "toDataURL", "toBlob"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "HTMLCanvasElement.getContext", "HTMLCanvasElement.toDataURL", "HTMLCanvasElement.toBlob",
+    "CanvasRenderingContext2D.getContextAttributes", "CanvasRenderingContext2D.setTransform",
+    "CanvasRenderingContext2D.strokeStyle", "CanvasRenderingContext2D.fillStyle", "CanvasRenderingContext2D.createPattern",
+    "CanvasRenderingContext2D.fill", "CanvasRenderingContext2D.stroke", "CanvasRenderingContext2D.clip",
+    "CanvasRenderingContext2D.isPointInPath", "CanvasRenderingContext2D.isPointInStroke",
+    "CanvasRenderingContext2D.drawImage", "CanvasRenderingContext2D.createImageData",
+    "CanvasRenderingContext2D.getImageData", "CanvasRenderingContext2D.putImageData",
+    "CanvasRenderingContext2D.setLineDash", "CanvasRenderingContext2D.getLineDash", "CanvasRenderingContext2D.roundRect",
+    "CanvasPattern.setTransform",
+    "ImageData.constructor", "ImageData.data", "ImageData.pixelFormat", "ImageData.colorSpace",
+    "Path2D.constructor", "Path2D.addPath", "Path2D.roundRect"
+  ],
+  "notImplemented": [
+    "CanvasRenderingContext2D.drawFocusIfNeeded", "CanvasRenderingContext2D.filter", "CanvasRenderingContext2D.lang",
+    "CanvasRenderingContext2D.fontStretch", "CanvasRenderingContext2D.fontVariantCaps", "CanvasRenderingContext2D.wordSpacing"
+  ]
+}

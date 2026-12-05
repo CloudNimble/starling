@@ -77,6 +77,9 @@ public sealed record ScriptSessionOptions(
     /// The engine supplies one backed by its per-document script-animation store;
     /// null selects a no-op control surface (bare unit tests).</summary>
     public Starling.Bindings.IAnimationHost? AnimationHost { get; init; }
+
+    /// <summary>Draws the page's canvases. Null makes <c>getContext('2d')</c> return null.</summary>
+    public required CanvasHost? CanvasHost { get; init; }
 }
 
 /// <summary>

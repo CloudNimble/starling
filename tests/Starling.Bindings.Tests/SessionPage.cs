@@ -4,6 +4,7 @@ using Starling.Bindings.Backend;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Net;
+using Starling.Paint.Canvas;
 using Starling.Url;
 
 namespace Starling.Bindings.Tests;
@@ -21,8 +22,16 @@ internal sealed class SessionPage : IDisposable
     private readonly Element _html;
 
     public SessionPage()
+        : this(static _ => null)
+    {
+    }
+
+    /// <summary>A page whose canvases draw the images <paramref name="resolveImage"/> finds.</summary>
+    /// <param name="resolveImage">Finds the decoded image of an <c>&lt;img&gt;</c>.</param>
+    public SessionPage(Func<Element, CanvasImage?> resolveImage)
     {
         var document = new Document();
+        Document = document;
         _html = document.CreateElement("html");
         document.AppendChild(_html);
         _html.AppendChild(document.CreateElement("head"));
@@ -38,6 +47,7 @@ internal sealed class SessionPage : IDisposable
         {
             WindowState = WindowState.Create(Url),
             DevicePixelRatio = 1,
+            CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage),
         });
         Session.ConsoleSink = (level, message) =>
         {
@@ -55,6 +65,8 @@ internal sealed class SessionPage : IDisposable
     }
 
     public IScriptSession Session { get; }
+
+    public Document Document { get; }
 
     public List<string> Errors { get; } = [];
 

@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using Starling.Common.Canvas;
+using Starling.Css.Geometry;
+using Starling.Dom;
+using Starling.Html.Canvas;
+using Starling.Js.Intrinsics;
+using Starling.Js.Runtime;
+
+namespace Starling.Bindings;
+
+/// <summary>
+/// The script side of HTML §4.12.5 canvas members the generator cannot
+/// convert: overloads, unions, sequences, <c>[EnforceRange]</c> integers and
+/// the <c>Uint8ClampedArray</c> of <c>ImageData</c>.
+/// </summary>
+internal static partial class CanvasBindings
+{
+    private const double MinLong = int.MinValue;
+    private const double MaxLong = int.MaxValue;
+
+    private static readonly ConditionalWeakTable<JsRealm, CanvasHost> Hosts = new();
+    private static readonly ConditionalWeakTable<ImageData, JsTypedArray> DataArrays = new();
+
+    /// <summary>Gives the realm's canvases a host. Without one,
+    /// <c>getContext('2d')</c> returns null.</summary>
+    internal static void Install(JsRealm realm, CanvasHost? host)
+    {
+        if (host is not null)
+        {
+            Hosts.AddOrUpdate(realm, host);
+        }
+
+        Install(realm);
+    }
+
+    internal static CanvasHost? HostForRealm(JsRealm realm) => Hosts.TryGetValue(realm, out var host) ? host : null;
+
+    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options)
+    {
+        RequireCanvas(realm, self, "getContext");
+        if (contextId != "2d" || HostForRealm(realm) is not { } host)
+        {
+            return JsValue.Null;
+        }
+
+        var context = CanvasRenderingContext2D.GetOrCreate(self, host, ToSettings(realm, options));
+        return context is null ? JsValue.Null : IdlInterfaces.Wrap(realm, context);
+    }
+
+    private static partial JsValue HTMLCanvasElementToDataURL(JsRealm realm, Element self, JsObject wrapper, string type, JsValue quality)
+    {
+        RequireCanvas(realm, self, "toDataURL");
+        if (HostForRealm(realm) is not { } host)
+        {
+            return JsValue.String("data:,");
+        }
+
+        return JsValue.String(CanvasRenderingContext2D.ToDataUrl(self, host, type, quality.IsNumber ? quality.AsNumber : null));
+    }
+
+    // HTML §4.12.5 toBlob: the encoding happens now and the callback runs in a
+    // later task, with null for a canvas without pixels.
+    private static partial JsValue HTMLCanvasElementToBlob(JsRealm realm, Element self, JsValue[] args)
+    {
+        RequireCanvas(realm, self, "toBlob");
+        IdlMarshal.RequireArguments(realm, args, 1, "HTMLCanvasElement", "toBlob");
+        var callback = args[0];
+        if (!AbstractOperations.IsCallable(callback))
+        {
+            throw new JsThrow(realm.NewTypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': The callback provided as parameter 1 is not a function."));
+        }
+
+        var typeValue = IdlMarshal.Argument(args, 1);
+        var type = typeValue.IsUndefined ? "image/png" : IdlMarshal.ToDomString(realm, typeValue);
+        var quality = IdlMarshal.Argument(args, 2);
+        var encoded = HostForRealm(realm) is { } host
+            ? CanvasRenderingContext2D.Encode(self, host, type, quality.IsNumber ? quality.AsNumber : null)
+            : null;
+        void Deliver()
+        {
+            var blob = encoded is { } result ? IdlInterfaces.Wrap(realm, new Net.WebBlob(result.Bytes, result.MimeType)) : JsValue.Null;
+            try
+            {
+                AbstractOperations.Call(realm.ActiveVm, callback, JsValue.Undefined, [blob]);
+            }
+            catch (JsThrow thrown)
+            {
+                ErrorReporting.Report(realm, thrown.Value, thrown, "Uncaught");
+            }
+        }
+
+        if (!MessagingBinding.TryQueueTask(realm, Deliver))
+        {
+            ErrorReporting.RunWithVm(realm, Deliver);
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasRenderingContext2DGetContextAttributes(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper)
+    {
+        var result = new JsObject(realm.ObjectPrototype);
+        result.Set("alpha", JsValue.Boolean(self.Settings.Alpha));
+        result.Set("colorSpace", JsValue.String("srgb"));
+        result.Set("colorType", JsValue.String("unorm8"));
+        result.Set("desynchronized", JsValue.Boolean(self.Settings.Desynchronized));
+        result.Set("willReadFrequently", JsValue.Boolean(self.Settings.WillReadFrequently));
+        return JsValue.Object(result);
+    }
+
+    private static partial JsValue CanvasRenderingContext2DSetTransform(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        if (args.Length >= 6)
+        {
+            self.SetTransform(Number(realm, args, 0), Number(realm, args, 1), Number(realm, args, 2),
+                Number(realm, args, 3), Number(realm, args, 4), Number(realm, args, 5));
+        }
+        else if (args.Length <= 1)
+        {
+            self.SetTransform(ToMatrix2D(realm, IdlMarshal.Argument(args, 0)));
+        }
+        else
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to execute 'setTransform' on 'CanvasRenderingContext2D': Valid arities are: [0, 1, 6], but {args.Length} arguments provided."));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue GetCanvasRenderingContext2DStrokeStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) =>
+        StyleValue(realm, self.StrokeStyle);
+
+    private static partial void SetCanvasRenderingContext2DStrokeStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper, JsValue value)
+    {
+        if (IdlInterfaces.Unwrap<CanvasGradient>(value) is { } gradient)
+        {
+            self.SetStrokeStyle(gradient);
+        }
+        else if (IdlInterfaces.Unwrap<CanvasPattern>(value) is { } pattern)
+        {
+            self.SetStrokeStyle(pattern);
+        }
+        else
+        {
+            self.SetStrokeStyle(IdlMarshal.ToDomString(realm, value));
+        }
+    }
+
+    private static partial JsValue GetCanvasRenderingContext2DFillStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) =>
+        StyleValue(realm, self.FillStyle);
+
+    private static partial void SetCanvasRenderingContext2DFillStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper, JsValue value)
+    {
+        if (IdlInterfaces.Unwrap<CanvasGradient>(value) is { } gradient)
+        {
+            self.SetFillStyle(gradient);
+        }
+        else if (IdlInterfaces.Unwrap<CanvasPattern>(value) is { } pattern)
+        {
+            self.SetFillStyle(pattern);
+        }
+        else
+        {
+            self.SetFillStyle(IdlMarshal.ToDomString(realm, value));
+        }
+    }
+
+    private static partial JsValue CanvasRenderingContext2DCreatePattern(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "CanvasRenderingContext2D", "createPattern");
+        var image = ToImageSource(realm, args[0]);
+        var repetition = args[1].IsNull ? "" : IdlMarshal.ToDomString(realm, args[1]);
+        return IdlInterfaces.Wrap(realm, self.CreatePattern(image, repetition));
+    }
+
+    private static partial JsValue CanvasRenderingContext2DFill(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        if (IdlInterfaces.Unwrap<Path2D>(IdlMarshal.Argument(args, 0)) is { } path)
+        {
+            self.Fill(path, ToFillRule(realm, IdlMarshal.Argument(args, 1)));
+        }
+        else
+        {
+            self.Fill(ToFillRule(realm, IdlMarshal.Argument(args, 0)));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasRenderingContext2DStroke(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        if (args.Length == 0)
+        {
+            self.Stroke();
+        }
+        else
+        {
+            self.Stroke(IdlMarshal.ToInterface<Path2D>(realm, args[0], "Path2D"));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasRenderingContext2DClip(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        if (IdlInterfaces.Unwrap<Path2D>(IdlMarshal.Argument(args, 0)) is { } path)
+        {
+            self.Clip(path, ToFillRule(realm, IdlMarshal.Argument(args, 1)));
+        }
+        else
+        {
+            self.Clip(ToFillRule(realm, IdlMarshal.Argument(args, 0)));
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasRenderingContext2DIsPointInPath(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "CanvasRenderingContext2D", "isPointInPath");
+        if (args.Length >= 3 && IdlInterfaces.Unwrap<Path2D>(args[0]) is { } path)
+        {
+            return JsValue.Boolean(self.IsPointInPath(path, Number(realm, args, 1), Number(realm, args, 2), ToFillRule(realm, IdlMarshal.Argument(args, 3))));
+        }
+
+        return JsValue.Boolean(self.IsPointInPath(Number(realm, args, 0), Number(realm, args, 1), ToFillRule(realm, IdlMarshal.Argument(args, 2))));
+    }
+
+    private static partial JsValue CanvasRenderingContext2DIsPointInStroke(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "CanvasRenderingContext2D", "isPointInStroke");
+        if (args.Length >= 3 && IdlInterfaces.Unwrap<Path2D>(args[0]) is { } path)
+        {
+            return JsValue.Boolean(self.IsPointInStroke(path, Number(realm, args, 1), Number(realm, args, 2)));
+        }
+
+        return JsValue.Boolean(self.IsPointInStroke(Number(realm, args, 0), Number(realm, args, 1)));
+    }
+
+    private static partial JsValue CanvasRenderingContext2DDrawImage(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 3, "CanvasRenderingContext2D", "drawImage");
+        var count = Math.Min(args.Length, 9);
+        if (count is not (3 or 5 or 9))
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Valid arities are: [3, 5, 9], but {args.Length} arguments provided."));
+        }
+
+        var image = ToImageSource(realm, args[0]);
+        var numbers = new double[count - 1];
+        for (var i = 1; i < count; i++)
+        {
+            numbers[i - 1] = Number(realm, args, i);
+        }
+
+        switch (count)
+        {
+            case 3:
+                self.DrawImage(image, numbers[0], numbers[1]);
+                break;
+            case 5:
+                self.DrawImage(image, numbers[0], numbers[1], numbers[2], numbers[3]);
+                break;
+            default:
+                self.DrawImage(image, numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[6], numbers[7]);
+                break;
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasRenderingContext2DCreateImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 1, "CanvasRenderingContext2D", "createImageData");
+        if (args.Length == 1)
+        {
+            return WrapImageData(realm, Translating(realm, () => self.CreateImageData(IdlMarshal.ToInterface<ImageData>(realm, args[0], "ImageData"))));
+        }
+
+        var sw = EnforceLong(realm, args[0]);
+        var sh = EnforceLong(realm, args[1]);
+        var colorSpace = ToImageDataSettings(realm, IdlMarshal.Argument(args, 2));
+        return WrapImageData(realm, Translating(realm, () => self.CreateImageData(sw, sh, colorSpace)));
+    }
+
+    private static partial JsValue CanvasRenderingContext2DGetImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 4, "CanvasRenderingContext2D", "getImageData");
+        var sx = EnforceLong(realm, args[0]);
+        var sy = EnforceLong(realm, args[1]);
+        var sw = EnforceLong(realm, args[2]);
+        var sh = EnforceLong(realm, args[3]);
+        ToImageDataSettings(realm, IdlMarshal.Argument(args, 4));
+        return WrapImageData(realm, Translating(realm, () => self.GetImageData(sx, sy, sw, sh)));
+    }
+
+    private static partial JsValue CanvasRenderingContext2DPutImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 3, "CanvasRenderingContext2D", "putImageData");
+        var count = Math.Min(args.Length, 7);
+        if (count is not (3 or 7))
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to execute 'putImageData' on 'CanvasRenderingContext2D': Valid arities are: [3, 7], but {args.Length} arguments provided."));
+        }
+
+        var imageData = IdlMarshal.ToInterface<ImageData>(realm, args[0], "ImageData");
+        var values = new long[count - 1];
+        for (var i = 1; i < count; i++)
+        {
+            values[i - 1] = EnforceLong(realm, args[i]);
+        }
+
+        if (count == 3)
+        {
+            self.PutImageData(imageData, values[0], values[1]);
+        }
+        else
+        {
+            self.PutImageData(imageData, values[0], values[1], values[2], values[3], values[4], values[5]);
+        }
+
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasRenderingContext2DSetLineDash(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 1, "CanvasRenderingContext2D", "setLineDash");
+        var segments = Sequence(realm, args[0], "setLineDash") ?? throw new JsThrow(realm.NewTypeError(
+            "Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."));
+        self.SetLineDash([.. segments.Select(segment => AbstractOperations.ToNumber(realm, segment))]);
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasRenderingContext2DGetLineDash(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) =>
+        JsValue.Object(new JsArray(realm, [.. self.GetLineDash().Select(JsValue.Number)]));
+
+    private static partial JsValue CanvasRenderingContext2DRoundRect(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 4, "CanvasRenderingContext2D", "roundRect");
+        var (x, y, w, h) = (Number(realm, args, 0), Number(realm, args, 1), Number(realm, args, 2), Number(realm, args, 3));
+        var radii = ToRadii(realm, IdlMarshal.Argument(args, 4));
+        RangeErrors(realm, () => self.RoundRect(x, y, w, h, radii));
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue CanvasPatternSetTransform(JsRealm realm, CanvasPattern self, JsValue[] args)
+    {
+        self.SetTransform(ToMatrix2D(realm, IdlMarshal.Argument(args, 0)));
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue ImageDataData(JsRealm realm, ImageData self, JsObject wrapper) =>
+        DataArrays.TryGetValue(self, out var array) ? JsValue.Object(array) : JsValue.Null;
+
+    private static partial JsValue ImageDataPixelFormat(JsRealm realm, ImageData self, JsObject wrapper) => JsValue.String("rgba-unorm8");
+
+    private static partial JsValue ImageDataColorSpace(JsRealm realm, ImageData self, JsObject wrapper) =>
+        JsValue.String(ColorSpaceName(self.ColorSpace));
+
+    private static partial Func<ImageData> ConstructImageData(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "ImageData", "constructor");
+        if (args[0].IsObject && args[0].AsObject is JsTypedArray array)
+        {
+            if (array.Kind != JsTypedArrayKind.Uint8Clamped)
+            {
+                throw array.Kind == JsTypedArrayKind.Float16
+                    ? DomExceptionBinding.Throw(realm, "NotSupportedError", "This engine supports only rgba-unorm8 image data.")
+                    : new JsThrow(realm.NewTypeError("Failed to construct 'ImageData': parameter 1 is not of type 'Uint8ClampedArray'."));
+            }
+
+            var width = AbstractOperations.ToUint32(realm, args[1]);
+            var heightValue = IdlMarshal.Argument(args, 2);
+            long? height = heightValue.IsUndefined ? null : AbstractOperations.ToUint32(realm, heightValue);
+            var colorSpace = ToImageDataSettings(realm, IdlMarshal.Argument(args, 3));
+            return () => Translating(realm, () =>
+            {
+                var imageData = ImageData.Wrap(new TypedArrayPixels(array), width, height, colorSpace ?? PredefinedColorSpace.Srgb);
+                DataArrays.AddOrUpdate(imageData, array);
+                return imageData;
+            });
+        }
+
+        var sw = AbstractOperations.ToUint32(realm, args[0]);
+        var sh = AbstractOperations.ToUint32(realm, args[1]);
+        var space = ToImageDataSettings(realm, IdlMarshal.Argument(args, 2));
+        return () => Translating(realm, () => ShareWithScript(realm, ImageData.Create(sw, sh, space ?? PredefinedColorSpace.Srgb)));
+    }
+
+    private static partial Func<Path2D> ConstructPath2D(JsRealm realm, JsValue[] args)
+    {
+        var value = IdlMarshal.Argument(args, 0);
+        if (value.IsUndefined)
+        {
+            return () => new Path2D();
+        }
+
+        if (IdlInterfaces.Unwrap<Path2D>(value) is { } other)
+        {
+            return () => new Path2D(other);
+        }
+
+        var text = IdlMarshal.ToDomString(realm, value);
+        return () => new Path2D(text);
+    }
+
+    private static partial JsValue Path2DAddPath(JsRealm realm, Path2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 1, "Path2D", "addPath");
+        var path = IdlMarshal.ToInterface<Path2D>(realm, args[0], "Path2D");
+        self.AddPath(path, ToMatrix2D(realm, IdlMarshal.Argument(args, 1)));
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue Path2DRoundRect(JsRealm realm, Path2D self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 4, "Path2D", "roundRect");
+        var (x, y, w, h) = (Number(realm, args, 0), Number(realm, args, 1), Number(realm, args, 2), Number(realm, args, 3));
+        var radii = ToRadii(realm, IdlMarshal.Argument(args, 4));
+        RangeErrors(realm, () => self.RoundRect(x, y, w, h, radii));
+        return JsValue.Undefined;
+    }
+
+    private static void RequireCanvas(JsRealm realm, Element self, string member)
+    {
+        if (!CanvasElements.IsCanvas(self))
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to execute '{member}' on 'HTMLCanvasElement': Illegal invocation"));
+        }
+    }
+
+    private static double Number(JsRealm realm, JsValue[] args, int index) => AbstractOperations.ToNumber(realm, IdlMarshal.Argument(args, index));
+
+    private static JsValue StyleValue(JsRealm realm, CanvasStyle style) => style switch
+    {
+        CanvasColorStyle color => JsValue.String(CanvasCssSyntax.SerializeColor(color.Color)),
+        CanvasGradientStyle gradient => IdlInterfaces.Wrap(realm, gradient.Gradient),
+        CanvasPatternStyle pattern => IdlInterfaces.Wrap(realm, pattern.Pattern),
+        _ => throw new InvalidOperationException("Unknown canvas style."),
+    };
+
+    // CanvasImageSource: this engine draws <img> and <canvas> elements.
+    private static Element ToImageSource(JsRealm realm, JsValue value)
+    {
+        if (DomWrappers.UnwrapAs<Element>(value) is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" } element)
+        {
+            return element;
+        }
+
+        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement)'."));
+    }
+
+    private static CanvasFillRule ToFillRule(JsRealm realm, JsValue value)
+    {
+        if (value.IsUndefined)
+        {
+            return CanvasFillRule.Nonzero;
+        }
+
+        return IdlMarshal.ToDomString(realm, value) switch
+        {
+            "nonzero" => CanvasFillRule.Nonzero,
+            "evenodd" => CanvasFillRule.Evenodd,
+            var other => throw new JsThrow(realm.NewTypeError($"The provided value '{other}' is not a valid enum value of type CanvasFillRule.")),
+        };
+    }
+
+    // Web IDL §3.2.4.8 [EnforceRange] long.
+    private static long EnforceLong(JsRealm realm, JsValue value)
+    {
+        var number = AbstractOperations.ToNumber(realm, value);
+        if (!double.IsFinite(number))
+        {
+            throw new JsThrow(realm.NewTypeError("Value is not a finite number."));
+        }
+
+        number = Math.Truncate(number);
+        if (number is < MinLong or > MaxLong)
+        {
+            throw new JsThrow(realm.NewTypeError("Value is outside the 'long' value range."));
+        }
+
+        return (long)number;
+    }
+
+    private static CanvasContextSettings ToSettings(JsRealm realm, JsValue options)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, options, "CanvasRenderingContext2DSettings");
+        var alpha = IdlMarshal.DictionaryMember(realm, dictionary, "alpha");
+        var colorSpace = IdlMarshal.DictionaryMember(realm, dictionary, "colorSpace");
+        if (!colorSpace.IsUndefined)
+        {
+            ToColorSpace(realm, colorSpace);
+        }
+
+        var colorType = IdlMarshal.DictionaryMember(realm, dictionary, "colorType");
+        if (!colorType.IsUndefined && IdlMarshal.ToDomString(realm, colorType) is not ("unorm8" or "float16"))
+        {
+            throw new JsThrow(realm.NewTypeError("The provided value is not a valid enum value of type CanvasColorType."));
+        }
+
+        var desynchronized = IdlMarshal.DictionaryMember(realm, dictionary, "desynchronized");
+        var willReadFrequently = IdlMarshal.DictionaryMember(realm, dictionary, "willReadFrequently");
+        return new CanvasContextSettings(
+            Alpha: alpha.IsUndefined || JsValue.ToBoolean(alpha),
+            Desynchronized: !desynchronized.IsUndefined && JsValue.ToBoolean(desynchronized),
+            WillReadFrequently: !willReadFrequently.IsUndefined && JsValue.ToBoolean(willReadFrequently));
+    }
+
+    // ImageDataSettings: the color space, or null when absent. Only the
+    // rgba-unorm8 pixel format is supported.
+    private static PredefinedColorSpace? ToImageDataSettings(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "ImageDataSettings");
+        var colorSpace = IdlMarshal.DictionaryMember(realm, dictionary, "colorSpace");
+        PredefinedColorSpace? space = colorSpace.IsUndefined ? null : ToColorSpace(realm, colorSpace);
+        var format = IdlMarshal.DictionaryMember(realm, dictionary, "pixelFormat");
+        if (!format.IsUndefined)
+        {
+            switch (IdlMarshal.ToDomString(realm, format))
+            {
+                case "rgba-unorm8":
+                    break;
+                case "rgba-float16":
+                    throw DomExceptionBinding.Throw(realm, "NotSupportedError", "This engine supports only rgba-unorm8 image data.");
+                default:
+                    throw new JsThrow(realm.NewTypeError("The provided value is not a valid enum value of type ImageDataPixelFormat."));
+            }
+        }
+
+        return space;
+    }
+
+    private static PredefinedColorSpace ToColorSpace(JsRealm realm, JsValue value) => IdlMarshal.ToDomString(realm, value) switch
+    {
+        "srgb" => PredefinedColorSpace.Srgb,
+        "srgb-linear" => PredefinedColorSpace.SrgbLinear,
+        "display-p3" => PredefinedColorSpace.DisplayP3,
+        "display-p3-linear" => PredefinedColorSpace.DisplayP3Linear,
+        var other => throw new JsThrow(realm.NewTypeError($"The provided value '{other}' is not a valid enum value of type PredefinedColorSpace.")),
+    };
+
+    private static string ColorSpaceName(PredefinedColorSpace space) => space switch
+    {
+        PredefinedColorSpace.SrgbLinear => "srgb-linear",
+        PredefinedColorSpace.DisplayP3 => "display-p3",
+        PredefinedColorSpace.DisplayP3Linear => "display-p3-linear",
+        _ => "srgb",
+    };
+
+    // HTML §4.12.5.1.17: the pixels of a new ImageData live in the script's
+    // Uint8ClampedArray. This copies them there once.
+    private static JsValue WrapImageData(JsRealm realm, ImageData native) => IdlInterfaces.Wrap(realm, ShareWithScript(realm, native));
+
+    private static ImageData ShareWithScript(JsRealm realm, ImageData native)
+    {
+        var array = TypedArrayCtors.Create(realm, JsTypedArrayKind.Uint8Clamped, native.Pixels);
+        var shared = ImageData.Wrap(new TypedArrayPixels(array), native.Width, native.Height, native.ColorSpace);
+        DataArrays.AddOrUpdate(shared, array);
+        return shared;
+    }
+
+    // Exceptions thrown while the binding builds a value, outside the
+    // generated translation of the member call.
+    private static T Translating<T>(JsRealm realm, Func<T> body)
+    {
+        try
+        {
+            return body();
+        }
+        catch (DomException ex)
+        {
+            throw DomExceptionBinding.Throw(realm, ex.Name, ex.Message);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            throw new JsThrow(realm.NewRangeError(ex.Message));
+        }
+    }
+
+    private static void RangeErrors(JsRealm realm, Action body)
+    {
+        try
+        {
+            body();
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            throw new JsThrow(realm.NewRangeError(ex.Message));
+        }
+    }
+
+    /// <summary>Converts a <c>DOMMatrix2DInit</c> and runs "validate and fixup (2D)".</summary>
+    private static CanvasMatrix ToMatrix2D(JsRealm realm, JsValue value)
+    {
+        var dictionary = IdlMarshal.ToDictionary(realm, value, "DOMMatrix2DInit");
+        var init = new DomMatrixInit
+        {
+            A = Member(realm, dictionary, "a"),
+            B = Member(realm, dictionary, "b"),
+            C = Member(realm, dictionary, "c"),
+            D = Member(realm, dictionary, "d"),
+            E = Member(realm, dictionary, "e"),
+            F = Member(realm, dictionary, "f"),
+            M11 = Member(realm, dictionary, "m11"),
+            M12 = Member(realm, dictionary, "m12"),
+            M21 = Member(realm, dictionary, "m21"),
+            M22 = Member(realm, dictionary, "m22"),
+            M41 = Member(realm, dictionary, "m41"),
+            M42 = Member(realm, dictionary, "m42"),
+            M13 = 0,
+            M14 = 0,
+            M23 = 0,
+            M24 = 0,
+            M31 = 0,
+            M32 = 0,
+            M33 = 1,
+            M34 = 0,
+            M43 = 0,
+            M44 = 1,
+        };
+        if (!init.TryValidateAndFixup(out var matrix, out var error))
+        {
+            throw new JsThrow(realm.NewTypeError($"Invalid DOMMatrix2DInit: {error}"));
+        }
+
+        // The elements are column-major: m11 m12 . . m21 m22 . . . . . . m41 m42.
+        var e = matrix.Elements;
+        return new CanvasMatrix(e[0], e[1], e[4], e[5], e[12], e[13]);
+    }
+
+    private static double? Member(JsRealm realm, JsObject? dictionary, string name) =>
+        IdlMarshal.DictionaryMember(realm, dictionary, name) is { IsUndefined: false } value
+            ? AbstractOperations.ToNumber(realm, value)
+            : null;
+
+    // roundRect radii: (unrestricted double or DOMPointInit or
+    // sequence<(unrestricted double or DOMPointInit)>), default 0.
+    private static CanvasCornerRadius[] ToRadii(JsRealm realm, JsValue value)
+    {
+        if (value.IsUndefined)
+        {
+            return [new CanvasCornerRadius(0, 0)];
+        }
+
+        if (value.IsObject && Sequence(realm, value, "roundRect") is { } items)
+        {
+            return [.. items.Select(item => ToRadius(realm, item))];
+        }
+
+        return [ToRadius(realm, value)];
+    }
+
+    private static CanvasCornerRadius ToRadius(JsRealm realm, JsValue value)
+    {
+        if (value.IsObject || value.IsNullish)
+        {
+            var point = IdlMarshal.ToDictionary(realm, value.IsUndefined ? JsValue.Null : value, "DOMPointInit");
+            return new CanvasCornerRadius(Member(realm, point, "x") ?? 0, Member(realm, point, "y") ?? 0);
+        }
+
+        var radius = AbstractOperations.ToNumber(realm, value);
+        return new CanvasCornerRadius(radius, radius);
+    }
+
+    // Web IDL §3.2.20: an object with @@iterator converts to a sequence; any
+    // other value gives null.
+    private static List<JsValue>? Sequence(JsRealm realm, JsValue value, string member)
+    {
+        var vm = realm.ActiveVm;
+        if (!value.IsObject || AbstractOperations.GetMethod(vm, value, SymbolCtor.Iterator) is not { IsUndefined: false } method)
+        {
+            return null;
+        }
+
+        var iterator = AbstractOperations.Call(vm, method, value, []);
+        if (!iterator.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to execute '{member}': the iterator method did not return an object."));
+        }
+
+        var record = new IteratorRecord(iterator, AbstractOperations.Get(vm, iterator.AsObject, "next"), Done: false);
+        var values = new List<JsValue>();
+        while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
+        {
+            values.Add(AbstractOperations.IteratorValue(vm, step));
+        }
+
+        return values;
+    }
+
+    // The bytes of a script Uint8ClampedArray. A detached buffer has none.
+    private sealed class TypedArrayPixels(JsTypedArray array) : ImageDataPixels
+    {
+        public override Span<byte> Span => array.Buffer.IsDetached ? [] : array.Buffer.GetSpan(array.ByteOffset, array.ByteLength);
+    }
+}

@@ -12,7 +12,6 @@
     { "interface": "HTMLSelectElement", "target": "Element", "members": ["selectedIndex"] },
     { "interface": "HTMLOptionElement", "target": "Element", "members": ["selected"] },
     { "interface": "HTMLFormElement", "target": "Element", "members": ["submit", "requestSubmit"] },
-    { "interface": "HTMLCanvasElement", "target": "Element", "members": ["getContext"] },
     { "interface": "HTMLIFrameElement", "target": "Element", "members": ["contentDocument", "contentWindow"] },
     { "interface": "HTMLTemplateElement", "target": "Element", "members": ["content"] },
     { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
@@ -30,7 +29,7 @@
     "StylePropertyMap.get", "StylePropertyMap.getAll", "StylePropertyMap.set", "StylePropertyMap.append", "StylePropertyMapReadOnly.get", "StylePropertyMapReadOnly.getAll",
     "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.domain", "Document.referrer", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName", "Document.scrollingElement", "Document.elementFromPoint", "Element.checkVisibility",
     "Element.getBoundingClientRect", "Element.getClientRects", "Element.clientHeight", "Element.clientWidth", "Element.scrollWidth", "Element.scrollHeight", "Element.scrollTop", "Element.scrollLeft", "Element.scroll", "Element.scrollBy", "Element.scrollTo", "Element.scrollIntoView", "Element.computedStyleMap", "Element.animate", "Element.getAnimations",
-    "HTMLElement.focus", "HTMLElement.innerText", "HTMLElement.outerText", "HTMLElement.style", "HTMLElement.dataset", "HTMLElement.attributeStyleMap", "HTMLElement.offsetLeft", "HTMLElement.offsetTop", "HTMLElement.offsetWidth", "HTMLElement.offsetHeight", "HTMLInputElement.validity", "HTMLCanvasElement.getContext", "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument"
+    "HTMLElement.focus", "HTMLElement.innerText", "HTMLElement.outerText", "HTMLElement.style", "HTMLElement.dataset", "HTMLElement.attributeStyleMap", "HTMLElement.offsetLeft", "HTMLElement.offsetTop", "HTMLElement.offsetWidth", "HTMLElement.offsetHeight", "HTMLInputElement.validity", "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument"
   ],
   "implementedAs": {
     "StylePropertyMap.size": "InlinePropertyCount", "StylePropertyMap.has": "HasStyleProperty", "StylePropertyMap.delete": "DeleteStyleProperty", "StylePropertyMap.clear": "ClearStyle",

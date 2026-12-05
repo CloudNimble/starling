@@ -213,15 +213,18 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         {
             Line($"        {assign}IdlInterfaces.Define<{bound.Implementation}>(realm, \"{bound.Name}\", {parent});");
         }
-        else if (constructors.Count > 1)
+        else if (constructors.Count > 1 && !Listed(group.EscapeHatches, $"{bound.Name}.constructor"))
         {
-            throw new InvalidOperationException($"{bound.Name}: the generator has no binding for overloaded constructors.");
+            throw new InvalidOperationException($"{bound.Name}: overloaded constructors need an escape hatch.");
         }
         else if (Listed(group.EscapeHatches, $"{bound.Name}.constructor"))
         {
             Record(bound.Name, "constructor", BindingKind.EscapeHatch);
-            int length = Required(constructors[0].Arguments);
-            if (!EmitCallbackConstructor(bound, constructors[0], parent, assign))
+
+            // Web IDL §3.7.2: the length of an overloaded constructor is the
+            // shortest required argument count.
+            int length = constructors.Min(constructor => Required(constructor.Arguments));
+            if (constructors.Count > 1 || !EmitCallbackConstructor(bound, constructors[0], parent, assign))
             {
                 _escapeHatchDeclarations.Add($"private static partial Func<{bound.Implementation}> Construct{bound.Name}(JsRealm realm, JsValue[] args);");
                 Line($"        {assign}IdlInterfaces.DefineConstructible<{bound.Implementation}>(realm, \"{bound.Name}\", {parent}, {length}, args => Construct{bound.Name}(realm, args));");

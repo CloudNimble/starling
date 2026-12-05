@@ -243,9 +243,6 @@ internal static partial class HtmlDomBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue HTMLCanvasElementGetContext(JsRealm realm, Element self, JsObject wrapper, string contextId, JsValue options) =>
-        self.LocalName.Equals("canvas", StringComparison.OrdinalIgnoreCase) && contextId == "2d" ? JsValue.Object(NodeBindings.BuildCanvas2dContext(realm)) : JsValue.Null;
-
     private static OffsetMetrics Offsets(JsRealm realm, Element self) =>
         WindowBinding.LayoutHostForRealm(realm)?.TryGetOffsetMetrics(self, out var offsets) == true ? offsets : default;
 

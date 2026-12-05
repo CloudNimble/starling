@@ -1,78 +1,439 @@
+// SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Common.Image;
 using Starling.Dom;
-using Starling.Js.Bytecode;
-using Starling.Js.Parse;
-using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
 /// <summary>
-/// HTMLCanvasElement.getContext("2d") — a minimal context for the text-metrics
-/// path (font + measureText) that table libraries (@tanstack/table) use to size
-/// columns. Full raster canvas is out of scope; this just keeps that path from
-/// throwing "getContext is not a function" (which killed mcmaster.com's bundle).
+/// <c>HTMLCanvasElement.getContext('2d')</c> and the 2D context, driven from
+/// script. Pixel checks read back with <c>getImageData</c>: exact for opaque
+/// axis-aligned fills, with a tolerance where edges antialias.
 /// </summary>
 [TestClass]
 public sealed class CanvasContextTests
 {
-    [TestMethod]
-    public void Canvas_getContext_2d_returns_a_context()
+    private const string Canvas = "https://html.spec.whatwg.org/multipage/canvas.html";
+
+    private static string[] Run(string script)
     {
-        Eval("""
+        using var page = new SessionPage();
+        page.Run(script);
+        page.Errors.Should().BeEmpty();
+        return page.Log;
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-canvas-getcontext", "4.12.5")]
+    public void GetContext_2d_returns_one_context_per_canvas()
+    {
+        Run("""
             var c = document.createElement('canvas');
-            result = c.getContext('2d') != null;
-        """).AsBool.Should().BeTrue();
+            var ctx = c.getContext('2d');
+            log([ctx instanceof CanvasRenderingContext2D, c.getContext('2d') === ctx, ctx.canvas === c,
+                 c.getContext('webgl'), c.getContext('bitmaprenderer'), 'getContext' in document.createElement('div'),
+                 Object.prototype.toString.call(ctx)].join('|'));
+            """).Should().Equal("true|true|true|||false|[object CanvasRenderingContext2D]");
     }
 
-    [TestMethod]
-    public void Context_measureText_returns_positive_width_scaling_with_length()
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#interface-object", "3.7.1")]
+    public void Context_interfaces_follow_web_idl()
     {
-        Eval("""
+        Run("""
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.constructor.name; } }
+            var get = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'fillStyle');
+            log([name(function () { new CanvasRenderingContext2D(); }), name(function () { new CanvasGradient(); }),
+                 name(function () { new TextMetrics(); }), typeof get.get, typeof get.set, get.enumerable,
+                 ImageData.length, Path2D.length, name(function () { CanvasRenderingContext2D.prototype.fillRect.call({}, 0, 0, 1, 1); }),
+                 name(function () { HTMLCanvasElement.prototype.getContext.call(document.createElement('div'), '2d'); })].join('|'));
+            """).Should().Equal("TypeError|TypeError|TypeError|function|function|true|2|0|TypeError|TypeError");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-fillrect", "4.12.5.1.14")]
+    public void FillRect_paints_exact_pixels()
+    {
+        Run("""
+            var c = document.createElement('canvas');
+            c.width = 10; c.height = 10;
+            var ctx = c.getContext('2d');
+            ctx.fillStyle = '#ff0000';
+            ctx.fillRect(2, 2, 4, 4);
+            var d = ctx.getImageData(0, 0, 10, 10).data;
+            function px(x, y) { var i = (y * 10 + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]].join(','); }
+            log([px(2, 2), px(5, 5), px(6, 5), px(1, 2), d.length, d instanceof Uint8ClampedArray].join('|'));
+            """).Should().Equal("255,0,0,255|255,0,0,255|0,0,0,0|0,0,0,0|400|true");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#concept-canvas-set-bitmap-dimensions", "4.12.5")]
+    public void Setting_a_size_attribute_clears_the_bitmap_and_the_state()
+    {
+        Run("""
+            var c = document.createElement('canvas');
+            var ctx = c.getContext('2d');
+            log(c.width + 'x' + c.height);
+            ctx.fillStyle = 'blue';
+            ctx.translate(5, 5);
+            ctx.fillRect(0, 0, 10, 10);
+            c.width = c.width;
+            log([ctx.fillStyle, ctx.getTransform().e, ctx.getImageData(6, 6, 1, 1).data[3]].join('|'));
+            c.setAttribute('height', '20');
+            log(ctx.getImageData(0, 0, 1, 30).data.length + '|' + c.height);
+            """).Should().Equal("300x150", "#000000|0|0", "120|20");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#serialisation-of-a-color", "4.12.5.1.4")]
+    public void Styles_parse_css_colors_and_serialize_them()
+    {
+        Run("""
             var ctx = document.createElement('canvas').getContext('2d');
-            ctx.font = '20px Arial';
-            var a = ctx.measureText('x').width;
-            var b = ctx.measureText('xxxx').width;
-            result = a > 0 && b > a;
-        """).AsBool.Should().BeTrue();
+            var out = [];
+            ctx.fillStyle = 'rgb(255 128 0)'; out.push(ctx.fillStyle);
+            ctx.fillStyle = 'rgba(0, 0, 255, 0.5)'; out.push(ctx.fillStyle);
+            ctx.fillStyle = 'hsl(120 100% 25%)'; out.push(ctx.fillStyle);
+            ctx.fillStyle = 'not a color'; out.push(ctx.fillStyle);
+            ctx.strokeStyle = 'transparent'; out.push(ctx.strokeStyle);
+            ctx.shadowColor = 'red'; out.push(ctx.shadowColor);
+            var g = ctx.createLinearGradient(0, 0, 1, 0);
+            ctx.fillStyle = g; out.push(ctx.fillStyle === g);
+            log(out.join('|'));
+            """).Should().Equal("#ff8000|rgba(0, 0, 255, 0.5)|#008000|#008000|rgba(0, 0, 0, 0)|#ff0000|true");
     }
 
-    [TestMethod]
-    public void Context_font_round_trips()
+    [SpecFact]
+    [Spec("html", Canvas + "#transformations", "4.12.5.1.6")]
+    public void Transforms_compose_and_round_trip_through_dommatrix()
     {
-        Eval("""
+        Run("""
             var ctx = document.createElement('canvas').getContext('2d');
-            ctx.font = '13px Helvetica';
-            result = ctx.font;
-        """).AsString.Should().Be("13px Helvetica");
+            ctx.translate(10, 20);
+            ctx.scale(2, 3);
+            var m = ctx.getTransform();
+            var out = [m instanceof DOMMatrix, m.a, m.d, m.e, m.f];
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 7, 8);
+            out.push(ctx.getTransform().e);
+            ctx.setTransform({ a: 2, d: 2, e: 1 });
+            out.push(ctx.getTransform().a + ',' + ctx.getTransform().e);
+            ctx.setTransform();
+            out.push(ctx.getTransform().isIdentity);
+            ctx.restore();
+            out.push(ctx.getTransform().e);
+            ctx.translate(NaN, 1);
+            out.push(ctx.getTransform().f);
+            try { ctx.setTransform(1, 2); } catch (e) { out.push(e.constructor.name); }
+            log(out.join('|'));
+            """).Should().Equal("true|2|3|10|20|7|2,1|true|10|20|TypeError");
     }
 
-    [TestMethod]
-    public void NonCanvas_element_has_no_context()
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-arc", "4.12.5.1.6")]
+    public void Invalid_arguments_throw_the_named_dom_exceptions()
     {
-        Eval("""
-            result = document.createElement('div').getContext('2d');
-        """).IsNull.Should().BeTrue();
+        Run("""
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            var c = document.createElement('canvas');
+            var ctx = c.getContext('2d');
+            var empty = document.createElement('canvas'); empty.width = 0;
+            log([name(function () { ctx.arc(0, 0, -1, 0, 1); }),
+                 name(function () { ctx.arcTo(0, 0, 1, 1, -1); }),
+                 name(function () { ctx.ellipse(0, 0, 1, -1, 0, 0, 1); }),
+                 name(function () { ctx.createImageData(0, 1); }),
+                 name(function () { ctx.getImageData(0, 0, 0, 1); }),
+                 name(function () { ctx.createRadialGradient(0, 0, -1, 0, 0, 1); }),
+                 name(function () { ctx.createLinearGradient(0, 0, 1, 0).addColorStop(2, 'red'); }),
+                 name(function () { ctx.createLinearGradient(0, 0, 1, 0).addColorStop(0, 'nope'); }),
+                 name(function () { ctx.drawImage(empty, 0, 0); }),
+                 name(function () { ctx.createPattern(c, 'diagonal'); }),
+                 name(function () { ctx.roundRect(0, 0, 1, 1, [1, 2, 3, 4, 5]); }),
+                 name(function () { ctx.createLinearGradient(0, 0, Infinity, 0); }),
+                 name(function () { ctx.getImageData(0, 0, Infinity, 1); })].join('|'));
+            """).Should().Equal("IndexSizeError|IndexSizeError|IndexSizeError|IndexSizeError|IndexSizeError|IndexSizeError|IndexSizeError|SyntaxError|InvalidStateError|SyntaxError|RangeError|TypeError|TypeError");
     }
 
-    [TestMethod]
-    public void Unknown_context_id_returns_null()
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-fillrect", "4.12.5.1.14")]
+    public void Non_finite_arguments_draw_nothing()
     {
-        Eval("""
-            result = document.createElement('canvas').getContext('webgl');
-        """).IsNull.Should().BeTrue();
+        Run("""
+            var c = document.createElement('canvas'); c.width = 4; c.height = 4;
+            var ctx = c.getContext('2d');
+            ctx.fillRect(0, 0, NaN, 4);
+            ctx.fillRect(Infinity, 0, 4, 4);
+            ctx.moveTo(0, 0); ctx.lineTo(NaN, 4); ctx.lineTo(4, 4); ctx.lineTo(4, 0);
+            ctx.lineWidth = -1; ctx.globalAlpha = 2; ctx.shadowBlur = NaN;
+            var d = ctx.getImageData(0, 0, 4, 4).data, sum = 0;
+            for (var i = 0; i < d.length; i++) sum += d[i];
+            log([sum, ctx.lineWidth, ctx.globalAlpha, ctx.shadowBlur].join('|'));
+            """).Should().Equal("0|1|1|0");
     }
 
-    private static JsValue Eval(string source)
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-putimagedata", "4.12.5.1.17")]
+    public void PutImageData_writes_straight_alpha_pixels_inside_the_dirty_rectangle()
     {
-        var doc = new Document();
-        var html = doc.CreateElement("html");
-        var body = doc.CreateElement("body");
-        doc.AppendChild(html);
-        html.AppendChild(body);
-        var runtime = new JsRuntime();
-        WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"));
-        var program = new JsParser(source).ParseProgram();
-        new JsVm(runtime).Run(JsCompiler.Compile(program));
-        return runtime.GetGlobal("result");
+        Run("""
+            var c = document.createElement('canvas'); c.width = 4; c.height = 4;
+            var ctx = c.getContext('2d');
+            var img = new ImageData(new Uint8ClampedArray(16), 2, 2);
+            for (var i = 0; i < 16; i += 4) { img.data[i] = 200; img.data[i + 1] = 100; img.data[i + 2] = 50; img.data[i + 3] = 128; }
+            ctx.putImageData(img, 1, 1, 1, 0, 1, 2);
+            var d = ctx.getImageData(0, 0, 4, 4).data;
+            function px(x, y) { var i = (y * 4 + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]].join(','); }
+            ctx.globalAlpha = 0.1; ctx.globalCompositeOperation = 'xor';
+            ctx.putImageData(img, 0, 0);
+            var e = ctx.getImageData(0, 0, 1, 1).data;
+            log([px(1, 1), px(2, 1), px(2, 2), [e[0], e[3]].join(','), img.colorSpace, img.width + 'x' + img.height].join('|'));
+            """).Should().Equal("0,0,0,0|200,100,50,128|200,100,50,128|200,128|srgb|2x2");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-imagedata", "4.12.5.1.17")]
+    public void ImageData_owns_its_script_array()
+    {
+        Run("""
+            var data = new Uint8ClampedArray(8);
+            var img = new ImageData(data, 1);
+            var made = new ImageData(3, 1, { colorSpace: 'display-p3' });
+            var ctx = document.createElement('canvas').getContext('2d');
+            var copy = ctx.createImageData(made);
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            log([img.data === data, img.data === img.data, img.height, made.data.length, made.colorSpace, made.pixelFormat,
+                 copy.width, name(function () { new ImageData(new Uint8ClampedArray(12), 2); }),
+                 name(function () { new ImageData(new Uint8ClampedArray(0), 1); })].join('|'));
+            """).Should().Equal("true|true|2|12|display-p3|rgba-unorm8|3|IndexSizeError|InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-path2d", "4.12.5.1.7")]
+    public void Path2D_parses_svg_path_data_and_combines_paths()
+    {
+        Run("""
+            var c = document.createElement('canvas'); c.width = 20; c.height = 20;
+            var ctx = c.getContext('2d');
+            var p = new Path2D('M 2 2 h 6 v 6 h -6 z');
+            var q = new Path2D();
+            q.addPath(p, { e: 10, f: 10 });
+            ctx.fill(q);
+            var hole = new Path2D('M0 0H20V20H0Z M5 5H15V15H5Z');
+            var d = ctx.getImageData(0, 0, 20, 20).data;
+            log([d[(13 * 20 + 13) * 4 + 3], d[(5 * 20 + 5) * 4 + 3], ctx.isPointInPath(p, 4, 4), ctx.isPointInPath(q, 4, 4),
+                 ctx.isPointInPath(hole, 10, 10, 'evenodd'), ctx.isPointInPath(hole, 10, 10), new Path2D('M 1 1 L 2 2 oops 3 3') instanceof Path2D].join('|'));
+            """).Should().Equal("255|0|true|false|false|true|true");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-clip", "4.12.5.1.15")]
+    public void Clip_and_restore_bound_later_fills()
+    {
+        Run("""
+            var c = document.createElement('canvas'); c.width = 10; c.height = 10;
+            var ctx = c.getContext('2d');
+            ctx.save();
+            ctx.rect(0, 0, 5, 10);
+            ctx.clip();
+            ctx.fillRect(0, 0, 10, 10);
+            ctx.restore();
+            ctx.fillStyle = 'lime';
+            ctx.fillRect(8, 0, 2, 2);
+            var d = ctx.getImageData(0, 0, 10, 10).data;
+            log([d[3], d[(9 * 10 + 6) * 4 + 3], d[(1 * 10 + 9) * 4 + 1]].join('|'));
+            """).Should().Equal("255|0|255");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-createlineargradient", "4.12.5.1.8")]
+    public void Linear_gradient_interpolates_across_the_fill()
+    {
+        // Each pixel samples its center, so pixel 50 of 100 is at t = 0.505.
+        Run("""
+            var c = document.createElement('canvas'); c.width = 100; c.height = 1;
+            var ctx = c.getContext('2d');
+            var g = ctx.createLinearGradient(0, 0, 100, 0);
+            g.addColorStop(0, 'black'); g.addColorStop(1, 'white');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, 100, 1);
+            var d = ctx.getImageData(0, 0, 100, 1).data;
+            log([d[0] < 3, Math.abs(d[50 * 4] - 129) <= 1, d[99 * 4] > 252].join('|'));
+            """).Should().Equal("true|true|true");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-drawimage", "4.12.5.1.16")]
+    public void DrawImage_copies_another_canvas_in_all_three_forms()
+    {
+        Run("""
+            var src = document.createElement('canvas'); src.width = 2; src.height = 2;
+            var s = src.getContext('2d');
+            s.fillStyle = 'red'; s.fillRect(0, 0, 1, 2);
+            s.fillStyle = 'blue'; s.fillRect(1, 0, 1, 2);
+            var c = document.createElement('canvas'); c.width = 8; c.height = 8;
+            var ctx = c.getContext('2d');
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(src, 0, 0);
+            ctx.drawImage(src, 0, 2, 4, 2);
+            ctx.drawImage(src, 1, 0, 1, 1, 6, 6, 2, 2);
+            var d = ctx.getImageData(0, 0, 8, 8).data;
+            function px(x, y) { var i = (y * 8 + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]].join(','); }
+            log([px(0, 0), px(1, 1), px(1, 3), px(3, 2), px(7, 7), px(5, 5)].join('|'));
+            """).Should().Equal("255,0,0,255|0,0,255,255|255,0,0,255|0,0,255,255|0,0,255,255|0,0,0,0");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#security-with-canvas-elements", "4.12.5.4")]
+    public void Cross_origin_image_makes_the_canvas_unreadable()
+    {
+        var pixel = DecodedImage.FromBuffer(1, 1, [0, 255, 0, 255]);
+        using var page = new SessionPage(element => element.GetAttribute("id") switch
+        {
+            "foreign" => new CanvasImage(pixel, OriginClean: false),
+            "local" => new CanvasImage(pixel, OriginClean: true),
+            _ => null,
+        });
+        page.Run("""
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            var local = document.createElement('img'); local.id = 'local';
+            var foreign = document.createElement('img'); foreign.id = 'foreign';
+            var c = document.createElement('canvas'); c.width = 2; c.height = 2;
+            var ctx = c.getContext('2d');
+            ctx.drawImage(local, 0, 0);
+            var before = ctx.getImageData(0, 0, 1, 1).data[1];
+            ctx.drawImage(foreign, 1, 1);
+            var copy = document.createElement('canvas').getContext('2d');
+            copy.drawImage(c, 0, 0);
+            log([before, name(function () { ctx.getImageData(0, 0, 1, 1); }), name(function () { c.toDataURL(); }),
+                 name(function () { copy.getImageData(0, 0, 1, 1); }), String(ctx.createPattern(new Image(), 'repeat'))].join('|'));
+            """);
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("255|SecurityError|SecurityError|SecurityError|null");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-canvas-todataurl", "4.12.5")]
+    public void Canvas_serializes_to_png_data_url_and_blob()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var c = document.createElement('canvas'); c.width = 3; c.height = 2;
+            var empty = document.createElement('canvas'); empty.height = 0;
+            log((c.toDataURL().slice(0, 22) + '|' + empty.toDataURL() + '|' + c.toDataURL('image/jpeg').slice(0, 23)).replace(/;/g, '+'));
+            c.toBlob(function (blob) { log([blob instanceof Blob, blob.type, blob.size > 8].join(',')); });
+            log('queued');
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal("data:image/png+base64,|data:,|data:image/jpeg+base64,", "queued", "true,image/png,true");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-measuretext", "4.12.5.1.10")]
+    public void Text_metrics_and_font_follow_the_text_styles()
+    {
+        Run("""
+            var ctx = document.createElement('canvas').getContext('2d');
+            var out = [ctx.font];
+            ctx.font = '13px Helvetica'; out.push(ctx.font);
+            ctx.font = 'italic bold 20px "Open Sans", serif'; out.push(ctx.font);
+            ctx.font = 'bogus'; out.push(ctx.font);
+            var a = ctx.measureText('x'), b = ctx.measureText('xxxx');
+            out.push(a instanceof TextMetrics, b.width > a.width * 3.5, a.actualBoundingBoxAscent > 0, a.alphabeticBaseline);
+            ctx.textBaseline = 'top';
+            out.push(ctx.measureText('x').alphabeticBaseline < 0);
+            ctx.font = '20px sans-serif';
+            ctx.textAlign = 'center';
+            var m = ctx.measureText('xx');
+            out.push(Math.abs(m.actualBoundingBoxLeft - m.actualBoundingBoxRight) < 2);
+            ctx.letterSpacing = '5px'; out.push(ctx.letterSpacing, ctx.measureText('xx').width > m.width + 9);
+            log(out.join('|'));
+            """).Should().Equal("10px sans-serif|13px Helvetica|italic bold 20px \"Open Sans\", serif|italic bold 20px \"Open Sans\", serif|true|true|true|0|true|true|5px|true");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-filltext", "4.12.5.1.10")]
+    public void FillText_draws_glyphs_at_the_baseline()
+    {
+        Run("""
+            var c = document.createElement('canvas'); c.width = 60; c.height = 30;
+            var ctx = c.getContext('2d');
+            ctx.font = '20px sans-serif';
+            ctx.fillText('HH', 5, 25);
+            var d = ctx.getImageData(0, 0, 60, 30).data, above = 0, glyph = 0;
+            for (var y = 0; y < 30; y++) for (var x = 0; x < 60; x++) {
+                var a = d[(y * 60 + x) * 4 + 3];
+                if (a > 128) { if (y > 26) above++; else glyph++; }
+            }
+            log(glyph > 40 && above === 0);
+            """).Should().Equal("true");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-setlinedash", "4.12.5.1.5")]
+    public void Line_styles_validate_their_values()
+    {
+        Run("""
+            var ctx = document.createElement('canvas').getContext('2d');
+            ctx.setLineDash([1, 2, 3]);
+            var out = [ctx.getLineDash().join(',')];
+            ctx.setLineDash([1, -1]); out.push(ctx.getLineDash().length);
+            ctx.lineCap = 'round'; ctx.lineCap = 'bogus'; out.push(ctx.lineCap);
+            ctx.globalCompositeOperation = 'multiply'; ctx.globalCompositeOperation = 'clear'; out.push(ctx.globalCompositeOperation);
+            ctx.imageSmoothingQuality = 'high'; out.push(ctx.imageSmoothingQuality);
+            out.push(ctx.isContextLost(), JSON.stringify(ctx.getContextAttributes()));
+            log(out.join('|'));
+            """).Should().Equal("1,2,3,1,2,3|6|round|multiply|high|false|{\"alpha\":true,\"colorSpace\":\"srgb\",\"colorType\":\"unorm8\",\"desynchronized\":false,\"willReadFrequently\":false}");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-ispointinstroke", "4.12.5.1.15")]
+    public void Stroke_paints_and_hit_tests_its_outline()
+    {
+        Run("""
+            var c = document.createElement('canvas'); c.width = 20; c.height = 20;
+            var ctx = c.getContext('2d');
+            ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(0, 10); ctx.lineTo(20, 10);
+            ctx.stroke();
+            var d = ctx.getImageData(0, 0, 20, 20).data;
+            log([d[(9 * 20 + 10) * 4 + 3], d[(5 * 20 + 10) * 4 + 3], ctx.isPointInStroke(10, 11), ctx.isPointInStroke(10, 14)].join('|'));
+            """).Should().Equal("255|0|true|false");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-roundrect", "4.12.5.1.6")]
+    public void Arcs_and_round_rects_fill_their_curves()
+    {
+        // The corner pixel of a round rect stays empty; the circle's center fills.
+        Run("""
+            var c = document.createElement('canvas'); c.width = 40; c.height = 20;
+            var ctx = c.getContext('2d');
+            ctx.beginPath(); ctx.roundRect(0, 0, 20, 20, 8); ctx.fill();
+            ctx.beginPath(); ctx.arc(30, 10, 5, 0, Math.PI * 2); ctx.fill();
+            var d = ctx.getImageData(0, 0, 40, 20).data;
+            function a(x, y) { return d[(y * 40 + x) * 4 + 3]; }
+            log([a(0, 0), a(10, 10), a(30, 10), a(36, 10), a(24, 3)].join('|'));
+            """).Should().Equal("0|255|255|0|0");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-createimagedata", "4.12.5.1.17")]
+    public void One_call_cannot_allocate_without_bound()
+    {
+        Run("""
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.constructor.name; } }
+            var ctx = document.createElement('canvas').getContext('2d');
+            var huge = document.createElement('canvas'); huge.width = 100000; huge.height = 100000;
+            var big = huge.getContext('2d');
+            big.fillRect(0, 0, 10, 10);
+            var p = new Path2D('M0 0L1 1');
+            for (var i = 0; i < 40; i++) p.addPath(p);
+            log([name(function () { ctx.createImageData(5000, 5000); }), name(function () { new ImageData(5000, 5000); }),
+                 name(function () { ctx.getImageData(0, 0, 5000, 5000); }), huge.toDataURL()].join('|'));
+            """).Should().Equal("RangeError|RangeError|RangeError|data:,");
     }
 }

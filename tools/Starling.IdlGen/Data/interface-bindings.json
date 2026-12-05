@@ -12,6 +12,7 @@
     { "name": "HTMLButtonElement", "implementation": "Element" },
     { "name": "HTMLHeadElement", "implementation": "Element" },
     { "name": "HTMLFormElement", "implementation": "Element" },
+    { "name": "HTMLCanvasElement", "implementation": "Element" },
     { "name": "CharacterData", "implementation": "CharacterData" },
     { "name": "Text", "implementation": "Text" },
     { "name": "CDATASection", "implementation": "CData" },
