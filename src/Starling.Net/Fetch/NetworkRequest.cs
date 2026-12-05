@@ -123,3 +123,12 @@ public sealed class NetworkResponse : IAsyncDisposable
         }
     }
 }
+
+/// <summary>A buffered subresource response from
+/// <see cref="StarlingHttpClient.FetchSubresourceAsync"/>.</summary>
+/// <param name="Type">Opaque for a no-cors response from another origin. The
+/// other values mean the response is CORS-same-origin.</param>
+/// <param name="Status">The HTTP status, also for an opaque response.</param>
+/// <param name="ContentType">The <c>Content-Type</c> value, or null when absent or opaque.</param>
+/// <param name="Body">The body bytes.</param>
+public sealed record SubresourceResponse(ResponseType Type, int Status, string? ContentType, byte[] Body);

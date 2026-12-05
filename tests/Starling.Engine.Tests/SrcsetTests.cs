@@ -37,6 +37,17 @@ public class SrcsetTests
     }
 
     [TestMethod]
+    public void A_hostile_srcset_yields_at_most_the_candidate_cap()
+    {
+        var srcset = string.Join(", ", Enumerable.Range(0, Srcset.MaxCandidates * 20).Select(i => $"i{i}.png {i + 1}w"));
+
+        var list = Srcset.Parse(srcset);
+
+        list.Should().HaveCount(Srcset.MaxCandidates);
+        list[^1].Url.Should().Be($"i{Srcset.MaxCandidates - 1}.png");
+    }
+
+    [TestMethod]
     public void Parses_x_descriptor_candidates()
     {
         var list = Srcset.Parse("a.png, b.png 2x, c.png 3x");

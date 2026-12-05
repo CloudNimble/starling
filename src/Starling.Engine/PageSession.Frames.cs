@@ -85,6 +85,7 @@ public sealed partial class PageSession
             Hovered = _hoverStyleTarget,
             Viewport = _options.Viewport,
             FontVersion = page.WebFonts.Version,
+            ImageVersion = page.Images.Version,
             AnimationTimeMs = _engine.HasActiveAnimations(page) ? _frameTimeMs : null,
             ScriptAnimationVersion = page.Style.AnimationEngine.ScriptChangeVersion,
         };
@@ -123,6 +124,8 @@ public sealed partial class PageSession
         public required ViewportSize Viewport { get; init; }
 
         public required int FontVersion { get; init; }
+
+        public required int ImageVersion { get; init; }
 
         // Null when nothing animates, so a frame painted mid-animation stays stale until one at rest is painted.
         public required long? AnimationTimeMs { get; init; }
