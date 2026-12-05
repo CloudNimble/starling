@@ -14,7 +14,7 @@ public interface IStyleSheetImportFetcher
     Task<ImportedStyleSheet?> FetchAsync(StarlingUrl url, StarlingUrl referrer, CancellationToken ct);
 }
 
-/// <summary>A fetched imported sheet. <see cref="CorsSameOrigin"/> sets its
+/// <summary>A fetched imported sheet. <see cref="CorsSameOrigin"/> and the parent sheet set its
 /// origin-clean flag.</summary>
 public sealed record ImportedStyleSheet(StarlingUrl Url, StyleSheet Sheet, bool CorsSameOrigin);
 
@@ -136,7 +136,10 @@ public sealed class CssImportLoader(IStyleSheetImportFetcher fetcher)
                     continue;
                 }
 
-                var child = new CssomStyleSheet(import.Fetched.Sheet, rule, import.Fetched.Url.ToString(), import.Fetched.CorsSameOrigin);
+                // A sheet under one script cannot read stays unreadable, so no
+                // walk from a readable sheet reaches the hidden sheet's rules.
+                var originClean = import.Fetched.CorsSameOrigin && current.OriginClean;
+                var child = new CssomStyleSheet(import.Fetched.Sheet, rule, import.Fetched.Url.ToString(), originClean);
                 pending.Push((child, import.Imports));
                 rule.Attach(child);
             }
