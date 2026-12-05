@@ -124,7 +124,8 @@ public sealed class PageSessionFrameSandboxTests
               cookie: function () { return document.cookie; },
               setCookie: function () { document.cookie = 'stolen=1'; return 'set'; },
               local: function () { return localStorage.getItem('k'); },
-              session: function () { return sessionStorage.getItem('k'); }
+              session: function () { return sessionStorage.getItem('k'); },
+              navigationEntries: function () { return navigation.entries().length; }
             });
             fetch('/echo').then(function () { return 'fetched'; }, function (e) { return e.name; })
               .then(function (f) { parent.postMessage(r + '|fetch:' + f, '*'); });
@@ -160,7 +161,7 @@ public sealed class PageSessionFrameSandboxTests
         mine.Split('|').Should().Equal("contentDocument:null", "document:SecurityError", "blankContentDocument:null");
         child.Split('|').Should().Equal(
             "parentDocument:SecurityError", "frameElement:null", "origin:null", "domain:\"\"", "setDomain:SecurityError",
-            "cookie:SecurityError", "setCookie:SecurityError", "local:null", "session:null", "fetch:TypeError");
+            "cookie:SecurityError", "setCookie:SecurityError", "local:null", "session:null", "navigationEntries:0", "fetch:TypeError");
         origins.OriginHeaders["/echo"].Should().Be("null");
     }
 

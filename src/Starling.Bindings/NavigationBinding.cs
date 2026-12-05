@@ -56,7 +56,7 @@ public static class NavigationBinding
         NavigationBindings.Install(realm);
         RegisterEventTarget<WindowNavigation>(realm);
         RegisterEventTarget<NavigationHistoryEntry>(realm);
-        var navigation = new WindowNavigation(state.History, () => WindowBinding.IsActiveDocument(realm, document));
+        var navigation = new WindowNavigation(state.History, document, () => WindowBinding.IsActiveDocument(realm, document));
         NavigationBindings.Attach(new NavigationContext(realm, document, navigation, state));
         NavigationBindings.InstallWindow(realm, realm.GlobalObject, new NavigationWindow(navigation));
         return navigation;
