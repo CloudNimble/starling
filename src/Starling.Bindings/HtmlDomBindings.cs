@@ -223,13 +223,6 @@ internal static partial class HtmlDomBindings
             return 0;
         }
 
-        // CSS Backgrounds §3.3: the computed width is zero when the style is
-        // none or hidden. The resolved width the host reports ignores that.
-        if (host.GetComputedProperty(self, $"border-{side}-style") is "none" or "hidden")
-        {
-            return 0;
-        }
-
         var width = host.GetComputedProperty(self, $"border-{side}-width");
         return width.EndsWith("px", StringComparison.Ordinal)
             && double.TryParse(width.AsSpan(0, width.Length - 2), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px)
