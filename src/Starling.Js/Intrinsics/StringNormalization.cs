@@ -13,10 +13,15 @@ internal static class StringNormalization
     private const int SBase = 0xAC00, LBase = 0x1100, VBase = 0x1161, TBase = 0x11A7;
     private const int LCount = 19, VCount = 21, TCount = 28, NCount = VCount * TCount, SCount = LCount * NCount;
 
-    private static Dictionary<int, int[]>? _canonical;
-    private static Dictionary<int, int[]>? _compatibility;
-    private static Dictionary<int, byte>? _combiningClass;
-    private static Dictionary<long, int>? _pairs;
+    private sealed record Tables(
+        Dictionary<int, int[]> Canonical,
+        Dictionary<int, int[]> Compatibility,
+        Dictionary<int, byte> CombiningClass,
+        Dictionary<long, int> Pairs);
+
+    // Runtimes on different threads normalize at the same time, so the tables
+    // are built once and published safely.
+    private static readonly Lazy<Tables> s_tables = new(BuildTables, LazyThreadSafetyMode.ExecutionAndPublication);
 
     internal static string Normalize(string s, bool compatibility, bool compose)
     {
@@ -35,7 +40,6 @@ internal static class StringNormalization
             return s;
         }
 
-        EnsureTables();
         var cps = Decompose(s, compatibility);
         CanonicalOrder(cps);
         if (compose)
@@ -94,7 +98,7 @@ internal static class StringNormalization
             return;
         }
 
-        if (_canonical!.TryGetValue(cp, out var canon))
+        if (s_tables.Value.Canonical.TryGetValue(cp, out var canon))
         {
             foreach (var c in canon)
             {
@@ -104,7 +108,7 @@ internal static class StringNormalization
             return;
         }
 
-        if (compatibility && _compatibility!.TryGetValue(cp, out var compat))
+        if (compatibility && s_tables.Value.Compatibility.TryGetValue(cp, out var compat))
         {
             foreach (var c in compat)
             {
@@ -189,27 +193,18 @@ internal static class StringNormalization
             return a + (b - TBase);
         }
 
-        return _pairs!.TryGetValue(((long)a << 32) | (uint)b, out var composed) ? composed : -1;
+        return s_tables.Value.Pairs.TryGetValue(((long)a << 32) | (uint)b, out var composed) ? composed : -1;
     }
 
     private static int CombiningClass(int cp)
-        => cp < 0x0300 ? 0 : (_combiningClass!.TryGetValue(cp, out var cc) ? cc : 0);
+        => cp < 0x0300 ? 0 : (s_tables.Value.CombiningClass.TryGetValue(cp, out var cc) ? cc : 0);
 
     /// <summary>Canonical combining class lookup for special-casing
     /// conditions (Before_Dot, More_Above, After_Soft_Dotted).</summary>
-    internal static int CombiningClassOf(int cp)
-    {
-        EnsureTables();
-        return CombiningClass(cp);
-    }
+    internal static int CombiningClassOf(int cp) => CombiningClass(cp);
 
-    private static void EnsureTables()
+    private static Tables BuildTables()
     {
-        if (_pairs is not null)
-        {
-            return;
-        }
-
         var canonical = ParseMap(CanonicalData);
         var compatibility = ParseMap(CompatibilityData);
         var ccc = new Dictionary<int, byte>(1024);
@@ -227,11 +222,7 @@ internal static class StringNormalization
             var b = ParseHex(entry, space + 1, colon);
             pairs[((long)a << 32) | (uint)b] = ParseHex(entry, colon + 1, entry.Length);
         }
-        _canonical = canonical;
-        _compatibility = compatibility;
-        _combiningClass = ccc;
-        // Assigned last: the EnsureTables fast check keys off _pairs.
-        _pairs = pairs;
+        return new Tables(canonical, compatibility, ccc, pairs);
     }
 
     private static Dictionary<int, int[]> ParseMap(string data)
