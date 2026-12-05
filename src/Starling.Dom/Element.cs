@@ -399,6 +399,11 @@ public class Element : Node
             ReflectedAttributes.NonceAttributeChanged(this);
         }
 
+        if (attribute.Namespace is null && attribute.LocalName is "width" or "height" && CanvasElements.IsCanvas(this))
+        {
+            CanvasElements.SizeAttributeChanged(this);
+        }
+
         if (OwnerDocument is { } d)
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
