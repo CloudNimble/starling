@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Starling.Dom;
@@ -66,8 +67,9 @@ public static partial class HtmlFormControls
         {
             "reset" => "reset",
             "button" => "button",
-            // The Auto state: a command button is a plain button.
-            _ => element.HasAttribute("commandfor") ? "button" : "submit",
+            "submit" => "submit",
+            // The Auto state: a button with command or commandfor is a plain button.
+            _ => element.HasAttribute("commandfor") || element.HasAttribute("command") ? "button" : "submit",
         },
         _ => (element.GetAttribute("type") ?? "text").Trim().ToLowerInvariant(),
     };
@@ -638,10 +640,15 @@ public static partial class HtmlFormControls
 
     /// <summary>The entry list of <paramref name="form"/> with string values. A
     /// file value becomes its file name, as the URL-encoded and plain text
-    /// encodings send it.</summary>
-    public static IReadOnlyList<FormEntry> ConstructEntryList(Element form, Element? submitter = null)
+    /// encodings send it. Null while the form is already constructing its
+    /// entry list.</summary>
+    public static IReadOnlyList<FormEntry>? ConstructEntryList(Element form, Element? submitter = null)
     {
-        var entries = ConstructFormDataEntries(form, submitter);
+        if (ConstructFormDataEntries(form, submitter) is not { } entries)
+        {
+            return null;
+        }
+
         var result = new List<FormEntry>(entries.Count);
         foreach (var entry in entries)
         {
@@ -656,13 +663,21 @@ public static partial class HtmlFormControls
         return result;
     }
 
-    /// <summary>HTML §4.10.21.6 constructing the entry list, without the
-    /// formdata event.</summary>
-    public static IReadOnlyList<FormDataEntry> ConstructFormDataEntries(Element form, Element? submitter = null)
+    /// <summary>HTML §4.10.21.6 constructing the entry list. The document's
+    /// formdata handler fires the formdata event and returns the entries the
+    /// listeners left. Null while the form is already constructing its entry
+    /// list, as from a formdata listener.</summary>
+    public static IReadOnlyList<FormDataEntry>? ConstructFormDataEntries(Element form, Element? submitter = null)
     {
+        ArgumentNullException.ThrowIfNull(form);
         if (form.LocalName != "form")
         {
             return Array.Empty<FormDataEntry>();
+        }
+
+        if (form.FormState.ConstructingEntryList)
+        {
+            return null;
         }
 
         var entries = new List<FormDataEntry>();
@@ -671,12 +686,38 @@ public static partial class HtmlFormControls
             AppendEntries(entries, control, submitter);
         }
 
-        return entries;
+        if (form.OwnerDocument is not { } document || !FormDataHandlers.TryGetValue(document, out var handler))
+        {
+            return entries;
+        }
+
+        form.FormState.ConstructingEntryList = true;
+        try
+        {
+            return handler(form, entries);
+        }
+        finally
+        {
+            form.FormState.ConstructingEntryList = false;
+        }
     }
+
+    /// <summary>Sets how <paramref name="document"/> fires the formdata event:
+    /// the handler takes a form and its entries and returns the entries after
+    /// the event.</summary>
+    public static void SetFormDataHandler(Document document,
+        Func<Element, IReadOnlyList<FormDataEntry>, IReadOnlyList<FormDataEntry>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(handler);
+        FormDataHandlers.AddOrUpdate(document, handler);
+    }
+
+    private static readonly ConditionalWeakTable<Document, Func<Element, IReadOnlyList<FormDataEntry>, IReadOnlyList<FormDataEntry>>> FormDataHandlers = [];
 
     public static string UrlEncodedFormData(Element form)
     {
-        var entries = ConstructEntryList(form);
+        var entries = ConstructEntryList(form) ?? [];
         var parts = new List<string>(entries.Count);
         foreach (var entry in entries)
         {
@@ -699,6 +740,7 @@ public static partial class HtmlFormControls
 
     private static void ResetControl(Element control)
     {
+        SetUserValidityOf(control, value: false);
         if (control.IsFormAssociatedCustomElement)
         {
             control.OwnerDocument?.CustomElementHost?.FormReset(control);

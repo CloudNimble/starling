@@ -418,7 +418,11 @@ public sealed record FormNavigation(string Url, FormPostBody? Post)
             return null;
         }
 
-        var entries = HtmlFormControls.ConstructEntryList(form, ReferenceEquals(submitter, form) ? null : submitter);
+        if (HtmlFormControls.ConstructEntryList(form, ReferenceEquals(submitter, form) ? null : submitter) is not { } entries)
+        {
+            return null;
+        }
+
         return action.Scheme switch
         {
             "http" or "https" when post => new FormNavigation(action.ToString(), Encode(entries, Attribute(submitter, form, "formenctype", "enctype"))),

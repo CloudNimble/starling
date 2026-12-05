@@ -40,7 +40,11 @@ internal sealed class SelectorDependencies
     {
         "checked", "contenteditable", "dir", "disabled", "href", "indeterminate", "lang", "placeholder",
         "readonly", "required", "selected", "type", "value",
+        // Constraint attributes: :valid and :invalid on a form or fieldset read its controls.
+        "pattern", "min", "max", "minlength", "maxlength", "step", "multiple", "form",
     };
+
+    private static readonly string[] s_formValuePseudoClasses = ["in-range", "out-of-range", "placeholder-shown"];
 
     private static readonly HashSet<string> s_structuralPseudoClasses =
     [
@@ -58,6 +62,7 @@ internal sealed class SelectorDependencies
     private readonly HashSet<string> _hasPseudoClasses = new(StringComparer.Ordinal);
     private readonly HashSet<string> _siblingPseudoClasses = new(StringComparer.Ordinal);
     private readonly List<HasDependency> _has = [];
+    private bool _usesFormValidity;
     private readonly List<ComplexSelector> _hoverPrefixes = [];
     private readonly List<ComplexSelector> _layoutHoverPrefixes = [];
     private static readonly SelectorMatchContext s_staticContext = new();
@@ -101,6 +106,7 @@ internal sealed class SelectorDependencies
         _layoutHoverPrefixes.AddRange(other._layoutHoverPrefixes);
         _nestedHas |= other._nestedHas;
         UsesEmpty |= other.UsesEmpty;
+        _usesFormValidity |= other._usesFormValidity;
     }
 
     public Element? HoverStyleTarget(Element target)
@@ -181,6 +187,12 @@ internal sealed class SelectorDependencies
     /// pseudo-classes such as <c>:focus</c> can match.</summary>
     public StyleChangeReach ChildListChangeReach(Node parent, Node child, bool interactive)
     {
+        // A form or fieldset is valid only while the controls it holds are.
+        if (_usesFormValidity && child is Element inserted && HoldsSubmittable(inserted))
+        {
+            return StyleChangeReach.Document;
+        }
+
         if (_has.Count == 0)
         {
             return StyleChangeReach.Subtree;
@@ -296,6 +308,50 @@ internal sealed class SelectorDependencies
     /// stops matching the pseudo-class <paramref name="name"/>.</summary>
     public StyleChangeReach PseudoClassChangeReach(string name)
         => Reach(_hasPseudoClasses.Contains(name), _siblingPseudoClasses.Contains(name));
+
+    /// <summary>The elements whose style can change when a control's value
+    /// changes. A form or fieldset ancestor can change while any selector reads
+    /// validity.</summary>
+    public StyleChangeReach FormValueChangeReach()
+    {
+        if (_usesFormValidity)
+        {
+            return StyleChangeReach.Document;
+        }
+
+        var reach = StyleChangeReach.Subtree;
+        foreach (var name in s_formValuePseudoClasses)
+        {
+            switch (PseudoClassChangeReach(name))
+            {
+                case StyleChangeReach.Document:
+                    return StyleChangeReach.Document;
+                case StyleChangeReach.ParentSubtree:
+                    reach = StyleChangeReach.ParentSubtree;
+                    break;
+            }
+        }
+
+        return reach;
+    }
+
+    private static bool HoldsSubmittable(Element root)
+    {
+        if (HtmlFormControls.IsSubmittable(root))
+        {
+            return true;
+        }
+
+        foreach (var element in root.DescendantElements())
+        {
+            if (HtmlFormControls.IsSubmittable(element))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static StyleChangeReach Reach(bool inHas, bool inSibling)
         => inHas ? StyleChangeReach.Document
@@ -480,6 +536,7 @@ internal sealed class SelectorDependencies
                     break;
                 case PseudoClassSelector pseudo:
                     UsesEmpty |= pseudo.Name == "empty";
+                    _usesFormValidity |= pseudo.Name is "valid" or "invalid" or "user-valid" or "user-invalid";
                     if (pseudo.Name == "hover")
                     {
                         var prefix = HoverPrefix(complex, partIndex);

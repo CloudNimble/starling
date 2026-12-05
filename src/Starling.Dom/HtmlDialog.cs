@@ -63,7 +63,9 @@ public static class HtmlDialog
         QueueToggleEvent(dialog, data, "closed", "open");
         dialog.SetAttribute("open", "");
         Opened(dialog);
+        data.PreviouslyFocused = dialog.OwnerDocument?.FocusedElement;
         HtmlPopover.HidePopoversOutside(dialog);
+        FocusingSteps(dialog);
     }
 
     /// <summary><c>showModal()</c>.</summary>
@@ -97,7 +99,22 @@ public static class HtmlDialog
         dialog.SetAttribute("open", "");
         SetModal(dialog, data, true);
         Opened(dialog);
+        data.PreviouslyFocused = dialog.OwnerDocument?.FocusedElement;
         HtmlPopover.HidePopoversOutside(dialog);
+        FocusingSteps(dialog);
+    }
+
+    /// <summary>HTML dialog focusing steps: the dialog itself when it has
+    /// autofocus, else its focus delegate, else the dialog.</summary>
+    internal static void FocusingSteps(Element dialog)
+    {
+        if (IsInert(dialog))
+        {
+            return;
+        }
+
+        var control = dialog.HasAttribute("autofocus") ? dialog : HtmlFocus.FocusDelegate(dialog) ?? dialog;
+        HtmlFocus.Focus(control, evenIfNotFocusable: ReferenceEquals(control, dialog));
     }
 
     /// <summary><c>close(result)</c>: HTML "close the dialog".</summary>
@@ -189,35 +206,96 @@ public static class HtmlDialog
     /// when the method is not dialog.</summary>
     internal static bool SubmitToDialog(Element form, Element submitter)
     {
-        var method = (!ReferenceEquals(submitter, form) && submitter.GetAttribute("formmethod") is { } formMethod
-            ? formMethod
-            : form.GetAttribute("method"))?.ToLowerInvariant();
-        if (method != "dialog")
+        if (!IsDialogSubmission(form, submitter))
         {
             return false;
         }
 
-        for (var ancestor = form.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        if (FormDialog(form) is { } dialog)
         {
-            if (ancestor.LocalName == "dialog" && ancestor.Namespace == Element.HtmlNamespace)
-            {
-                var result = ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value");
-                CloseDialog(ancestor, result);
-                break;
-            }
+            CloseDialog(dialog, ReferenceEquals(submitter, form) ? null : submitter.GetAttribute("value"));
         }
 
         return true;
     }
 
-    /// <summary>The open attribute was removed by script: the dialog stops
-    /// being modal without close events.</summary>
+    /// <summary>True when <paramref name="submitter"/> submits
+    /// <paramref name="form"/> with the dialog method, from its
+    /// <c>formmethod</c> or the form's <c>method</c>.</summary>
+    public static bool IsDialogSubmission(Element form, Element submitter)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        ArgumentNullException.ThrowIfNull(submitter);
+        var method = !ReferenceEquals(submitter, form) && submitter.GetAttribute("formmethod") is { } formMethod
+            ? formMethod
+            : form.GetAttribute("method");
+        return string.Equals(method, "dialog", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The nearest dialog ancestor of a form, which a dialog-method
+    /// submission closes. Null when there is none, so the submission does
+    /// nothing.</summary>
+    public static Element? FormDialog(Element form)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        for (var ancestor = form.ParentElement; ancestor is not null; ancestor = ancestor.ParentElement)
+        {
+            if (ancestor.LocalName == "dialog" && ancestor.Namespace == Element.HtmlNamespace)
+            {
+                return ancestor;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The open attribute changed. Added to a connected dialog, it
+    /// joins the open dialogs list. Removed by script, the dialog stops being
+    /// modal without close events.</summary>
     internal static void AttributeChanged(Element dialog, string localName, string? newValue)
     {
-        if (localName == "open" && newValue is null && Dialogs.TryGetValue(dialog, out var data))
+        if (localName != "open")
+        {
+            return;
+        }
+
+        if (newValue is not null)
+        {
+            if (dialog.IsConnectedToDocument)
+            {
+                AddOpenDialog(dialog);
+            }
+
+            return;
+        }
+
+        if (Dialogs.TryGetValue(dialog, out var data))
         {
             SetModal(dialog, data, false);
             Closed(dialog);
+        }
+    }
+
+    /// <summary>HTML dialog insertion steps: an inserted dialog with an open
+    /// attribute joins the open dialogs list.</summary>
+    internal static void Inserted(Element inserted, Document document)
+    {
+        if (IsOpenDialogElement(inserted))
+        {
+            AddOpenDialog(inserted);
+        }
+
+        if (inserted.FirstChild is null)
+        {
+            return;
+        }
+
+        foreach (var descendant in inserted.DescendantElements())
+        {
+            if (IsOpenDialogElement(descendant))
+            {
+                AddOpenDialog(descendant);
+            }
         }
     }
 
@@ -271,9 +349,19 @@ public static class HtmlDialog
 
         var data = Dialogs.GetOrCreateValue(dialog);
         QueueToggleEvent(dialog, data, "open", "closed");
+        var wasModal = data.IsModal;
         dialog.RemoveAttribute("open");
         SetModal(dialog, data, false);
         Closed(dialog);
+        if (data.PreviouslyFocused is { } previous)
+        {
+            data.PreviouslyFocused = null;
+            if (wasModal || HtmlFocus.HoldsFocus(dialog))
+            {
+                HtmlFocus.Focus(previous);
+            }
+        }
+
         if (result is not null)
         {
             data.ReturnValue = result;
@@ -288,6 +376,18 @@ public static class HtmlDialog
         open.Remove(dialog);
         open.Add(dialog);
     }
+
+    private static void AddOpenDialog(Element dialog)
+    {
+        var open = OpenDialogs.GetOrCreateValue(dialog.OwnerDocument!);
+        if (!open.Contains(dialog))
+        {
+            open.Add(dialog);
+        }
+    }
+
+    private static bool IsOpenDialogElement(Element element)
+        => element.LocalName == "dialog" && element.Namespace == Element.HtmlNamespace && element.HasAttribute("open");
 
     private static void Closed(Element dialog)
     {
@@ -370,6 +470,10 @@ public static class HtmlDialog
         public PendingToggle? PendingToggle { get; set; }
 
         public Element? PointerDownDialog { get; set; }
+
+        /// <summary>The element focused when the dialog opened, focused again
+        /// when it closes.</summary>
+        public Element? PreviouslyFocused { get; set; }
     }
 
     private sealed class PendingToggle(string oldState)

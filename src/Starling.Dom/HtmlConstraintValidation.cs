@@ -363,7 +363,14 @@ public static partial class HtmlFormControls
         return "Please enter a valid value.";
     }
 
-    public static void SetCustomValidity(Element element, string message) => element.CustomValidationMessage = message;
+    public static void SetCustomValidity(Element element, string message)
+    {
+        if (element.CustomValidationMessage != message)
+        {
+            element.CustomValidationMessage = message;
+            element.NoteFormStateChanged();
+        }
+    }
 
     /// <summary>checkValidity(): fires a cancelable invalid event at an invalid candidate, or at
     /// each invalid control of a form, and returns whether all were valid.</summary>

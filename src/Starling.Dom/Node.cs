@@ -896,6 +896,11 @@ public abstract class Node : EventTarget
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
         HtmlFormControls.ChildrenChanged(this);
+        if (child is Element { IsConnectedToDocument: true } inserted && inserted.OwnerDocument is { } dialogDocument)
+        {
+            HtmlDialog.Inserted(inserted, dialogDocument);
+        }
+
         HtmlImageElements.ChildrenChanged(this, child);
         // HTML §4.2.6 "update a style block": inserting a style element, or
         // changing the children of one, replaces its sheet.

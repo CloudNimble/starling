@@ -61,18 +61,6 @@
   },
   {
     "interface": "HTMLButtonElement",
-    "attribute": "type",
-    "contentAttribute": "type",
-    "keywords": [
-      "submit",
-      "reset",
-      "button"
-    ],
-    "missing": "submit",
-    "invalid": "submit"
-  },
-  {
-    "interface": "HTMLButtonElement",
     "attribute": "popoverTargetAction",
     "contentAttribute": "popovertargetaction",
     "keywords": [

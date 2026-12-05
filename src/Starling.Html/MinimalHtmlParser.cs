@@ -99,6 +99,11 @@ public static class MinimalHtmlParser
                 var el = doc.CreateElement(tag);
                 foreach (var (an, av) in attrs)
                 {
+                    if (an == "is" && el.IsValue is null)
+                    {
+                        el.SetIsValue(av);
+                    }
+
                     el.SetAttribute(an, av);
                 }
 

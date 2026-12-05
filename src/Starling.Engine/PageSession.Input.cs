@@ -545,7 +545,7 @@ public sealed partial class PageSession
     {
         var order = document.DescendantElements()
             .Select(el => (Element: el, Index: TabIndex(el)))
-            .Where(entry => entry.Index >= 0)
+            .Where(entry => entry.Index >= 0 && !HtmlDialog.IsInert(entry.Element))
             .OrderBy(entry => entry.Index == 0 ? int.MaxValue : entry.Index)
             .Select(entry => entry.Element)
             .ToList();
@@ -586,7 +586,7 @@ public sealed partial class PageSession
     private void Focus(Element target)
     {
         var doc = RequirePage().Document;
-        if (target.HasAttribute("disabled") || doc.FocusedElement == target)
+        if (target.HasAttribute("disabled") || doc.FocusedElement == target || HtmlDialog.IsInert(target))
         {
             return;
         }
@@ -594,6 +594,11 @@ public sealed partial class PageSession
         doc.FocusedElement = target;
         if (old is not null)
         {
+            if (old.FormStateIfAny is { UserEditedValue: true })
+            {
+                HtmlFormControls.SetUserValidityOf(old, value: true);
+            }
+
             Dispatch(old, new FocusEvent("blur") { RelatedTarget = target });
             Dispatch(old, new FocusEvent("focusout", new EventInit(Bubbles: true)) { RelatedTarget = target });
         }
