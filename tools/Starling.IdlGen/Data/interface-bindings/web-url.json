@@ -4,5 +4,5 @@
   "extensions": [],
   "associatedDocumentConstructors": [],
   "escapeHatches": ["URL.static.canParse", "URL.static.parse", "URL.static.createObjectURL", "URL.static.revokeObjectURL"],
-  "notImplemented": ["URL.username", "URL.password"]
+  "notImplemented": []
 }
