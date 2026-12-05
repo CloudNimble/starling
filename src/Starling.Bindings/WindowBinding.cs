@@ -394,7 +394,14 @@ public static class WindowBinding
         var location = new Hosting.WindowLocation(
             () => UrlFor(realm, doc),
             // Only script of the window's own origin reaches this Location: other origins get a CrossOriginLocation.
-            (url, replace) => LocationNavigate(realm, doc, url, replace, WindowProxies.OriginOf(realm)),
+            (url, replace) =>
+            {
+                var source = JsVm.RunningRealm is { } running && RealmToDocument.TryGetValue(running, out _) ? running : realm;
+                if (!LocationNavigate(source, realm, doc, url, replace))
+                {
+                    throw DomException.Create("SecurityError", "The sandbox of the calling frame does not allow it to navigate this window.");
+                }
+            },
             () =>
             {
                 var outcome = NavigationOutcome.CrossDocument;
@@ -451,6 +458,11 @@ public static class WindowBinding
             ? document
             : throw new InvalidOperationException("WindowBinding.Install has not run for this realm.");
 
+    /// <summary>HTML "scripting is disabled" for the window of <paramref name="realm"/>.
+    /// A realm without a window, such as a worker's, is not sandboxed.</summary>
+    internal static bool IsScriptingDisabled(JsRealm realm) =>
+        RealmToDocument.TryGetValue(realm, out var document) && DocumentSandboxing.ScriptingDisabled(document);
+
     internal static bool IsAssociatedDocument(JsRealm realm, Document doc) =>
         RealmToDocument.TryGetValue(realm, out var document) && ReferenceEquals(document, doc);
 
@@ -468,16 +480,24 @@ public static class WindowBinding
         => (RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc))
             || IFrameBinding.WindowForDocument(realm, doc) is not null;
 
-    /// <summary>HTML "Location-object navigate" for <paramref name="doc"/>, whose window is
-    /// <paramref name="realm"/>. <paramref name="url"/> is absolute. <paramref name="initiator"/> is the
-    /// origin of the script that asked for the navigation.</summary>
-    internal static void LocationNavigate(JsRealm realm, Document doc, string url, bool replace, Url.Origin initiator)
+    /// <summary>HTML "Location-object navigate" of the window <paramref name="target"/>, whose
+    /// document is <paramref name="doc"/>, by script of the window <paramref name="source"/>, whose
+    /// origin is the initiator. <paramref name="url"/> is absolute. False, with nothing navigated, when the sandbox of the source's document does not
+    /// allow it to navigate the target; the caller then throws <c>SecurityError</c>.</summary>
+    internal static bool LocationNavigate(JsRealm source, JsRealm target, Document doc, string url, bool replace)
     {
-        if (NavigationBindings.For(doc) is not { } navigation
-            || navigation.NavigateLocation(url, replace, initiator) != NavigationOutcome.Handled)
+        if (!DocumentSandboxing.AllowedToNavigate(source, target))
         {
-            realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
+            return false;
         }
+
+        if (NavigationBindings.For(doc) is not { } navigation
+            || navigation.NavigateLocation(url, replace, WindowProxies.OriginOf(source)) != NavigationOutcome.Handled)
+        {
+            target.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
+        }
+
+        return true;
     }
 
     internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
