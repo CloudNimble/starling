@@ -984,9 +984,11 @@ public sealed class IndexedDbTests
 
     [SpecFact]
     [Spec(Spec, Base + "#dom-idbfactory-open", "4.3 The IDBFactory interface")]
-    public void Opaque_origin_throws_SecurityError()
+    [DataRow("data:text/html,page")]
+    [DataRow("file:///tmp/page.html")]
+    public void Opaque_origin_throws_SecurityError(string url)
     {
-        using var page = new SessionPage(WindowState.Create("data:text/html,page"));
+        using var page = new SessionPage(WindowState.Create(url));
         page.Run(Prelude + """
             log([attempt(function () { indexedDB.open('db'); }), attempt(function () { indexedDB.deleteDatabase('db'); })].join(','));
             indexedDB.databases().catch(function (e) { log('databases:' + e.name); });
