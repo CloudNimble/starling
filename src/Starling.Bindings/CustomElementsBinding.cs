@@ -141,6 +141,8 @@ internal sealed class CustomElementDefinition(string name, JsObject constructor)
 
     public JsValue AdoptedCallback { get; set; } = JsValue.Undefined;
 
+    public JsValue ConnectedMoveCallback { get; set; } = JsValue.Undefined;
+
     public JsValue AttributeChangedCallback { get; set; } = JsValue.Undefined;
 
     /// <summary>Elements being upgraded, innermost last. A null entry is the
@@ -243,6 +245,7 @@ internal sealed class CustomElementRegistry : ICustomElementHost
             definition.ConnectedCallback = LifecycleCallback(vm, prototype.AsObject, "connectedCallback");
             definition.DisconnectedCallback = LifecycleCallback(vm, prototype.AsObject, "disconnectedCallback");
             definition.AdoptedCallback = LifecycleCallback(vm, prototype.AsObject, "adoptedCallback");
+            definition.ConnectedMoveCallback = LifecycleCallback(vm, prototype.AsObject, "connectedMoveCallback");
             definition.AttributeChangedCallback = LifecycleCallback(vm, prototype.AsObject, "attributeChangedCallback");
             if (!definition.AttributeChangedCallback.IsUndefined)
             {
@@ -546,6 +549,25 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     }
 
     public void Cloned(Element clone) => TryToUpgrade(clone);
+
+    // HTML "enqueue a custom element callback reaction" for connectedMoveCallback:
+    // without one, the element gets disconnectedCallback then connectedCallback.
+    public void Moved(Element element)
+    {
+        if (DefinitionOf(element) is not { } definition)
+        {
+            return;
+        }
+
+        if (!definition.ConnectedMoveCallback.IsUndefined)
+        {
+            EnqueueCallback(element, definition.ConnectedMoveCallback);
+            return;
+        }
+
+        EnqueueCallback(element, definition.DisconnectedCallback);
+        EnqueueCallback(element, definition.ConnectedCallback);
+    }
 
     private CustomElementDefinition? DefinitionOf(Element element) =>
         _reactions.TryGetValue(element, out var data) ? data.Definition : null;

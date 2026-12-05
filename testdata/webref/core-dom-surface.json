@@ -1716,7 +1716,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -3884,7 +3884,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,
@@ -5729,7 +5729,7 @@
       "nullable": false,
       "argumentCount": 2,
       "requiredArguments": 2,
-      "required": false,
+      "required": true,
       "descriptor": {
         "kind": "method",
         "writable": true,

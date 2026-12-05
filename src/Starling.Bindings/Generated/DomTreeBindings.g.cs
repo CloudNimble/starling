@@ -347,6 +347,15 @@ internal static partial class DomTreeBindings
             self.ReplaceChildren(arg0);
             return JsValue.Undefined;
         });
+        IdlInterfaces.Operation(realm, prototype, "moveBefore", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "moveBefore");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "moveBefore");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "moveBefore", "Node", 2);
+            var arg1 = IdlMarshal.NullableInterface<Node>(realm, args, 1, "moveBefore", "Node");
+            self.MoveBefore(arg0, arg1);
+            return JsValue.Undefined;
+        });
         IdlInterfaces.Operation(realm, prototype, "querySelector", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "querySelector");
@@ -487,6 +496,15 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "replaceChildren");
             var arg0 = IdlMarshal.NodeOrStringArgs(realm, self, args, 0);
             self.ReplaceChildren(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "moveBefore", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "moveBefore");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "moveBefore");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "moveBefore", "Node", 2);
+            var arg1 = IdlMarshal.NullableInterface<Node>(realm, args, 1, "moveBefore", "Node");
+            self.MoveBefore(arg0, arg1);
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, prototype, "querySelector", 1, (thisValue, args) =>
@@ -643,6 +661,15 @@ internal static partial class DomTreeBindings
             var self = IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "replaceChildren");
             var arg0 = IdlMarshal.NodeOrStringArgs(realm, self, args, 0);
             self.ReplaceChildren(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "moveBefore", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<DocumentFragment>(realm, thisValue, "DocumentFragment", "moveBefore");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "moveBefore");
+            var arg0 = IdlMarshal.RequireInterface<Node>(realm, args, 0, "moveBefore", "Node", 2);
+            var arg1 = IdlMarshal.NullableInterface<Node>(realm, args, 1, "moveBefore", "Node");
+            self.MoveBefore(arg0, arg1);
             return JsValue.Undefined;
         });
         IdlInterfaces.Operation(realm, prototype, "querySelector", 1, (thisValue, args) =>

@@ -1038,6 +1038,185 @@ public abstract class Node : EventTarget
         }
     }
 
+    /// <summary>
+    /// DOM §4.2.3 <c>moveBefore(node, child)</c>: moves <paramref name="node"/>
+    /// before <paramref name="child"/> (to the end when null) without the
+    /// removing and insertion steps, so focus, running scripts, loaded frames
+    /// and element state survive. Live ranges, node iterators, mutation
+    /// records and custom element reactions see one move.
+    /// </summary>
+    /// <exception cref="DomException">HierarchyRequestError when the move
+    /// leaves the shadow-including tree or breaks the hierarchy rules;
+    /// NotFoundError when <paramref name="child"/> is not a child of this node.</exception>
+    public void MoveBefore(Node node, Node? child)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        using var reactions = new CustomElementReactionScope(this);
+        var referenceChild = ReferenceEquals(child, node) ? node.NextSibling : child;
+        Move(node, referenceChild);
+    }
+
+    // DOM §4.2.3 "move".
+    private void Move(Node node, Node? child)
+    {
+        var composed = new GetRootNodeOptions(Composed: true);
+        if (!ReferenceEquals(GetRootNode(composed), node.GetRootNode(composed)))
+        {
+            throw DomException.Create("HierarchyRequestError", "The node and the new parent are in different trees.");
+        }
+
+        for (Node? ancestor = this; ancestor is not null; ancestor = ancestor.ParentNode ?? (ancestor as ShadowRoot)?.Host)
+        {
+            if (ReferenceEquals(ancestor, node))
+            {
+                throw DomException.Create("HierarchyRequestError", "A node cannot be moved into one of its descendants.");
+            }
+        }
+
+        if (child is not null && !ReferenceEquals(child.ParentNode, this))
+        {
+            throw DomException.Create("NotFoundError", "The reference child is not a child of this node.");
+        }
+
+        if (node is not (Element or CharacterData))
+        {
+            throw DomException.Create("HierarchyRequestError", "Only elements and character data can be moved.");
+        }
+
+        if (node is Text && this is Document)
+        {
+            throw DomException.Create("HierarchyRequestError", "A document cannot hold text.");
+        }
+
+        if (this is Document && node is Element
+            && (FirstElementChild is not null || child is DocumentType || (child is not null && HasFollowingSibling<DocumentType>(child))))
+        {
+            throw DomException.Create("HierarchyRequestError", "The document cannot hold this element there.");
+        }
+
+        var oldParent = node.ParentNode!;
+        var document = OwnerDocument ?? this as Document;
+        if (document is not null)
+        {
+            NodeIterator.NotifyNodeRemoval(document, node);
+        }
+
+        DomRange.OnChildRemoving(node, oldParent);
+        var oldPrevious = node.PreviousSibling;
+        var oldNext = node.NextSibling;
+        node.UnlinkSiblings(oldParent);
+        document?.NoteChildRemoved(oldParent, node);
+        var removedAffectsLayout = !NeverRenders(node) && !NeverRenders(oldParent);
+        oldParent.OnTreeMutated(affectsLayout: removedAffectsLayout);
+        if (removedAffectsLayout)
+        {
+            document?.RecordLayoutMutation(oldParent, LayoutChangeKind.ChildRemoved);
+            document?.RecordSlotTreeChange(oldParent, node);
+        }
+
+        var newPrevious = child is null ? LastChild : child.PreviousSibling;
+        node.ParentNode = this;
+        LinkSiblings(node, child);
+        if (child is not null)
+        {
+            DomRange.OnChildInserted(this, node);
+        }
+
+        document?.NoteChildInserted(this, node);
+        var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);
+        OnTreeMutated(affectsLayout: insertedAffectsLayout);
+        if (insertedAffectsLayout)
+        {
+            document?.RecordLayoutMutation(this, LayoutChangeKind.ChildInserted);
+            document?.RecordSlotTreeChange(this, node);
+        }
+
+        // A moved link changes the order of the document's style sheets.
+        if (document is not null && node.IsConnectedToDocument && HoldsLinkElement(node))
+        {
+            document.NotifyStyleSheetsChanged();
+        }
+
+        if (node.IsConnectedToDocument && document?.CustomElementHost is { HasDefinitions: true } host)
+        {
+            if (node is Element { CustomElementState: CustomElementState.Custom } movedElement)
+            {
+                host.Moved(movedElement);
+            }
+
+            foreach (var descendant in node.ShadowIncludingDescendants())
+            {
+                if (descendant is Element { CustomElementState: CustomElementState.Custom } element)
+                {
+                    host.Moved(element);
+                }
+            }
+        }
+
+        document?.ChildListMutated?.Invoke(oldParent, null, new[] { node }, oldPrevious, oldNext);
+        document?.ChildListMutated?.Invoke(this, new[] { node }, null, newPrevious, child);
+    }
+
+    // Unlinks this node from parent's child list without the removing steps.
+    private void UnlinkSiblings(Node parent)
+    {
+        if (PreviousSibling is not null)
+        {
+            PreviousSibling.NextSibling = NextSibling;
+        }
+        else
+        {
+            parent.FirstChild = NextSibling;
+        }
+
+        if (NextSibling is not null)
+        {
+            NextSibling.PreviousSibling = PreviousSibling;
+        }
+        else
+        {
+            parent.LastChild = PreviousSibling;
+        }
+
+        ParentNode = null;
+        PreviousSibling = null;
+        NextSibling = null;
+    }
+
+    // Links child into this node's child list before referenceChild, or last.
+    private void LinkSiblings(Node child, Node? referenceChild)
+    {
+        if (referenceChild is null)
+        {
+            if (LastChild is null)
+            {
+                FirstChild = child;
+                LastChild = child;
+            }
+            else
+            {
+                LastChild.NextSibling = child;
+                child.PreviousSibling = LastChild;
+                LastChild = child;
+            }
+
+            return;
+        }
+
+        var previous = referenceChild.PreviousSibling;
+        child.NextSibling = referenceChild;
+        child.PreviousSibling = previous;
+        referenceChild.PreviousSibling = child;
+        if (previous is null)
+        {
+            FirstChild = child;
+        }
+        else
+        {
+            previous.NextSibling = child;
+        }
+    }
+
     public IEnumerable<Node> ChildNodes
     {
         get
