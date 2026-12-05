@@ -446,8 +446,8 @@ public static class SelectorMatcher
                 "option" => HtmlFormControls.OptionSelected(element),
                 _ => false,
             },
-            "disabled" => element.HasAttribute("disabled"),
-            "enabled" => !element.HasAttribute("disabled") && IsFormElement(element),
+            "disabled" => element.IsFormAssociatedCustomElement ? HtmlFormControls.IsActuallyDisabled(element) : element.HasAttribute("disabled"),
+            "enabled" => element.IsFormAssociatedCustomElement ? !HtmlFormControls.IsActuallyDisabled(element) : !element.HasAttribute("disabled") && IsFormElement(element),
             "required" => element.HasAttribute("required"),
             "optional" => !element.HasAttribute("required") && IsFormElement(element),
             "placeholder-shown" => element.HasAttribute("placeholder") &&
@@ -457,6 +457,7 @@ public static class SelectorMatcher
             "indeterminate" => HtmlFormControls.MatchesIndeterminate(element),
             "default" => HtmlFormControls.IsDefault(element),
             "defined" => element.CustomElementState is CustomElementState.Uncustomized or CustomElementState.Custom,
+            "state" => selector.Argument is string state && element.CustomStates?.Contains(state) == true,
             // CSS Shadow 1 §3.2.3. The functional form :host(<compound>) is not
             // matched yet; its argument is stored as text.
             "host" => selector.Argument is null && ReferenceEquals(context.ShadowHost, element),
@@ -464,9 +465,11 @@ public static class SelectorMatcher
             "link" => IsAnyLink(element) && !IsVisited(element, context),
             "visited" => false, // privacy default: never match
             "local-link" => IsLocalLink(element, context),
+            "popover-open" => HtmlPopover.IsOpen(element),
+            "modal" => HtmlDialog.IsModal(element),
             // Stubs that parse but never match until state model lands:
             "valid" or "invalid" or "user-valid" or "user-invalid" or "in-range" or "out-of-range" or
-            "blank" or "autofill" or "fullscreen" or "modal" or "picture-in-picture" or
+            "blank" or "autofill" or "fullscreen" or "picture-in-picture" or
             "playing" or "paused" or "muted" or "volume-locked" or "current" or "past" or "future" => false,
             _ => false,
         };

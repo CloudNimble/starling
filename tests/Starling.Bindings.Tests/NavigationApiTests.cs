@@ -137,7 +137,7 @@ public sealed class NavigationApiTests
             """);
         page.PumpUntilIdle();
 
-        page.Log.Should().Equal("navigate push true", "currententrychange push", "popstate null", "hashchange", "sync", "navigatesuccess");
+        page.Log.Should().Equal("navigate push true", "currententrychange push", "popstate null", "sync", "navigatesuccess", "hashchange");
     }
 
     [SpecFact]

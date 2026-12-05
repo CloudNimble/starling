@@ -60,7 +60,10 @@ public sealed partial class StarlingEngine
             history.Redirect(documentUrl);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetchTiming });
+            _locks, history, _indexedDb, _clipboard, new NavigationTiming(navigationStart, TimingType(history.Activation)) { Fetch = fetchTiming })
+        {
+            RequestNavigation = options.NavigationRequested,
+        };
     }
 
     // Navigation Timing "navigation type": the Navigation API type of the activation, in the older vocabulary.
@@ -762,7 +765,9 @@ public sealed partial class StarlingEngine
                 // blocking scripts and CSS/fonts can delay first paint, but
                 // images and defer/async/module scripts settle after the first
                 // visible frame.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || HasFrames(doc);
+                // A session that follows page navigations needs the script session on every document: links, forms and
+                // refresh run their navigation steps there. A frame's document loads into a window, so frames need one too.
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null || HasFrames(doc);
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, baseUrl: u, ct)
@@ -2316,6 +2321,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public const float DefaultFontSize = 16f;
 
     internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
+
+    /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
+    internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 

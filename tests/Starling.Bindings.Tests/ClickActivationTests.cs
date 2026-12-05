@@ -343,6 +343,7 @@ public sealed class ClickActivationTests
             document.body.appendChild(a);
             a.click();
             """);
+        page.PumpUntilIdle();
 
         page.Log.Should().Equal("hashchange:#target");
     }

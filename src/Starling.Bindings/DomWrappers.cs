@@ -111,7 +111,8 @@ public static class DomWrappers
 
             // A valid custom element name has the HTMLElement interface until
             // it is upgraded; a failed creation is an HTMLUnknownElement.
-            if (element.CustomElementState is not (CustomElementState.Uncustomized or CustomElementState.Failed)
+            if (CustomElementNames.IsValid(element.LocalName)
+                && element.CustomElementState is not (CustomElementState.Uncustomized or CustomElementState.Failed)
                 && realm.HtmlElementPrototype is { } htmlElementPrototype)
             {
                 return htmlElementPrototype;

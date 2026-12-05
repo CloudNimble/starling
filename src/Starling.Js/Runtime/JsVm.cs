@@ -72,8 +72,13 @@ public sealed partial class JsVm
 
     internal static JsVm? ActiveOnThread => t_activeOnThread;
 
-    /// <summary>The realm of the script running on this thread, or null when no script
-    /// runs. A host function called from script reads it as its caller's realm.</summary>
+    /// <summary>True when no script, callback or eval is running on this
+    /// thread: the JavaScript execution context stack is empty. HTML performs
+    /// a microtask checkpoint after script or a callback only in this state.</summary>
+    public static bool IsExecutionContextStackEmpty => t_barrierDepth == 0;
+
+    /// <summary>The realm of the running execution context on this thread, or null when no script runs.
+    /// Hosts use it to find the script that called a native function.</summary>
     public static JsRealm? RunningRealm => t_activeOnThread?.Realm;
 
     /// <summary>Number of live JS frames on this thread's chain (trampolined
@@ -364,8 +369,9 @@ public sealed partial class JsVm
     /// or Undefined if the stack was empty.</summary>
     /// <remarks>
     /// Drains the realm's microtask queue (Promise reactions, thenable
-    /// adoption jobs) before returning, matching what an HTML embedder
-    /// would do at the bottom of a top-level task. Nested invocations
+    /// adoption jobs) before returning when no other script is running on
+    /// this thread, matching what an HTML embedder does at the bottom of a
+    /// top-level task. A Run nested inside other script does not drain. Nested invocations
     /// (function call → JS body) go through <see cref="CallFunction"/> /
     /// <see cref="ConstructFunction"/> and intentionally do NOT drain — the
     /// drain belongs to the outermost frame only. When the host installs a
@@ -919,9 +925,11 @@ public sealed partial class JsVm
             t_frameDepth = prevFrameDepth;
             // Drain microtasks while ActiveVm still points to this VM so
             // reaction jobs that dispatch JS handlers find a usable VM
-            // (AbstractOperations.Call needs one for JsFunction). Only the
-            // outermost (top-level Run) frame drains — nested calls do not.
-            if (drainMicrotasks)
+            // (AbstractOperations.Call needs one for JsFunction). HTML "clean
+            // up after running script": a Run nested in other script, such as
+            // a script element that script inserted, leaves the checkpoint to
+            // the outermost entry.
+            if (drainMicrotasks && t_barrierDepth == 1)
             {
                 _runtime.DrainMicrotasks();
             }
