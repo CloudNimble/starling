@@ -30,9 +30,12 @@ internal static class StructuredClone
         ArrayKinds.ToFrozenDictionary(pair => pair.Value.Kind, pair => pair.Key);
 
     // A value nested deeper than the native stack allows fails like script
-    // recursion does, with a RangeError, instead of ending the process.
+    // recursion does, with a RangeError, instead of ending the process. A
+    // caller that is already out of stack has not failed because of the value,
+    // so its exception propagates unchanged, as stack exhaustion elsewhere does.
     private static T WithinStack<T>(JsRealm realm, Func<T> visit)
     {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
         try
         {
             return visit();

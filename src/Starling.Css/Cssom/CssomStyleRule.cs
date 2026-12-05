@@ -46,6 +46,9 @@ public sealed class CssomStyleRule : CssomGroupingRule
 
     public CssomDeclarationBlock Style { get; }
 
+    /// <summary>CSS Typed OM 1 § 3: the rule's declarations as typed values.</summary>
+    public TypedOm.StylePropertyMap StyleMap => TypedOm.StylePropertyMapReadOnly.ForRule(this);
+
     /// <summary>CSSOM §6.4.3 selectorText setter. Returns false and leaves the
     /// selector unchanged when <paramref name="value"/> does not parse.</summary>
     public bool TrySetSelectorText(string value)

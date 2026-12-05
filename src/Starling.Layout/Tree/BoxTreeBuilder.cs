@@ -129,7 +129,8 @@ internal sealed class BoxTreeBuilder
     private bool KeepsStaticStyle(Element element, CascadeCache cache, double nowMs, out ComputedStyle staticStyle)
     {
         staticStyle = _style.Compute(element, context: null, cache);
-        return ReferenceEquals(_style.Compositor.Compose(element, staticStyle, nowMs), staticStyle);
+        return ReferenceEquals(_style.Compositor.Compose(element, staticStyle, nowMs), staticStyle)
+            && !_style.Compositor.AnimatesPseudoElement(element);
     }
 
     // Visits the elements BuildChildren and BuildElementInto compute a style
@@ -1449,6 +1450,8 @@ internal sealed class BoxTreeBuilder
         {
             return;
         }
+
+        pseudoStyle = _style.Compositor.SamplePseudoElement(element, pseudo, pseudoStyle);
 
         // `display: none` on the pseudo suppresses it entirely.
         if (DisplayKeyword(pseudoStyle) == "none")

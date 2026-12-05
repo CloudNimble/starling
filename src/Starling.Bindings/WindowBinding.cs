@@ -263,9 +263,8 @@ public static class WindowBinding
         CssBinding.Install(realm);
         WebAnimationsBinding.Install(runtime, document);
 
-        // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor,
-        //     seeded from the document's @font-face rules.
-        FontFaceBinding.Install(realm, document);
+        // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor.
+        FontFaceBinding.Install(runtime, document, options.HttpClient);
 
         // 15) Small WebAssembly JS API spike backed by Wasmtime.NET.
         WebAssemblyBinding.Install(runtime);

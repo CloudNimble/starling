@@ -31,6 +31,10 @@ internal static class WebAnimationsBinding
     // animatable.
     private static readonly Dictionary<string, string> CssNameByIdlName = BuildIdlNames();
 
+    // Keyframes and per-property value lists past this length are rejected,
+    // so a script iterator cannot grow an effect without bound.
+    internal const int MaxKeyframeListLength = 10_000;
+
     /// <summary>Installs the interfaces and connects the document's animation
     /// model to the realm's microtask queue and event dispatch.</summary>
     public static void Install(JsRuntime runtime, Document document)
@@ -146,6 +150,7 @@ internal static class WebAnimationsBinding
     /// of the element, or of its subtree with <c>subtree: true</c>.</summary>
     public static JsValue GetElementAnimations(JsRealm realm, Element element, JsValue[] args)
     {
+        FlushStyle(realm);
         var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "GetAnimationsOptions");
         var pseudoValue = IdlMarshal.DictionaryMember(realm, dictionary, "pseudoElement");
         var pseudo = pseudoValue.IsNullish ? null : ParsePseudoElement(realm, IdlMarshal.ToDomString(realm, pseudoValue));
@@ -164,8 +169,25 @@ internal static class WebAnimationsBinding
 
     /// <summary><c>getAnimations()</c> on a document or shadow root: the
     /// relevant animations whose target is in that tree.</summary>
-    public static JsValue GetTreeAnimations(JsRealm realm, Node root) =>
-        WrapAll(realm, Home(realm).GetAnimations((target, _) => ReferenceEquals(target.GetRootNode(default), root)));
+    public static JsValue GetTreeAnimations(JsRealm realm, Node root)
+    {
+        FlushStyle(realm);
+        return WrapAll(realm, Home(realm).GetAnimations((target, _) => ReferenceEquals(target.GetRootNode(default), root)));
+    }
+
+    /// <summary>Applies pending style changes, as CSS Animations 2 and CSS
+    /// Transitions 2 require before reporting animation state.</summary>
+    internal static void FlushStyle(JsRealm realm) => WindowBinding.LayoutHostForRealm(realm)?.FlushStyle();
+
+    /// <summary>Applies pending style changes before a read of an animation
+    /// that style owns.</summary>
+    internal static void FlushStyleFor(JsRealm realm, WebAnimation? animation)
+    {
+        if (animation is CssAnimation or CssTransition)
+        {
+            FlushStyle(realm);
+        }
+    }
 
     private static JsValue WrapAll(JsRealm realm, IReadOnlyList<WebAnimation> animations)
     {
@@ -432,6 +454,7 @@ internal static class WebAnimationsBinding
             var list = new List<KeyframeInput>();
             while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
             {
+                CheckListLength(realm, vm, record, list.Count);
                 var item = AbstractOperations.IteratorValue(vm, step);
                 if (!item.IsNullish && !item.IsObject)
                 {
@@ -562,10 +585,20 @@ internal static class WebAnimationsBinding
         var record = new IteratorRecord(iterator, AbstractOperations.Get(vm, iterator.AsObject, "next"), Done: false);
         while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
         {
+            CheckListLength(realm, vm, record, items.Count);
             items.Add(AbstractOperations.IteratorValue(vm, step));
         }
 
         return true;
+    }
+
+    private static void CheckListLength(JsRealm realm, JsVm? vm, IteratorRecord record, int count)
+    {
+        if (count >= MaxKeyframeListLength)
+        {
+            AbstractOperations.IteratorClose(vm, record, isThrowing: true);
+            throw new JsThrow(realm.NewRangeError($"A keyframe list may have at most {MaxKeyframeListLength} entries."));
+        }
     }
 
     // The animatable properties and custom properties among the object's own
@@ -686,6 +719,7 @@ internal static class WebAnimationsBinding
     /// stack's value up to this animation into the target's inline style.</summary>
     internal static void CommitStyles(JsRealm realm, WebAnimation animation)
     {
+        FlushStyle(realm);
         if (animation.Effect is not KeyframeEffect { Target: { } target } effect)
         {
             return;
@@ -754,8 +788,11 @@ internal static partial class AnimationBindings
     private static partial JsValue AnimationEffectGetTiming(JsRealm realm, AnimationEffect self, JsObject wrapper) =>
         WebAnimationsBinding.GetTiming(realm, self);
 
-    private static partial JsValue AnimationEffectGetComputedTiming(JsRealm realm, AnimationEffect self, JsObject wrapper) =>
-        WebAnimationsBinding.GetComputedTiming(realm, self);
+    private static partial JsValue AnimationEffectGetComputedTiming(JsRealm realm, AnimationEffect self, JsObject wrapper)
+    {
+        WebAnimationsBinding.FlushStyleFor(realm, self.Animation);
+        return WebAnimationsBinding.GetComputedTiming(realm, self);
+    }
 
     private static partial JsValue AnimationEffectUpdateTiming(JsRealm realm, AnimationEffect self, JsValue[] args) =>
         WebAnimationsBinding.UpdateTiming(realm, self, args);
@@ -804,14 +841,38 @@ internal static partial class AnimationBindings
     private static partial void SetAnimationTimeline(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value) =>
         self.SetTimeline(IdlMarshal.ToNullableInterface<WebTimeline>(realm, value, "AnimationTimeline"));
 
-    private static partial JsValue GetAnimationStartTime(JsRealm realm, WebAnimation self, JsObject wrapper) =>
-        WebAnimationsBinding.Nullable(self.StartTime);
+    private static partial JsValue GetAnimationStartTime(JsRealm realm, WebAnimation self, JsObject wrapper)
+    {
+        WebAnimationsBinding.FlushStyleFor(realm, self);
+        return WebAnimationsBinding.Nullable(self.StartTime);
+    }
 
     private static partial void SetAnimationStartTime(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value) =>
         self.SetStartTime(WebAnimationsBinding.ToNullableDouble(realm, value));
 
-    private static partial JsValue GetAnimationCurrentTime(JsRealm realm, WebAnimation self, JsObject wrapper) =>
-        WebAnimationsBinding.Nullable(self.CurrentTime);
+    private static partial JsValue GetAnimationCurrentTime(JsRealm realm, WebAnimation self, JsObject wrapper)
+    {
+        WebAnimationsBinding.FlushStyleFor(realm, self);
+        return WebAnimationsBinding.Nullable(self.CurrentTime);
+    }
+
+    private static partial JsValue AnimationPlayState(JsRealm realm, WebAnimation self, JsObject wrapper)
+    {
+        WebAnimationsBinding.FlushStyleFor(realm, self);
+        return JsValue.String(self.PlayState switch
+        {
+            Starling.Css.WebAnimations.AnimationPlayState.Running => "running",
+            Starling.Css.WebAnimations.AnimationPlayState.Paused => "paused",
+            Starling.Css.WebAnimations.AnimationPlayState.Finished => "finished",
+            _ => "idle",
+        });
+    }
+
+    private static partial JsValue AnimationPending(JsRealm realm, WebAnimation self, JsObject wrapper)
+    {
+        WebAnimationsBinding.FlushStyleFor(realm, self);
+        return JsValue.Boolean(self.Pending);
+    }
 
     private static partial void SetAnimationCurrentTime(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value)
     {
@@ -827,11 +888,17 @@ internal static partial class AnimationBindings
     private static partial void SetAnimationPlaybackRate(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value) =>
         self.SetPlaybackRate(IdlMarshal.ToDouble(realm, value));
 
-    private static partial JsValue AnimationReady(JsRealm realm, WebAnimation self, JsObject wrapper) =>
-        WebAnimationsBinding.Promise(realm, self.Ready, wrapper);
+    private static partial JsValue AnimationReady(JsRealm realm, WebAnimation self, JsObject wrapper)
+    {
+        WebAnimationsBinding.FlushStyleFor(realm, self);
+        return WebAnimationsBinding.Promise(realm, self.Ready, wrapper);
+    }
 
-    private static partial JsValue AnimationFinished(JsRealm realm, WebAnimation self, JsObject wrapper) =>
-        WebAnimationsBinding.Promise(realm, self.Finished, wrapper);
+    private static partial JsValue AnimationFinished(JsRealm realm, WebAnimation self, JsObject wrapper)
+    {
+        WebAnimationsBinding.FlushStyleFor(realm, self);
+        return WebAnimationsBinding.Promise(realm, self.Finished, wrapper);
+    }
 
     private static partial JsValue AnimationCommitStyles(JsRealm realm, WebAnimation self, JsObject wrapper)
     {

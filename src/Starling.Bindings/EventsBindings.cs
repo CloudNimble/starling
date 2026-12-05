@@ -503,6 +503,13 @@ internal static partial class EventsBindings
         return () => new AnimationPlaybackEvent(type, eventInit) { CurrentTime = currentTime, TimelineTime = timelineTime };
     }
 
+    // CSSNumberish? does not reduce to double once CSSNumericValue is bound; these times are always the double branch.
+    private static partial JsValue AnimationPlaybackEventCurrentTime(JsRealm realm, AnimationPlaybackEvent self, JsObject wrapper) =>
+        self.CurrentTime is { } time ? JsValue.Number(time) : JsValue.Null;
+
+    private static partial JsValue AnimationPlaybackEventTimelineTime(JsRealm realm, AnimationPlaybackEvent self, JsObject wrapper) =>
+        self.TimelineTime is { } time ? JsValue.Number(time) : JsValue.Null;
+
     private static partial Func<ContentVisibilityAutoStateChangeEvent> ConstructContentVisibilityAutoStateChangeEvent(JsRealm realm, JsValue[] args)
     {
         var (type, init) = Arguments(realm, args, "ContentVisibilityAutoStateChangeEvent", "ContentVisibilityAutoStateChangeEventInit");

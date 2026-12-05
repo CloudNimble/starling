@@ -63,11 +63,22 @@ public interface ILayoutHost
     /// empty, meaning unknown.</summary>
     string GetBaseComputedProperty(Element element, string propertyName) => string.Empty;
 
+    /// <summary>Applies pending style changes the way a computed-style read
+    /// does, which starts, updates and cancels CSS animations and transitions.
+    /// Default: nothing to apply.</summary>
+    void FlushStyle()
+    {
+    }
+
     /// <summary>Computed value of <paramref name="propertyName"/> on the
     /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
     /// <c>"marker"</c>) of <paramref name="element"/>, formatted as
     /// <see cref="GetComputedProperty"/> formats it. Default: empty.</summary>
     string GetComputedPseudoProperty(Element element, string pseudoElement, string propertyName) => string.Empty;
+
+    /// <summary>The names of the custom properties with a computed value on
+    /// <paramref name="element"/>, in no particular order. Default: empty.</summary>
+    IReadOnlyCollection<string> GetComputedCustomPropertyNames(Element element) => [];
 
     /// <summary>Scroll metrics for <paramref name="element"/>'s scroll
     /// container, read from the engine session's scroll store:

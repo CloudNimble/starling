@@ -23,18 +23,9 @@ public static class InlineStyleProperties
             }
         }
 
-        public int InlinePropertyCount => Entries(element).Count;
-        public bool HasStyleProperty(string property) => element.GetPropertyValue(property).Length != 0;
         public string GetPropertyValue(string property) => Get(element, property);
         public void SetProperty(string property, string value, string priority) => Set(element, property, value.Trim());
         public void ClearStyle() => element.RemoveAttribute("style");
-        public void DeleteStyleProperty(string property) => Set(element, property, null);
-
-        public void AppendStyleProperty(string property, string value)
-        {
-            var old = Get(element, property);
-            Set(element, property, old.Length == 0 ? value : old + ", " + value);
-        }
 
         public string RemoveProperty(string property)
         {

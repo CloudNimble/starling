@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Css.Media;
 using Starling.Css.Parser;
 using Starling.Layout.Text;
 using Starling.Paint;
@@ -205,7 +206,7 @@ public sealed class FontFaceFetcherTests
             NullLoggerFactory.Instance,
             () => throw new InvalidOperationException("file: sources must not reach the HTTP client"));
 
-        await fetcher.FetchAllAsync([(CssParser.ParseStyleSheet(css), sheetUrl)], registry, CancellationToken.None);
+        await fetcher.FetchAllAsync([(CssParser.ParseStyleSheet(css), sheetUrl)], MediaContext.Default, registry, CancellationToken.None);
         return registry;
     }
 
