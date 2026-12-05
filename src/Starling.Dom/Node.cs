@@ -1004,6 +1004,12 @@ public abstract class Node : EventTarget
         NextSibling = null;
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
+        if (OwnerDocument is { } popoverDocument)
+        {
+            HtmlPopover.Removed(this, popoverDocument);
+            HtmlDialog.Removed(this, popoverDocument);
+        }
+
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
@@ -1114,6 +1120,7 @@ public abstract class Node : EventTarget
         var oldNext = node.NextSibling;
         node.UnlinkSiblings(oldParent);
         document?.NoteChildRemoved(oldParent, node);
+        HtmlFormControls.ChildrenChanged(oldParent);
         var removedAffectsLayout = !NeverRenders(node) && !NeverRenders(oldParent);
         oldParent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
@@ -1131,6 +1138,7 @@ public abstract class Node : EventTarget
         }
 
         document?.NoteChildInserted(this, node);
+        HtmlFormControls.ChildrenChanged(this);
         var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: insertedAffectsLayout);
         if (insertedAffectsLayout)
@@ -1147,22 +1155,32 @@ public abstract class Node : EventTarget
 
         if (node.IsConnectedToDocument && document?.CustomElementHost is { HasDefinitions: true } host)
         {
-            if (node is Element { CustomElementState: CustomElementState.Custom } movedElement)
+            // HTML moving steps run before each element's reactions are queued.
+            if (node is Element movedElement)
             {
-                host.Moved(movedElement);
+                MovingSteps(host, movedElement);
             }
 
             foreach (var descendant in node.ShadowIncludingDescendants())
             {
-                if (descendant is Element { CustomElementState: CustomElementState.Custom } element)
+                if (descendant is Element element)
                 {
-                    host.Moved(element);
+                    MovingSteps(host, element);
                 }
             }
         }
 
         document?.ChildListMutated?.Invoke(oldParent, null, new[] { node }, oldPrevious, oldNext);
         document?.ChildListMutated?.Invoke(this, new[] { node }, null, newPrevious, child);
+    }
+
+    private static void MovingSteps(ICustomElementHost host, Element element)
+    {
+        HtmlFormControls.UpdateFormAssociatedState(element);
+        if (element.CustomElementState == CustomElementState.Custom)
+        {
+            host.Moved(element);
+        }
     }
 
     // Unlinks this node from parent's child list without the removing steps.

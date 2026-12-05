@@ -148,4 +148,55 @@ public sealed class MoveBeforeBindingTests
             out((document.getElementById('moved') === target) + ',' + (root.getElementById('moved') === null));
             """).Should().Equal("true,true", "true,true");
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#the-popover-attribute", "6.12")]
+    public void MoveBefore_keeps_an_open_popover_and_a_modal_dialog_open()
+    {
+        Results("""
+            var a = document.body.appendChild(document.createElement('div'));
+            var b = document.body.appendChild(document.createElement('div'));
+            var pop = a.appendChild(document.createElement('div'));
+            pop.popover = 'manual';
+            var dialog = a.appendChild(document.createElement('dialog'));
+            var events = [];
+            pop.addEventListener('beforetoggle', e => events.push(e.newState));
+            dialog.addEventListener('close', () => events.push('close'));
+            pop.showPopover();
+            dialog.showModal();
+            events.length = 0;
+            b.moveBefore(pop, null);
+            b.moveBefore(dialog, null);
+            out([pop.matches(':popover-open'), dialog.open, dialog.matches(':modal'), events.join('/')].join());
+            dialog.remove();
+            pop.remove();
+            out([pop.matches(':popover-open'), dialog.matches(':modal')].join());
+            """).Should().Equal("true,true,true,", "false,false");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/custom-elements.html#form-associated-custom-elements", "4.13.7")]
+    public void MoveBefore_reports_a_new_form_owner_once_and_keeps_an_unchanged_one()
+    {
+        Results("""
+            var calls = [];
+            customElements.define('x-field', class extends HTMLElement {
+              static formAssociated = true;
+              formAssociatedCallback(form) { calls.push(form ? form.id : 'null'); }
+              connectedMoveCallback() { calls.push('move'); }
+            });
+            var f1 = document.body.appendChild(document.createElement('form'));
+            f1.id = 'f1';
+            var f2 = document.body.appendChild(document.createElement('form'));
+            f2.id = 'f2';
+            var inner = f1.appendChild(document.createElement('div'));
+            var field = f1.appendChild(document.createElement('x-field'));
+            calls.length = 0;
+            inner.moveBefore(field, null);
+            out(calls.join());
+            calls.length = 0;
+            f2.moveBefore(field, null);
+            out(calls.join() + ',' + (field.parentNode === f2));
+            """).Should().Equal("move", "f2,move,true");
+    }
 }

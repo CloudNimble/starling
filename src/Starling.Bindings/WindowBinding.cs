@@ -75,6 +75,7 @@ public static class WindowBinding
             NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
         HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
+        HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         var initialUrl = address.InitialUrl;
         if (options.LayoutHost is { } layoutHost)
         {

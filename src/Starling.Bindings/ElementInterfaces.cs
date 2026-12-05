@@ -49,6 +49,6 @@ internal static class ElementInterfaces
     // interface, and any other unknown tag is an HTMLUnknownElement.
     private static string HtmlInterface(Element element) =>
         InterfaceByTag.TryGetValue(element.LocalName, out var name) ? name
-            : element.CustomElementState is not (CustomElementState.Uncustomized or CustomElementState.Failed) ? "HTMLElement"
+            : CustomElementNames.IsValid(element.LocalName) && element.CustomElementState is not (CustomElementState.Uncustomized or CustomElementState.Failed) ? "HTMLElement"
             : "HTMLUnknownElement";
 }

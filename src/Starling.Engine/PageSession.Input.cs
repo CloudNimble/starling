@@ -313,8 +313,18 @@ public sealed partial class PageSession
         var target = KeyTarget(document);
         var down = key.Create("keydown");
         Dispatch(target, down);
+        if (key.Key == "Escape" && !down.DefaultPrevented)
+        {
+            _ = HtmlPopover.CloseRequest(document) || HtmlDialog.CloseRequest(document);
+        }
+
         return (target, down.DefaultPrevented);
     }
+
+    // HTML §6.3: inert nodes outside a modal dialog take no pointer events. The
+    // dialog's backdrop covers them, and its events target the dialog.
+    private static Element? OutsideInert(Document document, Element? hit) =>
+        hit is not null && HtmlDialog.IsInert(hit) ? HtmlDialog.BlockingDialog(document) : hit;
 
     // [UI Events] A key event targets the focused element, or the body element when nothing has focus.
     private static EventTarget KeyTarget(Document document)
@@ -353,6 +363,8 @@ public sealed partial class PageSession
     private void Press(Element? hit, PointerInput pointer)
     {
         var document = RequirePage().Document;
+        var rawHit = hit;
+        hit = OutsideInert(document, hit);
         var mask = ButtonMask(pointer.Button);
         var first = _heldButtons == 0;
         _heldButtons |= mask;
@@ -369,6 +381,8 @@ public sealed partial class PageSession
             var down = pointer.Pointer("pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
             Dispatch(target, down);
             _preventMouseEvents = down.DefaultPrevented;
+            HtmlPopover.LightDismiss(document, target, pointerDown: true);
+            HtmlDialog.LightDismiss(document, rawHit, pointerDown: true);
         }
         else
         {
@@ -397,6 +411,8 @@ public sealed partial class PageSession
     private async Task<Result<PageState, RenderError>> ReleaseAsync(Element? hit, PointerInput pointer, CancellationToken ct)
     {
         var document = RequirePage().Document;
+        var rawHit = hit;
+        hit = OutsideInert(document, hit);
         _heldButtons &= (ushort)~ButtonMask(pointer.Button);
         var last = _heldButtons == 0;
         _pressTargets.Remove(pointer.Button, out var pressed);
@@ -408,6 +424,8 @@ public sealed partial class PageSession
             if (last)
             {
                 Dispatch(target, pointer.Pointer("pointerup", (short)pointer.Button, 0, BoundaryInit, null));
+                HtmlPopover.LightDismiss(document, target, pointerDown: false);
+                HtmlDialog.LightDismiss(document, rawHit, pointerDown: false);
             }
             else
             {
