@@ -211,6 +211,7 @@ public static class WindowBinding
         {
             FetchBinding.Install(runtime, httpClient, document);
             XhrBinding.Install(runtime, httpClient, document);
+            WebSocketBinding.Install(runtime, httpClient, document);
         }
 
         // 6) B5-5: history, storage, cookies, performance. HistoryBinding

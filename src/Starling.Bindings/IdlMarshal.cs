@@ -166,6 +166,14 @@ internal static class IdlMarshal
     /// <summary>Web IDL §3.2.4.5 <c>unsigned short</c>.</summary>
     public static int ToUnsignedShort(JsRealm realm, JsValue value) => unchecked((ushort)AbstractOperations.ToUint32(realm, value));
 
+    /// <summary>Web IDL ConvertToInt for <c>[Clamp] unsigned short</c>: NaN is 0,
+    /// other values clamp to 0–65535 and round half to even.</summary>
+    public static int ToClampedUnsignedShort(JsRealm realm, JsValue value)
+    {
+        double number = AbstractOperations.ToNumber(realm, value);
+        return double.IsNaN(number) ? 0 : (int)Math.Round(Math.Clamp(number, 0, ushort.MaxValue), MidpointRounding.ToEven);
+    }
+
     public static double ToDouble(JsRealm realm, JsValue value)
     {
         double number = AbstractOperations.ToNumber(realm, value);
