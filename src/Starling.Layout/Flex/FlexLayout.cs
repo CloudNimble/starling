@@ -1277,9 +1277,18 @@ internal sealed class FlexLayout
                 return Math.Min(containerWidth, _block.ReplacedSize(image, containerWidth).Width);
             }
 
-            const double measureWidth = 1_000_000d;
-            _block.LayoutItem(child, measureWidth, null, measure: true);
-            return Math.Min(containerWidth, IntrinsicSizes.ContentExtent(child));
+            // The probe is fixed, so a clean subtree measures the same again.
+            // Not probing also keeps the item's final-layout reuse key, which
+            // the probe would clear.
+            if (child.SubtreeDirty || child.CachedFlexProbeWidth is not { } probed)
+            {
+                const double measureWidth = 1_000_000d;
+                _block.LayoutItem(child, measureWidth, null, measure: true);
+                probed = IntrinsicSizes.ContentExtent(child);
+                child.CachedFlexProbeWidth = probed;
+            }
+
+            return Math.Min(containerWidth, probed);
         }
     }
 

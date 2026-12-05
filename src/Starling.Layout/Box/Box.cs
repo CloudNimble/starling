@@ -142,6 +142,14 @@ public abstract class Box
     internal double? CachedGridMaxContentWidth;
 
     /// <summary>
+    /// Content extent of this item after a max-content probe at an indefinite
+    /// height, which a column flex container uses as the item's auto cross
+    /// size. It is a separate slot because a flex container's max-content
+    /// width is structural, while this probe reads its item frames.
+    /// </summary>
+    internal double? CachedFlexProbeWidth;
+
+    /// <summary>
     /// The min- and max-content width of a blockified text-entry
     /// <c>&lt;input&gt;</c>: the width its <c>size</c> attribute asks for, not
     /// the width of its value. Set when the box lays out; null for other boxes.

@@ -758,6 +758,24 @@ public sealed class FlexLayoutTests
         FindBox(root, b => b.Element?.GetAttribute("id") == "c")!.Frame.Width.Should().BeApproximately(expected, 0.5);
     }
 
+    [TestMethod]
+    [Timeout(10_000)]
+    public void Deeply_nested_auto_width_column_flex_containers_lay_out_in_linear_time()
+    {
+        // React Native for Web renders every view as an auto-width column flex
+        // container, so its pages nest dozens of them.
+        const int depth = 40;
+        var open = string.Concat(Enumerable.Repeat("""<div style="display:flex; flex-direction:column">""", depth));
+        var close = string.Concat(Enumerable.Repeat("</div>", depth));
+        var root = Layout($"""<body style="margin:0">{open}<div id="leaf" style="width:50px; height:20px"></div>{close}</body>""", new Size(800, 600));
+
+        var leaf = FindBox(root, b => b.Element?.Id == "leaf")!;
+        leaf.Frame.Width.Should().BeApproximately(50, 0.5);
+        leaf.Frame.Height.Should().BeApproximately(20, 0.5);
+        leaf.Parent!.Frame.Width.Should().BeApproximately(800, 0.5);
+        leaf.Parent.Frame.Height.Should().BeApproximately(20, 0.5);
+    }
+
     // ---------- helpers ----------
 
     private static List<Box.Box> FlexChildren(Box.Box root)
