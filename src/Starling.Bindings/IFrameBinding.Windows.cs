@@ -181,6 +181,12 @@ public static partial class IFrameBinding
         return true;
     }
 
+    // Fetch leaves file: to the implementation. As for subresources, only a document
+    // loaded from a file reads files. A URL that does not parse is not a file.
+    private static bool MayRead(string documentUrl, string url) => !IsFile(url) || IsFile(documentUrl);
+
+    private static bool IsFile(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed && parsed.Value.IsFile;
+
     private static Url.Url? WithoutFragment(string url) =>
         Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value with { Fragment = null } : null;
 
