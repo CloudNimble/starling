@@ -130,6 +130,16 @@ internal static class ErrorReporting
         }
     }
 
+    /// <summary>Give <paramref name="ev"/> the realm's <c>ErrorEvent</c> wrapper before a dispatch
+    /// at a target other than the global.</summary>
+    internal static void TrackErrorEvent(JsRealm realm, ErrorEventHost ev)
+    {
+        if (States.TryGetValue(realm, out var state))
+        {
+            EventTargetBinding.Track(new JsEventWrapper(state.ErrorEventPrototype, ev));
+        }
+    }
+
     private static bool Fire(JsRealm realm, ErrorEventHost ev)
     {
         if (!States.TryGetValue(realm, out var state) || state.Reporting)

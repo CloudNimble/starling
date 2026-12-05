@@ -79,8 +79,14 @@ public static class FetchBinding
     // AbortController / AbortSignal
     // =====================================================================
 
-    private static void InstallAbort(JsRealm realm)
+    /// <summary>Install <c>AbortController</c> and <c>AbortSignal</c>. Idempotent per realm.</summary>
+    internal static void InstallAbort(JsRealm realm)
     {
+        if (realm.AbortSignalPrototype is not null)
+        {
+            return;
+        }
+
         // AbortSignal.prototype inherits EventTarget so addEventListener('abort', fn) works.
         var signalProto = new JsObject(realm.EventTargetPrototype ?? realm.ObjectPrototype);
         realm.AbortSignalPrototype = signalProto;
