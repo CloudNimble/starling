@@ -63,7 +63,12 @@ public static class HtmlActivation
         ClicksInProgress.Add(element, element);
         try
         {
-            element.DispatchEvent(new MouseEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true)));
+            // [HTML] "fire a synthetic pointer event": no pointing device caused this click.
+            element.DispatchEvent(new PointerEvent("click", new EventInit(Bubbles: true, Cancelable: true, Composed: true))
+            {
+                PointerId = PointerEvent.NonPointerId,
+                View = element.OwnerDocument?.WindowTarget,
+            });
         }
         finally
         {

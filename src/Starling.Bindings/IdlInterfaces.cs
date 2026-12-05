@@ -238,6 +238,13 @@ internal static class IdlInterfaces
         return JsValue.Object(wrapper);
     }
 
+    /// <summary>The wrapper of <paramref name="implementation"/> in this realm, or
+    /// null when no defined interface binds its type or a base type.</summary>
+    public static JsObject? TryWrap(JsRealm realm, object implementation) =>
+        Nearest(State(realm).PrototypeByImplementation, implementation.GetType()) is null
+            ? null
+            : Wrap(realm, implementation).AsObject;
+
     private static TValue? Nearest<TValue>(Dictionary<Type, TValue> byType, Type? type)
         where TValue : class
     {

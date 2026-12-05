@@ -103,6 +103,7 @@ public static class WindowBinding
         // Mark this as the Window object so touch/wheel listeners on it pick up
         // the DOM default-passive value.
         EventTargetBinding.MarkWindowTarget(hostWindowTarget);
+        document.WindowTarget = hostWindowTarget;
 
         // 3) Window-shaped own properties on the global.
         var docWrapper = DomWrappers.Wrap(realm, document);
