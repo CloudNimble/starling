@@ -59,8 +59,11 @@ public sealed class PageSessionFrameSandboxTests
               var steps = probe({
                 inject: function () { var s = d.createElement('script'); s.textContent = "parent.ran.push('injected')"; d.body.appendChild(s); return 'ok'; },
                 injectSrc: function () { var s = d.createElement('script'); s.src = '/injected.js'; d.body.appendChild(s); return 'ok'; },
+                injectModule: function () { var s = d.createElement('script'); s.type = 'module'; s.textContent = "parent.ran.push('injected-module')"; d.body.appendChild(s); return 'ok'; },
                 click: function () { d.getElementById('c').click(); return 'ok'; },
                 timer: function () { w.setTimeout("parent.ran.push('timer')", 0); return 'ok'; },
+                functionTimer: function () { w.setTimeout(w.eval, 0, "parent.ran.push('eval-timer')"); return 'ok'; },
+                parentTimer: function () { w.setTimeout(function () { ran.push('parent-timer'); }, 0); return 'ok'; },
                 javascriptUrl: function () { w.location.href = "javascript:parent.ran.push('javascript-url')"; return 'ok'; },
                 write: function () { d.open(); d.write("<script>parent.ran.push('written')<\/script>"); d.close(); return 'ok'; }
               });
@@ -72,7 +75,8 @@ public sealed class PageSessionFrameSandboxTests
 
         var loaded = await session.NavigateAsync(parent);
 
-        loaded.Value.Title.Should().Be("true#parent-listener#inject:ok|injectSrc:ok|click:ok|timer:ok|javascriptUrl:ok|write:ok");
+        loaded.Value.Title.Should().Be(
+            "true#parent-listener#inject:ok|injectSrc:ok|injectModule:ok|click:ok|timer:ok|functionTimer:ok|parentTimer:ok|javascriptUrl:ok|write:ok");
         origins.Requests.Should().NotContain(["/beacon.js", "/injected.js"]);
     }
 
@@ -86,6 +90,7 @@ public sealed class PageSessionFrameSandboxTests
             <script>parent.postMessage('inline', '*');</script>
             <script src="/beacon.js"></script>
             <iframe src="/nested.html"></iframe>
+            <iframe src="data:text/html,<script>top.postMessage('data', '*')</script>"></iframe>
             """);
         origins.OnA("/nested.html", "<script>top.postMessage('nested', '*');</script>");
         var parent = origins.OnA("/parent.html", Messages + """
@@ -223,9 +228,10 @@ public sealed class PageSessionFrameSandboxTests
         var landed = origins.OnA("/landed.html", "<title>landed</title>");
         origins.OnA("/child.html", """
             <script>
-            var r;
-            try { top.location.href = '/landed.html'; r = 'navigated'; } catch (e) { r = e.name; }
-            parent.postMessage(r, '*');
+            var r = [function () { top.location.href = '/landed.html'; }, function () { top.location = '/landed.html'; },
+              function () { top.location.assign('/landed.html'); }, function () { top.location.replace('/landed.html'); }
+            ].map(function (go) { try { go(); return 'navigated'; } catch (e) { return e.name; } });
+            parent.postMessage(r.join(), '*');
             </script>
             """);
         var parent = origins.OnA("/parent.html", Messages + $"<iframe sandbox=\"{sandbox}\" src=\"/child.html\"></iframe>");
@@ -241,7 +247,7 @@ public sealed class PageSessionFrameSandboxTests
         else
         {
             state.Url.Should().Be(parent);
-            state.Title.Should().Be("SecurityError");
+            state.Title.Should().Be("SecurityError,SecurityError,SecurityError,SecurityError");
             origins.Requests.Should().NotContain("/landed.html");
         }
     }
@@ -267,6 +273,32 @@ public sealed class PageSessionFrameSandboxTests
 
         state.Title.Should().Be("navigated");
         state.Url.Should().Be(parent);
+    }
+
+    [TestMethod]
+    [DataRow("allow-scripts")]
+    [DataRow("allow-scripts allow-same-origin")]
+    [Spec("html", AllowedToNavigate, "7.4.2.4")]
+    public async Task A_sandboxed_frame_cannot_navigate_a_sibling_frame(string sandbox)
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/sibling.html", "<p>sibling</p>");
+        origins.OnA("/child.html", """
+            <script>
+            var r;
+            try { parent.frames[1].location.href = new URL('/moved.html', location.href).href; r = 'navigated'; } catch (e) { r = e.name; }
+            parent.postMessage(r, '*');
+            </script>
+            """);
+        var parent = origins.OnA("/parent.html", Messages + $"""
+            <iframe sandbox="{sandbox}" src="/child.html"></iframe>
+            <iframe src="/sibling.html"></iframe>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        var loaded = await session.NavigateAsync(parent);
+
+        loaded.Value.Title.Should().Be("SecurityError");
     }
 
     [SpecFact]

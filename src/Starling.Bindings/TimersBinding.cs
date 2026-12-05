@@ -45,15 +45,19 @@ public static class TimersBinding
         var timers = new WindowTimers(loop);
         RealmTimers.AddOrUpdate(realm, timers);
 
+        // HTML timer initialization steps: the timer task aborts while scripting is
+        // disabled for the window, whatever the handler. A window's document is fixed.
+        var scriptingDisabled = WindowBinding.IsScriptingDisabled(realm);
+
         var setTimeout = new JsNativeFunction(realm, "setTimeout", 1, (_, args) =>
         {
-            var (task, timeout) = ParseTimerArgs(runtime, args);
+            var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled);
             return JsValue.Number(timers.SetTimeout(task, timeout));
         }, isConstructor: false);
 
         var setInterval = new JsNativeFunction(realm, "setInterval", 1, (_, args) =>
         {
-            var (task, timeout) = ParseTimerArgs(runtime, args);
+            var (task, timeout) = ParseTimerArgs(runtime, args, scriptingDisabled);
             return JsValue.Number(timers.SetInterval(task, timeout));
         }, isConstructor: false);
 
@@ -102,7 +106,7 @@ public static class TimersBinding
     }
 
     // Web IDL conversions for (TimerHandler handler, optional long timeout = 0, any... arguments).
-    private static (Action Task, int Timeout) ParseTimerArgs(JsRuntime runtime, JsValue[] args)
+    private static (Action Task, int Timeout) ParseTimerArgs(JsRuntime runtime, JsValue[] args, bool scriptingDisabled)
     {
         var realm = runtime.Realm;
         var handler = args.Length > 0 ? args[0] : JsValue.Undefined;
@@ -120,7 +124,7 @@ public static class TimersBinding
         }
 
         var timeout = args.Length > 1 && !args[1].IsUndefined ? AbstractOperations.ToInt32(realm, args[1]) : 0;
-        return (task, timeout);
+        return (scriptingDisabled ? static () => { } : task, timeout);
     }
 
     private const string TimerPrefix = "Uncaught (in timer)";
@@ -157,11 +161,6 @@ public static class TimersBinding
     private static void RunStringHandler(JsRuntime runtime, string source)
     {
         var realm = runtime.Realm;
-        if (WindowBinding.IsScriptingDisabled(realm))
-        {
-            return;
-        }
-
         runtime.WithActiveVm(() =>
         {
             try
