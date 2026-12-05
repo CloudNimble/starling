@@ -79,11 +79,39 @@ public static class IFrameBinding
     /// <paramref name="frameRealm"/>, or null when it is not a live frame window.</summary>
     internal static JsRealm? ParentWindow(JsRealm frameRealm)
     {
-        foreach (var (frame, context) in Contexts)
+        Element? frame = null;
+        foreach (var (element, context) in Contexts)
         {
             if (context.Runtime is { } runtime && ReferenceEquals(runtime.Realm, frameRealm))
             {
-                return frame.OwnerDocument is { } document ? WindowBinding.ActiveRealm(document) : null;
+                frame = element;
+                break;
+            }
+        }
+
+        // A container document whose window script never created has no realm;
+        // climb to the window that contains it. A frame moved into its own
+        // document makes a cycle, so stop after visiting every context once.
+        for (var steps = Contexts.Count(); frame?.OwnerDocument is { } document && steps >= 0; steps--)
+        {
+            if (WindowBinding.ActiveRealm(document) is { } realm)
+            {
+                return realm;
+            }
+
+            frame = ContainerOf(document);
+        }
+
+        return null;
+    }
+
+    private static Element? ContainerOf(Document document)
+    {
+        foreach (var (element, context) in Contexts)
+        {
+            if (ReferenceEquals(context.Document, document))
+            {
+                return element;
             }
         }
 
@@ -108,40 +136,60 @@ public static class IFrameBinding
         return new BrowsingContext(new FrameContext(element));
     });
 
-    // HTML "destroy a child navigable": the frame's document, and every document
-    // nested in it, stops being fully active. A loop, not recursion: nesting
-    // depth is under page control.
+    // HTML "destroy a child navigable".
     private static void FrameRemoved(Element frame)
     {
-        var pending = new Stack<Element>();
-        pending.Push(frame);
+        if (Contexts.TryGetValue(frame, out var context))
+        {
+            EndWindows(context.Document, context);
+        }
+    }
+
+    /// <summary>Ends the windows of the frames in <paramref name="document"/>,
+    /// and of the frames nested in them, when the document stops being fully active.</summary>
+    internal static void EndFrames(Document document) => EndWindows(document, null);
+
+    // Ends root's window, then the window of every frame nested in document.
+    // A loop, not recursion: nesting depth is under page control. A frame
+    // moved into its own document makes a cycle, so each document is visited once.
+    private static void EndWindows(Document document, BrowsingContext? root)
+    {
+        if (root?.Runtime is { } rootRuntime)
+        {
+            EndWindow(rootRuntime);
+        }
+
+        var visited = new HashSet<Document>(ReferenceEqualityComparer.Instance);
+        var pending = new Stack<Document>();
+        pending.Push(document);
         while (pending.TryPop(out var current))
         {
-            if (!Contexts.TryGetValue(current, out var context))
+            if (!visited.Add(current))
             {
                 continue;
             }
 
-            EndWindow(context);
-            foreach (var (nested, nestedContext) in Contexts)
+            foreach (var (frame, context) in Contexts)
             {
-                if (ReferenceEquals(nested.OwnerDocument, nestedContext.Document) || !ReferenceEquals(nested.OwnerDocument, context.Document))
+                if (!ReferenceEquals(frame.OwnerDocument, current))
                 {
                     continue;
                 }
 
-                pending.Push(nested);
+                if (context.Runtime is { } runtime)
+                {
+                    EndWindow(runtime);
+                }
+
+                pending.Push(context.Document);
             }
         }
     }
 
-    private static void EndWindow(BrowsingContext context)
+    private static void EndWindow(JsRuntime runtime)
     {
-        if (context.Runtime is { } runtime)
-        {
-            BroadcastChannelBinding.Shutdown(runtime);
-            WindowBinding.ReleaseLocks(runtime);
-        }
+        BroadcastChannelBinding.Shutdown(runtime);
+        WindowBinding.ReleaseLocks(runtime);
     }
 
     /// <summary>Get the existing context for <paramref name="frame"/>, or null
@@ -183,7 +231,7 @@ public static class IFrameBinding
     private static void AssignDocument(BrowsingContext ctx, Document doc, string url)
     {
         WindowBinding.DeactivateDocument(ctx.Document);
-        EndWindow(ctx);
+        EndWindows(ctx.Document, ctx);
 
         ctx.Context.Replace(doc, url);
         ctx.Runtime = null;

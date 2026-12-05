@@ -747,6 +747,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
         WindowBinding.ReleaseLocks(_runtime);
+        IFrameBinding.EndFrames(_document);
         WorkerBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
