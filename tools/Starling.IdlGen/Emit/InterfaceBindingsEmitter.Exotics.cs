@@ -27,8 +27,10 @@ public sealed partial class InterfaceBindingsEmitter
             var setter = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Setter, Arguments: [{ Type.Name: "DOMString" }, { Type.Name: "DOMString" }], ReturnType.Name: "undefined" });
             var deleter = specials.SingleOrDefault(op => op is { Special: IdlSpecialKind.Deleter, Arguments: [{ Type.Name: "DOMString" }], ReturnType.Name: "undefined" });
 
-            if (specials.Any(op => op.Name is null || op != index && op != name && op != setter && op != deleter)
-                || iface.Inherits is not null || iface.ExtendedAttributes.Any(a => a.Name is "Global" or "LegacyOverrideBuiltIns")
+            // An anonymous indexed getter names its implementation method in the configuration.
+            if (specials.Any(op => (op.Name is null && (op != index || exotic.IndexedGetter is null)) || op != index && op != name && op != setter && op != deleter)
+                || (iface.Inherits is not null && (name is not null || setter is not null))
+                || iface.ExtendedAttributes.Any(a => a.Name is "Global" or "LegacyOverrideBuiltIns")
                 || (name is null) != (exotic.SupportedNames is null) || (name is null && exotic.NamedGetter is not null))
             {
                 throw new InvalidOperationException($"{iface.Name}: unsupported legacy property contract.");
@@ -49,7 +51,8 @@ public sealed partial class InterfaceBindingsEmitter
             {
                 string length = MemberName(iface.Name, "length");
                 Line($"    internal static readonly {wrapper}.Indexed {iface.Name}Properties = new(");
-                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, MemberName(iface.Name, index.Name!), length)}, {names});");
+                string getter = index.Name is null ? Identifier(exotic.IndexedGetter!) : MemberName(iface.Name, index.Name);
+                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length)}, {names});");
             }
             else if (index is null && name is not null && setter is not null && deleter is not null)
             {
