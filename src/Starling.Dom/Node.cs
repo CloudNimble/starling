@@ -1554,6 +1554,20 @@ public abstract class Node : EventTarget
         }
     }
 
+    /// <summary>DOM §4.4 <c>textContent</c>: null for a document or doctype, whose setter
+    /// changes nothing. <see cref="TextContent"/> gives a document its descendant text.</summary>
+    public string? DomTextContent
+    {
+        get => this is Document or DocumentType ? null : TextContent;
+        set
+        {
+            if (this is not (Document or DocumentType))
+            {
+                TextContent = value;
+            }
+        }
+    }
+
     protected virtual void OnTreeMutated() => OnTreeMutated(affectsLayout: true);
 
     /// <summary>Variant that lets callers opt out of the layout-invalidation

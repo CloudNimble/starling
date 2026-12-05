@@ -381,13 +381,6 @@ internal static partial class HtmlDomBindings
     private static void InstallElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
-        IdlInterfaces.Operation(realm, prototype, "cloneNode", 0, (thisValue, args) =>
-        {
-            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "cloneNode");
-            var value0 = IdlMarshal.Argument(args, 0);
-            var arg0 = value0.IsUndefined ? false : JsValue.ToBoolean(value0);
-            return IdlMarshal.Wrap<Node>(realm, self.CloneNode(arg0));
-        });
         IdlInterfaces.Accessor(realm, prototype, "innerHTML", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "innerHTML").InnerHTML = (IdlInterfaces.Unwrap<TrustedHtml>(value)?.Data ?? (value.IsNull ? "" : IdlMarshal.ToDomString(realm, value))));
         IdlInterfaces.Accessor(realm, prototype, "outerHTML", thisValue =>

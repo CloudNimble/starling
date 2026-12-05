@@ -72,4 +72,22 @@ public sealed class PrototypePlacementTests
                 "false false true|true false false",
                 "abX,cd,abXcd,3,bX");
     }
+
+    [SpecFact]
+    [Spec("dom", "https://dom.spec.whatwg.org/#dom-node-textcontent", "4.4")]
+    public void Node_members_are_not_copied_onto_derived_prototypes()
+    {
+        Results("""
+            out([own(Element.prototype, ['cloneNode']), own(Document.prototype, ['textContent']),
+              own(CharacterData.prototype, ['nodeValue', 'textContent'])].join('|'));
+            document.body.innerHTML = '<p>a<b>b</b></p>';
+            var p = document.body.firstChild, comment = document.createComment('c');
+            var doctype = document.implementation.createDocumentType('html', '', '');
+            document.textContent = 'x';
+            doctype.textContent = 'y';
+            comment.textContent = 'd';
+            out([document.textContent, doctype.textContent, p.textContent, p.cloneNode(true).outerHTML,
+              comment.nodeValue, document.body.firstChild === p].join());
+            """).Should().Equal("-|-|-", ",,ab,<p>a<b>b</b></p>,d,true");
+    }
 }

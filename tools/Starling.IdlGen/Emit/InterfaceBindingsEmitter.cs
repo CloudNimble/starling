@@ -184,6 +184,12 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     Record(bound.Name, "iterable", BindingKind.Typed);
                     body.Add($"        IdlStringPairs.InstallIterable<{bound.Implementation}>(realm, prototype, \"{bound.Name}\", self => self.Entries);");
                     break;
+                // Web IDL §3.7.9: a value iterator over an indexed getter uses the
+                // %Array.prototype% functions themselves.
+                case IdlIterable { Async: false, KeyType: null } when HasIndexedGetter(iface):
+                    Record(bound.Name, "iterable", BindingKind.Typed);
+                    body.Add("        IdlInterfaces.ArrayValueIterable(realm, prototype);");
+                    break;
                 case IdlIterable when Listed(group.EscapeHatches, $"{bound.Name}.iterable"):
                     Record(bound.Name, "iterable", BindingKind.EscapeHatch);
                     body.Add($"        Install{bound.Name}Iterable(realm, prototype);");
@@ -205,8 +211,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
 
         // Web IDL §3.7.9. An iterable declaration defines its own iterator above.
-        if (iface.Members.Any(m => m is IdlOperation { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] })
-            && !iface.Members.Any(m => m is IdlIterable))
+        if (HasIndexedGetter(iface) && !iface.Members.Any(m => m is IdlIterable))
         {
             prototypeBody.Add("        IdlInterfaces.ArrayValuesIterator(realm, prototype);");
         }
@@ -1112,6 +1117,9 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         model.Interfaces.TryGetValue(name, out var iface)
             ? iface
             : throw new InvalidOperationException($"{name}: the Web IDL input has no interface of this name.");
+
+    private static bool HasIndexedGetter(IdlInterface iface) =>
+        iface.Members.Any(m => m is IdlOperation { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] });
 
     private bool Listed(IReadOnlyList<string> list, string key)
     {

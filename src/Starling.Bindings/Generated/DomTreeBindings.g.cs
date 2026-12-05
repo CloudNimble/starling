@@ -58,7 +58,7 @@ internal static partial class DomTreeBindings
         IdlInterfaces.Accessor(realm, prototype, "nodeValue", thisValue =>
             IdlMarshal.WrapString(IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "nodeValue").NodeValue), (thisValue, value) => IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "nodeValue").NodeValue = (value.IsNullish ? null : IdlMarshal.ToDomString(realm, value)));
         IdlInterfaces.Accessor(realm, prototype, "textContent", thisValue =>
-            IdlMarshal.WrapString(IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent").TextContent), (thisValue, value) => IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent").TextContent = (value.IsNullish ? null : IdlMarshal.ToDomString(realm, value)));
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent").DomTextContent), (thisValue, value) => IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "textContent").DomTextContent = (value.IsNullish ? null : IdlMarshal.ToDomString(realm, value)));
         IdlInterfaces.Operation(realm, prototype, "getRootNode", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Node>(realm, thisValue, "Node", "getRootNode");

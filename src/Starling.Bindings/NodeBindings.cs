@@ -216,10 +216,6 @@ public static class NodeBindings
         var docProto = new JsObject(realm.NodePrototype);
         realm.DocumentPrototype = docProto;
 
-        // DOM §4.4 — a Document node's textContent is null (overrides Node's
-        // descendant-text concatenation); setting it is a no-op.
-        EventTargetBinding.DefineAccessor(realm, docProto, "textContent",
-            (_, _) => JsValue.Null, (_, _) => JsValue.Undefined);
         TraversalBindings.InstallNodeFilter(realm);
 
         // DOM §4.5 — "new Document()" creates an XML document (no HTML semantics).
@@ -367,9 +363,7 @@ public static class NodeBindings
         }
         // Reuse the global NodeList.prototype (installed by EventTargetBinding) so
         // `list instanceof NodeList` holds, then augment it with the interface
-        // members. NodeList has an iterable<Node> declaration, so it exposes a full
-        // value-iterator surface (values/keys/entries/forEach + @@iterator) — unlike
-        // HTMLCollection.
+        // members.
         proto = realm.GlobalObject.Get("NodeList") is { IsObject: true } ctor
                 && ctor.AsObject.Get("prototype") is { IsObject: true } p
             ? p.AsObject
@@ -384,36 +378,7 @@ public static class NodeBindings
             IdlInterfaces.Unwrap<DomNodeList>(thisV) is { } c && args.Length > 0
                 ? IdlMarshal.Wrap(realm, c.Item((int)JsValue.ToNumber(args[0]))) : JsValue.Null, length: 1);
 
-        JsValue Iter(JsValue thisV, Starling.Js.Intrinsics.ArrayIteratorKind kind)
-            => IdlInterfaces.Unwrap<DomNodeList>(thisV) is { } c
-                ? Starling.Js.Intrinsics.IteratorIntrinsics.CreateArrayIterator(
-                    realm, IdlMarshal.WrapNodeArray(realm, c.Items), kind)
-                : JsValue.Undefined;
-        EventTargetBinding.DefineMethod(realm, proto, "values",
-            (t, _) => Iter(t, Starling.Js.Intrinsics.ArrayIteratorKind.Value), length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "keys",
-            (t, _) => Iter(t, Starling.Js.Intrinsics.ArrayIteratorKind.Key), length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "entries",
-            (t, _) => Iter(t, Starling.Js.Intrinsics.ArrayIteratorKind.KeyAndValue), length: 0);
-        EventTargetBinding.DefineMethod(realm, proto, "forEach", (thisV, args) =>
-        {
-            if (IdlInterfaces.Unwrap<DomNodeList>(thisV) is { } c
-                && args.Length > 0 && AbstractOperations.IsCallable(args[0]))
-            {
-                var fn = args[0];
-                var thisArg = args.Length > 1 ? args[1] : JsValue.Undefined;
-                var snapshot = c.Items.Select(n => IdlMarshal.Wrap(realm, n)).ToList();
-                for (var i = 0; i < snapshot.Count; i++)
-                {
-                    AbstractOperations.Call(realm.ActiveVm, fn, thisArg,
-                        new[] { snapshot[i], JsValue.Number(i), thisV });
-                }
-            }
-            return JsValue.Undefined;
-        }, length: 1);
-        // @@iterator === values (per the iterable<Node> declaration).
-        proto.DefineOwnProperty(Starling.Js.Intrinsics.SymbolCtor.Iterator,
-            PropertyDescriptor.Data(proto.Get("values"), writable: true, enumerable: false, configurable: true));
+        IdlInterfaces.ArrayValueIterable(realm, proto);
 
         NodeListProtos.Add(realm, proto);
         return proto;
