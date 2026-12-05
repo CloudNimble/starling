@@ -17,9 +17,11 @@ public enum CanvasImageFormat
 /// </summary>
 public interface ICanvasRasterizer
 {
-    /// <summary>A bitmap of transparent black pixels. Both sizes are positive;
-    /// the caller bounds the area.</summary>
-    ICanvasSurface CreateSurface(int width, int height);
+    /// <summary>A bitmap of transparent black pixels, or of opaque black ones
+    /// when <paramref name="opaque"/> is set. An opaque bitmap keeps every
+    /// pixel opaque, as for a context created with <c>alpha: false</c>. Both
+    /// sizes are positive; the caller bounds the area.</summary>
+    ICanvasSurface CreateSurface(int width, int height, bool opaque);
 
     CanvasTextMeasure MeasureText(string text, CanvasFont font, CanvasTextOptions options);
 

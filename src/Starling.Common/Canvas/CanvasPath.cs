@@ -157,7 +157,7 @@ public sealed class CanvasPath
             }
         }
 
-        return onEdge || (rule == CanvasFillRule.EvenOdd ? (crossings & 1) == 1 : winding != 0);
+        return onEdge || (rule == CanvasFillRule.Evenodd ? (crossings & 1) == 1 : winding != 0);
     }
 
     /// <summary>The path as straight segments, with curves flattened. With
@@ -260,6 +260,6 @@ public sealed class CanvasPath
 /// <summary>The rule that decides which points a path encloses.</summary>
 public enum CanvasFillRule
 {
-    NonZero,
-    EvenOdd,
+    Nonzero,
+    Evenodd,
 }

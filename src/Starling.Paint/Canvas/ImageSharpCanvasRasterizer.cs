@@ -33,7 +33,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         _fonts = new Lazy<FontCollection>(() => ImageSharpFontLookup.LoadCollection(webFonts));
     }
 
-    public ICanvasSurface CreateSurface(int width, int height) => new ImageSharpCanvasSurface(this, width, height);
+    public ICanvasSurface CreateSurface(int width, int height, bool opaque) => new ImageSharpCanvasSurface(this, width, height, opaque);
 
     public CanvasTextMeasure MeasureText(string text, CanvasFont font, CanvasTextOptions options)
     {

@@ -46,9 +46,9 @@ public sealed class CanvasRasterizerTests
     [Spec("html", Html + "#dom-context-2d-fillrect", section: "4.12.5.1.14")]
     public void Pixel_aligned_fill_covers_exactly_its_pixels()
     {
-        var surface = Rasterizer.CreateSurface(10, 10);
+        var surface = Rasterizer.CreateSurface(10, 10, opaque: false);
 
-        surface.Fill(Rect(2, 3, 4, 5), CanvasFillRule.NonZero, Solid(255, 0, 0), State());
+        surface.Fill(Rect(2, 3, 4, 5), CanvasFillRule.Nonzero, Solid(255, 0, 0), State());
 
         Pixel(surface, 2, 3).Should().Equal(255, 0, 0, 255);
         Pixel(surface, 5, 7).Should().Equal(255, 0, 0, 255);
@@ -61,10 +61,10 @@ public sealed class CanvasRasterizerTests
     [Spec("compositing-1", Compositing + "#porterduffcompositingoperators_srcover", section: "9.1.4")]
     public void Source_over_blends_with_global_alpha()
     {
-        var surface = Rasterizer.CreateSurface(4, 4);
-        surface.Fill(Rect(0, 0, 4, 4), CanvasFillRule.NonZero, Solid(0, 0, 255), State());
+        var surface = Rasterizer.CreateSurface(4, 4, opaque: false);
+        surface.Fill(Rect(0, 0, 4, 4), CanvasFillRule.Nonzero, Solid(0, 0, 255), State());
 
-        surface.Fill(Rect(0, 0, 4, 4), CanvasFillRule.NonZero, Solid(255, 0, 0), State(alpha: 0.5));
+        surface.Fill(Rect(0, 0, 4, 4), CanvasFillRule.Nonzero, Solid(255, 0, 0), State(alpha: 0.5));
 
         // Exact up to one step of 8-bit rounding: 255 * 0.5 = 127.5.
         var pixel = Pixel(surface, 1, 1);
@@ -78,10 +78,10 @@ public sealed class CanvasRasterizerTests
     [Spec("compositing-1", Compositing + "#porterduffcompositingoperators_src", section: "9.1.2")]
     public void Copy_clears_destination_outside_the_shape()
     {
-        var surface = Rasterizer.CreateSurface(4, 4);
-        surface.Fill(Rect(0, 0, 4, 4), CanvasFillRule.NonZero, Solid(0, 255, 0), State());
+        var surface = Rasterizer.CreateSurface(4, 4, opaque: false);
+        surface.Fill(Rect(0, 0, 4, 4), CanvasFillRule.Nonzero, Solid(0, 255, 0), State());
 
-        surface.Fill(Rect(0, 0, 2, 4), CanvasFillRule.NonZero, Solid(255, 0, 0), State(CanvasCompositeOperation.Copy));
+        surface.Fill(Rect(0, 0, 2, 4), CanvasFillRule.Nonzero, Solid(255, 0, 0), State(CanvasCompositeOperation.Copy));
 
         Pixel(surface, 0, 0).Should().Equal(255, 0, 0, 255);
         Pixel(surface, 3, 0).Should().Equal(0, 0, 0, 0);
@@ -91,10 +91,10 @@ public sealed class CanvasRasterizerTests
     [Spec("compositing-1", Compositing + "#blendingmultiply", section: "10.1.2")]
     public void Multiply_blends_opaque_colors()
     {
-        var surface = Rasterizer.CreateSurface(2, 2);
-        surface.Fill(Rect(0, 0, 2, 2), CanvasFillRule.NonZero, Solid(255, 255, 0), State());
+        var surface = Rasterizer.CreateSurface(2, 2, opaque: false);
+        surface.Fill(Rect(0, 0, 2, 2), CanvasFillRule.Nonzero, Solid(255, 255, 0), State());
 
-        surface.Fill(Rect(0, 0, 2, 2), CanvasFillRule.NonZero, Solid(0, 255, 255), State(CanvasCompositeOperation.Multiply));
+        surface.Fill(Rect(0, 0, 2, 2), CanvasFillRule.Nonzero, Solid(0, 255, 255), State(CanvasCompositeOperation.Multiply));
 
         Pixel(surface, 0, 0).Should().Equal(0, 255, 0, 255);
     }
@@ -103,10 +103,10 @@ public sealed class CanvasRasterizerTests
     [Spec("html", Html + "#dom-context-2d-clip", section: "4.12.5.1.15")]
     public void Clip_limits_later_fills()
     {
-        var surface = Rasterizer.CreateSurface(8, 8);
-        var clip = surface.IntersectClip(null, Rect(0, 0, 4, 8), CanvasFillRule.NonZero);
+        var surface = Rasterizer.CreateSurface(8, 8, opaque: false);
+        var clip = surface.IntersectClip(null, Rect(0, 0, 4, 8), CanvasFillRule.Nonzero);
 
-        surface.Fill(Rect(0, 0, 8, 8), CanvasFillRule.NonZero, Solid(0, 0, 255), State() with { Clip = clip });
+        surface.Fill(Rect(0, 0, 8, 8), CanvasFillRule.Nonzero, Solid(0, 0, 255), State() with { Clip = clip });
 
         Pixel(surface, 1, 1).Should().Equal(0, 0, 255, 255);
         Pixel(surface, 5, 1).Should().Equal(0, 0, 0, 0);
@@ -116,11 +116,11 @@ public sealed class CanvasRasterizerTests
     [Spec("html", Html + "#dom-context-2d-createlineargradient", section: "4.12.5.1.8")]
     public void Linear_gradient_interpolates_between_stops()
     {
-        var surface = Rasterizer.CreateSurface(100, 1);
+        var surface = Rasterizer.CreateSurface(100, 1, opaque: false);
         var gradient = new CanvasLinearGradientPaint(0, 0, 100, 0,
             [new CanvasColorStop(0, new CanvasColor(0, 0, 0, 1)), new CanvasColorStop(1, new CanvasColor(255, 255, 255, 1))]);
 
-        surface.Fill(Rect(0, 0, 100, 1), CanvasFillRule.NonZero, gradient, State());
+        surface.Fill(Rect(0, 0, 100, 1), CanvasFillRule.Nonzero, gradient, State());
 
         // Pixel 49 samples at x = 49.5, so t = 0.495.
         Pixel(surface, 49, 0)[0].Should().BeInRange(125, 127);
@@ -132,9 +132,9 @@ public sealed class CanvasRasterizerTests
     [Spec("html", Html + "#shadows", section: "4.12.5.1.19")]
     public void Offset_shadow_draws_beside_the_shape()
     {
-        var surface = Rasterizer.CreateSurface(20, 10);
+        var surface = Rasterizer.CreateSurface(20, 10, opaque: false);
 
-        surface.Fill(Rect(0, 0, 5, 5), CanvasFillRule.NonZero, Solid(255, 0, 0),
+        surface.Fill(Rect(0, 0, 5, 5), CanvasFillRule.Nonzero, Solid(255, 0, 0),
             State() with { Shadow = new CanvasShadow(new CanvasColor(0, 0, 255, 1), 10, 0, 0) });
 
         Pixel(surface, 2, 2).Should().Equal(255, 0, 0, 255);
@@ -159,7 +159,7 @@ public sealed class CanvasRasterizerTests
     [TestMethod]
     public void Written_pixels_read_back_unchanged()
     {
-        var surface = Rasterizer.CreateSurface(3, 3);
+        var surface = Rasterizer.CreateSurface(3, 3, opaque: false);
         byte[] source = [10, 20, 30, 40, 50, 60, 70, 128];
 
         surface.WritePixels(1, 1, 2, 1, source, 8);
@@ -175,7 +175,7 @@ public sealed class CanvasRasterizerTests
     [Spec("html", Html + "#dom-context-2d-drawimage", section: "4.12.5.1.16")]
     public void Nearest_neighbor_draw_image_scales_each_texel_to_a_block()
     {
-        var surface = Rasterizer.CreateSurface(4, 4);
+        var surface = Rasterizer.CreateSurface(4, 4, opaque: false);
         var image = DecodedImage.FromBuffer(2, 1, [255, 0, 0, 255, 0, 0, 255, 255]);
 
         surface.DrawImage(image, new CanvasRect(0, 0, 2, 1), new CanvasRect(0, 0, 4, 4), State() with { ImageFilter = CanvasImageFilter.Nearest });
@@ -187,11 +187,11 @@ public sealed class CanvasRasterizerTests
     [TestMethod]
     public void Snapshot_is_stable_until_the_next_write()
     {
-        var surface = Rasterizer.CreateSurface(2, 2);
+        var surface = Rasterizer.CreateSurface(2, 2, opaque: false);
         var first = surface.Snapshot();
 
         surface.Snapshot().Should().BeSameAs(first);
-        surface.Fill(Rect(0, 0, 1, 1), CanvasFillRule.NonZero, Solid(1, 2, 3), State());
+        surface.Fill(Rect(0, 0, 1, 1), CanvasFillRule.Nonzero, Solid(1, 2, 3), State());
         var second = surface.Snapshot();
 
         second.Should().NotBeSameAs(first);
@@ -201,7 +201,7 @@ public sealed class CanvasRasterizerTests
     [TestMethod]
     public void Png_encoding_starts_with_the_png_signature()
     {
-        var surface = Rasterizer.CreateSurface(3, 2);
+        var surface = Rasterizer.CreateSurface(3, 2, opaque: false);
 
         var png = Rasterizer.Encode(surface.Snapshot(), CanvasImageFormat.Png, null);
 
@@ -228,7 +228,7 @@ public sealed class CanvasRasterizerTests
     [Spec("html", Html + "#dom-context-2d-filltext", section: "4.12.5.1.10")]
     public void Fill_text_paints_glyph_ink()
     {
-        var surface = Rasterizer.CreateSurface(40, 30);
+        var surface = Rasterizer.CreateSurface(40, 30, opaque: false);
         var run = new CanvasTextRun("H", new CanvasFont(["sans-serif"], 24, 400, false),
             new CanvasTextOptions(RightToLeft: false, LetterSpacing: 0, WordSpacing: 0, Kerning: true), 5, 25, 1);
 

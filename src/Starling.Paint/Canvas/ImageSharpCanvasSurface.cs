@@ -15,9 +15,10 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 {
     private readonly ImageSharpCanvasRasterizer _rasterizer;
     private readonly byte[] _pixels;
+    private readonly bool _opaque;
     private DecodedImage? _snapshot;
 
-    public ImageSharpCanvasSurface(ImageSharpCanvasRasterizer rasterizer, int width, int height)
+    public ImageSharpCanvasSurface(ImageSharpCanvasRasterizer rasterizer, int width, int height, bool opaque)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
@@ -25,6 +26,11 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         Width = width;
         Height = height;
         _pixels = new byte[checked(width * height * 4)];
+        _opaque = opaque;
+        if (opaque)
+        {
+            MakeOpaque(new Rectangle(0, 0, width, height));
+        }
     }
 
     public int Width { get; }
@@ -43,7 +49,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             return;
         }
 
-        var intersection = rule == CanvasFillRule.EvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero;
+        var intersection = rule == CanvasFillRule.Evenodd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero;
         Draw(shape.Bounds, area => CanvasCoverage.Fill(area, shape, intersection), CanvasSampler.Create(paint, state.Transform, state.ImageFilter), state);
     }
 
@@ -136,6 +142,15 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
                 }
 
                 var o = (y * Width + x) * 4;
+                if (_opaque)
+                {
+                    var rest = 1 - keep;
+                    _pixels[o] = (byte)MathF.Round(_pixels[o] * rest);
+                    _pixels[o + 1] = (byte)MathF.Round(_pixels[o + 1] * rest);
+                    _pixels[o + 2] = (byte)MathF.Round(_pixels[o + 2] * rest);
+                    continue;
+                }
+
                 var alpha = (byte)MathF.Round(_pixels[o + 3] * (1 - keep));
                 if (alpha == 0)
                 {
@@ -152,6 +167,11 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     public void ClearAll()
     {
         Array.Clear(_pixels);
+        if (_opaque)
+        {
+            MakeOpaque(Bounds);
+        }
+
         Touch();
     }
 
@@ -163,7 +183,7 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
             var area = CanvasCoverage.PixelArea(shape.Bounds, Bounds);
             if (!area.IsEmpty)
             {
-                var coverage = CanvasCoverage.Fill(area, shape, rule == CanvasFillRule.EvenOdd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero);
+                var coverage = CanvasCoverage.Fill(area, shape, rule == CanvasFillRule.Evenodd ? IntersectionRule.EvenOdd : IntersectionRule.NonZero);
                 for (var y = 0; y < area.Height; y++)
                 {
                     Array.Copy(coverage.Alpha, y * area.Width, mask, (area.Y + y) * Width + area.X, area.Width);
@@ -204,6 +224,11 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         for (var row = 0; row < height; row++)
         {
             source.Slice(row * sourceStride, width * 4).CopyTo(_pixels.AsSpan(((y + row) * Width + x) * 4));
+        }
+
+        if (_opaque)
+        {
+            MakeOpaque(new Rectangle(x, y, width, height));
         }
 
         Touch();
@@ -329,6 +354,33 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
     private void Composite(CanvasLayer layer, CanvasDrawState state)
     {
         CanvasCompositor.Composite(_pixels, Width, Height, layer, state.Composite, state.GlobalAlpha, state.Clip);
+        if (_opaque)
+        {
+            MakeOpaque(CanvasCompositor.IsUnbounded(state.Composite) ? Bounds : Rectangle.Intersect(layer.Area, Bounds));
+        }
+
         Touch();
+    }
+
+    // An opaque bitmap shows every pixel over opaque black.
+    private void MakeOpaque(Rectangle area)
+    {
+        for (var y = area.Top; y < area.Bottom; y++)
+        {
+            for (var x = area.Left; x < area.Right; x++)
+            {
+                var o = (y * Width + x) * 4;
+                var alpha = _pixels[o + 3];
+                if (alpha == 255)
+                {
+                    continue;
+                }
+
+                _pixels[o] = (byte)((_pixels[o] * alpha + 127) / 255);
+                _pixels[o + 1] = (byte)((_pixels[o + 1] * alpha + 127) / 255);
+                _pixels[o + 2] = (byte)((_pixels[o + 2] * alpha + 127) / 255);
+                _pixels[o + 3] = 255;
+            }
+        }
     }
 }
