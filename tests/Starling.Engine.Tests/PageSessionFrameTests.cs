@@ -42,6 +42,36 @@ public sealed class PageSessionFrameTests
         (await session.ClickAsync(10, 10)).Value.Title.Should().Be("1.5");
     }
 
+    [TestMethod]
+    public async Task Iframe_document_paints_at_the_device_scale_of_its_parent()
+    {
+        using var files = new Pages();
+        var child = files.Write("child.html", """
+            <style>html{background:#0000ff}body{margin:0;font:16px sans-serif;color:#ffffff}
+            i{position:absolute;top:2px;left:10.5px;width:1px;height:12px;background:#ff0000}</style>
+            <i></i><p style="margin:0 0 0 14px">Ag</p>
+            """);
+        var parent = files.Write("parent.html", """
+            <style>body{margin:0}iframe{display:block;border:0}</style>
+            <iframe src="child.html" width="40" height="20"></iframe>
+            """);
+        await using var direct = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
+        await direct.SetDeviceScaleAsync(2);
+        (await direct.NavigateAsync(child)).IsOk.Should().BeTrue();
+        using var expected = await direct.RenderAsync();
+        await using var framed = new PageSession(new RenderOptions(new ViewportSize(40, 20), 16));
+        await framed.SetDeviceScaleAsync(2);
+
+        (await framed.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        using var frame = await framed.RenderAsync();
+
+        frame.GetPixel(20, 10).Should().Be(Blue);
+        frame.GetPixel(21, 10).Should().Be(Red);
+        frame.GetPixel(22, 10).Should().Be(Red);
+        frame.GetPixel(23, 10).Should().Be(Blue);
+        frame.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue("the frame matches its document rendered top-level at 2x");
+    }
+
     private const string ResolutionPage = """
         <style>
         body{margin:0}div{height:5px}

@@ -214,7 +214,8 @@ public sealed partial class StarlingEngine
             return Fail(parseDomErr);
         }
 
-        using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, http));
+        // RenderAsync rasters the page at one device pixel per CSS pixel.
+        using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, rasterScale: 1, http));
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
         using var scripts = new ScriptFetcher(_loggerFactory, http);
 
@@ -692,7 +693,7 @@ public sealed partial class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, http));
+            var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, (float)options.DeviceScaleFactor, http));
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
             // The page's shared scroll store:
