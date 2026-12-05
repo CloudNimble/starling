@@ -83,6 +83,13 @@ public sealed partial class JsRuntime
                         {
                             ran = true;
                             runtime.RunOwnCheckpoint();
+
+                            // Jobs left after a drain hit the realm's job limit. They run
+                            // at the next checkpoint, so the host gets control back.
+                            if (runtime.Realm.Microtasks.PendingCount > 0)
+                            {
+                                return;
+                            }
                         }
                     }
                 }
