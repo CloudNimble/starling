@@ -353,7 +353,7 @@ internal sealed class LinkResourceLoader
             return null;
         }
 
-        var imports = await _stylesheets.Imports.LoadAsync(fetched.Sheet, sheetUrl, _ct).ConfigureAwait(false);
+        var imports = await _stylesheets.Imports.LoadAsync(fetched.Sheet, fetched.Url, _ct).ConfigureAwait(false);
         return new LoadedLinkSheet(fetched, imports);
     }
 

@@ -60,7 +60,8 @@ public sealed partial class StarlingHttpClient
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var fetched = await new FetchRun(this, request, keepOpaqueBody: true).RunAsync(ct).ConfigureAwait(false);
+        var run = new FetchRun(this, request, keepOpaqueBody: true);
+        var fetched = await run.RunAsync(ct).ConfigureAwait(false);
         if (fetched.IsErr)
         {
             return Result<SubresourceResponse, FetchFailure>.Err(fetched.Error);
@@ -101,7 +102,7 @@ public sealed partial class StarlingHttpClient
         }
 
         return Result<SubresourceResponse, FetchFailure>.Ok(
-            new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body));
+            new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body, run.InternalUrl));
     }
 
     private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody)
@@ -115,6 +116,10 @@ public sealed partial class StarlingHttpClient
         private bool _taintedOrigin;
 
         private StarlingUrl Current => _urlList[^1];
+
+        // The internal response's URL. An opaque response hides its URL list,
+        // but the element still resolves the body's relative URLs against it.
+        public StarlingUrl InternalUrl => Current;
 
         // [Fetch] "serializing a request origin": the Origin header and the CORS
         // check use it, so `Access-Control-Allow-Origin: null` admits any opaque origin.
