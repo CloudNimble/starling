@@ -189,6 +189,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                     body.Add($"        Install{bound.Name}Iterable(realm, prototype);");
                     _escapeHatchDeclarations.Add($"private static partial void Install{bound.Name}Iterable(JsRealm realm, JsObject prototype);");
                     break;
+                case IdlSetlike when Listed(group.EscapeHatches, $"{bound.Name}.setlike"):
+                    Record(bound.Name, "setlike", BindingKind.EscapeHatch);
+                    body.Add($"        Install{bound.Name}Setlike(realm, prototype);");
+                    _escapeHatchDeclarations.Add($"private static partial void Install{bound.Name}Setlike(JsRealm realm, JsObject prototype);");
+                    break;
                 case IdlStringifier:
                     Record(bound.Name, "toString", BindingKind.Typed);
                     body.Add($"        IdlInterfaces.Operation(realm, prototype, \"toString\", 0, (thisValue, args) =>");
