@@ -164,25 +164,6 @@ public sealed class DocumentAddress
     /// non-default port, or "null" when the origin is opaque.</summary>
     public string Origin => _document.SandboxedOrigin is null && ParsedInitialUrl is { } url ? UrlComponents.SerializedOrigin(url) : "null";
 
-    /// <summary>Whether the document's URL is potentially trustworthy (Secure Contexts §3.2).
-    /// Ancestor documents are not consulted.</summary>
-    public bool IsSecureContext => ParsedInitialUrl switch
-    {
-        null => false,
-        { IsData: true } or { IsFile: true } or { Scheme: "https" or "wss" } => true,
-        { Scheme: "about", Path: "blank" or "srcdoc" } => true,
-        { IsSpecial: true, Host: { } host } => IsLoopbackHost(host),
-        _ => false,
-    };
-
-    private static bool IsLoopbackHost(string host)
-    {
-        host = host.TrimEnd('.');
-        return host is "localhost" or "[::1]"
-            || host.EndsWith(".localhost", StringComparison.Ordinal)
-            || (host.StartsWith("127.", StringComparison.Ordinal) && System.Net.IPAddress.TryParse(host, out _));
-    }
-
     public static DocumentAddress Attach(Document document, SessionHistory history)
     {
         var address = new DocumentAddress(document, history);

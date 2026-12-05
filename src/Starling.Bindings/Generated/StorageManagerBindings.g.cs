@@ -19,7 +19,10 @@ internal static partial class StorageManagerBindings
             return;
         }
 
-        InstallStorageManager(realm);
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallStorageManager(realm);
+        }
     }
 
     private static void InstallStorageManager(JsRealm realm)

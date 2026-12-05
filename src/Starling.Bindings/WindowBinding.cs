@@ -86,6 +86,7 @@ public static class WindowBinding
             NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         HtmlPopover.SetTaskQueue(document, task => PopoverBindings.QueueTask(realm, task));
         var initialUrl = address.InitialUrl;
+        EnvironmentOrigins.SetSecureContext(realm, EnvironmentOrigins.IsSecureWindow(document, initialUrl));
         if (options.LayoutHost is { } layoutHost)
         {
             RealmToLayoutHost.AddOrUpdate(realm, layoutHost);
@@ -762,6 +763,11 @@ internal static partial class WindowServicesBindings
 
         return JsValue.Undefined;
     }
+
+    // HTML isSecureContext reports the environment, which the document's own URL
+    // cannot decide: a frame also depends on its ancestors.
+    private static partial JsValue WindowIsSecureContext(JsRealm realm, Hosting.DocumentAddress self, JsObject wrapper) =>
+        JsValue.Boolean(IdlInterfaces.IsSecureContext(realm));
 
     // CSSOM View: addListener and removeListener append or remove a change listener with
     // capture false, the same as the EventTarget methods.

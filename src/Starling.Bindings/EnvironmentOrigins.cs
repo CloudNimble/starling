@@ -77,5 +77,40 @@ internal static class EnvironmentOrigins
         }
     }
 
+    /// <summary>Records whether the environment of <paramref name="realm"/> is a
+    /// secure context. Call it before any binding installs: the installed
+    /// surface depends on the value, so the first value recorded stays.</summary>
+    public static void SetSecureContext(JsRealm realm, bool isSecureContext) =>
+        SecureContexts.TryAdd(realm, new SecureContextMark(isSecureContext));
+
+    /// <summary>[HTML] Whether the environment of <paramref name="realm"/> is a
+    /// secure context. False for a realm with no window or worker environment.</summary>
+    public static bool IsSecureContext(JsRealm realm) =>
+        SecureContexts.TryGetValue(realm, out var mark) && mark.IsSecureContext;
+
+    /// <summary>[HTML] [Secure Contexts] Whether the window of
+    /// <paramref name="document"/>, created at <paramref name="creationUrl"/>,
+    /// is a secure context. A frame is secure only when its URL is potentially
+    /// trustworthy and its container's window is secure, so every ancestor
+    /// must be. A top-level <c>data:</c> document is not secure.</summary>
+    public static bool IsSecureWindow(Document document, string creationUrl)
+    {
+        if (UrlParser.Parse(creationUrl) is not { IsOk: true } parsed || !parsed.Value.IsPotentiallyTrustworthy)
+        {
+            return false;
+        }
+
+        if (FrameContext.FrameOf(document)?.OwnerDocument is { } container)
+        {
+            return WindowBinding.ActiveRealm(container) is { } parent && IsSecureContext(parent);
+        }
+
+        return !parsed.Value.IsData;
+    }
+
+    private static readonly ConditionalWeakTable<JsRealm, SecureContextMark> SecureContexts = [];
+
     private sealed record Derived(string Url, Origin Origin);
+
+    private sealed record SecureContextMark(bool IsSecureContext);
 }

@@ -21,7 +21,11 @@ public static class CryptoBinding
         }
 
         WebCryptoBindings.Install(realm);
-        WebCryptoBindings.InstallSubtleOperations(realm);
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            WebCryptoBindings.InstallSubtleOperations(realm);
+        }
+
         realm.GlobalObject.DefineOwnProperty("crypto",
             PropertyDescriptor.Data(IdlInterfaces.Wrap(realm, new WindowCrypto()), writable: true, enumerable: true, configurable: true));
     }
