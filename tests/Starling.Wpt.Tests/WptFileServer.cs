@@ -9,8 +9,8 @@ namespace Starling.Wpt.Tests;
 /// port. WPT tests reference resources by server-absolute path
 /// (<c>/resources/testharness.js</c>, <c>/common/…</c>), so they must be served
 /// over HTTP rather than file:// — this mirrors the official <c>wpt serve</c>,
-/// just without its dynamic handlers (.py / pipes), which the chosen subset
-/// doesn't need.
+/// just without its dynamic handlers (.py / pipes). The one exception is an
+/// emulation of <c>dom/nodes/encoding.py</c>; see <see cref="WriteEncodingPy"/>.
 ///
 /// The one piece of magic: requests for <c>/resources/testharnessreport.js</c>
 /// are answered with <see cref="ReportJs"/> instead of the file on disk. That
@@ -61,6 +61,12 @@ internal sealed class WptFileServer : IDisposable
             return;
         }
 
+        if (path == "/dom/nodes/encoding.py")
+        {
+            WriteEncodingPy(ctx);
+            return;
+        }
+
         var rel = path.TrimStart('/');
         var full = Path.GetFullPath(Path.Combine(_root, rel));
         // Path-traversal guard: stay within the suite root.
@@ -76,6 +82,19 @@ internal sealed class WptFileServer : IDisposable
         Write(ctx, File.ReadAllBytes(full), ContentType(full));
     }
 
+    /// <summary>
+    /// Emulates <c>dom/nodes/encoding.py</c>, used by the
+    /// <c>Document-characterSet-normalization</c> tests: an HTML page whose only
+    /// encoding declaration is <c>&lt;meta charset&gt;</c> with the <c>label</c>
+    /// query value. The response carries no charset, so the meta prescan decides.
+    /// </summary>
+    private static void WriteEncodingPy(HttpListenerContext ctx)
+    {
+        var label = ctx.Request.QueryString["label"] ?? "";
+        var body = $"<!doctype html><meta charset=\"{WebUtility.HtmlEncode(label)}\">";
+        Write(ctx, Encoding.UTF8.GetBytes(body), "text/html");
+    }
+
     private static void Write(HttpListenerContext ctx, byte[] body, string contentType)
     {
         ctx.Response.StatusCode = 200;
@@ -88,7 +107,8 @@ internal sealed class WptFileServer : IDisposable
 
     private static string ContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
-        ".html" or ".htm" => "text/html; charset=utf-8",
+        // No charset, so a test's own <meta charset> sets the document encoding.
+        ".html" or ".htm" => "text/html",
         ".js" or ".mjs" => "text/javascript; charset=utf-8",
         ".json" => "application/json; charset=utf-8",
         ".css" => "text/css; charset=utf-8",

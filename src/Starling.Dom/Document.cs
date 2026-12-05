@@ -665,6 +665,11 @@ public sealed class Document : Node
         set;
     }
 
+    /// <summary>DOM §4.5 the document's encoding, as an Encoding Standard name
+    /// such as "UTF-8" or "windows-1252". A loader sets it to the encoding it
+    /// decoded the response with. Documents created by script stay UTF-8.</summary>
+    public string CharacterSet { get; set; } = "UTF-8";
+
     // ---- DOM §4.9 — createAttribute / createAttributeNS --------------------
 
     /// <summary>DOM §4.9 createAttribute — creates a new detached Attr node

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using System.Text.RegularExpressions;
 using SixLabors.ImageSharp;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -145,7 +144,7 @@ public sealed partial class StarlingEngine
         // re-doing DNS+TCP+TLS per request. Cheap to construct (no socket until
         // first use), so it is created even for file:// renders.
         using var http = _httpFactory();
-        string html;
+        DecodedHtml html;
         try
         {
             if (u.IsFile)
@@ -158,14 +157,14 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "read_file"))
                 {
-                    html = File.ReadAllText(path);
+                    html = HtmlEncodingSniffer.Decode(contentType: null, File.ReadAllBytes(path));
                     Activity.Current?.SetTag("file.path", path);
-                    Activity.Current?.SetTag("html.bytes", html.Length);
+                    Activity.Current?.SetTag("html.bytes", html.Text.Length);
                 }
             }
             else if (u.IsHttp || u.IsHttps)
             {
-                Result<(string Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
+                Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
                 using (StarlingTelemetry.Span("engine", "fetch_html"))
                 {
                     fetched = await FetchHtmlAsync(u, post: null, http, ct).ConfigureAwait(false);
@@ -201,11 +200,12 @@ public sealed partial class StarlingEngine
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
-            Activity.Current?.SetTag("html.bytes", html.Length);
+            Activity.Current?.SetTag("html.bytes", html.Text.Length);
             // The engine runs page JavaScript, so HTML parsing uses the
             // scripting flag ENABLED (WHATWG HTML §13.2). This makes
             // <noscript> contents inert raw text instead of parsed elements.
-            doc = Html.HtmlParser.Parse(html, scriptingEnabled: true);
+            doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
+            doc.CharacterSet = html.EncodingName;
         }
         if (roz.Checkpoint("post_parse_html") is { } parseErr)
         {
@@ -635,7 +635,7 @@ public sealed partial class StarlingEngine
         var httpHandedToPage = false;
         try
         {
-            string html;
+            DecodedHtml html;
             Starling.Net.Http.ConnectionSecurity? security = null;
             try
             {
@@ -652,11 +652,11 @@ public sealed partial class StarlingEngine
                         return Result<LaidOutPage, RenderError>.Err(new RenderError($"File not found: {path}"));
                     }
 
-                    html = File.ReadAllText(path);
+                    html = HtmlEncodingSniffer.Decode(contentType: null, File.ReadAllBytes(path));
                 }
                 else if (u.IsHttp || u.IsHttps)
                 {
-                    Result<(string Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
+                    Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
                     fetched = await FetchHtmlAsync(u, post, http, ct).ConfigureAwait(false);
                     if (fetched.IsErr)
                     {
@@ -668,7 +668,7 @@ public sealed partial class StarlingEngine
                     // Use the post-redirect URL as the base for relative resource
                     // resolution. See FetchHtmlAsync docstring.
                     u = fetched.Value.FinalUrl;
-                    StarlingEngineLog.PhaseTimestamp(_log, "fetch_html", pageSw.ElapsedMilliseconds, html.Length);
+                    StarlingEngineLog.PhaseTimestamp(_log, "fetch_html", pageSw.ElapsedMilliseconds, html.Text.Length);
                 }
                 else
                 {
@@ -684,7 +684,8 @@ public sealed partial class StarlingEngine
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
             var windowState = OpenDocument(options, u.ToString());
-            var doc = Html.HtmlParser.Parse(html, scriptingEnabled: true);
+            var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
+            doc.CharacterSet = html.EncodingName;
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
             // Page resources outlive this method — the caller's LaidOutPage owns
@@ -2096,7 +2097,7 @@ public sealed partial class StarlingEngine
     /// and the page's `&lt;img src="/images/..."&gt;` must resolve against
     /// the www host; the original (pre-redirect) URL would 404.
     /// </summary>
-    private async Task<Result<(string Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError>> FetchHtmlAsync(
+    private async Task<Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError>> FetchHtmlAsync(
         StarlingUrl url, FormPost? post, StarlingHttpClient http, CancellationToken ct)
     {
         var current = url;
@@ -2106,7 +2107,7 @@ public sealed partial class StarlingEngine
             var response = await http.SendAsync(DocumentRequest(current, post), ct).ConfigureAwait(false);
             if (response.IsErr)
             {
-                return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
                     $"Network error fetching {current}: {response.Error}"));
             }
 
@@ -2115,14 +2116,14 @@ public sealed partial class StarlingEngine
             {
                 if (redirects == MaxRedirects)
                 {
-                    return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
                         $"Too many redirects fetching {url}"));
                 }
 
                 var redirected = ResolveRedirect(current, resp);
                 if (redirected.IsErr)
                 {
-                    return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(redirected.Error);
+                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(redirected.Error);
                 }
 
                 current = redirected.Value;
@@ -2138,17 +2139,16 @@ public sealed partial class StarlingEngine
 
             if (resp.StatusCode is < 200 or >= 400)
             {
-                return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
                     $"HTTP {resp.StatusCode} {resp.ReasonPhrase} from {current}"));
             }
 
             var contentType = resp.Headers.GetFirst("Content-Type");
-            var encoding = ResolveEncoding(contentType, resp.Body.Span);
-            return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Ok(
-                (encoding.GetString(resp.Body.Span), current, resp.Security));
+            return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Ok(
+                (HtmlEncodingSniffer.Decode(contentType, resp.Body.Span), current, resp.Security));
         }
 
-        return Result<(string, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+        return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
             $"Too many redirects fetching {url}"));
     }
 
@@ -2237,124 +2237,9 @@ public sealed partial class StarlingEngine
         return prefix + basePath + trimmed;
     }
 
-    /// <summary>
-    /// Charset sniff: prefer a recognised BOM, then the HTTP
-    /// <c>Content-Type</c>'s <c>charset=</c> parameter, then common HTML
-    /// <c>&lt;meta charset&gt;</c> / pragma forms in the first bytes, else UTF-8.
-    /// </summary>
+    /// <summary>The decoder <see cref="HtmlEncodingSniffer"/> selects for a document response.</summary>
     internal static Encoding ResolveEncoding(string? contentType, ReadOnlySpan<byte> body)
-    {
-        if (body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF)
-        {
-            return Encoding.UTF8;
-        }
-
-        if (body.Length >= 2 && body[0] == 0xFF && body[1] == 0xFE)
-        {
-            return Encoding.Unicode;
-        }
-
-        if (body.Length >= 2 && body[0] == 0xFE && body[1] == 0xFF)
-        {
-            return Encoding.BigEndianUnicode;
-        }
-
-        if (contentType is { Length: > 0 })
-        {
-            var charset = ExtractCharset(contentType);
-            if (charset is not null && TryResolveEncoding(charset) is { } httpEncoding)
-            {
-                return httpEncoding;
-            }
-        }
-
-        var metaCharset = SniffMetaCharset(body);
-        if (metaCharset is not null && TryResolveEncoding(metaCharset) is { } metaEncoding)
-        {
-            return metaEncoding;
-        }
-
-        return Encoding.UTF8;
-    }
-
-    private static string? SniffMetaCharset(ReadOnlySpan<byte> body)
-    {
-        var length = Math.Min(body.Length, 4096);
-        if (length == 0)
-        {
-            return null;
-        }
-
-        var prefix = Encoding.Latin1.GetString(body[..length]);
-        var direct = Regex.Match(
-            prefix,
-            @"<meta\s+[^>]*charset\s*=\s*[""']?\s*([A-Za-z0-9._:-]+)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        if (direct.Success)
-        {
-            return direct.Groups[1].Value;
-        }
-
-        var pragma = Regex.Match(
-            prefix,
-            @"<meta\s+[^>]*http-equiv\s*=\s*[""']?\s*content-type[^>]*content\s*=\s*[""'][^""']*charset\s*=\s*([A-Za-z0-9._:-]+)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        return pragma.Success ? pragma.Groups[1].Value : null;
-    }
-
-    private static string? ExtractCharset(string headerValue)
-    {
-        foreach (var raw in headerValue.Split(';'))
-        {
-            var part = raw.Trim();
-            const string prefix = "charset=";
-            if (part.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return part[prefix.Length..].Trim().Trim('"', '\'');
-            }
-        }
-
-        return null;
-    }
-
-    private static Encoding? TryResolveEncoding(string name)
-    {
-        // Strip surrounding quotes (we already split charset=... but the
-        // header value may itself be quoted).
-        var trimmed = name.Trim().Trim('"', '\'');
-        if (trimmed.Length == 0)
-        {
-            return null;
-        }
-
-        // WHATWG Encoding Standard "names and labels" lookup is the single
-        // source of truth (src/Starling.Common/Encoding/WhatwgEncodingLabels.cs).
-        // The WHATWG canonical "windows-1252" maps the entire ISO-8859-1 /
-        // US-ASCII family, matching real-world browser behaviour: bytes
-        // 0x80..0x9F are mapped to their windows-1252 glyphs (e.g. 0x92 →
-        // U+2019 right single quote) rather than C1 controls.
-        var canonical = WhatwgEncodingLabels.TryGetCanonicalName(trimmed);
-        if (canonical is null)
-        {
-            return null;
-        }
-
-        // Hot-path the .NET base class library singletons; fall back to GetEncoding(name) for
-        // CodePages-backed encodings (registered in the static ctor).
-        return canonical switch
-        {
-            "UTF-8" => Encoding.UTF8,
-            "UTF-16LE" => Encoding.Unicode,
-            "UTF-16BE" => Encoding.BigEndianUnicode,
-            _ => TryGetEncodingByName(canonical),
-        };
-    }
-
-    private static Encoding? TryGetEncodingByName(string name)
-    {
-        try { return Encoding.GetEncoding(name); }
-        catch (ArgumentException) { return null; }
-    }
+        => HtmlEncodingSniffer.DecoderFor(HtmlEncodingSniffer.DetermineEncodingName(contentType, body));
 
     internal static string ExtractDisplayText(Document doc)
     {

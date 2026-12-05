@@ -17,7 +17,6 @@ public static class HtmlDocumentMembers
     extension(Document document)
     {
         public Element? ActiveElement => document.FocusedElement ?? document.Body;
-        public string CharacterSet => "UTF-8";
         public string CompatMode => document.Mode == QuirksMode.Quirks ? "BackCompat" : "CSS1Compat";
         public DocumentVisibilityState VisibilityState => DocumentVisibilityState.Visible;
         public bool Hidden => false;

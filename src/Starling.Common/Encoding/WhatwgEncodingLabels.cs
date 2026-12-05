@@ -11,10 +11,8 @@ namespace Starling.Common.Encoding;
 /// (commit 2026-04-22 snapshot). All labels are normalized per the spec:
 /// strip leading/trailing ASCII whitespace, ASCII-lowercase, then look up.
 /// The "replacement" encoding (a deliberately failing decoder for known-
-/// broken labels such as <c>iso-2022-cn</c>) is intentionally NOT mapped
-/// here. Callers that want to honour the spec's replacement behaviour
-/// should handle those labels explicitly; otherwise the engine will fall
-/// back to UTF-8, Starling's default.
+/// broken labels such as <c>iso-2022-cn</c>) has no .NET decoder, so
+/// <see cref="TryGetEncoding(string, out System.Text.Encoding)"/> fails for it.
 /// </remarks>
 public static class WhatwgEncodingLabels
 {
@@ -74,6 +72,8 @@ public static class WhatwgEncodingLabels
         // UTF families.
         public const string Utf16Le = "UTF-16LE";
         public const string Utf16Be = "UTF-16BE";
+
+        public const string Replacement = "replacement";
     }
 
     /// <summary>
@@ -262,8 +262,9 @@ public static class WhatwgEncodingLabels
             "ksc_5601", "windows-949");
 
         // § 4.8 "Legacy miscellaneous encodings".
-        // The "replacement" decoder (for hz-gb-2312, iso-2022-cn, etc.) is
-        // intentionally omitted — see class remarks.
+        Register(map, Canonical.Replacement,
+            "csiso2022kr", "hz-gb-2312", "iso-2022-cn", "iso-2022-cn-ext",
+            "iso-2022-kr", "replacement");
 
         Register(map, Canonical.Utf16Be,
             "unicodefffe", "utf-16be");

@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging;
 using Starling.Bindings;
 using Starling.Common.Diagnostics;
+using Starling.Common.Encoding;
 using Starling.Common.Image;
 using Starling.Dom;
 using Starling.Net;
@@ -107,11 +108,11 @@ public sealed partial class StarlingEngine
     private async Task<(Document? Doc, StarlingUrl BaseUrl)> FetchFrameDocumentAsync(
         StarlingUrl url, StarlingHttpClient http, CancellationToken ct)
     {
-        string html;
+        DecodedHtml html;
         var baseUrl = url;
         if (url.IsFile)
         {
-            html = await File.ReadAllTextAsync(url.ToFileSystemPath(), ct).ConfigureAwait(false);
+            html = HtmlEncodingSniffer.Decode(contentType: null, await File.ReadAllBytesAsync(url.ToFileSystemPath(), ct).ConfigureAwait(false));
         }
         else if (url.IsHttp || url.IsHttps)
         {
@@ -131,7 +132,9 @@ public sealed partial class StarlingEngine
         }
 
         // Child scripts do not run, so <noscript> content is live markup.
-        return (Html.HtmlParser.Parse(html, scriptingEnabled: false), baseUrl);
+        var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: false);
+        doc.CharacterSet = html.EncodingName;
+        return (doc, baseUrl);
     }
 
     private static bool IsSameOrigin(StarlingUrl a, StarlingUrl b)

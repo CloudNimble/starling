@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Encoding;
 using Starling.Dom;
 
 namespace Starling.Html;
 
 public static class FrameDocumentParser
 {
-    public static Document Parse(string body, string contentType) => contentType.Contains("xml", StringComparison.OrdinalIgnoreCase) || contentType.Contains("xhtml", StringComparison.OrdinalIgnoreCase)
-        ? ParseXmlIntoDocument(body)
-        : HtmlParser.Parse(body, scriptingEnabled: true);
+    public static Document Parse(DecodedHtml body, string contentType)
+    {
+        var document = contentType.Contains("xml", StringComparison.OrdinalIgnoreCase) || contentType.Contains("xhtml", StringComparison.OrdinalIgnoreCase)
+            ? ParseXmlIntoDocument(body.Text)
+            : HtmlParser.Parse(body.Text, scriptingEnabled: true);
+        document.CharacterSet = body.EncodingName;
+        return document;
+    }
 
     public static IEnumerable<Element> ClassicScripts(Document document)
     {

@@ -34,7 +34,9 @@ the selected scope and exclusions when sharing a result.
 `/resources/testharnessreport.js` with a capture script that stores completion
 results on `<html data-wpt-results>`. The runner reads that attribute after
 navigation and event-loop processing. Dynamic WPT server handlers are not
-supported.
+supported, except an emulation of `dom/nodes/encoding.py` for the
+`Document-characterSet-normalization` tests. HTML files are served without a
+charset parameter, so `<meta charset>` takes effect.
 
 `testdata/wpt/skip.txt` lists path substrings to exclude. Some tests can crash
 the whole test host, such as through a stack overflow. The per-file timeout

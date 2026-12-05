@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Html;
@@ -217,11 +218,11 @@ public static class IFrameBinding
         _ = Task.Run(async () =>
         {
             using var pendingFetch = pending;
-            string? body = null;
+            DecodedHtml? body = null;
             string contentType = "text/html";
             try
             {
-                (body, contentType) = await FrameResources.FetchAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
+                (body, contentType) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -258,7 +259,7 @@ public static class IFrameBinding
     }
 
     private static void LoadIntoFrame(
-        BrowsingContext ctx, ParentEnv parent, string url, string body, string contentType)
+        BrowsingContext ctx, ParentEnv parent, string url, DecodedHtml body, string contentType)
     {
         AssignDocument(ctx, FrameDocumentParser.Parse(body, contentType), url);
         EnsureRuntime(ctx, parent);
@@ -353,7 +354,7 @@ public static class IFrameBinding
         var resolved = FrameResources.ResolveUrl(parentEnv.DocumentUrl, src);
         try
         {
-            var (body, contentType) = FrameResources.FetchAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
+            var (body, contentType) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
             LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
         }
         catch (Exception ex)

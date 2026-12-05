@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
+using Starling.Common.Encoding;
 using Starling.Net.Http;
 using Starling.Url;
 
@@ -27,10 +28,26 @@ public static class FrameResources
     public static async Task<(string Body, string ContentType)> FetchAsync(
         StarlingHttpClient? http, string url, CancellationToken cancellationToken)
     {
+        var (bytes, contentType) = await FetchBytesAsync(http, url, cancellationToken).ConfigureAwait(false);
+        return (Encoding.UTF8.GetString(bytes.Span), contentType);
+    }
+
+    /// <summary>Fetches a frame's document and decodes it with the encoding
+    /// that HTML encoding sniffing selects.</summary>
+    public static async Task<(DecodedHtml Document, string ContentType)> FetchDocumentAsync(
+        StarlingHttpClient? http, string url, CancellationToken cancellationToken)
+    {
+        var (bytes, contentType) = await FetchBytesAsync(http, url, cancellationToken).ConfigureAwait(false);
+        return (HtmlEncodingSniffer.Decode(contentType, bytes.Span), contentType);
+    }
+
+    private static async Task<(ReadOnlyMemory<byte> Body, string ContentType)> FetchBytesAsync(
+        StarlingHttpClient? http, string url, CancellationToken cancellationToken)
+    {
         if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "file")
         {
             var path = u.LocalPath;
-            return (await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false), GuessTypeFromExt(path));
+            return (await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false), GuessTypeFromExt(path));
         }
         if (http is null)
         {
@@ -51,8 +68,7 @@ public static class FrameResources
         }
 
         var resp = res.Value;
-        var body = Encoding.UTF8.GetString(resp.Body.Span);
-        return (body, resp.Headers.GetFirst("content-type") ?? "text/html");
+        return (resp.Body, resp.Headers.GetFirst("content-type") ?? "text/html");
     }
 
     private static string GuessTypeFromExt(string path) => Path.GetExtension(path).ToLowerInvariant() switch
