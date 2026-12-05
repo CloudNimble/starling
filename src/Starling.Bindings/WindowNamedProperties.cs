@@ -19,13 +19,6 @@ internal sealed class WindowNamedProperties : JsObject
 {
     private readonly JsRealm _realm;
 
-    // Each name a global read hits is looked up twice (HasProperty, then Get);
-    // the last element result serves the second lookup while the tree is unchanged.
-    private Document? _cachedDocument;
-    private int _cachedVersion;
-    private string? _cachedName;
-    private JsValue _cachedValue;
-
     public WindowNamedProperties(JsRealm realm, JsObject eventTargetPrototype) : base(eventTargetPrototype)
     {
         _realm = realm;
@@ -107,48 +100,57 @@ internal sealed class WindowNamedProperties : JsObject
 
     // HTML §7.2.2.3 [[GetOwnProperty]] steps: a child navigable wins over every
     // element; otherwise one element, or an HTMLCollection of all of them.
+    // Only several matches need the tree walk that puts them in tree order.
     private JsValue Lookup(Document document, string name)
     {
-        if (ReferenceEquals(_cachedDocument, document) && _cachedVersion == document.MutationVersion && _cachedName == name)
+        var candidates = new List<Element>();
+        document.NamedElements.CollectCandidates(name, candidates);
+        Element? navigable = null;
+        Element? namedObject = null;
+        var navigables = 0;
+        var namedObjects = 0;
+        foreach (var candidate in candidates)
         {
-            return _cachedValue;
+            if (IsChildNavigableNamed(candidate, name))
+            {
+                navigable ??= candidate;
+                navigables++;
+            }
+            else if (IsNamedObject(candidate, name))
+            {
+                namedObject ??= candidate;
+                namedObjects++;
+            }
         }
 
-        Element? first = null;
-        var several = false;
+        if (navigables > 1)
+        {
+            navigable = FirstChildNavigable(document, name);
+        }
+
+        // HTML "document-tree child navigable target name property set": only the
+        // first navigable with a name counts, and only when it is same origin.
+        if (navigable is not null && SameOriginFrameWindow(navigable) is { IsNull: false } window)
+        {
+            return window;
+        }
+
+        return namedObjects > 1
+            ? NodeBindings.BuildHtmlCollection(_realm, () => NamedObjects(document, name))
+            : IdlMarshal.Wrap(_realm, namedObject);
+    }
+
+    private static Element? FirstChildNavigable(Document document, string name)
+    {
         foreach (var node in document.Descendants())
         {
-            if (node is not Element element || element.Namespace != Element.HtmlNamespace)
+            if (node is Element { Namespace: Element.HtmlNamespace } element && IsChildNavigableNamed(element, name))
             {
-                continue;
-            }
-
-            if (IsChildNavigableNamed(element, name))
-            {
-                return FrameWindow(element);
-            }
-
-            if (IsNamedObject(element, name))
-            {
-                if (first is null)
-                {
-                    first = element;
-                }
-                else
-                {
-                    several = true;
-                }
+                return element;
             }
         }
 
-        var value = several
-            ? NodeBindings.BuildHtmlCollection(_realm, () => NamedObjects(document, name))
-            : IdlMarshal.Wrap(_realm, first);
-        _cachedDocument = document;
-        _cachedVersion = document.MutationVersion;
-        _cachedName = name;
-        _cachedValue = value;
-        return value;
+        return null;
     }
 
     private static bool IsChildNavigableNamed(Element element, string name) =>
@@ -163,6 +165,11 @@ internal sealed class WindowNamedProperties : JsObject
     private static List<Element> NamedObjects(Document document, string name)
     {
         var result = new List<Element>();
+        if (!document.MayHaveNamedElement(name))
+        {
+            return result;
+        }
+
         foreach (var node in document.Descendants())
         {
             if (node is Element { Namespace: Element.HtmlNamespace } element && IsNamedObject(element, name))
@@ -174,10 +181,12 @@ internal sealed class WindowNamedProperties : JsObject
         return result;
     }
 
-    private JsValue FrameWindow(Element frame)
+    private JsValue SameOriginFrameWindow(Element frame)
     {
         var context = IFrameBinding.EnsureContext(frame);
         IFrameBinding.EnsureContentWindow(_realm, context);
-        return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(_realm, runtime.Realm)) : JsValue.Null;
+        return context.Runtime is { } runtime && WindowProxies.SameOrigin(_realm, runtime.Realm)
+            ? JsValue.Object(WindowProxies.For(_realm, runtime.Realm))
+            : JsValue.Null;
     }
 }

@@ -352,4 +352,120 @@ public sealed class WindowNamedPropertiesTests
 
         page.Log.Should().Equal("true,undefined,20000,object");
     }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void A_checked_read_resolves_while_the_element_is_in_the_tree()
+    {
+        var document = new Document();
+        var html = document.AppendChild(document.CreateElement("html"));
+        html.AppendChild(document.CreateElement("body"));
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, document, Js.Hosting.WindowState.Create("about:blank"));
+
+        new JsVm(runtime).Run(JsCompiler.Compile(new JsParser("""
+            function read() { try { return comes.localName; } catch (e) { return e.name; } }
+            var el = document.createElement('section');
+            el.id = 'comes';
+            var seen = [read()];
+            document.body.appendChild(el);
+            seen.push(read());
+            el.remove();
+            seen.push(read());
+            document.body.appendChild(el);
+            seen.push(read());
+            result = seen.join();
+            """).ParseProgram()));
+
+        runtime.GetGlobal("result").AsString.Should().Be("ReferenceError,section,ReferenceError,section");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Document_write_replaces_the_named_elements()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            document.body.innerHTML = '<p id=old>old</p>';
+            document.write('<!doctype html><p id=written>new</p>');
+            document.body.setAttribute('data-r', [typeof old, typeof written, written.localName].join());
+            """);
+
+        page.Document.Body!.GetAttribute("data-r").Should().Be("undefined,object,p");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public void Many_matched_names_read_while_the_tree_changes()
+    {
+        using var page = PageWith("<div id=root></div>");
+
+        page.Run("""
+            for (var i = 0; i < 20000; i++) { var e = document.createElement('i'); e.id = 'm' + i; root.appendChild(e); }
+            var total = 0;
+            for (var k = 0; k < 20000; k++) {
+              var el = window['m' + k];
+              el.setAttribute('data-k', k);
+              root.appendChild(document.createElement('b'));
+              if (window['m' + ((k + 1) % 20000)].localName === 'i') { total++; }
+            }
+            log(total);
+            """);
+
+        page.Log.Should().Equal("20000");
+    }
+
+    [SpecFact]
+    [Spec("html", NamedAccess, NamedAccessSection)]
+    public async Task Only_a_same_origin_frame_name_is_a_named_property()
+    {
+        await using var server = await LocalServer.Start(ctx => WriteHtml(ctx, "<p>child</p>"));
+        await using var other = await LocalServer.Start(ctx => WriteHtml(ctx, "<p>other</p>"));
+        using var page = new LoopbackPage(server.BaseUrl + "/");
+        page.Run($$"""
+            var loaded = 0;
+            function onFrameLoad() {
+              if (++loaded < 2) { return; }
+              log([sameFrame === same.contentWindow, typeof crossFrame, 'crossFrame' in window].join());
+            }
+            var same = document.createElement('iframe');
+            same.name = 'sameFrame';
+            same.onload = onFrameLoad;
+            document.body.appendChild(same);
+            same.src = {{System.Text.Json.JsonSerializer.Serialize(server.BaseUrl + "/child.html")}};
+            var cross = document.createElement('iframe');
+            cross.name = 'crossFrame';
+            cross.onload = onFrameLoad;
+            document.body.appendChild(cross);
+            cross.src = {{System.Text.Json.JsonSerializer.Serialize(other.BaseUrl + "/child.html")}};
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("true,undefined,false");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/workers.html#the-workerglobalscope-common-interface", "10.2.1.1")]
+    public async Task A_worker_global_has_no_named_properties()
+    {
+        using var page = new LoopbackPage("https://example.test/app/index.html");
+        var source = "postMessage([typeof self.o, Object.prototype.toString.call(Object.getPrototypeOf(Object.getPrototypeOf(self)))].join());";
+        page.Run($$"""
+            document.body.innerHTML = '<div id=o></div>';
+            var worker = new Worker('data:text/javascript;base64,{{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(source))}}');
+            worker.onmessage = function (e) { log(e.data); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("undefined,[object WorkerGlobalScope]");
+    }
+
+    private static void WriteHtml(System.Net.HttpListenerContext ctx, string body)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes("<!doctype html><html><head></head><body>" + body + "</body></html>");
+        ctx.Response.ContentType = "text/html";
+        ctx.Response.OutputStream.Write(bytes);
+    }
 }
