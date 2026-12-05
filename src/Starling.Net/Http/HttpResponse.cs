@@ -12,6 +12,8 @@ public sealed class HttpResponse
     public HttpHeaders Headers { get; }
     public ReadOnlyMemory<byte> Body { get; }
 
+    public ResponseTiming Timing { get; }
+
     /// <summary>
     /// Security context of the connection this response arrived on (protocol,
     /// encryption, certificate). Attached by <see cref="StarlingHttpClient"/>
@@ -24,12 +26,14 @@ public sealed class HttpResponse
         int statusCode,
         string reasonPhrase,
         HttpHeaders headers,
-        ReadOnlyMemory<byte> body)
+        ReadOnlyMemory<byte> body,
+        ResponseTiming timing)
     {
         HttpVersion = httpVersion ?? throw new ArgumentNullException(nameof(httpVersion));
         StatusCode = statusCode;
         ReasonPhrase = reasonPhrase ?? throw new ArgumentNullException(nameof(reasonPhrase));
         Headers = headers ?? throw new ArgumentNullException(nameof(headers));
         Body = body;
+        Timing = timing ?? throw new ArgumentNullException(nameof(timing));
     }
 }

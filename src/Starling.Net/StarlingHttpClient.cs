@@ -144,13 +144,21 @@ public sealed partial class StarlingHttpClient : IDisposable
 
         try
         {
+            var sendStart = Stopwatch.GetTimestamp();
             using var response = await _http.SendAsync(
                 message, HttpCompletionOption.ResponseHeadersRead, requestCts.Token).ConfigureAwait(false);
+            var responseStart = Stopwatch.GetTimestamp();
 
             var body = await response.Content.ReadAsByteArrayAsync(requestCts.Token).ConfigureAwait(false);
-            var result = BuildResponse(response, url, port, body);
+            message.Options.TryGetValue(SecureConnector.TimingKey, out var connection);
+            // A new connection opens after the send began; the request starts once it is open.
+            var timing = new ResponseTiming(Math.Max(sendStart, connection?.ConnectEnd ?? sendStart), responseStart, Stopwatch.GetTimestamp())
+            {
+                Connection = connection,
+            };
+            var result = BuildResponse(response, url, port, body, timing);
 
-            StoreResponseCookies(result, url);
+            StoreResponseCookies(result.Headers, url);
             Activity.Current?.SetTag("http.status_code", result.StatusCode);
             Activity.Current?.SetTag("network.protocol.version", response.Version.ToString());
             Activity.Current?.SetTag("http.response.body.size", body.Length);
@@ -202,7 +210,26 @@ public sealed partial class StarlingHttpClient : IDisposable
         return message;
     }
 
-    private HttpResponse BuildResponse(HttpResponseMessage message, StarlingUrl url, int port, byte[] body)
+    private HttpResponse BuildResponse(HttpResponseMessage message, StarlingUrl url, int port, byte[] body, ResponseTiming timing)
+    {
+        var protocol = VersionString(message.Version);
+        var response = new HttpResponse(
+            protocol,
+            (int)message.StatusCode,
+            message.ReasonPhrase ?? string.Empty,
+            ReadHeaders(message),
+            body,
+            timing)
+        {
+            Security = new ConnectionSecurity(
+                protocol,
+                url.IsHttps,
+                url.IsHttps ? _connector.CertificateFor(url.Host!, port) : null),
+        };
+        return response;
+    }
+
+    private static HttpHeaders ReadHeaders(HttpResponseMessage message)
     {
         var headers = new HttpHeaders();
         // NonValidated preserves raw values and duplicates (notably repeated
@@ -222,20 +249,7 @@ public sealed partial class StarlingHttpClient : IDisposable
             }
         }
 
-        var protocol = VersionString(message.Version);
-        var response = new HttpResponse(
-            protocol,
-            (int)message.StatusCode,
-            message.ReasonPhrase ?? string.Empty,
-            headers,
-            body)
-        {
-            Security = new ConnectionSecurity(
-                protocol,
-                url.IsHttps,
-                url.IsHttps ? _connector.CertificateFor(url.Host!, port) : null),
-        };
-        return response;
+        return headers;
     }
 
     private static string VersionString(Version version) => version switch
@@ -285,11 +299,11 @@ public sealed partial class StarlingHttpClient : IDisposable
     }
 
     /// <summary>Persist any Set-Cookie headers from the response into the jar.</summary>
-    private void StoreResponseCookies(HttpResponse response, StarlingUrl url)
+    private void StoreResponseCookies(HttpHeaders headers, StarlingUrl url)
     {
         if (_options.CookieJar is { } jar)
         {
-            var setCookies = response.Headers.GetAll("Set-Cookie");
+            var setCookies = headers.GetAll("Set-Cookie");
             if (setCookies.Count > 0)
             {
                 jar.StoreFromHeaders(url, setCookies);
