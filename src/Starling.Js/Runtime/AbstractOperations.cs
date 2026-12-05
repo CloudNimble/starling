@@ -779,7 +779,7 @@ public static class AbstractOperations
 
         return callee.AsObject switch
         {
-            JsNativeFunction nat => CallNative(vm, nat, thisValue, args),
+            JsNativeFunction nat => nat.Result is { } result && result.TryGet(out var held) ? held : CallNative(vm, nat, thisValue, args),
             JsFunction fn => vm is not null
                 ? vm.CallFunction(fn, thisValue, args)
                 : CallForeignRealm(fn, thisValue, args),

@@ -42,6 +42,11 @@ internal enum CachedGlobalKind
 
     /// <summary>A non-writable, non-configurable data property, which never changes.</summary>
     Immutable,
+
+    /// <summary>A non-configurable accessor whose native getter holds its result
+    /// (<see cref="Runtime.JsGetterValue"/>): read-only, and valid until code
+    /// that can run script, as <see cref="Writable"/> is.</summary>
+    HeldAccessor,
 }
 
 /// <summary>How a loop region runs.</summary>

@@ -87,7 +87,9 @@ public sealed partial class JsVm
                         _lastLoadName = property.Name;
                         value = (entry.Flags & PropertyDescriptor.AccessorFlag) == 0
                             ? entry.Value
-                            : CallGlobalGetter(realm, entry.Getter);
+                            : entry.Getter is JsNativeFunction { Result: { } result } && result.TryGet(out var held)
+                                ? held
+                                : CallGlobalGetter(realm, entry.Getter);
                         return true;
                     }
                 }
