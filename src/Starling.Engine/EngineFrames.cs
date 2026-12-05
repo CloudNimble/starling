@@ -4,6 +4,7 @@ using Starling.Bindings;
 using Starling.Common.Diagnostics;
 using Starling.Common.Encoding;
 using Starling.Common.Image;
+using Starling.Css.FontLoading;
 using Starling.Dom;
 using Starling.Net;
 using Starling.Paint;
@@ -62,14 +63,16 @@ public sealed partial class StarlingEngine
             using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(baseUrl, options, rasterScale, http, depth + 1));
             using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             using var webFonts = new FontFaceRegistry();
+            webFonts.Track(doc.Fonts);
             using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
 
             async Task FetchSheetsThenFontsAsync()
             {
                 await stylesheets.FetchAllAsync(doc, baseUrl: baseUrl, ct).ConfigureAwait(false);
-                await fontFaceFetcher
+                var fontOutcomes = await fontFaceFetcher
                     .FetchAllAsync(EnumerateAuthorSheets(doc, baseUrl, stylesheets), webFonts, ct)
                     .ConfigureAwait(false);
+                FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
 
             await Task.WhenAll(

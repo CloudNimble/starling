@@ -9,6 +9,7 @@ using Starling.Common.Encoding;
 using Starling.Bindings;
 using Starling.Bindings.Backend;
 using Starling.Css;
+using Starling.Css.FontLoading;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Js.Hosting;
@@ -233,6 +234,7 @@ public sealed partial class StarlingEngine
         var scriptsFetch = scripts.FetchAllAsync(doc, baseUrl: u, ct);
 
         using var webFonts = new FontFaceRegistry();
+        webFonts.Track(doc.Fonts);
         using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
 
         // Fonts are declared by @font-face in the author stylesheets, so the font
@@ -245,9 +247,10 @@ public sealed partial class StarlingEngine
             await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
-                await fontFaceFetcher
+                var fontOutcomes = await fontFaceFetcher
                     .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), webFonts, ct)
                     .ConfigureAwait(false);
+                FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
         }
 
@@ -698,6 +701,7 @@ public sealed partial class StarlingEngine
             var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, (float)options.DeviceScaleFactor, http));
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
+            webFonts.Track(doc.Fonts);
             // The page's shared scroll store:
             // every layout pass for this document measures scrollports +
             // scrollable overflow into it, and the LaidOutPage hands it to
@@ -744,9 +748,10 @@ public sealed partial class StarlingEngine
                     async Task FetchSheetsThenFontsAsync()
                     {
                         await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
-                        await fontFaceFetcher
+                        var fontOutcomes = await fontFaceFetcher
                             .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), webFonts, ct)
                             .ConfigureAwait(false);
+                        FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
                     }
 
                     if (interactive)

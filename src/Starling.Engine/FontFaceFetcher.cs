@@ -4,7 +4,9 @@ using Microsoft.Extensions.Logging;
 using Starling.Common.Diagnostics;
 
 using Starling.Css.FontFace;
+using Starling.Css.FontLoading;
 using Starling.Css.Parser;
+using Starling.Dom;
 using Starling.Net;
 using Starling.Paint;
 using Starling.Url;
@@ -61,7 +63,8 @@ internal sealed class FontFaceFetcher : IDisposable
     /// carries its own base URL so relative <c>url()</c> values resolve against
     /// the sheet that declared them, not the document (per CSS Cascade §4).
     /// </summary>
-    public async Task FetchAllAsync(
+    /// <returns>Each rule with whether one of its sources loaded, in document order.</returns>
+    public async Task<IReadOnlyList<(FontFaceRule Rule, bool Loaded)>> FetchAllAsync(
         IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> sheets,
         FontFaceRegistry registry,
         CancellationToken ct)
@@ -83,7 +86,7 @@ internal sealed class FontFaceFetcher : IDisposable
 
         if (rules.Count == 0)
         {
-            return;
+            return [];
         }
 
         // Pass 1: kick off the network fetch for each rule's first usable url()
@@ -118,14 +121,51 @@ internal sealed class FontFaceFetcher : IDisposable
         // mutates the (non-thread-safe) FontFaceRegistry, so it stays
         // single-threaded; the warm-up above has populated the byte cache, so
         // this reads bytes and registers without re-hitting the network.
+        var outcomes = new List<(FontFaceRule Rule, bool Loaded)>(rules.Count);
         foreach (var (rule, baseUrl) in rules)
         {
             ct.ThrowIfCancellationRequested();
-            await RegisterAsync(rule, baseUrl, registry, ct).ConfigureAwait(false);
+            outcomes.Add((rule, await RegisterAsync(rule, baseUrl, registry, ct).ConfigureAwait(false)));
+        }
+
+        return outcomes;
+    }
+
+    /// <summary>
+    /// Records each outcome on the matching CSS-connected <c>FontFace</c> of
+    /// <paramref name="document"/>, so <c>document.fonts</c> reports the
+    /// engine's loads. A face matches a rule with the same family and
+    /// <c>src</c> list. Call before page script runs.
+    /// </summary>
+    public static void RecordOutcomes(Document document, IReadOnlyList<(FontFaceRule Rule, bool Loaded)> outcomes)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(outcomes);
+        if (outcomes.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var face in document.Fonts.Entries)
+        {
+            if (!face.IsCssConnected)
+            {
+                continue;
+            }
+
+            foreach (var (rule, loaded) in outcomes)
+            {
+                if (string.Equals(rule.FamilyName, face.FamilyName, StringComparison.OrdinalIgnoreCase)
+                    && rule.Sources.SequenceEqual(face.Sources))
+                {
+                    face.RecordUserAgentLoad(loaded);
+                    break;
+                }
+            }
         }
     }
 
-    private async Task RegisterAsync(
+    private async Task<bool> RegisterAsync(
         FontFaceRule rule,
         StarlingUrl? baseUrl,
         FontFaceRegistry registry,
@@ -140,7 +180,7 @@ internal sealed class FontFaceFetcher : IDisposable
             if (source is LocalFontSource local
                 && registry.TryAddLocal(rule.FamilyName, rule.Bold, rule.Italic, local.Name, rule.UnicodeRange))
             {
-                return;
+                return true;
             }
 
             if (source is not UrlFontSource url || !IsSupported(url))
@@ -158,7 +198,7 @@ internal sealed class FontFaceFetcher : IDisposable
             if (registry.TryAdd(rule.FamilyName, rule.Bold, rule.Italic, bytes, rule.UnicodeRange))
             {
                 StarlingTelemetry.Counter("engine.fetch.font", 1);
-                return;
+                return true;
             }
 
             FontFaceFetcherLog.FontDecodeFailed(_log, ResolveAbsolute(url.Url, baseUrl)?.ToString() ?? url.Url);
@@ -172,30 +212,11 @@ internal sealed class FontFaceFetcher : IDisposable
         {
             FontFaceFetcherLog.FontFaceNoSupportedSource(_log, rule.FamilyName);
         }
+
+        return false;
     }
 
-    // The technologies SixLabors.Fonts reads. AAT and Graphite shaping, bitmap
-    // colour glyphs, palettes and incremental transfer are not supported.
-    private const FontSourceTechnologies SupportedTechnologies =
-        FontSourceTechnologies.Variations
-        | FontSourceTechnologies.FeaturesOpenType
-        | FontSourceTechnologies.ColorColrV0
-        | FontSourceTechnologies.ColorColrV1
-        | FontSourceTechnologies.ColorSvg;
-
-    private static bool IsSupported(UrlFontSource source)
-    {
-        // A coarse filter on what the author declared. FontFaceRegistry.TryAdd
-        // validates the bytes, so a misleading format() still falls through to
-        // the next src entry.
-        var formatSupported = source.Format
-            is FontSourceFormat.Unset
-            or FontSourceFormat.TrueType
-            or FontSourceFormat.OpenType
-            or FontSourceFormat.Woff
-            or FontSourceFormat.Woff2;
-        return formatSupported && (source.Technologies & ~SupportedTechnologies) == 0;
-    }
+    private static bool IsSupported(UrlFontSource source) => FontSourceSupport.IsSupported(source);
 
     private async Task<byte[]?> FetchBytesAsync(string href, StarlingUrl? baseUrl, CancellationToken ct)
     {
@@ -246,6 +267,16 @@ internal sealed class FontFaceFetcher : IDisposable
                     return null;
                 }
                 bytes = response.Value.Body.ToArray();
+            }
+            else if (absolute.IsData)
+            {
+                if (!DataUrl.TryDecode(absolute, out var payload))
+                {
+                    StarlingTelemetry.Counter("engine.fetch.font.failed", 1);
+                    return null;
+                }
+
+                bytes = payload.Bytes;
             }
             else
             {
