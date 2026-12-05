@@ -120,7 +120,7 @@ internal sealed class StarlingScriptSession : IScriptSession
             (url, token) => _fetcher(url, token));
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http, options.AbortToken);
+        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, token), options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
     }
 
