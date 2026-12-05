@@ -58,6 +58,7 @@ internal sealed class DedicatedWorkerScope
     private readonly Origin _origin;
     private StarlingUrl _url;
     private WorkerLocation _location;
+    private readonly TrustedTypePolicyFactory _trustedTypes;
 
     private DedicatedWorkerScope(WorkerThread thread, DedicatedWorkerHandle owner, WorkerStart start)
     {
@@ -74,6 +75,8 @@ internal sealed class DedicatedWorkerScope
         Realm = _runtime.Realm;
         _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http, () => Policies);
         _modules = new ModuleLoader(_runtime, _moduleHost);
+        // Violation events fire only in windows.
+        _trustedTypes = new TrustedTypePolicyFactory(() => Policies, static _ => { });
     }
 
     public JsRealm Realm { get; }
@@ -196,6 +199,8 @@ internal sealed class DedicatedWorkerScope
         WebAssemblyBinding.Install(_runtime);
         // Violation events fire only in windows.
         StringCompilation.Install(realm, () => Policies, static _ => { });
+        TrustedTypesBindings.Install(realm);
+        TrustedTypeSinks.Install(realm, _trustedTypes);
         GeometryBindings.Install(realm);
 
         InstallGlobalScope();
@@ -212,6 +217,7 @@ internal sealed class DedicatedWorkerScope
         global.SetPrototypeOf(dedicatedProto);
         EventTargetBinding.BindWrapper(global, _host);
         WorkerScopeBindings.Install(realm);
+        IdlInterfaces.Getter(realm, scopeProto, "trustedTypes", _ => IdlInterfaces.Wrap(realm, _trustedTypes));
 
         // WorkerGlobalScope is not [Global], so its members are on its prototype.
         IdlInterfaces.Getter(realm, scopeProto, "self", thisValue => RequireGlobal(thisValue, "self"));
@@ -304,10 +310,16 @@ internal sealed class DedicatedWorkerScope
             throw new JsThrow(realm.NewTypeError("importScripts() is not available in module workers."));
         }
 
-        var urls = new List<(StarlingUrl Url, BlobUrlEntry? Blob)>(args.Length);
-        foreach (var arg in args)
+        // Trusted Types: every URL passes the TrustedScriptURL check before any is parsed.
+        var texts = new string[args.Length];
+        for (var i = 0; i < args.Length; i++)
         {
-            var text = IdlMarshal.ToUsvString(realm, arg);
+            texts[i] = TrustedTypeSinks.ScriptUrl(realm, args[i], "WorkerGlobalScope importScripts");
+        }
+
+        var urls = new List<(StarlingUrl Url, BlobUrlEntry? Blob)>(args.Length);
+        foreach (var text in texts)
+        {
             var parsed = UrlParser.Parse(text, _url);
             if (parsed.IsErr)
             {

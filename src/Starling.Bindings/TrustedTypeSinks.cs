@@ -19,9 +19,14 @@ internal static class TrustedTypeSinks
 
     private sealed record Registration(TrustedTypePolicyFactory Factory, Func<string, string, bool> IsEventHandler);
 
-    /// <summary>Makes <paramref name="factory"/> the <c>trustedTypes</c> state of <paramref name="realm"/>'s global.</summary>
-    public static void Install(JsRealm realm, TrustedTypePolicyFactory factory) =>
+    /// <summary>Makes <paramref name="factory"/> the <c>trustedTypes</c> state
+    /// of <paramref name="realm"/>'s global, and makes <c>eval</c> run the code
+    /// of a <c>TrustedScript</c>.</summary>
+    public static void Install(JsRealm realm, TrustedTypePolicyFactory factory)
+    {
         Registrations.AddOrUpdate(realm, new Registration(factory, (ns, name) => EventHandlers.IsContentAttribute(realm, ns, name)));
+        realm.HostGetCodeForEval = static value => IdlInterfaces.Unwrap<TrustedScript>(JsValue.Object(value))?.Data;
+    }
 
     /// <summary>The <c>trustedTypes</c> state of <paramref name="realm"/>'s global, or null when it has none.</summary>
     public static TrustedTypePolicyFactory? FactoryOf(JsRealm realm) =>
