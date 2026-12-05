@@ -138,4 +138,24 @@ public sealed class ScriptErrorEventTests
 
         text.Should().Be("error");
     }
+
+    [SpecFact]
+    [Spec("html", Execute, "4.12.1.1")]
+    public async Task An_inserted_script_fires_load_after_it_runs_even_when_it_throws()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        AddScripts(server);
+        var text = await RunAsync(server, """
+            <script>
+              window.onload = null;
+              var s = document.createElement('script');
+              s.src = '/throws.js';
+              s.onload = function () { ev('load'); document.getElementById('out').textContent = events.join(' '); };
+              s.onerror = function () { ev('error'); document.getElementById('out').textContent = events.join(' '); };
+              document.head.appendChild(s);
+            </script>
+            """);
+
+        text.Should().Be("threw load");
+    }
 }

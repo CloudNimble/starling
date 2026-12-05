@@ -134,7 +134,6 @@ internal sealed class StarlingDynamicScriptRunner
         }
 
         var label = absolute.ToString();
-        var ranOk = false;
         var document = script.OwnerDocument;
         _runtime.WithActiveVm(() =>
         {
@@ -158,7 +157,6 @@ internal sealed class StarlingDynamicScriptRunner
                     new JsVm(_runtime).Run(chunk);
                 }
                 StarlingTelemetry.Counter("engine.script.dynamic.ok", 1);
-                ranOk = true;
             }
             catch (JsThrow ex)
             {
@@ -183,7 +181,8 @@ internal sealed class StarlingDynamicScriptRunner
             }
         });
 
-        FireEvent(script, ranOk ? "load" : "error");
+        // HTML §4.12.1.1: load follows the run even when the script threw.
+        FireEvent(script, "load");
     }
 
     private void FireEvent(Element script, string type)
