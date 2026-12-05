@@ -65,15 +65,15 @@ public sealed class CanvasGradient
 /// <summary>HTML §4.12.5.1.8: an image repeated as a fill or stroke style.</summary>
 public sealed class CanvasPattern
 {
-    internal CanvasPattern(DecodedImage image, bool repeatX, bool repeatY, bool originClean)
+    private readonly PixelLease<DecodedImage> _image;
+
+    internal CanvasPattern(PixelLease<DecodedImage> image, bool repeatX, bool repeatY, bool originClean)
     {
-        Image = image;
+        _image = image;
         RepeatX = repeatX;
         RepeatY = repeatY;
         OriginClean = originClean;
     }
-
-    internal DecodedImage Image { get; }
 
     internal bool RepeatX { get; }
 
@@ -94,8 +94,11 @@ public sealed class CanvasPattern
 
     // The pattern space is the image's natural size. A decoder may keep fewer
     // pixels than that, so the paint scales buffer pixels up to natural ones.
-    internal CanvasPaint ToPaint() => new CanvasPatternPaint(Image, RepeatX, RepeatY,
-        Transform.Multiply(new CanvasMatrix((double)Image.IntrinsicWidth / Image.Width, 0, 0, (double)Image.IntrinsicHeight / Image.Height, 0, 0)));
+    // A pattern whose realm is gone has no pixels and paints nothing.
+    internal CanvasPaint ToPaint() => _image.Pixels is { } image
+        ? new CanvasPatternPaint(image, RepeatX, RepeatY,
+            Transform.Multiply(new CanvasMatrix((double)image.IntrinsicWidth / image.Width, 0, 0, (double)image.IntrinsicHeight / image.Height, 0, 0)))
+        : new CanvasSolidPaint(CanvasColor.TransparentBlack);
 }
 
 /// <summary>A fill or stroke style: a color, a gradient or a pattern.</summary>
