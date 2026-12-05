@@ -172,7 +172,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
-        _moduleHost = new StarlingModuleHost(_baseUrl, (url, token) => _fetcher(url, CorsSettings.Anonymous, token), options.Http);
+        _moduleHost = new StarlingModuleHost(
+            _baseUrl, async (url, token) => (await _fetcher(url, CorsSettings.Anonymous, token).ConfigureAwait(false))?.Text, options.Http);
         _moduleLoader = new ModuleLoader(_runtime, _moduleHost);
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
@@ -408,7 +409,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     private static int s_scriptDumpSeq;
 
-    public void RunClassicScript(string source, string label, Element? element = null)
+    public void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         // Per-script span so `STARLING_DIAG_TRACE=1` reveals which inline tag
@@ -459,7 +460,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             // HTML §8.1.4.4 step 7: report the exception. A canceled error
             // event leaves nothing for the host to log.
-            if (!ErrorReporting.FireError(_runtime.Realm, ex.Value, ex))
+            var canceled = mutedErrors ? ErrorReporting.FireMutedError(_runtime.Realm) : ErrorReporting.FireError(_runtime.Realm, ex.Value, ex);
+            if (!canceled)
             {
                 throw new ScriptThrow(DescribeThrow(ex.Value), jsStack: ExtractJsStack(ex.Value), ex);
             }

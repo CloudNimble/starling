@@ -47,7 +47,7 @@ internal static class SubresourceFetch
 
         if (url.IsFile)
         {
-            return await ReadFileAsync(url, client.Url, ct).ConfigureAwait(false);
+            return await ReadFileAsync(url, client.Url, mode, ct).ConfigureAwait(false);
         }
 
         if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
@@ -89,12 +89,19 @@ internal static class SubresourceFetch
             new SubresourceBody(response.Value.Body, response.Value.ContentType, response.Value.Type != ResponseType.Opaque, response.Value.Url));
     }
 
-    private static async Task<Result<SubresourceBody, string>> ReadFileAsync(StarlingUrl url, StarlingUrl documentUrl, CancellationToken ct)
+    private static async Task<Result<SubresourceBody, string>> ReadFileAsync(StarlingUrl url, StarlingUrl documentUrl, CorsSettings mode, CancellationToken ct)
     {
         // Fetch §4.3 leaves file: to the implementation: only a page loaded from a file reads files.
         if (!documentUrl.IsFile)
         {
             return Result<SubresourceBody, string>.Err("A page that is not a local file cannot read local files.");
+        }
+
+        // A file: document has an opaque origin, so a CORS request for a file
+        // never passes. It fails before the file system is touched.
+        if (mode != CorsSettings.NoCors)
+        {
+            return Result<SubresourceBody, string>.Err("A CORS request for a local file always fails.");
         }
 
         var info = new FileInfo(url.ToFileSystemPath());
@@ -110,7 +117,6 @@ internal static class SubresourceFetch
 
         try
         {
-            // A file: document has an opaque origin, so CORS never passes for it.
             return Result<SubresourceBody, string>.Ok(
                 new SubresourceBody(await File.ReadAllBytesAsync(info.FullName, ct).ConfigureAwait(false), null, false, url));
         }
