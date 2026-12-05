@@ -313,6 +313,11 @@ public sealed partial class PageSession
         var target = KeyTarget(document);
         var down = key.Create("keydown");
         Dispatch(target, down);
+        if (key.Key == "Escape" && !down.DefaultPrevented)
+        {
+            HtmlPopover.CloseRequest(document);
+        }
+
         return (target, down.DefaultPrevented);
     }
 
@@ -369,6 +374,7 @@ public sealed partial class PageSession
             var down = pointer.Pointer("pointerdown", (short)pointer.Button, _heldButtons, BoundaryInit, null);
             Dispatch(target, down);
             _preventMouseEvents = down.DefaultPrevented;
+            HtmlPopover.LightDismiss(document, target, pointerDown: true);
         }
         else
         {
@@ -408,6 +414,7 @@ public sealed partial class PageSession
             if (last)
             {
                 Dispatch(target, pointer.Pointer("pointerup", (short)pointer.Button, 0, BoundaryInit, null));
+                HtmlPopover.LightDismiss(document, target, pointerDown: false);
             }
             else
             {

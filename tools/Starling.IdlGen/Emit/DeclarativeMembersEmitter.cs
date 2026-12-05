@@ -397,6 +397,8 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             ("HTMLInputElement" or "HTMLSelectElement" or "HTMLTextAreaElement", "autocomplete") => "m.Autocomplete(\"autocomplete\", \"autocomplete\");",
             ("HTMLOptionElement", "label") => "m.OptionLabel(\"label\", \"label\");",
             ("HTMLOptionElement", "value") => "m.OptionValue(\"value\", \"value\");",
+            // HTML §6.12.3: popoverTargetElement reflects popovertarget.
+            ("HTMLButtonElement" or "HTMLInputElement", "popoverTargetElement") => "m.ElementRef(\"popoverTargetElement\", \"popovertarget\");",
             // HTML §16.3.1: the legacy color members of Document reflect attributes of the body element.
             ("Document", "fgColor") => "m.BodyAttribute(\"fgColor\", \"text\");",
             ("Document", "linkColor") => "m.BodyAttribute(\"linkColor\", \"link\");",

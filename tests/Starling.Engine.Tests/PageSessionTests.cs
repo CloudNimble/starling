@@ -1051,6 +1051,46 @@ public sealed class PageSessionTests
         reload.Title.Should().Be("reload one.html");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss", "6.12.4")]
+    public async Task Escape_and_clicks_outside_dismiss_an_auto_popover()
+    {
+        using var files = new Pages();
+        var url = files.Write("popover.html", """
+            <button id=open popovertarget=p>open</button>
+            <div id=outside>outside</div>
+            <div id=p popover><span id=inside>inside</span></div>
+            <div id=m popover=manual>manual</div>
+            <p id=log></p>
+            <script>
+            document.getElementById('m').showPopover();
+            document.getElementById('p').addEventListener('toggle', function (e) {
+              var log = document.getElementById('log');
+              log.textContent += e.newState + ' ';
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.ClickAsync("#inside");
+        var keptOpen = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#outside");
+        await session.AdvanceAsync();
+        var afterOutside = (await session.QueryAsync("#p:popover-open")).Count;
+        await session.ClickAsync("#open");
+        await session.AdvanceAsync();
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+
+        (keptOpen, afterOutside).Should().Be((1, 0));
+        (await session.QueryAsync("#p:popover-open")).Should().BeEmpty();
+        (await session.QueryAsync("#m:popover-open")).Should().HaveCount(1);
+        (await session.QueryAsync("#log")).Single().Text.Trim().Should().Be("open closed open closed");
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-session-" + Guid.NewGuid());

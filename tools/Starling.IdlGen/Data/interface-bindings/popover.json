@@ -1,0 +1,12 @@
+{
+  "name": "Popover",
+  "interfaces": [],
+  "extensions": [
+    { "interface": "HTMLElement", "members": ["showPopover", "hidePopover", "togglePopover", "popover"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "HTMLElement.showPopover", "HTMLElement.hidePopover", "HTMLElement.togglePopover", "HTMLElement.popover"
+  ],
+  "notImplemented": []
+}

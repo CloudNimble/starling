@@ -17,7 +17,7 @@ public sealed class SelectorParser
         "placeholder-shown", "read-only", "read-write", "indeterminate", "default", "defined", "host",
         "any-link", "link", "visited", "local-link", "valid", "invalid", "user-valid", "user-invalid",
         "in-range", "out-of-range", "blank", "autofill", "fullscreen", "modal", "picture-in-picture",
-        "playing", "paused", "muted", "volume-locked", "current", "past", "future", "heading",
+        "playing", "paused", "muted", "volume-locked", "current", "past", "future", "heading", "popover-open",
     ], StringComparer.Ordinal);
 
     private static readonly FrozenSet<string> KnownFunctionalPseudoClasses = FrozenSet.ToFrozenSet(

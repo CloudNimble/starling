@@ -499,6 +499,10 @@ public class Element : Node
         if (attribute.Namespace is null && Namespace == HtmlNamespace)
         {
             HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
+            if (attribute.LocalName == "popover")
+            {
+                HtmlPopover.AttributeChanged(this, oldValue, ReferenceEquals(attribute.OwnerElement, this) ? attribute.Value : null);
+            }
         }
 
         AttributeChangedSteps(attribute);

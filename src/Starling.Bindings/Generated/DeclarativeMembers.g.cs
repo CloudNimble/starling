@@ -674,7 +674,8 @@ internal static class DeclarativeMembersGenerated
             m.Str("name", "name");
             m.Enumerated("type", "type", ["submit", "reset", "button"], "submit", "submit", "submit");
             m.Str("value", "value");
-            m.ElementRef("popoverTargetElement", "popovertargetelement");
+            m.ElementRef("popoverTargetElement", "popovertarget");
+            m.Enumerated("popoverTargetAction", "popovertargetaction", ["toggle", "show", "hide"], "toggle", "toggle", "toggle");
         }
 
         if (m.Interface("HTMLCanvasElement"))
@@ -998,7 +999,8 @@ internal static class DeclarativeMembersGenerated
             m.RenderedDimension("width", "width");
             m.Str("align", "align");
             m.Str("useMap", "usemap");
-            m.ElementRef("popoverTargetElement", "popovertargetelement");
+            m.ElementRef("popoverTargetElement", "popovertarget");
+            m.Enumerated("popoverTargetAction", "popovertargetaction", ["toggle", "show", "hide"], "toggle", "toggle", "toggle");
         }
 
         if (m.Interface("HTMLLIElement"))

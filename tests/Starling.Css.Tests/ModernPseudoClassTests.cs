@@ -120,6 +120,20 @@ public sealed class ModernPseudoClassTests
     }
 
     [TestMethod]
+    public void Popover_open_parses_strictly_and_skips_a_closed_popover()
+    {
+        var doc = new Document();
+        var div = doc.CreateElement("div");
+        div.SetAttribute("popover", "");
+        doc.AppendChild(div);
+
+        var list = SelectorParser.ParseDomSelectorList("[popover]:popover-open");
+
+        list.Selectors.Single().Specificity.Should().Be(new Specificity(0, 2, 0));
+        SelectorMatcher.Matches(list, div).Should().BeFalse();
+    }
+
+    [TestMethod]
     public void Required_and_optional_match_form_state()
     {
         var doc = new Document();

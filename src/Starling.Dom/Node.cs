@@ -1064,6 +1064,11 @@ public abstract class Node : EventTarget
         NextSibling = null;
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
+        if (OwnerDocument is { IsMovingNodes: false } popoverDocument)
+        {
+            HtmlPopover.Removed(this, popoverDocument);
+        }
+
         var removedAffectsLayout = !NeverRenders(this) && !NeverRenders(parent);
         parent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)

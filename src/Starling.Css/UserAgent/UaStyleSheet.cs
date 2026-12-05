@@ -80,6 +80,19 @@ public static class UaStyleSheet
           color: black;
         }
         [popover]:not(:popover-open):not(dialog[open]) { display: none; }
+        dialog:popover-open { display: block; }
+        [popover] {
+          position: fixed;
+          inset: 0;
+          width: fit-content;
+          height: fit-content;
+          margin: auto;
+          border: solid;
+          padding: 0.25em;
+          overflow: auto;
+          color: CanvasText;
+          background-color: Canvas;
+        }
         h1 { display: block; font-size: 2em; margin: 0.67em 0; font-weight: 700; }
         h2 { display: block; font-size: 1.5em; margin: 0.83em 0; font-weight: 700; }
         h3 { display: block; font-size: 1.17em; margin: 1em 0; font-weight: 700; }

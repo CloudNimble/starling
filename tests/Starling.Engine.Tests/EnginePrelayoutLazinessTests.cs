@@ -112,6 +112,31 @@ public sealed class EnginePrelayoutLazinessTests
     }
 
     [TestMethod]
+    public async Task Geometry_read_after_showing_a_popover_matches_popover_open_rules()
+    {
+        var html = """
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } #p:popover-open ~ .k { width: 50px; }</style></head>
+            <body><div id=p popover>p</div><div id=k class=k></div><p id='out'>?</p>
+            <script>
+                var p = document.getElementById('p');
+                var k = document.getElementById('k');
+                var widths = [k.getBoundingClientRect().width, p.getBoundingClientRect().width > 0];
+                p.showPopover();
+                widths.push(k.getBoundingClientRect().width, p.getBoundingClientRect().width > 0);
+                p.hidePopover();
+                widths.push(k.getBoundingClientRect().width);
+                document.getElementById('out').textContent = 'w=' + widths.join(',');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain("w=10,false,50,true,10");
+    }
+
+    [TestMethod]
     [DataRow("", "var s = document.createElement('style'); s.textContent = '.k { width: 50px; }'; document.head.appendChild(s);", 50, DisplayName = "style element inserted")]
     [DataRow("", "document.styleSheets[0].insertRule('.k { width: 50px; }', 1);", 50, DisplayName = "rule inserted")]
     [DataRow("<style id=extra>.k { width: 50px; }</style>", "document.getElementById('extra').remove();", 10, DisplayName = "style element removed")]
