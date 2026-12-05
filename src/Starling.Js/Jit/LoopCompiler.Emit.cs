@@ -26,6 +26,9 @@ internal sealed partial class LoopCompiler
 
         /// <summary>A Boolean in the depth's bool local.</summary>
         Bool,
+
+        /// <summary>An int32 Number other than -0 in the depth's int local.</summary>
+        Int32,
     }
 
     /// <summary>One operand-stack slot during emission. Its depth is its index
@@ -40,6 +43,7 @@ internal sealed partial class LoopCompiler
     private static readonly InLocal ValueEntry = new(LocalKind.Value);
     private static readonly InLocal NumberEntry = new(LocalKind.Number);
     private static readonly InLocal BoolEntry = new(LocalKind.Bool);
+    private static readonly InLocal IntEntry = new(LocalKind.Int32);
 
     private readonly List<Entry> _stack = [];
     private readonly List<JsValue> _closure = [];
@@ -48,6 +52,7 @@ internal sealed partial class LoopCompiler
     private readonly List<LocalBuilder> _valueLocals = [];
     private readonly List<LocalBuilder> _numberLocals = [];
     private readonly List<LocalBuilder> _boolLocals = [];
+    private readonly List<LocalBuilder> _intLocals = [];
     private readonly Dictionary<int, LocalBuilder> _freshCells = [];
     private readonly HashSet<int> _rawLoadedSlots = [];
     private readonly Dictionary<int, LocalBuilder> _slotLocals = [];
@@ -60,6 +65,7 @@ internal sealed partial class LoopCompiler
     private LocalBuilder _resume = null!;
     private LocalBuilder _arrayTemp = null!;
     private LocalBuilder _cellTemp = null!;
+    private LocalBuilder? _wideTemp;
     private Label _return;
 
     private CompiledLoopBody Emit()
@@ -307,10 +313,11 @@ internal sealed partial class LoopCompiler
 
             case Opcode.LoadLocal:
             case Opcode.LoadLocalChecked:
-                if (_promoted.TryGetValue(insn.A, out var loadsNumber))
+                var loadedKind = _promoted.GetValueOrDefault(insn.A, LocalKind.Value);
+                if (_promoted.ContainsKey(insn.A))
                 {
                     _il.Emit(OpCodes.Ldloc, _slotLocals[insn.A]);
-                    PushResult(loadsNumber ? LocalKind.Number : LocalKind.Value);
+                    PushResult(loadedKind);
                 }
                 else
                 {
@@ -321,14 +328,14 @@ internal sealed partial class LoopCompiler
                 }
 
                 // A Number is never the uninitialized-binding sentinel.
-                if (insn.Op == Opcode.LoadLocalChecked && !loadsNumber)
+                if (insn.Op == Opcode.LoadLocalChecked && loadedKind == LocalKind.Value)
                 {
                     EmitTdzCheck(ValueLocal(top + 1), insn);
                 }
 
                 break;
-            case Opcode.StoreLocal when _promoted.TryGetValue(insn.A, out var storesNumber):
-                if (!storesNumber)
+            case Opcode.StoreLocal when _promoted.TryGetValue(insn.A, out var storedKind):
+                if (storedKind == LocalKind.Value)
                 {
                     EmitLoadValue(top);
                     _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
@@ -343,7 +350,23 @@ internal sealed partial class LoopCompiler
                 }
 
                 EmitNumberCheck(_stack[top], top, ColdExit([.. _stack], insn.Ip));
-                EmitLoadDouble(_stack[top], top);
+                if (storedKind == LocalKind.Number)
+                {
+                    EmitLoadDouble(_stack[top], top);
+                }
+                else if (IsInt32(_stack[top]))
+                {
+                    EmitLoadInt32(_stack[top], top);
+                }
+                else
+                {
+                    EmitLoadDouble(_stack[top], top);
+                    _il.Emit(OpCodes.Ldloca, Local(LocalKind.Int32, top));
+                    _il.Emit(OpCodes.Call, JitMembers.IsInt32);
+                    _il.Emit(OpCodes.Brfalse, ColdExit([.. _stack], ~insn.Ip));
+                    _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, top));
+                }
+
                 _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
                 _stack.RemoveAt(top);
                 break;
@@ -553,6 +576,7 @@ internal sealed partial class LoopCompiler
         {
             LocalKind.Value => (_valueLocals, typeof(JsValue)),
             LocalKind.Number => (_numberLocals, typeof(double)),
+            LocalKind.Int32 => (_intLocals, typeof(int)),
             _ => (_boolLocals, typeof(bool)),
         };
         while (list.Count <= depth)
@@ -569,6 +593,7 @@ internal sealed partial class LoopCompiler
     {
         LocalKind.Value => ValueEntry,
         LocalKind.Number => NumberEntry,
+        LocalKind.Int32 => IntEntry,
         _ => BoolEntry,
     };
 
@@ -682,6 +707,11 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldloc, Local(LocalKind.Number, depth));
                 _il.Emit(OpCodes.Call, JitMembers.NumberValue);
                 break;
+            case InLocal { Kind: LocalKind.Int32 }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
+                _il.Emit(OpCodes.Conv_R8);
+                _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+                break;
             case InLocal:
                 _il.Emit(OpCodes.Ldloc, Local(LocalKind.Bool, depth));
                 _il.Emit(OpCodes.Call, JitMembers.BooleanValue);
@@ -728,11 +758,24 @@ internal sealed partial class LoopCompiler
     }
 
     private static bool IsNumber(Entry entry)
-        => entry is InLocal { Kind: LocalKind.Number } || (entry is Known k && k.Value.IsNumber);
+        => entry is InLocal { Kind: LocalKind.Number or LocalKind.Int32 } || (entry is Known k && k.Value.IsNumber);
 
     /// <summary>True when the slot may hold a Number at run time.</summary>
     private static bool CanBeNumber(Entry entry)
-        => entry is InLocal { Kind: LocalKind.Value or LocalKind.Number } || (entry is Known k && k.Value.IsNumber);
+        => entry is InLocal { Kind: LocalKind.Value or LocalKind.Number or LocalKind.Int32 } || (entry is Known k && k.Value.IsNumber);
+
+    /// <summary>The slot's representation for <see cref="ResultKind"/>: a
+    /// constant counts as an int32 when int32 arithmetic is allowed.</summary>
+    private LocalKind KindOf(Entry entry) => entry switch
+    {
+        InLocal { Kind: LocalKind.Bool } => LocalKind.Value,
+        InLocal local => local.Kind,
+        Known known => KindOf(known.Value, _allowInt32),
+        _ => LocalKind.Value,
+    };
+
+    /// <summary>True when the slot holds an int32 that int arithmetic may use.</summary>
+    private bool IsInt32(Entry entry) => KindOf(entry) == LocalKind.Int32;
 
     /// <summary>Adds the slow path of an operator as cold code that rejoins at
     /// <paramref name="done"/>, when some operand needed a run-time Number check.</summary>
@@ -778,6 +821,10 @@ internal sealed partial class LoopCompiler
             case InLocal { Kind: LocalKind.Number }:
                 _il.Emit(OpCodes.Ldloc, Local(LocalKind.Number, depth));
                 break;
+            case InLocal { Kind: LocalKind.Int32 }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
+                _il.Emit(OpCodes.Conv_R8);
+                break;
             case InLocal { Kind: LocalKind.Value }:
                 _il.Emit(OpCodes.Ldloca, ValueLocal(depth));
                 _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
@@ -796,6 +843,12 @@ internal sealed partial class LoopCompiler
         if (entry is Known known)
         {
             _il.Emit(OpCodes.Ldc_I4, JitOps.ToInt32(known.Value.AsNumber));
+            return;
+        }
+
+        if (entry is InLocal { Kind: LocalKind.Int32 })
+        {
+            _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
             return;
         }
 
@@ -843,9 +896,9 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Br, _return);
     }
 
-    /// <summary>Loads the promoted locals from the frame. Returns to the
-    /// interpreter at the header, before any work, when the frame's locals
-    /// have escaped or a Number-typed slot holds another value.</summary>
+    /// <summary>Loads the promoted locals from the frame. Returns the
+    /// complement of the header, before any work, when the frame's locals
+    /// have escaped or a slot holds a value its representation cannot hold.</summary>
     private void EmitLoadPromotedLocals()
     {
         var bail = _il.DefineLabel();
@@ -853,36 +906,48 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Ldarg, ArgFrame);
         _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocalsEscaped);
         _il.Emit(OpCodes.Brtrue, bail);
-        foreach (var (slot, isNumber) in _promoted)
+        foreach (var (slot, kind) in _promoted)
         {
-            var local = _il.DeclareLocal(isNumber ? typeof(double) : typeof(JsValue));
+            var local = _il.DeclareLocal(kind switch
+            {
+                LocalKind.Number => typeof(double),
+                LocalKind.Int32 => typeof(int),
+                _ => typeof(JsValue),
+            });
             _slotLocals.Add(slot, local);
             _il.Emit(OpCodes.Ldloc, _locals);
             _il.Emit(OpCodes.Ldc_I4, slot);
-            if (isNumber)
-            {
-                _il.Emit(OpCodes.Ldelema, typeof(JsValue));
-                _il.Emit(OpCodes.Dup);
-                _il.Emit(OpCodes.Ldfld, JitMembers.ValueKind);
-                _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
-                var isNumberLabel = _il.DefineLabel();
-                _il.Emit(OpCodes.Beq, isNumberLabel);
-                _il.Emit(OpCodes.Pop);
-                _il.Emit(OpCodes.Br, bail);
-                _il.MarkLabel(isNumberLabel);
-                _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
-            }
-            else
+            if (kind == LocalKind.Value)
             {
                 _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                _il.Emit(OpCodes.Stloc, local);
+                continue;
             }
 
-            _il.Emit(OpCodes.Stloc, local);
+            _il.Emit(OpCodes.Ldelema, typeof(JsValue));
+            _il.Emit(OpCodes.Dup);
+            _il.Emit(OpCodes.Ldfld, JitMembers.ValueKind);
+            _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+            var isNumberLabel = _il.DefineLabel();
+            _il.Emit(OpCodes.Beq, isNumberLabel);
+            _il.Emit(OpCodes.Pop);
+            _il.Emit(OpCodes.Br, bail);
+            _il.MarkLabel(isNumberLabel);
+            _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+            if (kind == LocalKind.Number)
+            {
+                _il.Emit(OpCodes.Stloc, local);
+                continue;
+            }
+
+            _il.Emit(OpCodes.Ldloca, local);
+            _il.Emit(OpCodes.Call, JitMembers.IsInt32);
+            _il.Emit(OpCodes.Brfalse, bail);
         }
 
         _il.Emit(OpCodes.Br, start);
         _il.MarkLabel(bail);
-        _il.Emit(OpCodes.Ldc_I4, _header);
+        _il.Emit(OpCodes.Ldc_I4, ~_header);
         _il.Emit(OpCodes.Stloc, _resume);
         _il.Emit(OpCodes.Br, _return);
         _il.MarkLabel(start);
@@ -892,7 +957,7 @@ internal sealed partial class LoopCompiler
     /// frame's slots. The others still hold the values loaded at entry.</summary>
     private void EmitWriteBackPromotedLocals()
     {
-        foreach (var (slot, isNumber) in _promoted)
+        foreach (var (slot, kind) in _promoted)
         {
             if (!_storedPromotedSlots.Contains(slot))
             {
@@ -902,7 +967,12 @@ internal sealed partial class LoopCompiler
             _il.Emit(OpCodes.Ldloc, _locals);
             _il.Emit(OpCodes.Ldc_I4, slot);
             _il.Emit(OpCodes.Ldloc, _slotLocals[slot]);
-            if (isNumber)
+            if (kind == LocalKind.Int32)
+            {
+                _il.Emit(OpCodes.Conv_R8);
+            }
+
+            if (kind != LocalKind.Value)
             {
                 _il.Emit(OpCodes.Call, JitMembers.NumberValue);
             }
@@ -1030,6 +1100,11 @@ internal sealed partial class LoopCompiler
                 _il.Emit(OpCodes.Ldloc, Local(LocalKind.Number, depth));
                 _il.Emit(OpCodes.Call, JitMembers.Truthy);
                 break;
+            case InLocal { Kind: LocalKind.Int32 }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
+                _il.Emit(OpCodes.Ldc_I4_0);
+                _il.Emit(OpCodes.Cgt_Un);
+                break;
             default:
                 _il.Emit(OpCodes.Ldloc, Local(LocalKind.Bool, depth));
                 break;
@@ -1043,6 +1118,13 @@ internal sealed partial class LoopCompiler
         var d = _stack.Count - 2;
         var a = _stack[d];
         var b = _stack[d + 1];
+        if (ResultKind(Opcode.Add, KindOf(a), KindOf(b)) == LocalKind.Int32)
+        {
+            EmitInt32Arithmetic(insn, d);
+            ReplaceTop(2, LocalKind.Int32);
+            return;
+        }
+
         if (IsNumber(a) && IsNumber(b))
         {
             EmitLoadDouble(a, d);
@@ -1091,6 +1173,14 @@ internal sealed partial class LoopCompiler
         var d = _stack.Count - 2;
         var a = _stack[d];
         var b = _stack[d + 1];
+        var kind = ResultKind(insn.Op, KindOf(a), KindOf(b));
+        if (kind == LocalKind.Int32 && insn.Op is Opcode.Sub or Opcode.Mul or Opcode.Mod)
+        {
+            EmitInt32Arithmetic(insn, d);
+            ReplaceTop(2, LocalKind.Int32);
+            return;
+        }
+
         var entries = _stack.ToArray();
         if (CanBeNumber(a) && CanBeNumber(b))
         {
@@ -1099,18 +1189,115 @@ internal sealed partial class LoopCompiler
             EmitNumberCheck(a, d, slow);
             EmitNumberCheck(b, d + 1, slow);
             EmitNumberBinary(insn.Op, a, b, d);
-            _il.Emit(OpCodes.Stloc, Local(LocalKind.Number, d));
+            _il.Emit(OpCodes.Stloc, Local(kind, d));
             _il.MarkLabel(done);
-            AddSlowPath(slow, done, NeedsCheck(a) || NeedsCheck(b), () => EmitArithmeticSlow(insn, entries, 2));
+            AddSlowPath(slow, done, NeedsCheck(a) || NeedsCheck(b), () => EmitArithmeticSlow(insn, entries, 2, kind));
         }
         else
         {
-            EmitArithmeticSlow(insn, entries, 2);
+            EmitArithmeticSlow(insn, entries, 2, kind);
         }
 
         _stack.RemoveRange(d, 2);
-        _stack.Add(NumberEntry);
+        _stack.Add(EntryOf(kind));
     }
+
+    /// <summary>Pushes the int32 result of Add, Sub, Mul, Mod, Inc or Dec on
+    /// the int32 slots from depth <paramref name="d"/>. A result that is not
+    /// an int32, or is -0, leaves through a cold exit that runs the
+    /// instruction in the interpreter and recompiles the loop with doubles.</summary>
+    private void EmitInt32Arithmetic(Insn insn, int d)
+    {
+        var deopt = _il.DefineLabel();
+        Entry[] entries = [.. _stack];
+        _cold.Add(() =>
+        {
+            _il.MarkLabel(deopt);
+            EmitExit(entries, ~insn.Ip);
+        });
+
+        var a = _stack[d];
+        switch (insn.Op)
+        {
+            case Opcode.Inc:
+            case Opcode.Dec:
+                EmitLoadInt32(a, d);
+                _il.Emit(OpCodes.Ldc_I4, insn.Op == Opcode.Inc ? int.MaxValue : int.MinValue);
+                _il.Emit(OpCodes.Beq, deopt);
+                EmitLoadInt32(a, d);
+                _il.Emit(OpCodes.Ldc_I4_1);
+                _il.Emit(insn.Op == Opcode.Inc ? OpCodes.Add : OpCodes.Sub);
+                return;
+            case Opcode.Mod:
+                EmitInt32Remainder(_stack[d + 1], d, deopt);
+                return;
+        }
+
+        var b = _stack[d + 1];
+        var wide = WideTemp();
+        EmitLoadInt32(a, d);
+        _il.Emit(OpCodes.Conv_I8);
+        EmitLoadInt32(b, d + 1);
+        _il.Emit(OpCodes.Conv_I8);
+        _il.Emit(insn.Op switch { Opcode.Add => OpCodes.Add, Opcode.Sub => OpCodes.Sub, _ => OpCodes.Mul });
+        _il.Emit(OpCodes.Stloc, wide);
+        _il.Emit(OpCodes.Ldloc, wide);
+        _il.Emit(OpCodes.Ldloc, wide);
+        _il.Emit(OpCodes.Conv_I4);
+        _il.Emit(OpCodes.Conv_I8);
+        _il.Emit(OpCodes.Bne_Un, deopt);
+        if (insn.Op == Opcode.Mul)
+        {
+            // A zero product of a negative operand is -0.
+            var nonZero = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, wide);
+            _il.Emit(OpCodes.Brtrue, nonZero);
+            EmitLoadInt32(a, d);
+            EmitLoadInt32(b, d + 1);
+            _il.Emit(OpCodes.Or);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Blt, deopt);
+            _il.MarkLabel(nonZero);
+        }
+
+        _il.Emit(OpCodes.Ldloc, wide);
+        _il.Emit(OpCodes.Conv_I4);
+    }
+
+    /// <summary>Pushes the int32 slot at <paramref name="d"/> modulo
+    /// <paramref name="divisor"/>. A divisor that is not positive, and a
+    /// remainder of zero from a negative dividend (-0), deoptimize.</summary>
+    private void EmitInt32Remainder(Entry divisor, int d, Label deopt)
+    {
+        var dividend = _stack[d];
+        var negative = _il.DefineLabel();
+        var done = _il.DefineLabel();
+        if (divisor is not Known known || known.Value.AsNumber <= 0)
+        {
+            EmitLoadInt32(divisor, d + 1);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Ble, deopt);
+        }
+
+        EmitLoadInt32(dividend, d);
+        _il.Emit(OpCodes.Ldc_I4_0);
+        _il.Emit(OpCodes.Blt, negative);
+        EmitLoadInt32(dividend, d);
+        EmitLoadInt32(divisor, d + 1);
+        _il.Emit(OpCodes.Rem_Un);
+        _il.Emit(OpCodes.Br, done);
+        _il.MarkLabel(negative);
+        EmitLoadInt32(dividend, d);
+        EmitLoadInt32(divisor, d + 1);
+        _il.Emit(OpCodes.Rem);
+        _il.Emit(OpCodes.Dup);
+        _il.Emit(OpCodes.Brtrue, done);
+        _il.Emit(OpCodes.Pop);
+        _il.Emit(OpCodes.Br, deopt);
+        _il.MarkLabel(done);
+    }
+
+    private LocalBuilder WideTemp() => _wideTemp ??= _il.DeclareLocal(typeof(long));
 
     /// <summary>Pushes the double result of a binary operator on two Numbers
     /// at depths <paramref name="d"/> and <paramref name="d"/> + 1.</summary>
@@ -1151,7 +1338,6 @@ internal sealed partial class LoopCompiler
                 EmitLoadInt32(a, d);
                 EmitLoadInt32(b, d + 1);
                 _il.Emit(op switch { Opcode.BitOr => OpCodes.Or, Opcode.BitAnd => OpCodes.And, _ => OpCodes.Xor });
-                _il.Emit(OpCodes.Conv_R8);
                 break;
             case Opcode.Shl:
             case Opcode.Shr:
@@ -1164,9 +1350,9 @@ internal sealed partial class LoopCompiler
                 if (op == Opcode.Ushr)
                 {
                     _il.Emit(OpCodes.Conv_R_Un);
+                    _il.Emit(OpCodes.Conv_R8);
                 }
 
-                _il.Emit(OpCodes.Conv_R8);
                 break;
             default:
                 throw new InvalidOperationException($"{op} is not a binary numeric operator");
@@ -1177,8 +1363,16 @@ internal sealed partial class LoopCompiler
     {
         var d = _stack.Count - 1;
         var v = _stack[d];
-        if (v is InLocal { Kind: LocalKind.Number } && insn.Op is Opcode.UnaryPlus or Opcode.ToNumeric)
+        if (IsNumber(v) && insn.Op is Opcode.UnaryPlus or Opcode.ToNumeric)
         {
+            return;
+        }
+
+        var kind = ResultKind(insn.Op, KindOf(v), LocalKind.Value);
+        if (kind == LocalKind.Int32 && insn.Op is Opcode.Inc or Opcode.Dec)
+        {
+            EmitInt32Arithmetic(insn, d);
+            ReplaceTop(1, LocalKind.Int32);
             return;
         }
 
@@ -1193,7 +1387,6 @@ internal sealed partial class LoopCompiler
                 case Opcode.BitNot:
                     EmitLoadInt32(v, d);
                     _il.Emit(OpCodes.Not);
-                    _il.Emit(OpCodes.Conv_R8);
                     break;
                 default:
                     EmitLoadDouble(v, d);
@@ -1210,22 +1403,23 @@ internal sealed partial class LoopCompiler
                     break;
             }
 
-            _il.Emit(OpCodes.Stloc, Local(LocalKind.Number, d));
+            _il.Emit(OpCodes.Stloc, Local(kind, d));
             _il.MarkLabel(done);
-            AddSlowPath(slow, done, NeedsCheck(v), () => EmitArithmeticSlow(insn, entries, 1));
+            AddSlowPath(slow, done, NeedsCheck(v), () => EmitArithmeticSlow(insn, entries, 1, kind));
         }
         else
         {
-            EmitArithmeticSlow(insn, entries, 1);
+            EmitArithmeticSlow(insn, entries, 1, kind);
         }
 
-        _stack[d] = NumberEntry;
+        _stack[d] = EntryOf(kind);
     }
 
     /// <summary>Runs a numeric operator through the interpreter and leaves its
-    /// result in the double local of the result depth. A BigInt result exits
-    /// after the instruction.</summary>
-    private void EmitArithmeticSlow(Insn insn, Entry[] entries, int arity)
+    /// result in the result depth's local of <paramref name="kind"/>, Number
+    /// or Int32 (for bitwise results). A BigInt result exits after the
+    /// instruction.</summary>
+    private void EmitArithmeticSlow(Insn insn, Entry[] entries, int arity, LocalKind kind)
     {
         var d = entries.Length - arity;
         StoreIp(insn.Next);
@@ -1247,7 +1441,12 @@ internal sealed partial class LoopCompiler
         _il.Emit(OpCodes.Bne_Un, ColdExit(exitEntries, insn.Next));
         _il.Emit(OpCodes.Ldloca, ValueLocal(d));
         _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
-        _il.Emit(OpCodes.Stloc, Local(LocalKind.Number, d));
+        if (kind == LocalKind.Int32)
+        {
+            _il.Emit(OpCodes.Conv_I4);
+        }
+
+        _il.Emit(OpCodes.Stloc, Local(kind, d));
     }
 
     private void EmitToStringValue(Insn insn)
@@ -1297,6 +1496,34 @@ internal sealed partial class LoopCompiler
         var d = _stack.Count - 2;
         var a = _stack[d];
         var b = _stack[d + 1];
+        if (IsInt32(a) && IsInt32(b))
+        {
+            EmitLoadInt32(a, d);
+            EmitLoadInt32(b, d + 1);
+            switch (insn.Op)
+            {
+                case Opcode.Lt:
+                    _il.Emit(OpCodes.Clt);
+                    break;
+                case Opcode.Gt:
+                    _il.Emit(OpCodes.Cgt);
+                    break;
+                case Opcode.LtEq:
+                    _il.Emit(OpCodes.Cgt);
+                    _il.Emit(OpCodes.Ldc_I4_0);
+                    _il.Emit(OpCodes.Ceq);
+                    break;
+                default:
+                    _il.Emit(OpCodes.Clt);
+                    _il.Emit(OpCodes.Ldc_I4_0);
+                    _il.Emit(OpCodes.Ceq);
+                    break;
+            }
+
+            ReplaceTop(2, LocalKind.Bool);
+            return;
+        }
+
         var entries = _stack.ToArray();
         if (CanBeNumber(a) && CanBeNumber(b))
         {
@@ -1359,7 +1586,13 @@ internal sealed partial class LoopCompiler
         var d = _stack.Count - 2;
         var a = _stack[d];
         var b = _stack[d + 1];
-        if (IsNumber(a) && IsNumber(b))
+        if (IsInt32(a) && IsInt32(b))
+        {
+            EmitLoadInt32(a, d);
+            EmitLoadInt32(b, d + 1);
+            _il.Emit(OpCodes.Ceq);
+        }
+        else if (IsNumber(a) && IsNumber(b))
         {
             EmitLoadDouble(a, d);
             EmitLoadDouble(b, d + 1);

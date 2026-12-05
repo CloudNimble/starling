@@ -26,6 +26,15 @@ internal static class JitOps
         return d > -2147483649.0 && d < 2147483648.0 ? (int)d : int.MinValue;
     }
 
+    /// <summary>Whether <paramref name="d"/> is an int32 other than -0, which
+    /// an int local holds without loss.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsInt32(double d, out int value)
+    {
+        value = Truncate(d);
+        return value == d && (value != 0 || !double.IsNegative(d));
+    }
+
     /// <summary>§7.1.6 ToInt32. A double in the int32 range truncates
     /// directly; NaN, infinities and the rest take the full modulo path.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

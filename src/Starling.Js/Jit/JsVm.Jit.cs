@@ -80,6 +80,18 @@ public sealed partial class JsVm
             throw;
         }
 
+        if (resume < 0)
+        {
+            // Compile again for the values seen now, with wider representations.
+            resume = ~resume;
+            if (region.Typing > LocalTyping.Values)
+            {
+                region.Typing--;
+            }
+
+            region.Tier = LoopTier.Interpreted;
+        }
+
         ip = resume;
         sp = frame.Sp;
         maxSp = frame.MaxSp;
@@ -108,7 +120,7 @@ public sealed partial class JsVm
             if (RuntimeFeature.IsDynamicCodeCompiled && region.Compilations < JitRegion.MaxCompilations)
             {
                 region.Compilations++;
-                body = LoopCompiler.TryCompile(chunk, header, end, entrySp, MaxStack, liveLocals, out _);
+                body = LoopCompiler.TryCompile(chunk, header, end, entrySp, MaxStack, liveLocals, region.Typing, out _);
             }
         }
 

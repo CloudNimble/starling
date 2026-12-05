@@ -412,6 +412,29 @@ public class BaselineJitTests
     }
 
     [TestMethod]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-numeric-types-number-multiply", "6.1.6.1.4 Number::multiply")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-numeric-types-number-remainder", "6.1.6.1.6 Number::remainder")]
+    public void Int32_locals_overflow_and_produce_negative_zero_as_the_interpreter_does()
+    {
+        var result = AssertSameUnderJit("""
+            function grow(n) { var x = 2147483640; for (var i = 0; i < n; i++) { x = x + 3; } return x; }
+            function shrink(n) { var x = -2147483640; for (var i = 0; i < n; i++) { x = x - 3; } return x; }
+            function times(n) { var x = 1; for (var i = 0; i < n; i++) { x = x * 7; } return x; }
+            function inc(n) { var x = 2147483645; for (var i = 0; i < n; i++) { x++; } return x; }
+            function dec(n) { var x = -2147483645; for (var i = 0; i < n; i++) { x--; } return x; }
+            function mulZero(n) { var r = '', z = 0; for (var i = 0; i < n; i++) { z = (i - 2) * 0; r += 1 / z + ','; } return r; }
+            function modZero(n) { var r = '', m = 0; for (var i = 0; i < n; i++) { m = (i - 3) % 3; r += 1 / m + ','; } return r; }
+            function modSigns(n) { var r = ''; for (var i = -n; i < n; i++) { r += i % 4 + ':' + i % -4 + ':' + i % 0 + ':' + 1 / (i % 4) + ','; } return r; }
+            function poly(v, n) { var x = v, r = ''; for (var i = 0; i < n; i++) { x = x + 1; r += x + ','; } return r; }
+            var parts = [grow(10), shrink(10), times(15), inc(10), dec(10), mulZero(5), modZero(7), modSigns(6)];
+            for (var k = 0; k < 6; k++) { parts.push(poly(k === 2 ? 1.5 : k === 4 ? 'a' : k, 3)); }
+            var result = parts.join('|');
+            """);
+        result.Should().StartWith("2147483670|-2147483670|4747561509943|2147483655|-2147483655|-Infinity,-Infinity,Infinity,Infinity,Infinity,|");
+        result.Should().EndWith("|2.5,3.5,4.5,|4,5,6,|a1,a11,a111,|6,7,8,");
+    }
+
+    [TestMethod]
     public void Default_tier_compiles_a_hot_loop_with_the_same_result()
     {
         const string source = """

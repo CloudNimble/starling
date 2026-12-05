@@ -6,9 +6,27 @@ namespace Starling.Js.Jit;
 
 /// <summary>Runs a compiled loop region from its header. Returns the bytecode
 /// offset where the interpreter resumes, after writing the live operand stack
-/// to <see cref="CallFrame.Stack"/> and <see cref="CallFrame.Sp"/>.
+/// to <see cref="CallFrame.Stack"/> and <see cref="CallFrame.Sp"/>. The
+/// complement (<c>~offset</c>) of the offset means the code met a value its
+/// representations cannot hold, such as a local whose type changed since
+/// compilation or an int32 result out of range.
 /// <paramref name="backEdges"/> receives the number of loop back-edges taken.</summary>
 internal delegate int CompiledLoopBody(JsVm vm, CallFrame frame, ref int backEdges);
+
+/// <summary>How narrowly a region's compiled code represents values. A failed
+/// assumption recompiles the region one level lower.</summary>
+internal enum LocalTyping
+{
+    /// <summary>Promoted locals are JsValues.</summary>
+    Values = 0,
+
+    /// <summary>A promoted local that held a Number at compilation is a double.</summary>
+    Doubles,
+
+    /// <summary>A promoted local that held an int32 is an int, and arithmetic
+    /// on int32 values stays int32 until it overflows or yields -0.</summary>
+    Int32,
+}
 
 /// <summary>How a loop region runs.</summary>
 internal abstract class LoopTier
@@ -39,9 +57,10 @@ internal sealed class CompiledLoop(CompiledLoopBody body, int entrySp, int end) 
 /// <summary>A loop of a chunk, keyed by its header offset (the back-edge target).</summary>
 internal sealed class JitRegion(int header)
 {
-    /// <summary>Compiles a region at most this often; a later back-edge to the
-    /// same header past <see cref="CompiledLoop.End"/> recompiles it wider.</summary>
-    public const int MaxCompilations = 3;
+    /// <summary>Compiles a region at most this often. A later back-edge to the
+    /// same header past <see cref="CompiledLoop.End"/> recompiles it wider, and
+    /// a failed assumption recompiles it with a lower <see cref="Typing"/>.</summary>
+    public const int MaxCompilations = 6;
 
     /// <summary>Consecutive entries that took no back-edge before the region
     /// stops entering compiled code.</summary>
@@ -55,6 +74,8 @@ internal sealed class JitRegion(int header)
     public int BackEdges { get; set; }
 
     public int Compilations { get; set; }
+
+    public LocalTyping Typing { get; set; } = LocalTyping.Int32;
 
     /// <summary>Entries into compiled code, for diagnostics and tests.</summary>
     public int Entries { get; set; }
