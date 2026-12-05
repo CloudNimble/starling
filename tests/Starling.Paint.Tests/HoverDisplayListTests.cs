@@ -85,6 +85,26 @@ public sealed class HoverDisplayListTests
             "passing styleOverride: null (or a no-op callback) must reproduce the baseline display list");
     }
 
+    [TestMethod]
+    public void Identity_override_renders_the_same_pixels_as_no_override()
+    {
+        const int W = 320, H = 240;
+        var doc = HtmlParser.Parse(
+            "<body style=\"margin:0;background:#101018\">" +
+            "<p style=\"color:#fff;font-size:18px\">hello there world</p>" +
+            "<div style=\"opacity:0.7;position:absolute;left:40px;top:80px;width:120px;height:80px;" +
+            "background:#cc3344;transform:rotate(10deg)\">box text here</div></body>");
+        var root = new Painter().LayoutDocument(doc, new Starling.Layout.Size(W, H), defaultFontSize: 16f);
+        var viewport = new Starling.Layout.Rect(0, 0, W, H);
+        using var backend = new Backend.ImageSharpBackend(FontResolver.Default, webFonts: null);
+
+        using var baseline = backend.Render(new DisplayListBuilder().Build(root), viewport);
+        using var identity = backend.Render(new DisplayListBuilder().Build(root, styleOverride: b => b.Style), viewport);
+
+        identity.Rgba.SequenceEqual(baseline.Rgba).Should().BeTrue(
+            "an override that returns each box's own style must not change the render");
+    }
+
     private static IEnumerable<CssColor> TextColors(PaintList list)
     {
         foreach (var item in list.Items)

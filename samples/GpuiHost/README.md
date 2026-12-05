@@ -7,7 +7,7 @@ A Rust [gpui](https://crates.io/crates/gpui) 0.2.2 window that shows one page th
 Run these from the repository root. You need the .NET SDK, Rust and Xcode.
 
 ```bash
-dotnet publish src/Starling.Native -c Release -r osx-arm64 -p:TreatWarningsAsErrors=false -o samples/GpuiHost/lib
+dotnet publish src/Starling.Native -c Release -r osx-arm64 -o samples/GpuiHost/lib
 ```
 
 ```bash

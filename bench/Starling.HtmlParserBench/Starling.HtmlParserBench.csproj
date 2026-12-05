@@ -6,7 +6,7 @@
     Kept as its OWN project, separate from bench/Starling.Bench, on purpose
     (same reasoning as Starling.JsEngineBench): it needs only
     Starling.Html + Starling.Dom + AngleSharp (+ the AngleSharp backend adapter),
-    so it builds and runs without dragging in the paint/compositor benches and
+    so it builds and runs without dragging in the paint benches and
     needs no Six Labors license. AngleSharp is pure-managed, so referencing it
     does not affect the managed-first interop policy. See
     bench/README.md for run instructions.

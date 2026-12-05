@@ -39,7 +39,7 @@ public sealed class OtlpHttpReceiverTests
             health.Should().Contain("\"metricsIngested\":1");
 
             var offenders = await client.GetStringAsync("/api/top-offenders?window=3600");
-            offenders.Should().Contain("paint.gpu.readback");
+            offenders.Should().Contain("paint.raster.command_record");
 
             var resources = await client.GetStringAsync("/api/resources?window=3600");
             resources.Should().Contain("cpuUtilization");
@@ -101,7 +101,7 @@ public sealed class OtlpHttpReceiverTests
                             {
                                 new Span
                                 {
-                                    Name = "paint.gpu.readback",
+                                    Name = "paint.raster.command_record",
                                     TraceId = ByteString.CopyFrom(new byte[16]),
                                     SpanId = ByteString.CopyFrom(new byte[8]),
                                     StartTimeUnixNano = start,

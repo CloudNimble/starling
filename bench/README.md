@@ -26,10 +26,9 @@ directory. A new run overwrites reports with the same name. Copy the baseline
 aside before measuring a change. Add `--job dry` for a one-shot smoke run,
 not a timing result.
 
-GPU paint is frozen. `RasterBench`, `CompositorBench`, `WebGpuFrameBench`,
-`animtrace`, and replay raster/compositor modes use WebGPU paths that are not
-supported checks for the CPU renderer. Select a benchmark class rather than
-running every class in `Starling.Bench`.
+`RasterBench`, `animtrace`, and replay raster mode use the opt-in ImageSharp
+WebGPU rasterizer, which is not a supported check for the CPU renderer. Select
+a benchmark class rather than running every class in `Starling.Bench`.
 
 ## Frame replay
 
@@ -39,7 +38,7 @@ Measure layout without GPU raster:
 dotnet run -c Release --project bench/Starling.Bench -- replay flex-status --no-raster
 ```
 
-Pages: `flex-status`, `list`, `nginx`, `compositor-demo`. Use `--frames N` and
+Pages: `flex-status`, `list`, `nginx`, `spinner-status`. Use `--frames N` and
 `--warmup N` to set run length. Layout defaults to incremental. Use `--full`
 for a full rebuild, or `--incremental` to select the default explicitly.
 

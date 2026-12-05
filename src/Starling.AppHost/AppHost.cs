@@ -3,7 +3,7 @@
 // Run with:
 //
 //     aspire run                         # defaults: --imagesharp (CPU)
-//     aspire run -- --imagesharp-gpu     # frozen WebGPU paint backend
+//     aspire run -- --imagesharp-gpu     # opt-in WebGPU paint backend
 //
 // Runtime-selection flags (everything after `aspire run --` lands in args) are
 // parsed here and forwarded to the headless resource:

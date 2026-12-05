@@ -4,10 +4,7 @@ namespace Starling.Paint.DisplayList;
 
 /// <summary>
 /// Painted-extent (page-coord AABB) of a single <see cref="DisplayItem"/>, in the
-/// item's own local space before any enclosing transform. Shared by the
-/// LayerTreeBuilder's layer-bounds union and the per-tile content hash
-/// (<see cref="DisplayListContentHash"/>) so both reason about an item's coverage
-/// identically. Shadow bounds already include the blur /
+/// item's own local space before any enclosing transform. Shadow bounds already include the blur /
 /// spread / offset halo; text bounds cover the glyph run ascent + a small
 /// descent. Bracket items (Push/Pop Transform/Clip) have no paint extent and
 /// return false.

@@ -7,7 +7,7 @@ A macOS AppKit app that shows one page drawn by the Starling engine. It calls th
 Run these from the repository root.
 
 ```bash
-dotnet publish src/Starling.Native -c Release -r osx-arm64 -p:TreatWarningsAsErrors=false -o samples/SwiftHost/bin
+dotnet publish src/Starling.Native -c Release -r osx-arm64 -o samples/SwiftHost/bin
 ```
 
 ```bash

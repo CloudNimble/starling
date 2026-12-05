@@ -9,7 +9,7 @@ For cancellation checks, a loopback server receives the navigation request and h
 ## Build and run on macOS arm64
 
 ```bash
-dotnet publish src/Starling.Native -c Release -r osx-arm64 -p:TreatWarningsAsErrors=false -o samples/NativeHost/bin
+dotnet publish src/Starling.Native -c Release -r osx-arm64 -o samples/NativeHost/bin
 ```
 
 ```bash
@@ -20,8 +20,6 @@ clang -O2 -o samples/NativeHost/bin/nativehost samples/NativeHost/main.c
 mkdir -p samples/NativeHost/bin/frames && samples/NativeHost/bin/nativehost samples/NativeHost/bin/libStarling.Native.dylib "file://$PWD/samples/NativeHost/page.html" samples/NativeHost/bin/frames
 ```
 
-`TreatWarningsAsErrors=false` lets the publish finish with the two IL3000 warnings from the frozen GPU loader in `Starling.Paint`.
-
 ## Deploy the library
 
-Put `libwasmtime.dylib` in the same folder as `libStarling.Native.dylib`. The engine loads it for every page that runs scripts. The other `.dylib` files in the publish folder serve the frozen GPU path and are not needed.
+Put `libwasmtime.dylib` in the same folder as `libStarling.Native.dylib`. The engine loads it for every page that runs scripts. The other `.dylib` files in the publish folder serve the opt-in ImageSharp WebGPU rasterizer and are not needed for CPU paint.

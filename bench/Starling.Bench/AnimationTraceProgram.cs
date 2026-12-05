@@ -19,8 +19,8 @@ namespace Starling.Bench;
 ///
 /// Lays the animation page out with <see cref="ImageSharpTextMeasurer"/>
 /// so layout produces <c>ImageSharpShapedRun</c>s that the backend can reuse
-/// at paint time. Rebuilds the whole frame each tick and rasters through the frozen
-/// WebGPU backend. If <c>shaped_rebuilt</c> dominates, paint-time reshaping is
+/// at paint time. Rebuilds the whole frame each tick and rasters through the
+/// opt-in WebGPU backend. If <c>shaped_rebuilt</c> dominates, paint-time reshaping is
 /// real and the page is on the heavy path; if <c>shaped_reused</c> dominates,
 /// the reshape suspicion is wrong and the cost lives upstream (relayout/raster).
 /// </summary>

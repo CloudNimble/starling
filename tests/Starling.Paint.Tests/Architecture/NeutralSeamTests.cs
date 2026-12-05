@@ -7,28 +7,17 @@ namespace Starling.Paint.Tests.Architecture;
 
 /// <summary>
 /// Guards the renderer-neutral seam: the contract types in
-/// <c>Starling.Paint.Backend</c>, <c>.Compositor</c> and <c>.DisplayList</c> —
+/// <c>Starling.Paint.Backend</c> and <c>.DisplayList</c> —
 /// everything a non-ImageSharp backend (e.g. Vello) must implement against —
 /// must not expose any SixLabors type in their member signatures. The ImageSharp
 /// <i>adapter</i> implementations (types whose name starts with "ImageSharp") are
 /// exempt; they are allowed to use SixLabors freely behind the seam.
-/// <para>
-/// <see cref="KnownGpuLeaks"/> is the shrinking allow-list of leaks that the GPU
-/// texture/device-context steps still have to remove. It must reach empty.
-/// </para>
 /// </summary>
 [TestClass]
 public sealed class NeutralSeamTests
 {
-    // Allow-list of remaining SixLabors leaks on the seam (Type.Member => SixLaborsType).
-    // Shrinks to empty as the GPU steps land. DUMP MODE: leave empty to print actuals.
-    private static readonly HashSet<string> KnownGpuLeaks = new(StringComparer.Ordinal)
-    {
-        // Empty: the renderer-neutral seam exposes no SixLabors type.
-    };
-
     [TestMethod]
-    public void Seam_types_expose_no_SixLabors_except_known_gpu_leaks()
+    public void Seam_types_expose_no_SixLabors_types()
     {
         var asm = typeof(IPaintBackend).Assembly;
         var leaks = new SortedSet<string>(StringComparer.Ordinal);
@@ -76,16 +65,13 @@ public sealed class NeutralSeamTests
             }
         }
 
-        var unexpected = leaks.Except(KnownGpuLeaks).ToList();
-        var stale = KnownGpuLeaks.Except(leaks).ToList();
-        unexpected.Should().BeEmpty("the neutral seam must not gain new SixLabors leaks");
-        stale.Should().BeEmpty("remove allow-list entries once the leak is gone");
+        leaks.Should().BeEmpty("the neutral seam must not expose SixLabors types");
     }
 
     /// <summary>
     /// The renderer-neutral contract a second backend implements/consumes: the
-    /// scene records (DisplayList namespace), the backend/compositor interfaces,
-    /// and the two GPU hand-off DTOs. Adapter-internal helper classes (caches,
+    /// scene records (DisplayList namespace) and the backend interfaces.
+    /// Adapter-internal helper classes (caches,
     /// offscreen layers) are NOT contract — they live behind the seam.
     /// </summary>
     private static bool IsContractType(Type t)
@@ -101,11 +87,7 @@ public sealed class NeutralSeamTests
         }
 
         return t.Namespace == "Starling.Paint.DisplayList"
-            || (t.Namespace == "Starling.Paint.Backend" && !t.IsNested
-                && (t.IsInterface
-                    || t.Name.StartsWith("GpuPaint", StringComparison.Ordinal)
-                    || t.Name == "PaintTextureFormat"))
-            || (t.Namespace == "Starling.Paint.Compositor" && t.IsInterface);
+            || (t.Namespace == "Starling.Paint.Backend" && !t.IsNested && t.IsInterface);
     }
 
     private static void Record(SortedSet<string> leaks, Type owner, string member, Type t)

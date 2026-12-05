@@ -1,17 +1,11 @@
 namespace Starling.Layout.Compositor;
 
 /// <summary>
-/// Why a box was tagged as a layer candidate during layout. Each set bit names
-/// a CSS condition that establishes a stacking context (or otherwise forces the
-/// box onto its own compositor layer). The bits OR together: a single box can
-/// satisfy several conditions at once (e.g. a <c>position: fixed</c> box with
+/// Why a box establishes a stacking context. Each set bit names one CSS
+/// condition. The bits OR together: a <c>position: fixed</c> box with
 /// <c>opacity: 0.5</c> carries both <see cref="Fixed"/> and
-/// <see cref="OpacityLessThanOne"/>).
-/// <para>
-/// This enum is pure layout-tree metadata. It does not create layers or change
-/// paint; a later compositor work package consumes it to split paint into
-/// per-layer slices.
-/// </para>
+/// <see cref="OpacityLessThanOne"/>. Any non-<see cref="None"/> value makes
+/// the box a stacking context for paint order.
 /// </summary>
 [System.Flags]
 public enum LayerHint
@@ -21,7 +15,7 @@ public enum LayerHint
     /// <summary>Positioned box with an explicit <c>z-index</c> (≠ <c>auto</c>).</summary>
     Promoted = 1 << 0,
 
-    /// <summary><c>will-change</c> names a compositing-triggering property.</summary>
+    /// <summary><c>will-change</c> names a property that establishes a stacking context.</summary>
     WillChange = 1 << 1,
 
     /// <summary><c>position: fixed</c>.</summary>

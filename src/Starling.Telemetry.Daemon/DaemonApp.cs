@@ -128,7 +128,7 @@ internal static class DaemonApp
             Results.Json(analyzer.Resources(Window(window, 60)), DaemonJson.Options));
         app.MapGet("/api/correlate", (string? span, int? window) =>
             string.IsNullOrWhiteSpace(span)
-                ? Results.BadRequest("query param 'span' is required, e.g. /api/correlate?span=paint.gpu.readback")
+                ? Results.BadRequest("query param 'span' is required, e.g. /api/correlate?span=paint.display_list")
                 : Results.Json(analyzer.Correlate(span, Window(window, 30)), DaemonJson.Options));
     }
 

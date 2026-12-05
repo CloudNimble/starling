@@ -8,22 +8,41 @@ using Starling.Spec;
 namespace Starling.Layout.Tests.StackingContexts;
 
 /// <summary>
-/// Integration-level tests: lay out a real document and walk it with
-/// <see cref="LayerCandidates.EnumerateLayerCandidates"/> to confirm the
-/// box-tree carries the expected <see cref="LayerHint"/> bits.
+/// Lays out a real document and checks which boxes in the tree carry
+/// <see cref="LayerHint"/> bits, the stacking-context metadata that paint order
+/// reads.
 /// </summary>
 [TestClass]
-public sealed class LayerCandidatesTests
+public sealed class StackingHintTreeTests
 {
+    private readonly record struct Candidate(Box.Box Box, LayerHint Hints);
+
     private static BlockBox Layout(string html)
         => new LayoutEngine(new StyleEngine())
             .LayoutDocument(HtmlParser.Parse(html), new Size(800, 600));
 
-    private static List<LayerCandidate> Candidates(string html)
-        => LayerCandidates.EnumerateLayerCandidates(Layout(html)).ToList();
+    private static List<Candidate> Candidates(string html)
+    {
+        var found = new List<Candidate>();
+        Collect(Layout(html), found);
+        return found;
+    }
 
-    /// <summary>Candidates that are not the implicit root element box.</summary>
-    private static List<LayerCandidate> NonRootCandidates(string html)
+    private static void Collect(Box.Box box, List<Candidate> found)
+    {
+        if (box.Hints != LayerHint.None)
+        {
+            found.Add(new Candidate(box, box.Hints));
+        }
+
+        foreach (var child in box.Children)
+        {
+            Collect(child, found);
+        }
+    }
+
+    /// <summary>Hinted boxes other than the root element box.</summary>
+    private static List<Candidate> NonRootCandidates(string html)
         => Candidates(html).Where(c => !c.Hints.HasFlag(LayerHint.Root)).ToList();
 
     [TestMethod]
@@ -118,6 +137,15 @@ public sealed class LayerCandidatesTests
     {
         NonRootCandidates("""<body><div style="transform:scale(2)">x</div></body>""")
             .Should().Contain(c => c.Hints.HasFlag(LayerHint.Transform3D));
+    }
+
+    [TestMethod]
+    [Spec("css-filter-effects-2", "https://drafts.fxtf.org/filter-effects-2/#BackdropFilterProperty", section: "6")]
+    public void Backdrop_filter_box_records_a_backdrop_filter_candidate()
+    {
+        NonRootCandidates("""<body><div style="backdrop-filter:blur(8px)">x</div></body>""")
+            .Should().ContainSingle()
+            .Which.Hints.Should().HaveFlag(LayerHint.BackdropFilter);
     }
 
     [TestMethod]

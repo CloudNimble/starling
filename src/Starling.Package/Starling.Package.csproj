@@ -29,8 +29,6 @@
     <PackageReference Include="SixLabors.Fonts" />
     <PackageReference Include="SixLabors.ImageSharp.Drawing" />
     <PackageReference Include="SixLabors.ImageSharp.Drawing.WebGPU" />
-    <PackageReference Include="Silk.NET.WebGPU" />
-    <PackageReference Include="Silk.NET.WebGPU.Extensions.WGPU" />
     <PackageReference Include="Wasmtime" />
     <PackageReference Include="AngleSharp" />
   </ItemGroup>

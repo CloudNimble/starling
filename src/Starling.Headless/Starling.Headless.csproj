@@ -27,10 +27,6 @@
     <PublishReadyToRun Condition="'$(PublishReadyToRun)' == ''">true</PublishReadyToRun>
   </PropertyGroup>
   <PropertyGroup Condition="'$(PublishAot)' == 'true'">
-    <!-- Silk.NET.Core's default native-library resolver reads assembly file
-         paths, which the native compiler reports as single-file hazards. The
-         code is in the package, so it can only be reported, not fixed here. -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL3000;IL3002</WarningsNotAsErrors>
     <!-- Native debug symbols are several times the size of the executable. -->
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>

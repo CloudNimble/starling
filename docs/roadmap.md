@@ -23,6 +23,6 @@ The v1 goal is comparable functionality to Cloudflare Kitesurf for these uses. T
 
 ## Boundaries
 
-- CPU paint is the supported path. GPU paint and compositing remain frozen because the current native WebGPU bindings are incompatible. Resuming that work needs compatible bindings and runtime verification.
+- CPU paint is the supported path. Starling has no GPU compositor. The ImageSharp WebGPU rasterizer remains an opt-in backend (`STARLING_PAINT_BACKEND=imagesharp-webgpu`).
 - A desktop browser shell and multi-process sandboxing are outside v1.
 - Fix engine and spec gaps needed by these use cases. Tests and their spec attributes record behavior, rather than milestone completion percentages.

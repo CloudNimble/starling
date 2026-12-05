@@ -197,6 +197,7 @@ Packages:
 - `SixLabors.ImageSharp.Drawing`
 - `SixLabors.ImageSharp.Drawing.WebGPU`
 - `SixLabors.Fonts`
+- `SixLabors.PolygonClipper`
 
 License: Six Labors Split License, Version 1.0, plus any commercial terms that
 apply to your use.
@@ -205,6 +206,120 @@ The current paint path directly references these packages. Release builds
 require a valid Six Labors license key. The repo ships an assembly-scoped
 community key in `sixlabors.lic`. It is valid only for the `Starling.Paint` and
 `Starling.Package` assemblies.
+
+## wgpu-native
+
+Files: `runtimes/<rid>/native/libwgpu_native.{dylib,so}` and `wgpu_native.dll`,
+shipped inside `SixLabors.ImageSharp.Drawing.WebGPU`. The opt-in
+`imagesharp-webgpu` paint backend loads them.
+
+Source: TBD. The binary is built from the `gfx-rs` wgpu project.
+
+License: TBD. The package carries no license file for the native binary.
+
+## DirectX Shader Compiler
+
+Files: `runtimes/win-*/native/dxcompiler.dll` and `dxil.dll`, shipped inside
+`SixLabors.ImageSharp.Drawing.WebGPU` for Windows.
+
+Source: TBD.
+
+License: TBD. The package carries no license file for these binaries.
+
+## Silk.NET
+
+Packages:
+
+- `Silk.NET.Core`
+- `Silk.NET.GLFW`
+- `Silk.NET.Maths`
+- `Silk.NET.SDL`
+- `Silk.NET.Windowing.Common`
+- `Silk.NET.Windowing.Glfw`
+- `Silk.NET.Windowing.Sdl`
+
+Source: <https://github.com/dotnet/Silk.NET>
+
+License: MIT.
+
+`SixLabors.ImageSharp.Drawing.WebGPU` brings these in at runtime.
+
+## GLFW
+
+Package: `Ultz.Native.GLFW`, which ships `libglfw.3.dylib` and the other
+platform builds.
+
+Source: <https://github.com/glfw/glfw>
+
+License: Zlib.
+
+`Silk.NET.Windowing.Glfw` brings it in.
+
+## SDL2
+
+Package: `Ultz.Native.SDL`, which ships `libSDL2-2.0.dylib` and the other
+platform builds.
+
+Source: <https://github.com/libsdl-org/SDL>
+
+License: Zlib.
+
+`Silk.NET.Windowing.Sdl` brings it in.
+
+## Wasmtime
+
+Package: `Wasmtime`, which ships `libwasmtime.dylib` and the other platform
+builds. `Starling.Bindings` uses it for WebAssembly.
+
+Source: <https://github.com/bytecodealliance/wasmtime-dotnet>
+
+License: Apache-2.0 WITH LLVM-exception.
+
+## AngleSharp
+
+Package: `AngleSharp`. `Starling.Html.AngleSharp` uses it as the alternative
+HTML parser.
+
+Source: <https://github.com/AngleSharp/AngleSharp>
+
+Copyright 2013-2026, AngleSharp.
+
+License: MIT.
+
+## OpenTelemetry .NET
+
+Packages: `OpenTelemetry` and its `Api`, `Extensions.Hosting`,
+`Exporter.OpenTelemetryProtocol`, `Instrumentation.Http` and
+`Instrumentation.Runtime` packages. `Starling.Telemetry` and the headless tool
+use them.
+
+Source: <https://github.com/open-telemetry/opentelemetry-dotnet> and
+<https://github.com/open-telemetry/opentelemetry-dotnet-contrib>
+
+Copyright The OpenTelemetry Authors.
+
+License: Apache-2.0.
+
+## Model Context Protocol C# SDK
+
+Packages: `ModelContextProtocol`, `ModelContextProtocol.Core` and
+`ModelContextProtocol.AspNetCore`. `Starling.Mcp` uses them.
+
+Source: <https://github.com/modelcontextprotocol/csharp-sdk>
+
+© Model Context Protocol a Series of LF Projects, LLC.
+
+License: Apache-2.0.
+
+## Microsoft .NET Packages
+
+Packages: `Microsoft.Extensions.*` (configuration, dependency injection,
+logging, AI abstractions and dependency model), `Microsoft.DotNet.PlatformAbstractions`
+and `System.IO.Hashing`.
+
+© Microsoft Corporation. All rights reserved.
+
+License: MIT.
 
 ## Geist Fonts
 

@@ -25,7 +25,6 @@ internal static class GitHubStyleSmoke
         layoutSpans.Print();
 
         Measure("Render_GitHubHome_HtmlToDisplayList", bench.Render_GitHubHome_HtmlToDisplayList);
-        Measure("Render_GitHubHome_GpuTextureCompositor", bench.Render_GitHubHome_GpuTextureCompositor);
         return 0;
     }
 

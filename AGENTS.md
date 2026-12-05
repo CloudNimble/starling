@@ -5,7 +5,7 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 ## Scope and ownership
 
 - Keep the engine independent of desktop frameworks. Hosts use `PageSession` and own their event loops.
-- Use CPU paint. GPU paint and compositing are frozen. Do not build new features on that path.
+- Use CPU paint, the supported path. The ImageSharp WebGPU rasterizer remains an opt-in backend through `STARLING_PAINT_BACKEND=imagesharp-webgpu`. Do not build new features on it. There is no layered GPU compositor.
 - Keep parallel work on separate files. Do not change branches underneath another agent in a shared checkout.
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the Contributor License Agreement, generated-code disclosure and third-party notices.
 - Keep docs about current behavior and next steps. Git history holds past milestones and investigations.
@@ -24,7 +24,7 @@ Starling is an embeddable .NET web engine. Use [the roadmap](docs/roadmap.md) fo
 
 - Confine new engine `[LibraryImport]` and `[DllImport]` declarations to `Starling.Codecs`, which owns platform image decoding.
 - Keep other engine modules free of direct P/Invoke. `Starling.Net` uses .NET HTTP and crypto APIs, with certificate trust checked against the bundled roots.
-- The frozen GPU code in `Starling.Paint` uses unsafe blocks and native graphics libraries. It is not a precedent for new interop.
+- `Starling.Paint` reaches native graphics code only through the ImageSharp WebGPU package, which loads wgpu-native for the opt-in backend. It is not a precedent for new interop.
 - Keep the engine independent of Aspire and telemetry-daemon host plumbing.
 
 ## C# rules

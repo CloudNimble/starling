@@ -17,7 +17,7 @@ internal enum PaintBackendKind
 /// <para>
 /// The default is the ImageSharp.Drawing CPU rasterizer (equivalent to
 /// <c>STARLING_PAINT_BACKEND=imagesharp</c>). The WebGPU target
-/// (<c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>) is frozen and opt-in only.
+/// (<c>STARLING_PAINT_BACKEND=imagesharp-webgpu</c>) is opt-in.
 /// Any other non-empty value is rejected loudly rather than silently falling
 /// back, so a typo in an Aspire manifest or CI matrix surfaces immediately.
 /// </para>

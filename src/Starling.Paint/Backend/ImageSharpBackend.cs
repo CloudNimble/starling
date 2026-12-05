@@ -16,7 +16,6 @@ using Starling.Css.Values;
 using Starling.Paint.Gradients;
 using Starling.Layout.Text;
 using Starling.Paint.DisplayList;
-using Starling.Paint.Interop;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -50,7 +49,7 @@ namespace Starling.Paint.Backend;
 /// the first registered family when nothing matches.
 /// </para>
 /// </remarks>
-internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePaintBackend
+internal sealed partial class ImageSharpBackend : IPaintBackend
 {
     private readonly IResampler _resampler = KnownResamplers.Bicubic;
 
@@ -86,16 +85,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         => Render(list, new LayoutRect(0, 0, viewport.Width, viewport.Height), scale);
 
     public RenderedBitmap Render(PaintList list, LayoutRect viewport, float scale = 1.0f)
-        => Render(list, viewport, scale, opaqueBackground: true);
-
-    /// <summary>
-    /// Renders <paramref name="list"/> over a transparent canvas when
-    /// <paramref name="opaqueBackground"/> is false — used by the compositor to
-    /// rasterize a layer's slice into its own bitmap so unpainted regions stay
-    /// see-through for alpha-over compositing. The default (true) clears to
-    /// opaque white, the behavior every other caller relies on.
-    /// </summary>
-    public RenderedBitmap Render(PaintList list, LayoutRect viewport, float scale, bool opaqueBackground)
     {
         ArgumentNullException.ThrowIfNull(list);
         if (viewport.Width <= 0 || viewport.Height <= 0)
@@ -129,161 +118,12 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         }
 
         return _useWebGpu
-            ? RenderWebGpu(list, width, height, scale, viewportTransform, opaqueBackground)
-            : RenderCpu(list, width, height, scale, viewportTransform, opaqueBackground);
+            ? RenderWebGpu(list, width, height, scale, viewportTransform)
+            : RenderCpu(list, width, height, scale, viewportTransform);
     }
 
     /// <summary>Device pixels covering <paramref name="length"/> CSS pixels at <paramref name="scale"/>, rounded up.</summary>
     internal static int DeviceExtent(double length, float scale) => (int)Math.Ceiling(length * scale);
-
-    public RenderedBitmap RenderSmallBitmap(PaintList list, LayoutRect viewport, float scale, bool opaqueBackground)
-    {
-        ArgumentNullException.ThrowIfNull(list);
-        var width = (int)Math.Ceiling(viewport.Width * scale);
-        var height = (int)Math.Ceiling(viewport.Height * scale);
-        var viewportTransform = Matrix2D.Translate(-viewport.X, -viewport.Y);
-        // Always the CPU rasterizer: for the small surfaces the compositor
-        // routes here, the WebGPU canvas's per-flush scheduling readback
-        // costs more than rastering the pixels.
-        return RenderCpu(list, width, height, scale, viewportTransform, opaqueBackground);
-    }
-
-    public RenderedBitmap RenderFiltered(PaintList list, LayoutRect viewport, float scale,
-        IReadOnlyList<FilterFunction> filters)
-    {
-        var unfiltered = Render(list, viewport, scale, opaqueBackground: false);
-        if (filters.Count == 0)
-        {
-            return unfiltered;
-        }
-
-        // Wrap the straight-RGBA pixels (no copy), run the chain at device
-        // resolution, then read the result back out. ApplyFilterChain may return
-        // a rebuilt image (drop-shadow) — the wrapper stays owned by the using,
-        // the rebuilt result is disposed after readback.
-        using var layer = SixLabors.ImageSharp.Image.LoadPixelData<Rgba32>(unfiltered.Rgba, unfiltered.Width, unfiltered.Height);
-        var filtered = ApplyFilterChain(layer, filters, scale);
-        try
-        {
-            var rgba = new byte[filtered.Width * filtered.Height * 4];
-            filtered.CopyPixelDataTo(rgba);
-            return new RenderedBitmap(filtered.Width, filtered.Height, rgba);
-        }
-        finally
-        {
-            if (!ReferenceEquals(filtered, layer))
-            {
-                filtered.Dispose();
-            }
-        }
-    }
-
-    public RenderedBitmap FilterBitmap(RenderedBitmap source, IReadOnlyList<FilterFunction> filters, float scale)
-    {
-        if (filters.Count == 0)
-        {
-            return source;
-        }
-
-        // Same shape as RenderFiltered's tail: wrap the straight-RGBA pixels
-        // (no copy), run the chain at device resolution, read the result out.
-        using var layer = SixLabors.ImageSharp.Image.LoadPixelData<Rgba32>(source.Rgba, source.Width, source.Height);
-        var filtered = ApplyFilterChain(layer, filters, scale);
-        try
-        {
-            var rgba = new byte[filtered.Width * filtered.Height * 4];
-            filtered.CopyPixelDataTo(rgba);
-            return new RenderedBitmap(filtered.Width, filtered.Height, rgba);
-        }
-        finally
-        {
-            if (!ReferenceEquals(filtered, layer))
-            {
-                filtered.Dispose();
-            }
-        }
-    }
-
-    public GpuPaintTexture RenderTexture(
-        PaintList list,
-        LayoutRect viewport,
-        float scale,
-        bool opaqueBackground,
-        GpuPaintDevice device)
-    {
-        ArgumentNullException.ThrowIfNull(list);
-
-        if (!_useWebGpu)
-        {
-            throw new InvalidOperationException("GPU texture rendering requires the ImageSharp WebGPU paint backend.");
-        }
-
-        if (viewport.Width <= 0 || viewport.Height <= 0)
-        {
-            throw new ArgumentException("Viewport must have positive dimensions.", nameof(viewport));
-        }
-
-        if (!(scale > 0.0f))
-        {
-            throw new ArgumentException("Scale must be positive.", nameof(scale));
-        }
-
-        var width = (int)Math.Ceiling(viewport.Width * scale);
-        var height = (int)Math.Ceiling(viewport.Height * scale);
-        if (width > MaxWebGpuTextureDimension || height > MaxWebGpuTextureDimension)
-        {
-            ThrowWebGpuTargetOversized(width, height);
-        }
-
-        var viewportTransform = Matrix2D.Translate(-viewport.X, -viewport.Y);
-        Activity.Current?.SetTag("raster.width", width);
-        Activity.Current?.SetTag("raster.height", height);
-        Activity.Current?.SetTag("raster.scale", scale);
-        Activity.Current?.SetTag("raster.items", list.Items.Count);
-
-        EnsureWebGpuAvailable();
-
-        WebGPURenderTarget? target = null;
-        try
-        {
-            using (StarlingTelemetry.Span("paint", "raster.context_init"))
-            {
-                ImageSharpGpuContext.GetOrCreate(device).ThrowIfDisposed();
-            }
-
-            using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
-            {
-                target = ImageSharpGpuContext.GetOrCreate(device).CreateRenderTarget(WebGPUTextureFormat.Rgba8Unorm, width, height);
-            }
-
-            using var pendingImageSources = new DisposableBag();
-
-            DrawingCanvas canvas;
-            using (StarlingTelemetry.Span("paint", "raster.command_record"))
-            {
-                canvas = target.CreateCanvas();
-                using (canvas)
-                {
-                    ReplayList(canvas, list, width, height, scale, viewportTransform,
-                        clearWhite: opaqueBackground, pendingImageSources, flush: true);
-                }
-            }
-
-            var owned = new ImageSharpGpuTexture(target);
-            target = null;
-            return new GpuPaintTexture(
-                owned.TextureHandle,
-                owned.TextureViewHandle,
-                owned.Width,
-                owned.Height,
-                PaintTextureFormat.Rgba8Unorm,
-                owned);
-        }
-        finally
-        {
-            target?.Dispose();
-        }
-    }
 
     // 8192 is WebGPU's guaranteed minimum maxTextureDimension2D. Larger
     // surfaces can fail texture creation on constrained adapters, and wgpu's
@@ -313,9 +153,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
                 $"WebGPU paint backend requested via STARLING_PAINT_BACKEND=imagesharp-webgpu, " +
                 $"but WebGPUEnvironment.ProbeAvailability returned {probe}. " +
                 Environment.NewLine + Environment.NewLine +
-                "Native loader trail (Starling.Paint.Interop.WgpuNativeLoader):" + Environment.NewLine +
-                "  " + WgpuNativeLoader.Diagnose() +
-                Environment.NewLine + Environment.NewLine +
                 "Common causes: the wgpu-native library was not copied into the runtime layout " +
                 "(check runtimes/<rid>/native/libwgpu_native.{dylib,so} in the app bundle), " +
                 "no compatible GPU adapter is visible to the process, or a sandbox blocks " +
@@ -324,7 +161,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         }
     }
 
-    private RenderedBitmap RenderCpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform, bool opaqueBackground = true)
+    private RenderedBitmap RenderCpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
     {
         using (StarlingTelemetry.Span("paint", "raster.context_init"))
         {
@@ -335,7 +172,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
         Image<Rgba32> image;
         using (StarlingTelemetry.Span("paint", "raster.surface_alloc"))
         {
-            image = new Image<Rgba32>(width, height, opaqueBackground ? new Rgba32(255, 255, 255, 255) : new Rgba32(0, 0, 0, 0));
+            image = new Image<Rgba32>(width, height, new Rgba32(255, 255, 255, 255));
         }
 
         using (image)
@@ -381,9 +218,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
     // GPU path: WebGPURenderTarget allocates an offscreen surface and exposes
     // the same DrawingCanvas API as the CPU path, so display-list replay stays
     // shared. The target starts transparent, so clear it to opaque white to
-    // match the CPU image allocation (skipped when opaqueBackground is false so
-    // compositor layer slices keep a see-through background).
-    private RenderedBitmap RenderWebGpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform, bool opaqueBackground = true)
+    // match the CPU image allocation.
+    private RenderedBitmap RenderWebGpu(PaintList list, int width, int height, float scale, Matrix2D viewportTransform)
     {
         EnsureWebGpuAvailable();
 
@@ -411,7 +247,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
                 // Without it, readback races the (un)submitted command buffer and
                 // returns the initial clear color.
                 ReplayList(canvas, list, width, height, scale, viewportTransform,
-                    clearWhite: opaqueBackground, pendingImageSources, flush: true);
+                    clearWhite: true, pendingImageSources, flush: true);
             }
 
             byte[] pixels;
@@ -797,10 +633,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
             // which a recording DrawingCanvas cannot read back mid-replay. The
             // flat CPU path handles it via the segmented replay in
             // ReplayListCpuSegmented; here (offscreen groups and the WebGPU
-            // canvas path) it is skipped — on the compositor paths the effect
-            // rides the layer instead (CompositorLayer.BackdropFilters): the
-            // blend stage snapshots the composited backdrop and filters it, so
-            // a tile raster correctly paints nothing for this item.
+            // canvas path) it is skipped.
             case DrawBackdropFilter:
                 break;
         }
@@ -3506,11 +3339,11 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
 
         // Render the bracketed items into a transparent offscreen layer whose
         // local origin is the padded bounds' top-left. The current canvas
-        // transform (viewport/tile translate + any enclosing CSS transform) is
+        // transform (viewport translate + any enclosing CSS transform) is
         // deliberately NOT composed in: canvas.DrawImage maps the blit's
         // destRect through that transform already, so baking it into the layer
-        // would apply it twice — visible as a shifted/cropped group on the
-        // tiled compositor path, whose per-tile viewport origin is non-zero.
+        // would apply it twice — visible as a shifted/cropped group whenever
+        // the viewport origin is non-zero.
         // (Rendering the group upright also matches the spec's order: filter
         // in local space, then the ancestor transform maps the result.)
         var layerViewportTransform = Matrix2D.Translate(-bounds.X - window.X / (double)scale, -bounds.Y - window.Y / (double)scale);
@@ -3542,8 +3375,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
 
     /// <summary>
     /// Page-space AABB union of the items in [start, end) seeded with the
-    /// filter group's border box, tracking nested transform brackets the same
-    /// way the layer-bounds union does.
+    /// filter group's border box, tracking nested transform brackets.
     /// </summary>
     private static LayoutRect UnionGroupBounds(IReadOnlyList<DisplayItem> items, int start, int end, LayoutRect seed)
     {
@@ -3798,8 +3630,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend, IGpuTexturePain
     /// with the matrices they were recorded with.
     /// <para>
     /// v1 simplifications: the snapshot reads the FLATTENED canvas painted so
-    /// far (no isolation/backdrop-root grouping for overlapping promoted
-    /// layers — which matches what this CPU path can see); ancestor clips do
+    /// far (no isolation/backdrop-root grouping); ancestor clips do
     /// not crop the patch (it is clipped to the element's own border box
     /// only); the WebGPU canvas path skips backdrop-filter entirely.
     /// </para>

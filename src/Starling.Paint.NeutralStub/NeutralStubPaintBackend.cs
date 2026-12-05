@@ -12,11 +12,9 @@ namespace Starling.Paint.NeutralStub;
 /// A minimal paint backend written entirely against the renderer-neutral seam —
 /// no SixLabors type appears here. It walks the neutral <see cref="DisplayList"/>
 /// and fills solid rectangles into a raw RGBA bitmap, proving the display-list
-/// contract is consumable without any drawing library. The GPU path returns a
-/// neutral <see cref="GpuPaintTexture"/> (null handles — proof only, not a real
-/// compositor texture).
+/// contract is consumable without any drawing library.
 /// </summary>
-internal sealed class NeutralStubPaintBackend : IGpuTexturePaintBackend
+internal sealed class NeutralStubPaintBackend : IPaintBackend
 {
     public string Name => "neutral-stub";
 
@@ -36,17 +34,6 @@ internal sealed class NeutralStubPaintBackend : IGpuTexturePaintBackend
         }
 
         return new RenderedBitmap(w, h, rgba);
-    }
-
-    public GpuPaintTexture RenderTexture(
-        PaintList list, Rect viewport, float scale, bool opaqueBackground, GpuPaintDevice device)
-    {
-        int w = Math.Max(1, (int)Math.Ceiling(viewport.Width * scale));
-        int h = Math.Max(1, (int)Math.Ceiling(viewport.Height * scale));
-        // A real GPU backend would upload to device.Device / device.Queue; the
-        // stub returns a neutral texture with null handles to demonstrate the
-        // GpuPaintDevice -> GpuPaintTexture contract carries no backend type.
-        return new GpuPaintTexture(0, 0, w, h, PaintTextureFormat.Rgba8Unorm, NoopDisposable.Instance);
     }
 
     private static void FillSolid(byte[] rgba, int w, int h, Rect bounds, Rect viewport, float scale, CssColor color)

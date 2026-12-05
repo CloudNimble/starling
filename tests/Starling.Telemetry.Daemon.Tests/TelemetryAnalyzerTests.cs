@@ -17,16 +17,16 @@ public sealed class TelemetryAnalyzerTests
         var store = new TelemetryIngestStore();
         var now = DateTime.UtcNow;
         store.IngestSpans([
-            Span("paint.gpu.readback", now, 20),
-            Span("paint.gpu.readback", now, 20),
-            Span("paint.gpu.readback", now, 20),
+            Span("paint.raster.command_record", now, 20),
+            Span("paint.raster.command_record", now, 20),
+            Span("paint.raster.command_record", now, 20),
             Span("layout.relayout", now, 5),
             Span("layout.relayout", now, 5),
         ]);
 
         var offenders = new TelemetryAnalyzer(store).TopOffenders(Wide, 10);
 
-        offenders[0].Name.Should().Be("paint.gpu.readback");
+        offenders[0].Name.Should().Be("paint.raster.command_record");
         offenders[0].Count.Should().Be(3);
         offenders[0].TotalMs.Should().BeApproximately(60, 0.01);
         offenders[0].AvgMs.Should().BeApproximately(20, 0.01);
@@ -66,11 +66,11 @@ public sealed class TelemetryAnalyzerTests
     {
         var store = new TelemetryIngestStore();
         var start = DateTime.UtcNow.AddSeconds(-1);
-        store.IngestSpans([Span("paint.gpu.readback", start, 40)]);
+        store.IngestSpans([Span("paint.raster.command_record", start, 40)]);
         // A CPU sample landing inside the span's [start, start+40ms] window.
         store.IngestMetrics([Gauge(RenderMetrics.ProcessCpuUtilization, start.AddMilliseconds(20), 0.95)]);
 
-        var c = new TelemetryAnalyzer(store).Correlate("paint.gpu.readback", Wide);
+        var c = new TelemetryAnalyzer(store).Correlate("paint.raster.command_record", Wide);
 
         c.Count.Should().Be(1);
         c.AvgCpuDuring.Should().BeApproximately(0.95, 0.0001);
@@ -84,10 +84,10 @@ public sealed class TelemetryAnalyzerTests
         var store = new TelemetryIngestStore();
         var start = DateTime.UtcNow.AddSeconds(-1);
         // 2ms span — no sample lands inside it; nearest sample is 300ms away (< 2s tolerance).
-        store.IngestSpans([Span("paint.composite", start, 2)]);
+        store.IngestSpans([Span("paint.display_list", start, 2)]);
         store.IngestMetrics([Gauge(RenderMetrics.ProcessCpuUtilization, start.AddMilliseconds(300), 0.4)]);
 
-        var c = new TelemetryAnalyzer(store).Correlate("paint.composite", Wide);
+        var c = new TelemetryAnalyzer(store).Correlate("paint.display_list", Wide);
 
         c.AvgCpuDuring.Should().BeApproximately(0.4, 0.0001);
     }

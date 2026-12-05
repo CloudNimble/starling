@@ -40,12 +40,12 @@ public sealed class OtlpConverterTests
                             {
                                 new Span
                                 {
-                                    Name = "paint.gpu.readback",
+                                    Name = "paint.raster.command_record",
                                     TraceId = ByteString.CopyFrom(traceId),
                                     SpanId = ByteString.CopyFrom(spanId),
                                     StartTimeUnixNano = Nanos(start),
                                     EndTimeUnixNano = Nanos(start) + 50_000_000UL, // +50ms
-                                    Attributes = { Kv("tile.col", 3L) },
+                                    Attributes = { Kv("item.count", 3L) },
                                     Status = new Status { Code = Status.Types.StatusCode.Error },
                                 },
                             },
@@ -60,13 +60,13 @@ public sealed class OtlpConverterTests
         records.Should().HaveCount(1);
         var r = records[0];
         r.Source.Should().Be("Starling.Engine");
-        r.OperationName.Should().Be("paint.gpu.readback");
+        r.OperationName.Should().Be("paint.raster.command_record");
         r.Duration.TotalMilliseconds.Should().BeApproximately(50, 0.5);
         r.TraceId.Should().StartWith("ab");
         r.SpanId.Should().StartWith("cd");
         r.Status.Should().Be(System.Diagnostics.ActivityStatusCode.Error);
         r.Tags.Should().Contain(kv => kv.Key == "service.name" && (string?)kv.Value == "starling-gui");
-        r.Tags.Should().Contain(kv => kv.Key == "tile.col" && (long?)(kv.Value as long?) == 3L);
+        r.Tags.Should().Contain(kv => kv.Key == "item.count" && (long?)(kv.Value as long?) == 3L);
     }
 
     [TestMethod]
@@ -97,7 +97,7 @@ public sealed class OtlpConverterTests
                                 },
                                 new Metric
                                 {
-                                    Name = "paint.tile.cache_miss",
+                                    Name = "paint.cache.miss",
                                     Sum = new Sum
                                     {
                                         DataPoints = { new NumberDataPoint { TimeUnixNano = Nanos(now), AsInt = 7 } },
@@ -114,7 +114,7 @@ public sealed class OtlpConverterTests
 
         records.Should().HaveCount(2);
         records.Should().Contain(m => m.InstrumentName == RenderMetrics.ProcessCpuUtilization && m.Value == 0.83);
-        records.Should().Contain(m => m.InstrumentName == "paint.tile.cache_miss" && m.Value == 7);
+        records.Should().Contain(m => m.InstrumentName == "paint.cache.miss" && m.Value == 7);
     }
 
     private static KeyValue Kv(string key, string value)

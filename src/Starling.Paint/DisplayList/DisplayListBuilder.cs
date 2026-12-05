@@ -16,9 +16,7 @@ namespace Starling.Paint.DisplayList;
 /// </summary>
 /// <remarks>
 /// Emits paint items for backgrounds, borders, images, text, shadows,
-/// transforms, scroll clips, and compositor layer slices. The compositor can
-/// split the same display list into cached layers without changing the paint
-/// commands.
+/// transforms, and scroll clips.
 /// </remarks>
 public sealed class DisplayListBuilder
 {
@@ -150,98 +148,9 @@ public sealed class DisplayListBuilder
             _hasViewport = false;
         }
         _scrollOffsets = scrollOffsets;
-        Visit(box: root, list, originX: 0, originY: 0, current: Matrix2D.Identity, cull, styleOverride, images, slice: null);
+        Visit(box: root, list, originX: 0, originY: 0, current: Matrix2D.Identity, cull, styleOverride, images);
         return list;
     }
-
-    /// <summary>
-    /// Builds the display-list <em>slice</em> for a single compositor layer
-    /// rooted at <paramref name="sliceRoot"/>: the items <paramref name="sliceRoot"/>
-    /// and its subtree paint, EXCLUDING any box (other than the slice root
-    /// itself) for which <paramref name="isLayerBoundary"/> returns true — those
-    /// boxes are descendant layers and the <see cref="Compositor.LayerTreeBuilder"/>
-    /// emits them into their own slices. <paramref name="originX"/> /
-    /// <paramref name="originY"/> are the page-coord content origin of the slice
-    /// root's PARENT (i.e. the same origin its enclosing <see cref="Visit"/> call
-    /// would have used), so a slice is painted in the SAME page coordinate space
-    /// as the flat build — the layer's transform/opacity are applied later, at
-    /// composite time, not baked into the slice.
-    /// <para>
-    /// When <paramref name="suppressRootTransform"/> is true the slice root's own
-    /// CSS <c>transform</c> bracket is skipped: the layer carries that transform
-    /// (<see cref="Compositor.CompositorLayer.Transform"/>) and applies it at
-    /// composite time, so the slice holds the untransformed (upright) content.
-    /// Nested non-promoted transformed descendants inside the slice still get
-    /// their normal push/pop brackets.
-    /// </para>
-    /// </summary>
-    internal DisplayList BuildLayerSlice(
-        Box sliceRoot,
-        double originX,
-        double originY,
-        Func<Box, bool> isLayerBoundary,
-        bool suppressRootTransform,
-        out IReadOnlyList<FilterFunction>? rootFilters,
-        Func<Box, ComputedStyle?>? styleOverride = null,
-        IImageResolver? images = null,
-        Func<Element, (double X, double Y)>? scrollOffsets = null,
-        Func<Element, (double X, double Y)>? stickyShifts = null)
-    {
-        ArgumentNullException.ThrowIfNull(sliceRoot);
-        ArgumentNullException.ThrowIfNull(isLayerBoundary);
-        var list = new DisplayList();
-        // Per-container scroll offsets so a slice that contains an overflow:scroll
-        // subtree paints it at the user-scrolled position (the Visit recursion
-        // brackets the scrolled children in a -offset transform). Lets the zero-copy
-        // surface path render inner-scrolled pages instead of declining to readback.
-        _scrollOffsets = scrollOffsets;
-        _stickyShifts = stickyShifts;
-        // Layer slices never own the canvas; clear any donor left by a prior
-        // Build call on a reused builder so no slice drops its background.
-        _canvasDonor = null;
-        _lineInkEnds.Clear();
-        var slice = new LayerSlice(sliceRoot, isLayerBoundary);
-        // Like the root transform, the slice root's `filter` chain is owned by its
-        // layer (CompositorLayer.Filters) and applied once at composite time, so
-        // the bracket Visit would emit for it is suppressed: the slice holds the
-        // unfiltered content. Nested non-promoted filtered descendants inside the
-        // slice still get their normal brackets.
-        rootFilters = TryGetFilterFunctions(sliceRoot, styleOverride);
-        _suppressFilterBracketRoot = rootFilters is not null ? sliceRoot : null;
-        try
-        {
-            if (suppressRootTransform)
-            {
-                // The slice root's transform is owned by its layer, so paint its
-                // own box + children directly (no transform bracket) in local space.
-                var frameX = originX + sliceRoot.Frame.X;
-                var frameY = originY + sliceRoot.Frame.Y;
-                PaintBoxAndChildren(sliceRoot, list, frameX, frameY, Matrix2D.Identity, cull: null, styleOverride, images, slice);
-            }
-            else
-            {
-                Visit(sliceRoot, list, originX, originY, Matrix2D.Identity, cull: null, styleOverride, images, slice);
-            }
-        }
-        finally
-        {
-            _suppressFilterBracketRoot = null;
-        }
-        return list;
-    }
-
-    // The slice root whose `filter` bracket Visit must NOT emit during the
-    // current BuildLayerSlice call — the chain is carried on the CompositorLayer
-    // instead. Null outside slice builds and for filterless roots.
-    private Box? _suppressFilterBracketRoot;
-
-    /// <summary>
-    /// Threaded through the recursion during a layer-slice build. Carries the
-    /// slice root (which is always emitted even though it is itself a layer
-    /// boundary) and the predicate identifying descendant layer boundaries to
-    /// exclude. Null on the flat full-document build, where every box is emitted.
-    /// </summary>
-    private sealed record LayerSlice(Box Root, Func<Box, bool> IsBoundary);
 
     /// <summary>
     /// CSS 2.1 §14.2 — picks the box whose background-color becomes the
@@ -299,20 +208,12 @@ public sealed class DisplayListBuilder
            && style.Get(PropertyId.Position) is CssKeyword k
            && k.Name.Equals("sticky", StringComparison.OrdinalIgnoreCase);
 
-    private void Visit(Box box, DisplayList list, double originX, double originY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
+    private void Visit(Box box, DisplayList list, double originX, double originY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         // Host abort (Stop button, navigation supersede). One check per visited
         // box keeps the cancellation latency bounded across a deep DOM without
         // touching the inner-emit hot loops below.
         _abort.ThrowIfCancellationRequested();
-
-        // Layer-slice mode: a descendant that is itself a layer root paints into
-        // its OWN slice, not this one. The slice root is exempt — it is the box
-        // this slice is rooted at, so it must paint here.
-        if (slice is not null && !ReferenceEquals(box, slice.Root) && slice.IsBoundary(box))
-        {
-            return;
-        }
 
         var frameX = originX + box.Frame.X;
         var frameY = originY + box.Frame.Y;
@@ -360,19 +261,13 @@ public sealed class DisplayListBuilder
         // a PushFilter/PopFilter bracket so the backend can composite it
         // offscreen, run the chain, and blit the result. The filter bracket sits
         // INSIDE the transform bracket: the spec filters the element's local
-        // rendering, then the transform maps the filtered result. A slice root's
-        // own chain is suppressed — its CompositorLayer carries it instead.
-        var filterFns = ReferenceEquals(box, _suppressFilterBracketRoot)
-            ? null
-            : TryGetFilterFunctions(box, styleOverride);
+        // rendering, then the transform maps the filtered result.
+        var filterFns = TryGetFilterFunctions(box, styleOverride);
 
         // CSS Color 4 §14.1 — `opacity` also composites the element and its
         // descendants as one group, after `filter`, so it rides the same
-        // bracket as a trailing opacity() function. A slice root's opacity is
-        // applied by its CompositorLayer instead.
-        var opacity = slice is not null && ReferenceEquals(box, slice.Root)
-            ? 1d
-            : EffectiveOpacity(box, styleOverride);
+        // bracket as a trailing opacity() function.
+        var opacity = EffectiveOpacity(box, styleOverride);
         if (opacity <= 0)
         {
             return;
@@ -393,7 +288,7 @@ public sealed class DisplayListBuilder
             // transformed subtree contributes nothing and stays O(on-screen).
             var composed = transformed ? current.Multiply(transformMatrix!.Value) : current;
             var scratch = new DisplayList();
-            PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, styleOverride, images, slice);
+            PaintBoxAndChildren(box, scratch, frameX, frameY, composed, cull, styleOverride, images);
             if (scratch.Items.Count > 0)
             {
                 if (transformed)
@@ -424,7 +319,7 @@ public sealed class DisplayListBuilder
             return;
         }
 
-        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, styleOverride, images, slice);
+        PaintBoxAndChildren(box, list, frameX, frameY, current, cull, styleOverride, images);
     }
 
     /// <summary>
@@ -433,7 +328,7 @@ public sealed class DisplayListBuilder
     /// clips or scrolls its overflow paints inside that box's clip and scroll
     /// offset; the brackets open and close only around the steps that need them.
     /// </summary>
-    private void PaintStackingContextChildren(Box box, DisplayList list, double contentOriginX, double contentOriginY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
+    private void PaintStackingContextChildren(Box box, DisplayList list, double contentOriginX, double contentOriginY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         var steps = new List<PaintStep<PaintState>>();
         StackingOrder.Collect(
@@ -454,7 +349,7 @@ public sealed class DisplayListBuilder
             var state = step.State;
             if (step.Kind is PaintStepKind.StackingContext)
             {
-                Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, styleOverride, images, slice);
+                Visit(step.Box, list, state.OriginX, state.OriginY, state.Current, state.Cull, styleOverride, images);
             }
             else
             {
@@ -758,7 +653,7 @@ public sealed class DisplayListBuilder
         }
     }
 
-    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images, LayerSlice? slice)
+    private void PaintBoxAndChildren(Box box, DisplayList list, double frameX, double frameY, Matrix2D current, Rect? cull, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
     {
         // Backgrounds and borders for box-bearing boxes. Only BlockContainer
         // qualifies unconditionally; InlineBox qualifies only when it is an
@@ -932,7 +827,7 @@ public sealed class DisplayListBuilder
             var scrollMatrix = Matrix2D.Translate(-scrollOffset.X, -scrollOffset.Y);
             var composed = current.Multiply(scrollMatrix);
             var scratch = new DisplayList();
-            PaintStackingContextChildren(box, scratch, contentOriginX, contentOriginY, composed, childCull, styleOverride, images, slice);
+            PaintStackingContextChildren(box, scratch, contentOriginX, contentOriginY, composed, childCull, styleOverride, images);
             if (scratch.Items.Count > 0)
             {
                 // Emit the clip bracket around the scrolled children so they
@@ -969,7 +864,7 @@ public sealed class DisplayListBuilder
         {
             var clipBounds = new Rect(frameX, frameY, box.Frame.Width, box.Frame.Height);
             activeList.Add(new PushClip(clipBounds, clipRadii));
-            PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images, slice);
+            PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images);
             activeList.Add(PopClip.Instance);
             FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
             if (maskGeometry is not null)
@@ -980,7 +875,7 @@ public sealed class DisplayListBuilder
             return;
         }
 
-        PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images, slice);
+        PaintStackingContextChildren(box, activeList, contentOriginX, contentOriginY, current, childCull, styleOverride, images);
 
         FlushClipPathBracket(innerList, activeList, clipPathValue, refBox);
         if (maskGeometry is not null)
@@ -1928,7 +1823,7 @@ public sealed class DisplayListBuilder
     /// <c>T(+origin) × M × T(-origin)</c>. Returns <c>null</c> when no
     /// transform applies (<c>none</c>, identity, or unparseable).
     /// </summary>
-    internal static Matrix2D? TryGetTransformMatrix(Box box, Func<Box, ComputedStyle?>? styleOverride, double frameX, double frameY)
+    private static Matrix2D? TryGetTransformMatrix(Box box, Func<Box, ComputedStyle?>? styleOverride, double frameX, double frameY)
     {
         if (box.Frame.Width <= 0 && box.Frame.Height <= 0)
         {
@@ -3090,7 +2985,7 @@ public sealed class DisplayListBuilder
     /// when no paintable filter applies (the overwhelmingly common case — the
     /// initial `none` keyword exits on the type switch with no allocation).
     /// </summary>
-    private static IReadOnlyList<FilterFunction>? TryGetFilterFunctions(Box box, Func<Box, ComputedStyle?>? styleOverride)
+    private static FilterFunction[]? TryGetFilterFunctions(Box box, Func<Box, ComputedStyle?>? styleOverride)
     {
         if (box.Frame.Width <= 0 && box.Frame.Height <= 0)
         {
@@ -3152,7 +3047,7 @@ public sealed class DisplayListBuilder
     /// invalidates the whole list — when any entry fails to resolve.
     /// <paramref name="currentColor"/> supplies the drop-shadow default color.
     /// </summary>
-    internal static IReadOnlyList<FilterFunction>? ResolveFilterFunctions(CssValue? value, CssColor currentColor)
+    private static FilterFunction[]? ResolveFilterFunctions(CssValue? value, CssColor currentColor)
     {
         switch (value)
         {

@@ -1153,9 +1153,7 @@ internal sealed class BoxTreeBuilder
     {
         var (width, height) = ResolveImageSize(element, resolved);
         var box = new ImageBox(style, element, width, height, resolved.Source);
-        // Replaced elements establish a stacking-context layer just like any
-        // other element — without this, opacity / transform / filter on an
-        // <img> never reach the compositor and paint at full strength.
+        // Replaced elements establish stacking contexts like any other element.
         box.Hints = StackingContextResolver.Resolve(box, style);
         if (_elementMap is not null)
         {
@@ -1472,10 +1470,7 @@ internal sealed class BoxTreeBuilder
         Box.Box generated = display is "inline" or "inline-block" or "inline-flex" or "inline-grid" && !EstablishesFlexOrGridItems(elementStyle)
             ? new InlineBox(pseudoStyle, element: null)
             : new BlockBox(pseudoStyle, element: null);
-        // Pseudo boxes promote like element boxes (M12-03): a `filter`/
-        // `transform`/z-index ::before (the decorative-glow pattern) must become
-        // its own compositor layer, or its filter re-runs inside every tile of
-        // the parent layer's raster.
+        // Pseudo boxes establish stacking contexts like element boxes.
         generated.Hints = StackingContextResolver.Resolve(generated, pseudoStyle);
         generated.AppendChild(new TextBox(text, pseudoStyle));
         box.AppendChild(generated);

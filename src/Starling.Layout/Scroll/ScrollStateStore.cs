@@ -294,10 +294,8 @@ public sealed class ScrollStateStore
 
     /// <summary>
     /// Bumps every time any stored offset actually moves — script/input writes,
-    /// post-layout re-clamps, and entry drops alike. The live compositor's
-    /// scoped-refresh path compares this against the version captured when the
-    /// cached layer tree was last built in full: layer slices bake the offsets
-    /// in, so reusing a slice is only sound while no offset has moved.
+    /// post-layout re-clamps, and entry drops alike. Readers that cache work
+    /// derived from scroll offsets compare it to detect a stale cache.
     /// </summary>
     public int OffsetVersion { get; private set; }
 

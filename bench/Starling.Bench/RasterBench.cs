@@ -10,11 +10,11 @@ using Starling.Paint.DisplayList;
 namespace Starling.Bench;
 
 // Raster cost — the actual renderer number, separate from layout and from
-// display-list build. Uses the WebGPU ImageSharp backend (useWebGpu: true) so
-// the timing reflects the GPU paint path Starling actually ships. Each display
+// display-list build. Uses the opt-in WebGPU ImageSharp backend
+// (useWebGpu: true), not the supported CPU path. Each display
 // list is built once in Setup; the benchmark times only backend.Render. Scope:
-// raster-only. The host must expose a working WebGPU adapter (see
-// WgpuNativeLoader); the backend throws on Render if none is available.
+// raster-only. The host must expose a working WebGPU adapter; the backend
+// throws on Render if none is available.
 //
 // PaintBench is the matching display-list-build benchmark; the two together
 // separate "build the paint list" from "draw it to pixels".

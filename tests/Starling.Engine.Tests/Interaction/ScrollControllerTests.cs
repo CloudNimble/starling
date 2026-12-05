@@ -14,8 +14,8 @@ namespace Starling.Engine.Tests;
 /// Real layouts feed the store (the same
 /// path the engine session runs), then the controller walks the laid-out box
 /// tree — so these cover the ancestor walk, the per-axis latch, rail
-/// fall-through, and the precision-versus-line delta conversion without any
-/// GPU or Avalonia surface.
+/// fall-through, and the precision-versus-line delta conversion without a
+/// host surface.
 /// </summary>
 [TestClass]
 public sealed class ScrollControllerTests

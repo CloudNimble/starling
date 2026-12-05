@@ -30,9 +30,8 @@ namespace Starling.Paint.Cache;
 /// why strips are rounded to whole device pixels (WP note: "rounds to whole
 /// device pixels to avoid aliasing").
 /// <para>
-/// This is intentionally a single viewport-sized bitmap; an LRU tile grid (which
-/// would let off-screen scrolled-through content be retained across a long scroll
-/// instead of dropped) is <c>wp:M12-05-tile-grid</c>. Any display-list change is signalled by a bumped
+/// This is intentionally a single viewport-sized bitmap, so content scrolled
+/// out of the window is dropped. Any display-list change is signalled by a bumped
 /// <c>pageVersion</c> and invalidates the whole cache — smarter partial
 /// invalidation is <c>wp:M12-06-invalidation</c>.
 /// </para>
@@ -43,8 +42,6 @@ internal sealed class PictureCache
     private byte[]? _pixels;
     private DeviceRect _bounds;
     private float _scale;
-    // 64-bit so the layer compositor can key by a slice content hash (LTF-02);
-    // the flat scroll path passes its int DisplayListVersion, which widens.
     private long _pageVersion;
 
     /// <summary>Creates an empty cache.</summary>

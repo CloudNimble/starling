@@ -9,15 +9,12 @@ using Starling.Common.Encoding;
 using Starling.Bindings;
 using Starling.Bindings.Backend;
 using Starling.Css;
-using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Net;
 using Starling.Paint;
 using Starling.Url;
-using LayoutBox = Starling.Layout.Box.Box;
-using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -1167,37 +1164,6 @@ public sealed partial class StarlingEngine
         => page.RootIsCurrentStaticLayout
             && Starling.Layout.LayoutEngine.StaticTreeHoldsAt(page.Style, page.Document, page.Root, nowMs);
 
-    public CompositedPageRenderer CreateCompositedRenderer(LaidOutPage page)
-    {
-        ArgumentNullException.ThrowIfNull(page);
-        var renderer = _painter.CreateCompositedRenderer(page.WebFonts);
-        renderer.ResetForNavigation();
-        return renderer;
-    }
-
-    public Starling.Common.Image.RenderedBitmap RenderFrameGpu(
-        LaidOutPage page,
-        long nowMs,
-        CompositedPageRenderer? renderer = null,
-        bool fullPage = false)
-    {
-        ArgumentNullException.ThrowIfNull(page);
-
-        var ownsRenderer = renderer is null;
-        renderer ??= CreateCompositedRenderer(page);
-        try
-        {
-            return RenderFrameGpuCore(page, nowMs, renderer, fullPage);
-        }
-        finally
-        {
-            if (ownsRenderer)
-            {
-                renderer.Dispose();
-            }
-        }
-    }
-
     /// <summary>
     /// Advance the page's animation/transition clocks to <paramref name="nowMs"/>,
     /// priming declarative animations if this box tree has not been primed yet,
@@ -1329,97 +1295,6 @@ public sealed partial class StarlingEngine
         image.SaveAsPng(outputPath);
 
         return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty);
-    }
-
-    public RenderOutcome CaptureToPngGpu(
-        LaidOutPage page, string outputPath, long nowMs = 0, bool fullPage = false)
-    {
-        ArgumentNullException.ThrowIfNull(page);
-        ArgumentNullException.ThrowIfNull(outputPath);
-
-        using var _ = StarlingTelemetry.Span("engine", $"capture_png.gpu {page.Url} -> {outputPath}");
-        using var renderer = CreateCompositedRenderer(page);
-        using var bitmap = RenderFrameGpu(page, nowMs, renderer, fullPage);
-
-        EnsureOutputDirectory(outputPath);
-        using var image = Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-            bitmap.Rgba, bitmap.Width, bitmap.Height);
-        image.SaveAsPng(outputPath);
-
-        return new RenderOutcome(outputPath, bitmap.Width, bitmap.Height, DisplayText: string.Empty);
-    }
-
-    private Starling.Common.Image.RenderedBitmap RenderFrameGpuCore(
-        LaidOutPage page,
-        long nowMs,
-        CompositedPageRenderer renderer,
-        bool fullPage)
-    {
-        PrepareAnimationFrame(page, nowMs);
-
-        var height = fullPage
-            ? Math.Clamp(Math.Ceiling(page.DocumentHeight), page.Viewport.Height, 30000)
-            : page.Viewport.Height;
-        var viewport = new LayoutRect(0, 0, page.Viewport.Width, height);
-        var animating = HasActiveAnimations(page);
-        Func<LayoutBox, ComputedStyle?>? styleOverride = animating
-            ? box => AnimatedStyle(page, box, nowMs)
-            : null;
-
-        return renderer.Render(
-            page.Root,
-            viewport,
-            scale: 1.0f,
-            styleOverride,
-            page.ImageResolver,
-            box => IsElementAnimatingLayerRoot(page, box),
-            scrollOffsets: page.ScrollOffsetLookup,
-            stickyShifts: page.StickyShiftLookup);
-    }
-
-    private static bool IsElementAnimatingLayerRoot(LaidOutPage page, LayoutBox box)
-    {
-        if (box.Element is not { } el)
-        {
-            return false;
-        }
-
-        if (page.Document.WasRecentlyMutated(el))
-        {
-            return true;
-        }
-
-        foreach (var _ in page.Style.AnimationEngine.ActiveProperties(el))
-        {
-            return true;
-        }
-
-        foreach (var _ in page.Style.TransitionEngine.ActiveProperties(el))
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    private static ComputedStyle? AnimatedStyle(LaidOutPage page, LayoutBox box, long nowMs)
-    {
-        if (box.Element is not { } el)
-        {
-            return null;
-        }
-
-        foreach (var _ in page.Style.AnimationEngine.ActiveProperties(el))
-        {
-            return page.Style.ComputeWithAnimations(el, nowMs);
-        }
-
-        foreach (var _ in page.Style.TransitionEngine.ActiveProperties(el))
-        {
-            return page.Style.ComputeWithAnimations(el, nowMs);
-        }
-
-        return null;
     }
 
     /// <summary>

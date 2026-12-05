@@ -3,9 +3,7 @@ using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout.Text;
 using Starling.Paint.Backend;
-using Starling.Paint.Compositor;
 using Starling.Paint.DisplayList;
-using Starling.Paint.Interop;
 using LayoutRect = Starling.Layout.Rect;
 using LayoutSize = Starling.Layout.Size;
 using PaintList = Starling.Paint.DisplayList.DisplayList;
@@ -141,10 +139,7 @@ public sealed class ImageSharpBackendTests
     /// Pages that exceed wgpu's <c>maxTextureDimension2D</c> default (8192 px)
     /// must fail before invoking <c>wgpuDeviceCreateTexture</c>. wgpu's default
     /// uncaptured-error handler turns a CreateTexture validation error into a
-    /// process <c>abort()</c>, which no C# try/catch can intercept. Regression:
-    /// loading netclaw.dev under the AppHost default
-    /// (<c>STARLING_PAINT_BACKEND=imagesharp-gpu</c>) aborted Starling.Gui inside
-    /// <c>wgpuDeviceCreateTexture</c>.
+    /// process <c>abort()</c>, which no C# try/catch can intercept.
     /// </summary>
     [TestMethod]
     public void Oversized_viewport_fails_before_allocating_gpu_texture()
@@ -161,69 +156,6 @@ public sealed class ImageSharpBackendTests
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*exceeds*8192*");
-    }
-
-    [TestMethod]
-    public void Gpu_texture_render_uses_external_context()
-    {
-        GpuTests.SkipUnlessEnabled();
-        var engine = GpuBlendEngine.CreateOffscreen();
-        if (engine is null)
-        {
-            Assert.Inconclusive("No GPU adapter available.");
-            return;
-        }
-
-        using (engine)
-        {
-            var list = new PaintList();
-            list.Add(new FillRect(
-                new LayoutRect(0, 0, 16, 16),
-                new Starling.Css.Values.CssColor(0, 128, 255, 255),
-                FillRectPixelAlignment.Preserve));
-
-            using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null, useWebGpu: true);
-            using var texture = backend.RenderTexture(
-                list,
-                new LayoutRect(0, 0, 16, 16),
-                scale: 1f,
-                opaqueBackground: false,
-                engine.GpuDevice);
-
-            texture.Width.Should().Be(16);
-            texture.Height.Should().Be(16);
-            texture.TextureHandle.Should().NotBe(0);
-            texture.TextureViewHandle.Should().NotBe(0);
-        }
-    }
-
-    [TestMethod]
-    public void Disposing_gpu_engine_removes_imagesharp_external_device_state()
-    {
-        GpuTests.SkipUnlessEnabled();
-        var engine = GpuBlendEngine.CreateOffscreen();
-        if (engine is null)
-        {
-            Assert.Inconclusive("No GPU adapter available.");
-            return;
-        }
-
-        var deviceHandle = engine.DeviceHandle;
-        try
-        {
-            _ = ImageSharpGpuContext.GetOrCreate(engine.GpuDevice);
-            ImageSharpWebGpuDeviceStateCache.Contains(deviceHandle).Should().BeTrue(
-                "ImageSharp tracks shared state for external WebGPU devices");
-
-            engine.Dispose();
-
-            ImageSharpWebGpuDeviceStateCache.Contains(deviceHandle).Should().BeFalse(
-                "Starling must remove ImageSharp's borrowed-device state before releasing the device");
-        }
-        finally
-        {
-            engine.Dispose();
-        }
     }
 
     /// <summary>
@@ -494,7 +426,7 @@ public sealed class ImageSharpBackendTests
         list.Add(new DrawImage(new LayoutRect(1050, 520, 400, 400), grid));
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var bmp = backend.Render(list, new LayoutRect(1000, 500, 300, 300), scale: 2f, opaqueBackground: true);
+        using var bmp = backend.Render(list, new LayoutRect(1000, 500, 300, 300), scale: 2f);
 
         var (r, g, b, a) = bmp.GetPixel(400, 540);
         ((int)r).Should().BeCloseTo(60, 2);
@@ -551,8 +483,8 @@ public sealed class ImageSharpBackendTests
         var list = LayerScene(kind, new LayoutRect(0, 0, 200, 200), mask);
 
         using var backend = new ImageSharpBackend(FontResolver.Default, webFonts: null);
-        using var full = backend.Render(list, new LayoutRect(0, 0, 200, 200), scale, opaqueBackground: true);
-        using var part = backend.Render(list, new LayoutRect(120, 70, 200, 200), scale, opaqueBackground: true);
+        using var full = backend.Render(list, new LayoutRect(0, 0, 200, 200), scale);
+        using var part = backend.Render(list, new LayoutRect(120, 70, 200, 200), scale);
 
         var (dx, dy) = ((int)(120 * scale), (int)(70 * scale));
         var worst = 0;

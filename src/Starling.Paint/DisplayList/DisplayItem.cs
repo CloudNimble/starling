@@ -640,9 +640,8 @@ public sealed record PopFilter : DisplayItem
 /// content items follow this item in paint order, so they paint over the
 /// filtered backdrop and stay sharp.
 /// <para>
-/// v1 simplification: the snapshot reads the flattened canvas painted so far —
-/// there is no isolation/backdrop-root grouping for overlapping promoted
-/// layers, which matches what the CPU/ImageSharp path can see.
+/// The snapshot reads the flattened canvas painted so far. There is no
+/// backdrop-root isolation for overlapping stacking contexts.
 /// </para>
 /// </summary>
 public sealed record DrawBackdropFilter(

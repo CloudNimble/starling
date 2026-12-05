@@ -38,7 +38,7 @@ namespace Starling.Bench;
 //
 // Layout uses ImageSharpTextMeasurer, so text
 // is shaped into ImageSharpShapedRuns the backend reuses at paint time — the
-// faithful path, matching RasterBench/replay's GPU policy.
+// faithful path, matching RasterBench and replay.
 [MemoryDiagnoser]
 public class AnimationBench
 {

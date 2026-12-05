@@ -7,9 +7,9 @@ namespace Starling.Paint.Tests;
 
 /// <summary>
 /// Strokes draw centre-line on the rect path, so the painted ring overhangs
-/// the item's Bounds by half the pen width on every side. The layer-bounds
-/// union reads these AABBs to size compositor tiles — without the overhang,
-/// an outline that defines a layer's extreme edge loses its outer half.
+/// the item's Bounds by half the pen width on every side. The filter-group
+/// bounds union reads these AABBs to size the offscreen filter layer; without
+/// the overhang, an outline at the group's edge loses its outer half.
 /// </summary>
 [TestClass]
 public sealed class StrokeBoundsTests

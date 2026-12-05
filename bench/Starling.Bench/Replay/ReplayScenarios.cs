@@ -26,14 +26,14 @@ public sealed class ReplayScenario
 
 public static class ReplayScenarios
 {
-    public static readonly IReadOnlyList<string> Names = ["flex-status", "list", "nginx", "compositor-demo"];
+    public static readonly IReadOnlyList<string> Names = ["flex-status", "list", "nginx", "spinner-status"];
 
     public static ReplayScenario Create(string pageName) => pageName switch
     {
         "flex-status" => FlexStatus(),
         "list" => ListPage(),
         "nginx" => Nginx(),
-        "compositor-demo" => CompositorDemo(),
+        "spinner-status" => SpinnerStatus(),
         _ => throw new ArgumentException(
             $"Unknown replay page '{pageName}'. Known: {string.Join(", ", Names)}.", nameof(pageName)),
     };
@@ -102,12 +102,9 @@ public static class ReplayScenarios
         };
     }
 
-    // LTF-00: the layer-compositor demo shape — a big static base, a spinning
-    // (transform-only) box, and an absolutely-positioned status line rewritten
-    // every frame. Driving this through the compositor path should re-raster only
-    // the status layer per frame (the base and the spinning box re-blit from
-    // cache), unlike the flat path which re-rasters the whole viewport.
-    private static ReplayScenario CompositorDemo()
+    // A big static base, a spinning (transform-only) box, and an
+    // absolutely-positioned status line rewritten every frame.
+    private static ReplayScenario SpinnerStatus()
     {
         const string spinBase =
             "position:absolute;left:120px;top:120px;width:140px;height:90px;background-color:#cc3333;";
@@ -123,15 +120,12 @@ public static class ReplayScenarios
         var status = FindFirstText(doc.GetElementById("status"));
         return new ReplayScenario
         {
-            PageName = "compositor-demo",
+            PageName = "spinner-status",
             Document = doc,
             Style = style,
             Viewport = new Size(1024, 768),
             MutateForFrame = frame =>
             {
-                // Per-frame status text (re-rasters its layer) + a transform-only
-                // spin (its slice is upright, so its content hash stays stable and
-                // it re-blits from cache).
                 if (status is not null)
                 {
                     status.Data = frame % 2 == 0 ? "running 16 ms" : "running 32 ms";

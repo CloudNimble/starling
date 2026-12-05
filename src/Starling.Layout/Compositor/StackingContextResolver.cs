@@ -7,7 +7,7 @@ namespace Starling.Layout.Compositor;
 /// <summary>
 /// Single place that maps a box's computed style onto the set of
 /// <see cref="LayerHint"/> bits describing why (if at all) it establishes a CSS
-/// stacking context / forces its own compositor layer. Encodes the spec rules
+/// stacking context. Encodes the spec rules
 /// verbatim (see the citations below) so reviewers can audit the mapping.
 /// </summary>
 public static class StackingContextResolver
@@ -57,8 +57,8 @@ public static class StackingContextResolver
         var position = PositionKeyword(style);
 
         // §9: "an element with a position value absolute or relative and a
-        // z-index value other than auto." (We also include fixed/sticky here:
-        // any positioned box with an explicit z-index is promoted.)
+        // z-index value other than auto." Fixed and sticky boxes with an
+        // explicit z-index carry the bit too.
         if (position is "relative" or "absolute" or "fixed" or "sticky"
             && ZIndexIsNotAuto(style))
         {
@@ -66,9 +66,7 @@ public static class StackingContextResolver
         }
 
         // §9: "an element with a position value fixed or sticky." Tagged with
-        // dedicated bits so the compositor can treat scroll-affected boxes
-        // specially. Sticky is tagged unconditionally — its effective position
-        // depends on scroll, so the compositor decides promotion at frame time.
+        // dedicated bits because scroll-affected boxes need their own handling.
         if (position == "fixed")
         {
             hints |= LayerHint.Fixed;
@@ -112,9 +110,7 @@ public static class StackingContextResolver
         }
 
         // Filter Effects 2 §6: "A computed value of other than none results in
-        // the creation of a stacking context". The compositor also needs the
-        // box on its own layer so the backdrop snapshot can be taken before
-        // the element's own content paints.
+        // the creation of a stacking context".
         if (HasBackdropFilter(style))
         {
             hints |= LayerHint.BackdropFilter;

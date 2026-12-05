@@ -129,7 +129,7 @@ internal sealed class TelemetryAnalysisTools(TelemetryAnalyzer analyzer) : IMcpT
             "inputSchema": {
               "type": "object",
               "properties": {
-                "span": { "type": "string", "description": "Exact span name, e.g. paint.gpu.readback or paint.layertree.build." },
+                "span": { "type": "string", "description": "Exact span name, e.g. paint.display_list or paint.raster.command_record." },
                 "window": { "type": "integer", "description": "Look-back window in seconds (default 30)." }
               },
               "required": ["span"]

@@ -7,7 +7,7 @@
 Run these from the repository root. CMake downloads Dear ImGui and GLFW.
 
 ```bash
-dotnet publish src/Starling.Native -c Release -r osx-arm64 -p:TreatWarningsAsErrors=false -o samples/ImGuiHost/bin
+dotnet publish src/Starling.Native -c Release -r osx-arm64 -o samples/ImGuiHost/bin
 ```
 
 ```bash

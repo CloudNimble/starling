@@ -4,7 +4,6 @@ using Starling.Dom;
 using Starling.Layout;
 using Starling.Layout.Box;
 using Starling.Layout.Incremental;
-using Starling.Layout.Tree;
 using Starling.Net;
 using Starling.Net.Http;
 using Starling.Paint;
@@ -197,13 +196,6 @@ public sealed class LaidOutPage : IDisposable
         => _staticLayoutInputs is { } inputs
             && inputs == LayoutInputs.Current(Document, _images, _webFonts, Style);
 
-    /// <summary>
-    /// The image resolver behind this page, exposed for paint hosts that
-    /// want to re-render at a different scale or with a different style
-    /// override and still resolve <c>&lt;img&gt;</c> / CSS-<c>url()</c>
-    /// references.
-    /// </summary>
-    public IImageResolver ImageResolver => _images;
     internal StylesheetFetcher Stylesheets => _stylesheets;
     internal FontFaceRegistry WebFonts => _webFonts;
 

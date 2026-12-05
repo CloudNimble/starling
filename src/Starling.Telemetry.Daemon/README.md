@@ -56,7 +56,5 @@ Frame reports read `gui.frame.time_ms`, or fall back to durations from
 emits those signals.
 [PageSession](../../docs/page-session.md) has no frame loop.
 
-Compositor reports use `paint.composite`, `paint.layertree.build`, and
-`paint.tile.*` metrics. GPU paint is frozen, so these reports are not a check
-of the CPU renderer. Process correlations need `process.*` gauges from the
-host's `ProcessResourceSampler`.
+Process correlations need `process.*` gauges from the host's
+`ProcessResourceSampler`.

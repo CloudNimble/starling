@@ -215,6 +215,28 @@ public sealed class LayoutSessionTests
     }
 
     [TestMethod]
+    public void TextContent_write_reuses_the_element_box_and_keeps_its_frame()
+    {
+        // textContent removes and re-inserts the text node: a child splice under
+        // the same element, so the element's box survives the relayout.
+        var doc = Parse(
+            "<body style=\"margin:0\"><div id=base style=\"width:240px;height:200px\">base</div>" +
+            "<div id=status style=\"position:absolute;left:0;top:170px;width:240px;height:20px\">running 16 ms</div></body>");
+        var session = new LayoutSession(new StyleEngine());
+        var first = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 0);
+        var before = FindById(first, "status")!;
+        var frame = before.Frame;
+
+        doc.GetElementById("status")!.TextContent = "running 32 ms";
+        var after = session.Layout(doc, Viewport, DefaultTextMeasurer.Instance, nowMs: 16);
+
+        ReferenceEquals(after, first).Should().BeTrue("incremental reconcile retains the root box");
+        ReferenceEquals(FindById(after, "status"), before).Should().BeTrue("a text-only change reuses the element's box");
+        FindById(after, "status")!.Frame.Should().Be(frame, "the fixed-size status line keeps its frame");
+        LayoutVerifier.FindFirstDivergence(after, FullRebuild(doc)).Should().BeNull();
+    }
+
+    [TestMethod]
     public void Positional_selector_restyle_on_insert_is_detected_and_matches_full_rebuild()
     {
         // A geometry-affecting :nth-child rule: inserting at the front shifts every

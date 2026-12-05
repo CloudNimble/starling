@@ -292,18 +292,15 @@ public sealed class ImageReplacedSizingTests
     }
 
     [TestMethod]
-    public void Image_with_opacity_establishes_a_compositor_layer()
+    public void Image_with_opacity_establishes_a_stacking_context()
     {
-        // Replaced elements must establish a stacking-context layer for opacity /
-        // transform / filter, or the compositor never applies them and the image
-        // paints at full strength. Regression: <img opacity:.1> rendered opaque.
         var root = Layout(
             """<body><img src="x.png" style="opacity:0.5"></body>""",
             intrinsicW: 80, intrinsicH: 80, new Size(800, 600));
 
         var img = FindImage(root);
         img.Hints.HasFlag(Compositor.LayerHint.OpacityLessThanOne).Should().BeTrue(
-            "opacity < 1 on an <img> must establish a compositor layer");
+            "opacity < 1 on an <img> establishes a stacking context");
     }
 
     [TestMethod]

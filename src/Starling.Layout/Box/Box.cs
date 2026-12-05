@@ -36,9 +36,9 @@ public abstract class Box
     public Rect Frame { get; internal set; }
 
     /// <summary>
-    /// Why this box is a compositor layer candidate, populated during the
-    /// box-tree build pass by <see cref="StackingContextResolver"/>. Pure
-    /// metadata: it does not affect layout or paint in this work package.
+    /// Why this box establishes a stacking context, populated during the
+    /// box-tree build pass by <see cref="StackingContextResolver"/>. Paint order
+    /// reads it; layout does not.
     /// </summary>
     public LayerHint Hints { get; internal set; }
 

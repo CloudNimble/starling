@@ -22,15 +22,6 @@ internal static class Program
 {
     private static ILoggerFactory s_loggerFactory = NullLoggerFactory.Instance;
 
-    private const string PaintBackendEnvVar = "STARLING_PAINT_BACKEND";
-
-    private static bool UseGpuPaint()
-    {
-        var raw = Environment.GetEnvironmentVariable(PaintBackendEnvVar)?.Trim();
-        return string.Equals(raw, "imagesharp-webgpu", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(raw, "imagesharp-gpu", StringComparison.OrdinalIgnoreCase);
-    }
-
     public static async Task<int> Main(string[] args)
     {
         // Wire OpenTelemetry before we do anything observable. When launched by
@@ -375,19 +366,16 @@ internal static class Program
                         DumpLayout(page.Root, 0);
                     }
 
-                    var gpu = UseGpuPaint();
                     try
                     {
-                        var ok = gpu
-                            ? engine.CaptureToPngGpu(page, output, nowMs: 0, fullPage: false)
-                            : engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
+                        var ok = engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
                         Console.WriteLine($"rendered {ok.OutputPath} ({ok.Width}x{ok.Height})");
                         ProgramStatus.Write(ProgramStatus.Done($"Rendered {ok.OutputPath} ({ok.Width}x{ok.Height})"));
                         return 0;
                     }
                     catch (Exception ex)
                     {
-                        return RenderFailed($"{(gpu ? "GPU" : "CPU")} render failed: {ex.Message}");
+                        return RenderFailed($"render failed: {ex.Message}");
                     }
                 }
             },
@@ -428,15 +416,10 @@ internal static class Program
 
                     try
                     {
-                        var gpu = UseGpuPaint();
-                        using var renderer = gpu ? engine.CreateCompositedRenderer(page) : null;
-
                         for (var i = 0; i < frames; i++)
                         {
                             var nowMs = i * frameStepMs;
-                            var bitmap = renderer is not null
-                                ? engine.RenderFrameGpu(page, nowMs, renderer)
-                                : engine.RenderFrame(page, nowMs);
+                            var bitmap = engine.RenderFrame(page, nowMs);
                             try
                             {
                                 var name = $"{stem}{i.ToString("D" + pad, System.Globalization.CultureInfo.InvariantCulture)}{ext}";
@@ -464,7 +447,7 @@ internal static class Program
                     }
                     catch (Exception ex)
                     {
-                        return RenderFailed($"GPU render failed: {ex.Message}");
+                        return RenderFailed($"render failed: {ex.Message}");
                     }
                 }
             },
