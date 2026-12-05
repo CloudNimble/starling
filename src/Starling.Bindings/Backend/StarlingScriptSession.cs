@@ -115,6 +115,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         TimersBinding.Install(_runtime, _loop);
         AnimationFrameBinding.Install(_runtime, _loop);
         MessagingBinding.Install(_runtime);
+        BroadcastChannelBinding.Install(_runtime, options.WindowState.BroadcastChannels);
         IdleCallbackBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
@@ -732,6 +733,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _disposed = true;
         WebSocketBinding.Shutdown(_runtime);
+        BroadcastChannelBinding.Shutdown(_runtime);
         ScriptSrcHook.Register(_runtime.Realm, null);
         _document.CustomElementHost = null;
     }

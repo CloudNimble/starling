@@ -1,0 +1,10 @@
+{
+  "name": "BroadcastChannel",
+  "interfaces": [
+    { "name": "BroadcastChannel", "implementation": "BroadcastChannel", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["BroadcastChannel.constructor", "BroadcastChannel.postMessage"],
+  "notImplemented": ["BroadcastChannel.onmessage", "BroadcastChannel.onmessageerror"]
+}

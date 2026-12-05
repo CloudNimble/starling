@@ -112,10 +112,12 @@ public sealed class SessionHistory
 }
 
 /// <summary>Each new document receives its own history view and its host's storage sheds.</summary>
-public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, SessionHistory history, NavigationTiming navigation)
+public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, BroadcastChannelHub broadcastChannels,
+    SessionHistory history, NavigationTiming navigation)
 {
     public WebStorage LocalStorage { get; } = localStorage ?? throw new ArgumentNullException(nameof(localStorage));
     public WebStorage SessionStorage { get; } = sessionStorage ?? throw new ArgumentNullException(nameof(sessionStorage));
+    public BroadcastChannelHub BroadcastChannels { get; } = broadcastChannels ?? throw new ArgumentNullException(nameof(broadcastChannels));
     public SessionHistory History { get; } = history;
     public string StorageUrl { get; private init; } = history.Reload();
 
@@ -126,7 +128,7 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(LocalStorage, SessionStorage, history, NavigationTiming.StartNow(NavigationTimingType.Navigate))
+        return new(LocalStorage, SessionStorage, BroadcastChannels, history, NavigationTiming.StartNow(NavigationTimingType.Navigate))
         {
             StorageUrl = url == "about:blank" ? StorageUrl : url,
         };
@@ -136,6 +138,6 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(new(), new(), history, NavigationTiming.StartNow(NavigationTimingType.Navigate));
+        return new(new(), new(), new(), history, NavigationTiming.StartNow(NavigationTimingType.Navigate));
     }
 }

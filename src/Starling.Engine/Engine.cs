@@ -38,6 +38,7 @@ public sealed partial class StarlingEngine
     private readonly Func<StarlingHttpClient> _httpFactory;
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
+    private readonly BroadcastChannelHub _broadcastChannels = new();
 
     private WindowState OpenDocument(RenderOptions options, string documentUrl, NavigationTiming navigation)
     {
@@ -51,7 +52,8 @@ public sealed partial class StarlingEngine
             // Do not expose the previous response's state after a redirect.
             history.Redirect(documentUrl);
         }
-        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, navigation);
+        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
+            history, navigation);
     }
 
     // Per-box-tree marker: declarative @keyframes animations are primed

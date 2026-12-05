@@ -149,7 +149,7 @@ public sealed class NavigationTimingBindingTests
             LayoutHost: null,
             LoggerFactory: NullLoggerFactory.Instance)
         {
-            WindowState = new WindowState(new WebStorage(), new WebStorage(), history, navigation),
+            WindowState = new WindowState(new WebStorage(), new WebStorage(), new BroadcastChannelHub(), history, navigation),
             DevicePixelRatio = 1,
         });
         return (session, html);
