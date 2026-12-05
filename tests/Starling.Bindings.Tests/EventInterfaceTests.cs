@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
+using Starling.Dom.Events;
 using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
@@ -247,6 +248,40 @@ public sealed class EventInterfaceTests
 
         log.Should().Equal("true,true,,false", "true", "ab", "true", "closed,open,true", "show-modal,", ",", "swap!TypeError",
             "true,3,9", "5,", "true", "beforeunload!TypeError");
+    }
+
+    [SpecFact]
+    [Spec("webidl", "https://webidl.spec.whatwg.org/#es-platform-objects", "3.8")]
+    public void Host_dispatched_events_reach_listeners_as_their_own_interface()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            for (const type of ['mql', 'close', 'pointer', 'progress', 'pagetransition', 'hashchange', 'popstate', 'beforeunload', 'plain']) {
+                document.addEventListener(type, e => log(type + ':' + Object.getPrototypeOf(e).constructor.name));
+            }
+            """);
+        Event[] events =
+        [
+            new Js.Hosting.MediaQueryListEvent("mql", default) { Media = "print", Matches = true },
+            new CloseEvent("close") { Code = 1000 },
+            new PointerEvent("pointer") { PointerType = "mouse" },
+            new ProgressEvent("progress") { Loaded = 1 },
+            new PageTransitionEvent("pagetransition"),
+            new HashChangeEvent("hashchange"),
+            new PopStateEvent("popstate"),
+            new BeforeUnloadEvent("beforeunload"),
+            new Event("plain"),
+        ];
+
+        foreach (var ev in events)
+        {
+            page.Session.DispatchEvent(page.Document, ev);
+        }
+
+        page.Log.Should().Equal(
+            "mql:MediaQueryListEvent", "close:CloseEvent", "pointer:PointerEvent",
+            "progress:ProgressEvent", "pagetransition:PageTransitionEvent", "hashchange:HashChangeEvent",
+            "popstate:PopStateEvent", "beforeunload:BeforeUnloadEvent", "plain:Event");
     }
 
     [SpecFact]
