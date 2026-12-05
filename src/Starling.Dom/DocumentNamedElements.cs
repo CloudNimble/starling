@@ -2,16 +2,18 @@
 namespace Starling.Dom;
 
 /// <summary>
-/// Counts, per name, the elements of a document tree that a named-property
-/// lookup on the document's Window or on the document can return: the ID of an
-/// HTML element, and the <c>name</c> of an HTML <c>embed</c>, <c>form</c>,
-/// <c>frame</c>, <c>iframe</c>, <c>img</c> or <c>object</c>. A name with no
-/// count matches nothing, so a lookup of it never walks the tree. A count can
-/// exceed the true number of matches; the lookup that walks the tree decides.
+/// Maps each name to the elements of a document tree that a named-property
+/// lookup on the document's Window or on the document can return: HTML
+/// elements by ID, and HTML <c>embed</c>, <c>form</c>, <c>frame</c>,
+/// <c>iframe</c>, <c>img</c> and <c>object</c> elements by <c>name</c>. A name
+/// with no entry matches nothing, so a lookup of it never walks the tree.
 /// </summary>
+/// <remarks>Each entry holds one element directly, or a count per element when
+/// several elements or contributions share the name (an <c>img</c> can carry
+/// the name as both its ID and its <c>name</c>).</remarks>
 internal sealed class DocumentNamedElements
 {
-    private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, object> _entries = new(StringComparer.Ordinal);
 
     public static DocumentNamedElements Build(Document document)
     {
@@ -27,10 +29,29 @@ internal sealed class DocumentNamedElements
         return index;
     }
 
-    public bool MayContain(string name) => _counts.ContainsKey(name);
+    public bool MayContain(string name) => _entries.ContainsKey(name);
 
-    /// <summary>Counts <paramref name="root"/> and its descendants. Shadow trees
-    /// are not part of the document tree, so they are skipped.</summary>
+    /// <summary>The indexed elements for <paramref name="name"/>, in no
+    /// particular order. Callers check each element's attributes, because an
+    /// attribute change reported without its old value leaves a stale entry.</summary>
+    public void CollectCandidates(string name, List<Element> into)
+    {
+        if (!_entries.TryGetValue(name, out var entry))
+        {
+            return;
+        }
+
+        if (entry is Element single)
+        {
+            into.Add(single);
+            return;
+        }
+
+        into.AddRange(((Dictionary<Element, int>)entry).Keys);
+    }
+
+    /// <summary>Indexes <paramref name="root"/> and its descendants. Shadow
+    /// trees are not part of the document tree, so they are skipped.</summary>
     public void AddSubtree(Node root)
     {
         if (root is Element element)
@@ -70,8 +91,8 @@ internal sealed class DocumentNamedElements
             return;
         }
 
-        Decrement(oldValue);
-        Increment(newValue);
+        Remove(oldValue, element);
+        Add(newValue, element);
     }
 
     /// <summary>Whether the <paramref name="attributeLocalName"/> attribute of
@@ -88,10 +109,10 @@ internal sealed class DocumentNamedElements
             return;
         }
 
-        Increment(element.GetAttribute("id"));
+        Add(element.GetAttribute("id"), element);
         if (Counts(element, "name"))
         {
-            Increment(element.GetAttribute("name"));
+            Add(element.GetAttribute("name"), element);
         }
     }
 
@@ -102,37 +123,77 @@ internal sealed class DocumentNamedElements
             return;
         }
 
-        Decrement(element.GetAttribute("id"));
+        Remove(element.GetAttribute("id"), element);
         if (Counts(element, "name"))
         {
-            Decrement(element.GetAttribute("name"));
+            Remove(element.GetAttribute("name"), element);
         }
     }
 
-    private void Increment(string? name)
+    private void Add(string? name, Element element)
     {
         if (string.IsNullOrEmpty(name))
         {
             return;
         }
 
-        _counts[name] = _counts.GetValueOrDefault(name) + 1;
+        if (!_entries.TryGetValue(name, out var entry))
+        {
+            _entries[name] = element;
+            return;
+        }
+
+        if (entry is Element single)
+        {
+            var counts = new Dictionary<Element, int>(ReferenceEqualityComparer.Instance) { [single] = 1 };
+            counts[element] = counts.GetValueOrDefault(element) + 1;
+            _entries[name] = counts;
+            return;
+        }
+
+        var many = (Dictionary<Element, int>)entry;
+        many[element] = many.GetValueOrDefault(element) + 1;
     }
 
-    private void Decrement(string? name)
+    private void Remove(string? name, Element element)
     {
-        if (string.IsNullOrEmpty(name) || !_counts.TryGetValue(name, out var count))
+        if (string.IsNullOrEmpty(name) || !_entries.TryGetValue(name, out var entry))
         {
             return;
         }
 
-        if (count <= 1)
+        if (entry is Element single)
         {
-            _counts.Remove(name);
+            if (ReferenceEquals(single, element))
+            {
+                _entries.Remove(name);
+            }
+
+            return;
+        }
+
+        var many = (Dictionary<Element, int>)entry;
+        if (!many.TryGetValue(element, out var count))
+        {
+            return;
+        }
+
+        if (count > 1)
+        {
+            many[element] = count - 1;
         }
         else
         {
-            _counts[name] = count - 1;
+            many.Remove(element);
+        }
+
+        if (many.Count == 0)
+        {
+            _entries.Remove(name);
+        }
+        else if (many.Count == 1 && many.First() is { Value: 1 } last)
+        {
+            _entries[name] = last.Key;
         }
     }
 }

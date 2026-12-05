@@ -739,7 +739,10 @@ public sealed class Document : Node
     /// that named-property lookups match; such a lookup then matches nothing.
     /// True means a match is possible, not certain. The first call indexes the
     /// tree; later tree and attribute changes keep the index current.</summary>
-    internal bool MayHaveNamedElement(string name) => (_namedElements ??= DocumentNamedElements.Build(this)).MayContain(name);
+    internal bool MayHaveNamedElement(string name) => NamedElements.MayContain(name);
+
+    /// <summary>The index behind <see cref="MayHaveNamedElement"/>, built on first use.</summary>
+    internal DocumentNamedElements NamedElements => _namedElements ??= DocumentNamedElements.Build(this);
 
     internal void NoteNamedAttributeChange(Element element, string localName, string? oldValue, string? newValue)
     {
