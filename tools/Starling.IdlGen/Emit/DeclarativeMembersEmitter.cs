@@ -302,6 +302,15 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             return (DeclarativeKind.Reflected, "attribute with its own runtime call", own);
         }
 
+        // A Trusted Types union reflects only through an own call that runs the
+        // sink check; otherwise it goes to the interface bindings, which refuse
+        // to convert it without one.
+        if (model.ResolveTypedef(attr.Type) is { IsUnion: true } union
+            && union.Union.Any(t => t.Name is "TrustedHTML" or "TrustedScript" or "TrustedScriptURL"))
+        {
+            return (Code, $"{TypeText(attr.Type)}: a Trusted Types sink needs its check", null);
+        }
+
         if (!ext.Keys.Any(k => k.StartsWith("Reflect", StringComparison.Ordinal)))
         {
             return (Code, "attribute", null);

@@ -133,6 +133,32 @@ public class DeclarativeMembersEmitterTests
     }
 
     [TestMethod]
+    public void A_Trusted_Types_union_reflects_only_through_its_sink_check()
+    {
+        const string idl = """
+            [Exposed=Window] interface EventTarget {};
+            [Exposed=Window] interface Node : EventTarget {};
+            [Exposed=Window] interface Element : Node {};
+            [Exposed=Window] interface HTMLElement : Element {};
+            [Exposed=Window] interface HTMLScriptElement : HTMLElement { [ReflectURL] attribute (TrustedScriptURL or USVString) src; };
+            [Exposed=Window] interface HTMLSinkElement : HTMLElement {
+              [ReflectURL] attribute (TrustedScriptURL or USVString) code;
+              [Reflect] attribute (TrustedHTML or DOMString) markup;
+            };
+            [Global=Window, Exposed=Window] interface Window : EventTarget {};
+            """;
+        var docs = new[] { IdlParser.Parse(idl) };
+
+        string code = new DeclarativeMembersEmitter(IdlMerger.Merge(docs), WindowSurface.Build(docs),
+            WindowSurface.Build(docs, WindowSurface.DedicatedWorkerGlobals))
+            .Emit([("script", "HTMLScriptElement"), ("sink", "HTMLSinkElement")], [], out var members);
+
+        code.Should().Contain("m.TrustedSinkUrl(\"src\", \"src\");").And.NotContain("\"code\"").And.NotContain("\"markup\"");
+        members.Single(m => m.Member == "code").Kind.Should().Be(DeclarativeKind.NeedsCode);
+        members.Single(m => m.Member == "markup").Kind.Should().Be(DeclarativeKind.NeedsCode);
+    }
+
+    [TestMethod]
     public void Members_with_behavior_are_classified_and_not_emitted()
     {
         string code = Emit(out var members);
