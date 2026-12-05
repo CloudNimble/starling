@@ -251,6 +251,7 @@ public static class WindowBinding
         //     takes and returns Range objects, so the Range group comes first.
         RangeBindings.Install(realm);
         SelectionBindings.Install(realm);
+        GeometryBindings.InstallWindow(realm);
         DomParsingBindings.Install(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
 

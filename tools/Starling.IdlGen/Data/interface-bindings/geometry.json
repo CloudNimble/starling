@@ -1,0 +1,34 @@
+{
+  "name": "Geometry",
+  "namespaces": ["Starling.Css.Geometry"],
+  "exotics": [
+    { "interface": "DOMRectList", "implementation": "DomRectList" }
+  ],
+  "interfaces": [
+    { "name": "DOMPointReadOnly", "implementation": "DomPointReadOnly" },
+    { "name": "DOMPoint", "implementation": "DomPoint" },
+    { "name": "DOMRectReadOnly", "implementation": "DomRectReadOnly" },
+    { "name": "DOMRect", "implementation": "DomRect" },
+    { "name": "DOMRectList", "implementation": "DomRectList" },
+    { "name": "DOMQuad", "implementation": "DomQuad" },
+    { "name": "DOMMatrixReadOnly", "implementation": "DomMatrixReadOnly" },
+    { "name": "DOMMatrix", "implementation": "DomMatrix" }
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "DOMPointReadOnly.static.fromPoint", "DOMPointReadOnly.matrixTransform", "DOMPointReadOnly.toJSON",
+    "DOMPoint.static.fromPoint",
+    "DOMRectReadOnly.static.fromRect", "DOMRectReadOnly.toJSON",
+    "DOMRect.static.fromRect",
+    "DOMQuad.constructor", "DOMQuad.static.fromRect", "DOMQuad.static.fromQuad", "DOMQuad.toJSON",
+    "DOMMatrixReadOnly.constructor", "DOMMatrixReadOnly.static.fromMatrix",
+    "DOMMatrixReadOnly.static.fromFloat32Array", "DOMMatrixReadOnly.static.fromFloat64Array",
+    "DOMMatrixReadOnly.multiply", "DOMMatrixReadOnly.transformPoint",
+    "DOMMatrixReadOnly.toFloat32Array", "DOMMatrixReadOnly.toFloat64Array", "DOMMatrixReadOnly.toJSON",
+    "DOMMatrix.constructor", "DOMMatrix.static.fromMatrix",
+    "DOMMatrix.static.fromFloat32Array", "DOMMatrix.static.fromFloat64Array",
+    "DOMMatrix.multiplySelf", "DOMMatrix.preMultiplySelf"
+  ],
+  "notImplemented": []
+}
