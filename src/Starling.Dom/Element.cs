@@ -454,6 +454,10 @@ public class Element : Node
 
         AttributeChangedSteps(attribute);
 
+        // DOM "change an attribute" handles a set to the same value like any
+        // other change. Rendering cannot change, so invalidation skips it.
+        var changed = oldValue is null || !ReferenceEquals(attribute.OwnerElement, this)
+            || !string.Equals(attribute.Value, oldValue, StringComparison.Ordinal);
         if (OwnerDocument is { } d)
         {
             // Notify mutation observers (DOM §4.3) with the pre-change value.
@@ -470,20 +474,23 @@ public class Element : Node
                 d.NoteEventHandlerAttribute(this, attribute.LocalName);
             }
 
-            if (attrName == "style")
+            if (changed)
             {
-                d.NoteInlineStyleWrite(this);
-            }
-            else
-            {
-                d.NoteAttributeWrite(this, attribute, oldValue);
+                if (attrName == "style")
+                {
+                    d.NoteInlineStyleWrite(this);
+                }
+                else
+                {
+                    d.NoteAttributeWrite(this, attribute, oldValue);
+                }
             }
 
             d.NoteAttributeMutation(attrName);
             // Observers and live collections see every attribute write. Layout and frames
             // only see the ones that can change what is rendered.
             d.BumpMutationVersion();
-            if (d.AttributeAffectsRendering(this, attrName))
+            if (changed && d.AttributeAffectsRendering(this, attrName))
             {
                 d.BumpLayoutInvalidationVersion();
                 d.BumpRenderInvalidationVersion();
@@ -492,14 +499,14 @@ public class Element : Node
 
             // DOM §4.2.2.1 and §4.2.2.2: a slottable's `slot` and a slot's
             // `name` decide which slot renders which child of the host.
-            if (attrName == "slot")
+            if (changed && attrName == "slot")
             {
                 if (ParentNode is Element { ShadowRoot: not null } shadowHost)
                 {
                     d.RecordSlotAssignmentChange(shadowHost);
                 }
             }
-            else if (attrName == "name" && FlatTree.IsSlotElement(this) && GetRootNode(default) is ShadowRoot shadow)
+            else if (changed && attrName == "name" && FlatTree.IsSlotElement(this) && GetRootNode(default) is ShadowRoot shadow)
             {
                 d.RecordSlotAssignmentChange(shadow.Host);
             }
