@@ -224,6 +224,7 @@ public sealed class PageScripting : IDisposable
         _document.NodeConnected = null;
         _document.ResourceAttributeChanged = null;
         _images.Detach();
+        _links.Stop();
         _session.Dispose();
         _http.Dispose();
         _fetcher.Dispose();

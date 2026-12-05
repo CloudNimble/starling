@@ -1638,6 +1638,7 @@ public sealed partial class StarlingEngine
         s.Document.NodeConnected = null;
         s.Document.ResourceAttributeChanged = null;
         s.Images.Detach();
+        s.Links.Stop();
         // Disposing the session detaches the src-set hook so the document is
         // inert again (and releases any backend-held realm state).
         s.Session.Dispose();

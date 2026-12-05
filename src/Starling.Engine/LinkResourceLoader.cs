@@ -49,6 +49,8 @@ internal sealed class LinkResourceLoader
     private readonly ScriptFetcher _scripts;
     private readonly StarlingUrl _baseUrl;
     private readonly IScriptSession _session;
+    // Ends with the navigation or with the page, whichever comes first.
+    private readonly CancellationTokenSource _lifetime;
     private readonly CancellationToken _ct;
     // Guarded by _pending: the live pump and an off-thread script continuation
     // can both reach the DOM hooks.
@@ -64,7 +66,8 @@ internal sealed class LinkResourceLoader
         _scripts = scripts;
         _baseUrl = baseUrl;
         _session = session;
-        _ct = ct;
+        _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _ct = _lifetime.Token;
     }
 
     /// <summary>Queues the links the parser inserted, so they fire their events.</summary>
@@ -116,6 +119,17 @@ internal sealed class LinkResourceLoader
         }
 
         return true;
+    }
+
+    /// <summary>Aborts the fetches in flight. The page that owned them is gone.</summary>
+    public void Stop()
+    {
+        _lifetime.Cancel();
+        lock (_pending)
+        {
+            _pending.Clear();
+            _current.Clear();
+        }
     }
 
     /// <summary>Completes when the fetches queued now have finished, whatever their outcome.</summary>
