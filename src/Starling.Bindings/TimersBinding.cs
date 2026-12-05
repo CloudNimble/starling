@@ -76,6 +76,7 @@ public static class TimersBinding
         // AbortSignal.timeout runs on this loop's timer task source, not the
         // page's replaceable setTimeout, and checkpoints after its steps.
         AbortBinding.UseTimers(realm, (steps, delay) => loop.SetTimeout(() => runtime.WithActiveVm(steps), delay));
+        XhrBinding.UseLoop(realm, loop);
     }
 
     private static void DefineGlobal(JsRealm realm, string name, JsNativeFunction fn)
