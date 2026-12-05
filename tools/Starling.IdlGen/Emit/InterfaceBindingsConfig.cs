@@ -32,6 +32,9 @@ public sealed record ExoticInterface(string Interface, string Implementation)
 {
     public string? SupportedNames { get; init; }
     public string? NamedGetter { get; init; }
+
+    /// <summary>The C# member that implements an anonymous indexed getter.</summary>
+    public string? IndexedGetter { get; init; }
 }
 
 /// <summary>The content of <c>Data/interface-bindings.json</c>: what every

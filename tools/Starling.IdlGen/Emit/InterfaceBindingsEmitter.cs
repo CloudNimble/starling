@@ -164,6 +164,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                         body.Add($"            {Wrap(attribute.Type, Receiver(bound.Implementation, bound.Name, "toString") + "." + MemberName(bound.Name, attribute.Name))});");
                     }
                     break;
+                // The legacy property contract of the exotic binds an anonymous indexed getter.
+                case IdlOperation { Name: null, Special: IdlSpecialKind.Getter }
+                    when group.Exotics?.Any(e => e.Interface == bound.Name && e.IndexedGetter is not null) == true:
+                    break;
                 case IdlOperation { Name: { } name } operation:
                     if (operations.Add((name, operation.Static)))
                     {
