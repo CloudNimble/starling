@@ -1053,18 +1053,8 @@ public sealed partial class JsVm
 
                     // ----- Constants -----
                     case Opcode.LoadConst:
-                        {
-                            var idx = ReadU16(code, ref ip);
-                            var c = constants[idx];
-                            Push(frame, ref stack, ref sp, ref maxSp, c switch
-                            {
-                                double d => JsValue.Number(d),
-                                string s => JsValue.String(s),
-                                JsBigIntPlaceholder bi => JsValue.BigInt(bi.Value),
-                                _ => JsValue.Undefined,
-                            });
-                            break;
-                        }
+                        Push(frame, ref stack, ref sp, ref maxSp, chunk.LiteralValues[ReadU16(code, ref ip)]);
+                        break;
                     case Opcode.LoadTrue: Push(frame, ref stack, ref sp, ref maxSp, JsValue.True); break;
                     case Opcode.LoadFalse: Push(frame, ref stack, ref sp, ref maxSp, JsValue.False); break;
                     case Opcode.LoadNull: Push(frame, ref stack, ref sp, ref maxSp, JsValue.Null); break;
