@@ -3,6 +3,7 @@ using Starling.Common;
 using Starling.Net.Fetch;
 using Starling.Net.Http;
 using Starling.Url;
+using Origin = global::Starling.Url.Origin;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net.ServerSentEvents;
@@ -76,7 +77,7 @@ public sealed class ScriptEventSource
     /// <summary>Starts fetching the stream. <paramref name="origin"/> is the
     /// document's serialized origin. <paramref name="dispatch"/> runs in posted
     /// tasks and fires the event on the script object.</summary>
-    public void Connect(ScriptTaskHost host, string origin, Action<EventSourceEvent> dispatch)
+    public void Connect(ScriptTaskHost host, Origin origin, Action<EventSourceEvent> dispatch)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(origin);
@@ -94,7 +95,7 @@ public sealed class ScriptEventSource
         _closed.Cancel();
     }
 
-    private async Task RunAsync(ScriptTaskHost host, string origin, IDisposable firstRequest, Action<EventSourceEvent> dispatch, CancellationToken ct)
+    private async Task RunAsync(ScriptTaskHost host, Origin origin, IDisposable firstRequest, Action<EventSourceEvent> dispatch, CancellationToken ct)
     {
         var parser = new EventStreamParser();
         var items = new List<EventStreamItem>();
@@ -240,7 +241,7 @@ public sealed class ScriptEventSource
     /// <remarks>The credentials mode is "include" with <see cref="WithCredentials"/>
     /// and "same-origin" otherwise, so a cross-origin request without it sends
     /// and stores no cookies.</remarks>
-    private async Task<Opening> OpenAsync(StarlingHttpClient client, string documentOrigin, string lastEventId, CancellationToken ct)
+    private async Task<Opening> OpenAsync(StarlingHttpClient client, Origin documentOrigin, string lastEventId, CancellationToken ct)
     {
         var headers = new HttpHeaders();
         headers.Set("Accept", "text/event-stream");
@@ -275,7 +276,7 @@ public sealed class ScriptEventSource
         if (response.Status == 200 && response.Body is { } body && response.Url is { } url
             && IsEventStreamType(response.Headers.Get("Content-Type")))
         {
-            return new Opened(response, body, UrlComponents.Origin(url));
+            return new Opened(response, body, UrlComponents.SerializedOrigin(url));
         }
 
         await response.DisposeAsync().ConfigureAwait(false);

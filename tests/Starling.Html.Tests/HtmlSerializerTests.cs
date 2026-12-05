@@ -15,7 +15,7 @@ public sealed class HtmlSerializerTests
     {
         var doc = new Document();
         var context = doc.CreateElement("div");
-        var fragment = HtmlTreeBuilder.ParseFragment("<p>hi <b>there</b></p>", context, doc);
+        var fragment = HtmlTreeBuilder.ParseFragment("<p>hi <b>there</b></p>", context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
 
         fragment.Should().BeOfType<DocumentFragment>();
         var p = fragment.FirstChild as Element;
@@ -28,7 +28,7 @@ public sealed class HtmlSerializerTests
     {
         var doc = new Document();
         var context = doc.CreateElement("div");
-        var fragment = HtmlTreeBuilder.ParseFragment("<p>a<span>b</span></p>", context, doc);
+        var fragment = HtmlTreeBuilder.ParseFragment("<p>a<span>b</span></p>", context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: false);
         context.AppendChild(fragment);
 
         HtmlSerializer.SerializeChildren(context).Should().Be("<p>a<span>b</span></p>");
@@ -91,5 +91,49 @@ public sealed class HtmlSerializerTests
 
         // §13.3: raw-text element contents are not escaped.
         HtmlSerializer.SerializeChildren(host).Should().Be("<style>a > b { color: red; }</style>");
+    }
+
+    [TestMethod]
+    public void Serializing_a_very_deep_tree_does_not_recurse_per_level()
+    {
+        const int depth = 20_000;
+        var doc = new Document();
+
+        // Built from the innermost element out, so each append goes to a
+        // detached root and stays cheap.
+        var subtree = doc.CreateElement("b");
+        for (var i = 1; i < depth; i++)
+        {
+            var parent = doc.CreateElement("b");
+            parent.AppendChild(subtree);
+            subtree = parent;
+        }
+
+        var root = doc.CreateElement("div");
+        root.AppendChild(subtree);
+
+        var markup = HtmlSerializer.SerializeChildren(root);
+
+        markup.Length.Should().Be(depth * "<b></b>".Length);
+        markup.Should().StartWith("<b><b>").And.EndWith("</b></b>");
+    }
+
+    [TestMethod]
+    public void Declarative_shadow_roots_parse_only_when_allowed()
+    {
+        const string markup = "<div><template shadowrootmode=open shadowrootserializable><i>s</i></template>l</div>";
+        var doc = new Document();
+        var context = doc.CreateElement("body");
+
+        var allowed = (Element)HtmlTreeBuilder.ParseFragment(markup, context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: true).FirstChild!;
+        allowed.ShadowRoot!.Serializable.Should().BeTrue();
+        HtmlSerializer.SerializeChildren(allowed.ShadowRoot).Should().Be("<i>s</i>");
+        HtmlSerializer.SerializeChildren(allowed).Should().Be("l");
+        HtmlSerializer.SerializeChildren(allowed, new ShadowRootSelection(true, new HashSet<ShadowRoot>()))
+            .Should().Be("<template shadowrootmode=\"open\" shadowrootserializable=\"\"><i>s</i></template>l");
+
+        var plain = (Element)HtmlTreeBuilder.ParseFragment(markup, context, doc, scriptingEnabled: false, allowDeclarativeShadowRoots: false).FirstChild!;
+        plain.ShadowRoot.Should().BeNull();
+        HtmlSerializer.SerializeChildren(plain).Should().Be("<template shadowrootmode=\"open\" shadowrootserializable=\"\"><i>s</i></template>l");
     }
 }

@@ -44,6 +44,8 @@
         "id",
         "className",
         "classList",
+        "slot",
+        "assignedSlot",
         "attributes",
         "children",
         "firstElementChild",
@@ -73,6 +75,7 @@
         "prepend",
         "append",
         "replaceChildren",
+        "moveBefore",
         "querySelector",
         "querySelectorAll",
         "before",
@@ -103,6 +106,7 @@
         "prepend",
         "append",
         "replaceChildren",
+        "moveBefore",
         "querySelector",
         "querySelectorAll"
       ]
@@ -128,6 +132,7 @@
     {
       "interface": "Text",
       "members": [
+        "assignedSlot",
         "wholeText",
         "splitText"
       ]
@@ -143,6 +148,7 @@
         "prepend",
         "append",
         "replaceChildren",
+        "moveBefore",
         "querySelector",
         "querySelectorAll"
       ]
@@ -180,7 +186,9 @@
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "Element.setAttribute",
-    "Element.attachShadow"
+    "Element.attachShadow",
+    "Element.assignedSlot",
+    "Text.assignedSlot"
   ],
   "notImplemented": [],
   "implementedAs": {

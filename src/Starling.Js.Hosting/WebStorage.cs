@@ -6,14 +6,13 @@ namespace Starling.Js.Hosting;
 /// <summary>In-memory storage for the origins visited by one host.</summary>
 public sealed class WebStorage
 {
-    private readonly ConcurrentDictionary<string, StorageArea> _areas = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<StorageKey, StorageArea> _areas = new();
 
-    public StorageArea ForDocument(string url)
+    /// <summary>The storage area that every window with <paramref name="key"/> shares.</summary>
+    public StorageArea ForKey(StorageKey key)
     {
-        var origin = Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            ? uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)
-            : "about:blank";
-        return _areas.GetOrAdd(origin, static _ => new StorageArea());
+        ArgumentNullException.ThrowIfNull(key);
+        return _areas.GetOrAdd(key, static _ => new StorageArea());
     }
 }
 

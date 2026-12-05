@@ -54,6 +54,47 @@ public static class CssomViewQueries
         return element ?? document.DocumentElement;
     }
 
+    /// <summary>CSSOM View §5 <c>document.elementsFromPoint()</c>: the elements of the
+    /// boxes at a viewport point, topmost first, ending with the root element. Empty
+    /// outside the viewport. Elements in shadow trees answer with their hosts.</summary>
+    public static IReadOnlyList<Element> ElementsFromPoint(ILayoutHost? host, Document document, double x, double y)
+    {
+        if (host is null || x < 0 || y < 0)
+        {
+            return [];
+        }
+
+        var viewport = host.GetRootScrollMetrics();
+        if (x > viewport.ClientWidth || y > viewport.ClientHeight)
+        {
+            return [];
+        }
+
+        var sequence = new List<Element>();
+        var seen = new HashSet<Element>(ReferenceEqualityComparer.Instance);
+        foreach (var hit in host.HitTestAll(x, y))
+        {
+            var element = hit;
+            while (element.GetRootNode(default) is ShadowRoot shadow)
+            {
+                element = shadow.Host;
+            }
+
+            if (seen.Add(element))
+            {
+                sequence.Add(element);
+            }
+        }
+
+        if (document.DocumentElement is { } root && (sequence.Count == 0 || !ReferenceEquals(sequence[^1], root)))
+        {
+            sequence.Remove(root);
+            sequence.Add(root);
+        }
+
+        return sequence;
+    }
+
     /// <summary>CSSOM View §7 <c>element.checkVisibility()</c>. Starling does not skip
     /// <c>content-visibility</c> subtrees, so that property never makes an element invisible.</summary>
     public static bool CheckVisibility(ILayoutHost? host, Element element, CheckVisibilityOptions options)

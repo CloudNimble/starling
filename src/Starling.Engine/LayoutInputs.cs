@@ -15,11 +15,11 @@ namespace Starling.Engine;
 internal sealed record LayoutInputs(
     int DocumentMutationVersion,
     int StyleSheetVersion,
-    int LoadedImageCount,
+    int ImageVersion,
     int WebFontVersion,
     MediaContext Media,
     SelectorMatchContext? Interaction)
 {
     public static LayoutInputs Current(Document document, ImageFetcher images, FontFaceRegistry webFonts, StyleEngine style)
-        => new(document.MutationVersion, document.StyleSheetVersion, images.LoadedCount, webFonts.Version, style.MediaContext, style.InteractionContext);
+        => new(document.MutationVersion, document.StyleSheetVersion, images.Version, webFonts.Version, style.MediaContext, style.InteractionContext);
 }

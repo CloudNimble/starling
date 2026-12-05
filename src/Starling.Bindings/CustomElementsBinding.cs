@@ -183,9 +183,9 @@ internal sealed class CustomElementDefinition(string name, string localName, JsO
 
     public JsValue AdoptedCallback { get; set; } = JsValue.Undefined;
 
-    public JsValue AttributeChangedCallback { get; set; } = JsValue.Undefined;
-
     public JsValue ConnectedMoveCallback { get; set; } = JsValue.Undefined;
+
+    public JsValue AttributeChangedCallback { get; set; } = JsValue.Undefined;
 
     public bool FormAssociated { get; set; }
 
@@ -681,35 +681,17 @@ internal sealed class CustomElementRegistry : ICustomElementHost
         {
             TryToUpgrade(element);
         }
-        else if (DefinitionOf(element) is { } definition)
+        else
         {
-            // A move queues its reactions here, in tree order: connectedMoveCallback,
-            // or disconnectedCallback then connectedCallback without one.
-            if (IsMoving(element) && definition.ConnectedMoveCallback.IsUndefined)
-            {
-                EnqueueCallback(element, definition.DisconnectedCallback);
-            }
-
-            EnqueueCallback(element, IsMoving(element) && !definition.ConnectedMoveCallback.IsUndefined
-                ? definition.ConnectedMoveCallback
-                : definition.ConnectedCallback);
+            EnqueueCallback(element, DefinitionOf(element)?.ConnectedCallback ?? JsValue.Undefined);
         }
     }
 
     public void Disconnected(Element element)
     {
-        if (IsMoving(element))
-        {
-            return;
-        }
-
         HtmlFormControls.UpdateFormAssociatedState(element);
         EnqueueCallback(element, DefinitionOf(element)?.DisconnectedCallback ?? JsValue.Undefined);
     }
-
-
-    private static bool IsMoving(Element element) => element.OwnerDocument?.IsMovingNodes == true;
-
 
     public void Adopted(Element element, Document oldDocument, Document newDocument) =>
         EnqueueCallback(element, DefinitionOf(element)?.AdoptedCallback ?? JsValue.Undefined,
@@ -727,6 +709,25 @@ internal sealed class CustomElementRegistry : ICustomElementHost
     }
 
     public void Cloned(Element clone) => TryToUpgrade(clone);
+
+    // HTML "enqueue a custom element callback reaction" for connectedMoveCallback:
+    // without one, the element gets disconnectedCallback then connectedCallback.
+    public void Moved(Element element)
+    {
+        if (DefinitionOf(element) is not { } definition)
+        {
+            return;
+        }
+
+        if (!definition.ConnectedMoveCallback.IsUndefined)
+        {
+            EnqueueCallback(element, definition.ConnectedMoveCallback);
+            return;
+        }
+
+        EnqueueCallback(element, definition.DisconnectedCallback);
+        EnqueueCallback(element, definition.ConnectedCallback);
+    }
 
     public bool DisablesShadow(Element element) =>
         (DefinitionOf(element) ?? Lookup(element)) is { DisableShadow: true };

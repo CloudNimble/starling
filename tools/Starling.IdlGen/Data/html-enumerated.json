@@ -207,6 +207,17 @@
   },
   {
     "interface": "HTMLImageElement",
+    "attribute": "loading",
+    "contentAttribute": "loading",
+    "keywords": [
+      "lazy",
+      "eager"
+    ],
+    "missing": "eager",
+    "invalid": "eager"
+  },
+  {
+    "interface": "HTMLImageElement",
     "attribute": "referrerPolicy",
     "contentAttribute": "referrerpolicy",
     "keywords": [

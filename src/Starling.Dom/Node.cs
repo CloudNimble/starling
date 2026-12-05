@@ -857,9 +857,17 @@ public abstract class Node : EventTarget
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
         HtmlFormControls.ChildrenChanged(this);
-        if (child is Element { IsConnectedToDocument: true } inserted && inserted.OwnerDocument is { IsMovingNodes: false } dialogDocument)
+        if (child is Element { IsConnectedToDocument: true } inserted && inserted.OwnerDocument is { } dialogDocument)
         {
             HtmlDialog.Inserted(inserted, dialogDocument);
+        }
+
+        HtmlImageElements.ChildrenChanged(this, child);
+        // HTML §4.2.6 "update a style block": inserting a style element, or
+        // changing the children of one, replaces its sheet.
+        if (child.IsConnectedToDocument && (IsStyleElement(this) || HoldsStyleElement(child)))
+        {
+            (OwnerDocument ?? this as Document)?.NotifyStyleSheetsChanged();
         }
 
         var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
@@ -948,67 +956,6 @@ public abstract class Node : EventTarget
         return child;
     }
 
-    /// <summary>DOM <c>moveBefore(node, child)</c>: moves a node within
-    /// its shadow-including root. A custom element gets connectedMoveCallback
-    /// when it defines one, and disconnectedCallback then connectedCallback
-    /// otherwise.</summary>
-    public void MoveBefore(Node node, Node? child)
-    {
-        ArgumentNullException.ThrowIfNull(node);
-        using var reactions = new CustomElementReactionScope(this);
-        if (!ReferenceEquals(GetRootNode(new GetRootNodeOptions(Composed: true)), node.GetRootNode(new GetRootNodeOptions(Composed: true))))
-        {
-            throw DomException.Create("HierarchyRequestError", "The node and the new parent must share a shadow-including root.");
-        }
-
-        for (Node? ancestor = this; ancestor is not null; ancestor = ancestor.ParentNode ?? (ancestor as ShadowRoot)?.Host)
-        {
-            if (ancestor == node)
-            {
-                throw DomException.Create("HierarchyRequestError", "A node cannot be moved into one of its descendants.");
-            }
-        }
-
-        if (child is not null && child.ParentNode != this)
-        {
-            throw DomException.Create("NotFoundError", "The reference child is not a child of this node.");
-        }
-
-        if (node is not (Element or CharacterData) || (node is Text && this is Document))
-        {
-            throw DomException.Create("HierarchyRequestError", "Only elements and character data can be moved.");
-        }
-
-        if (this is Document && node is Element
-            && (ChildNodes.Any(c => c is Element) || child is DocumentType || child?.NextSiblings().Any(s => s is DocumentType) == true))
-        {
-            throw DomException.Create("HierarchyRequestError", "A document can have only one element child, after its doctype.");
-        }
-
-        var reference = ReferenceEquals(child, node) ? node.NextSibling : child;
-        // A connected node always has an owner document.
-        var document = node.OwnerDocument!;
-        var wasMoving = document.IsMovingNodes;
-        document.IsMovingNodes = true;
-        try
-        {
-            node.RemoveFromParent();
-            InsertBefore(node, reference);
-        }
-        finally
-        {
-            document.IsMovingNodes = wasMoving;
-        }
-    }
-
-    private IEnumerable<Node> NextSiblings()
-    {
-        for (var sibling = NextSibling; sibling is not null; sibling = sibling.NextSibling)
-        {
-            yield return sibling;
-        }
-    }
-
     /// <summary>Detach this node from its parent. No-op if already orphaned.</summary>
     public void RemoveFromParent() => RemoveFromParent(suppressObservers: false);
 
@@ -1028,8 +975,9 @@ public abstract class Node : EventTarget
         using var reactions = new CustomElementReactionScope(parent);
         var customElementHost = (OwnerDocument ?? this as Document)?.CustomElementHost;
         var wasConnected = customElementHost is { HasDefinitions: true } && IsConnectedToDocument;
-        // HTML §4.2.4: a link's sheet leaves the cascade with the link.
-        var removesLinkSheet = IsConnectedToDocument && HoldsLinkElement(this);
+        // HTML §4.2.4, §4.2.6: a link's or style element's sheet leaves the
+        // cascade with it, and a style element's sheet follows its children.
+        var removesSheet = IsConnectedToDocument && (HoldsLinkElement(this) || HoldsStyleElement(this) || IsStyleElement(parent));
         var frameRemoved = IsConnectedToDocument ? (OwnerDocument ?? this as Document)?.FrameElementRemoved : null;
 
         // DOM §6.3.3: notify live NodeIterators before the parent link is cleared.
@@ -1070,7 +1018,8 @@ public abstract class Node : EventTarget
         NextSibling = null;
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
         HtmlFormControls.ChildrenChanged(parent);
-        if (OwnerDocument is { IsMovingNodes: false } popoverDocument)
+        HtmlImageElements.ChildrenChanged(parent, this);
+        if (OwnerDocument is { } popoverDocument)
         {
             HtmlPopover.Removed(this, popoverDocument);
             HtmlDialog.Removed(this, popoverDocument);
@@ -1085,7 +1034,7 @@ public abstract class Node : EventTarget
             document?.RecordSlotTreeChange(parent, this);
         }
 
-        if (removesLinkSheet)
+        if (removesSheet)
         {
             (parent.OwnerDocument ?? parent as Document)?.NotifyStyleSheetsChanged();
         }
@@ -1115,6 +1064,197 @@ public abstract class Node : EventTarget
                     customElementHost!.Disconnected(element);
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// DOM §4.2.3 <c>moveBefore(node, child)</c>: moves <paramref name="node"/>
+    /// before <paramref name="child"/> (to the end when null) without the
+    /// removing and insertion steps, so focus, running scripts, loaded frames
+    /// and element state survive. Live ranges, node iterators, mutation
+    /// records and custom element reactions see one move.
+    /// </summary>
+    /// <exception cref="DomException">HierarchyRequestError when the move
+    /// leaves the shadow-including tree or breaks the hierarchy rules;
+    /// NotFoundError when <paramref name="child"/> is not a child of this node.</exception>
+    public void MoveBefore(Node node, Node? child)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        using var reactions = new CustomElementReactionScope(this);
+        var referenceChild = ReferenceEquals(child, node) ? node.NextSibling : child;
+        Move(node, referenceChild);
+    }
+
+    // DOM §4.2.3 "move".
+    private void Move(Node node, Node? child)
+    {
+        var composed = new GetRootNodeOptions(Composed: true);
+        if (!ReferenceEquals(GetRootNode(composed), node.GetRootNode(composed)))
+        {
+            throw DomException.Create("HierarchyRequestError", "The node and the new parent are in different trees.");
+        }
+
+        for (Node? ancestor = this; ancestor is not null; ancestor = ancestor.ParentNode ?? (ancestor as ShadowRoot)?.Host)
+        {
+            if (ReferenceEquals(ancestor, node))
+            {
+                throw DomException.Create("HierarchyRequestError", "A node cannot be moved into one of its descendants.");
+            }
+        }
+
+        if (child is not null && !ReferenceEquals(child.ParentNode, this))
+        {
+            throw DomException.Create("NotFoundError", "The reference child is not a child of this node.");
+        }
+
+        if (node is not (Element or CharacterData))
+        {
+            throw DomException.Create("HierarchyRequestError", "Only elements and character data can be moved.");
+        }
+
+        if (node is Text && this is Document)
+        {
+            throw DomException.Create("HierarchyRequestError", "A document cannot hold text.");
+        }
+
+        if (this is Document && node is Element
+            && (FirstElementChild is not null || child is DocumentType || (child is not null && HasFollowingSibling<DocumentType>(child))))
+        {
+            throw DomException.Create("HierarchyRequestError", "The document cannot hold this element there.");
+        }
+
+        var oldParent = node.ParentNode!;
+        var document = OwnerDocument ?? this as Document;
+        if (document is not null)
+        {
+            NodeIterator.NotifyNodeRemoval(document, node);
+        }
+
+        DomRange.OnChildRemoving(node, oldParent);
+        var oldPrevious = node.PreviousSibling;
+        var oldNext = node.NextSibling;
+        node.UnlinkSiblings(oldParent);
+        document?.NoteChildRemoved(oldParent, node);
+        HtmlFormControls.ChildrenChanged(oldParent);
+        var removedAffectsLayout = !NeverRenders(node) && !NeverRenders(oldParent);
+        oldParent.OnTreeMutated(affectsLayout: removedAffectsLayout);
+        if (removedAffectsLayout)
+        {
+            document?.RecordLayoutMutation(oldParent, LayoutChangeKind.ChildRemoved);
+            document?.RecordSlotTreeChange(oldParent, node);
+        }
+
+        var newPrevious = child is null ? LastChild : child.PreviousSibling;
+        node.ParentNode = this;
+        LinkSiblings(node, child);
+        if (child is not null)
+        {
+            DomRange.OnChildInserted(this, node);
+        }
+
+        document?.NoteChildInserted(this, node);
+        HtmlFormControls.ChildrenChanged(this);
+        var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);
+        OnTreeMutated(affectsLayout: insertedAffectsLayout);
+        if (insertedAffectsLayout)
+        {
+            document?.RecordLayoutMutation(this, LayoutChangeKind.ChildInserted);
+            document?.RecordSlotTreeChange(this, node);
+        }
+
+        // A moved link or style element changes the order of the document's style sheets.
+        if (document is not null && node.IsConnectedToDocument && (HoldsLinkElement(node) || HoldsStyleElement(node)))
+        {
+            document.NotifyStyleSheetsChanged();
+        }
+
+        if (node.IsConnectedToDocument && document?.CustomElementHost is { HasDefinitions: true } host)
+        {
+            // HTML moving steps run before each element's reactions are queued.
+            if (node is Element movedElement)
+            {
+                MovingSteps(host, movedElement);
+            }
+
+            foreach (var descendant in node.ShadowIncludingDescendants())
+            {
+                if (descendant is Element element)
+                {
+                    MovingSteps(host, element);
+                }
+            }
+        }
+
+        document?.ChildListMutated?.Invoke(oldParent, null, new[] { node }, oldPrevious, oldNext);
+        document?.ChildListMutated?.Invoke(this, new[] { node }, null, newPrevious, child);
+    }
+
+    private static void MovingSteps(ICustomElementHost host, Element element)
+    {
+        HtmlFormControls.UpdateFormAssociatedState(element);
+        if (element.CustomElementState == CustomElementState.Custom)
+        {
+            host.Moved(element);
+        }
+    }
+
+    // Unlinks this node from parent's child list without the removing steps.
+    private void UnlinkSiblings(Node parent)
+    {
+        if (PreviousSibling is not null)
+        {
+            PreviousSibling.NextSibling = NextSibling;
+        }
+        else
+        {
+            parent.FirstChild = NextSibling;
+        }
+
+        if (NextSibling is not null)
+        {
+            NextSibling.PreviousSibling = PreviousSibling;
+        }
+        else
+        {
+            parent.LastChild = PreviousSibling;
+        }
+
+        ParentNode = null;
+        PreviousSibling = null;
+        NextSibling = null;
+    }
+
+    // Links child into this node's child list before referenceChild, or last.
+    private void LinkSiblings(Node child, Node? referenceChild)
+    {
+        if (referenceChild is null)
+        {
+            if (LastChild is null)
+            {
+                FirstChild = child;
+                LastChild = child;
+            }
+            else
+            {
+                LastChild.NextSibling = child;
+                child.PreviousSibling = LastChild;
+                LastChild = child;
+            }
+
+            return;
+        }
+
+        var previous = referenceChild.PreviousSibling;
+        child.NextSibling = referenceChild;
+        child.PreviousSibling = previous;
+        referenceChild.PreviousSibling = child;
+        if (previous is null)
+        {
+            FirstChild = child;
+        }
+        else
+        {
+            previous.NextSibling = child;
         }
     }
 
@@ -1169,6 +1309,31 @@ public abstract class Node : EventTarget
     }
 
     public IEnumerable<Element> DescendantElements() => Descendants().OfType<Element>();
+
+    internal static bool IsStyleElement(Node? node) => node is Element { LocalName: "style" };
+
+    private static bool HoldsStyleElement(Node root)
+    {
+        if (root is not Element element)
+        {
+            return false;
+        }
+
+        if (IsStyleElement(element))
+        {
+            return true;
+        }
+
+        foreach (var node in element.Descendants())
+        {
+            if (IsStyleElement(node))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool HoldsLinkElement(Node root)
     {

@@ -121,6 +121,23 @@ public sealed class WebLocksTests
     }
 
     [SpecFact]
+    [Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    [DataRow("file:///tmp/a.html", "file:///tmp/a.html?reloaded", "null")]
+    [DataRow("file:///tmp/a.html", "file:///tmp/b.html", "r")]
+    public void File_pages_share_locks_only_for_the_same_file(string first, string second, string granted)
+    {
+        using var a = Open(first);
+        using var b = Open(second);
+        a.Run("navigator.locks.request('r', function () { return new Promise(function () {}); });");
+        SharedHostWindow.Pump(a);
+        b.Run("navigator.locks.request('r', { ifAvailable: true }, function (lock) { log(lock === null ? 'null' : lock.name); });");
+
+        SharedHostWindow.Pump(b);
+
+        b.Log.Should().Equal(granted);
+    }
+
+    [SpecFact]
     [Spec(Spec, Base + "#snatch-a-lock", "3.3 request() steal")]
     public void Steal_rejects_the_holder_and_takes_the_lock_first()
     {
@@ -202,7 +219,7 @@ public sealed class WebLocksTests
         SharedHostWindow.Pump(b);
 
         b.Log.Should().Equal("b granted");
-        _locks.Snapshot("https://a.test").Held.Should().BeEmpty();
+        _locks.Snapshot(KeyOf("https://a.test/")).Held.Should().BeEmpty();
     }
 
     [SpecFact]
@@ -439,5 +456,11 @@ public sealed class WebLocksTests
         {
             File.Delete(page);
         }
+    }
+
+    private static StorageKey KeyOf(string url)
+    {
+        var parsed = Starling.Url.UrlParser.Parse(url).Value;
+        return StorageKey.For(Starling.Url.Origin.Of(parsed), parsed)!;
     }
 }

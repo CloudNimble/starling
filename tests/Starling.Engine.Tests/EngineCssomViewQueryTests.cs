@@ -42,6 +42,54 @@ public sealed class EngineCssomViewQueryTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementsfrompoint", "5")]
+    public async Task elementsFromPoint_lists_every_element_at_a_point_topmost_first()
+    {
+        var html = @"<!doctype html><html><body style='margin:0'>
+            <div id='a' style='position:absolute;left:0;top:100px;width:200px;height:100px'>
+              <div id='b' style='margin-left:50px;width:50px;height:50px'></div>
+            </div>
+            <div id='over' style='position:absolute;left:40px;top:120px;width:30px;height:30px;z-index:1'></div>
+            <div id='ghost' style='position:absolute;left:40px;top:120px;width:30px;height:30px;z-index:2;pointer-events:none'></div>
+            <p id='out' style='margin:0;height:20px'>?</p>
+            <script>
+                function all(x, y) { return document.elementsFromPoint(x, y).map(function (e) { return e.id || e.localName; }).join('>'); }
+                document.getElementById('out').textContent = 'stacks=' + [all(60, 130), all(10, 110), all(700, 300), all(-1, 5), all(900, 5)].join('|')
+                    + ' array=' + Array.isArray(document.elementsFromPoint(1, 1));
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("stacks=over>b>a>html|a>html|html|| array=true");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-clienttop", "7")]
+    public async Task clientTop_and_clientLeft_report_the_border_widths_of_a_non_inline_box()
+    {
+        var html = @"<!doctype html><html><body style='margin:0'>
+            <p id='out'>?</p>
+            <div id='box' style='border-style:solid;border-width:7px 3px 2px 5px;padding:4px;width:50px'>x</div>
+            <span id='inline' style='border:9px solid'>x</span>
+            <span id='ib' style='display:inline-block;border:6px solid'>x</span>
+            <div id='unstyled'>x</div>
+            <div id='none' style='display:none;border:4px solid'>x</div>
+            <script>
+                function edges(id) { var e = document.getElementById(id); return id + '=' + e.clientTop + ',' + e.clientLeft; }
+                document.getElementById('out').textContent = [
+                    edges('box'), edges('inline'), edges('ib'), edges('unstyled'), edges('none'),
+                    'detached=' + document.createElement('div').clientTop
+                ].join(' ');
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("box=7,5 inline=0,0 ib=6,6 unstyled=0,0 none=0,0 detached=0");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility", "7")]
     public async Task checkVisibility_reports_whether_an_element_has_a_box_and_passes_the_requested_checks()
     {

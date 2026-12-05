@@ -120,6 +120,9 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ScrollingElement(LayoutHostFor(realm, self), self));
 
+    private static partial JsValue DocumentElementsFromPoint(JsRealm realm, Document self, JsObject wrapper, double x, double y) =>
+        NodeBindings.MakeArray(realm, [.. CssomViewQueries.ElementsFromPoint(LayoutHostFor(realm, self), self, x, y).Select(e => JsValue.Object(DomWrappers.Wrap(realm, e)))]);
+
     private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double x, double y) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ElementFromPoint(LayoutHostFor(realm, self), self, x, y));
 
@@ -142,11 +145,32 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentGetElementsByName(JsRealm realm, Document self, JsObject wrapper, string elementName) =>
         NodeBindings.BuildNodeList(realm, () => self.GetElementsByName(elementName).ToList<Node>());
 
-    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper) =>
-        IFrameBinding.IsFrameElement(self) ? IdlMarshal.Wrap(realm, IFrameBinding.EnsureContext(self).Document) : JsValue.Null;
+    // HTML "content document": null when the frame's document is of another origin.
+    private static partial JsValue HTMLIFrameElementContentDocument(JsRealm realm, Element self, JsObject wrapper)
+    {
+        if (!IFrameBinding.IsFrameElement(self))
+        {
+            return JsValue.Null;
+        }
 
-    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper) =>
-        IFrameBinding.IsFrameElement(self) ? JsValue.Object(IFrameBinding.EnsureContentWindow(realm, IFrameBinding.EnsureContext(self))) : JsValue.Null;
+        var context = IFrameBinding.EnsureContext(self);
+        IFrameBinding.EnsureContentWindow(realm, context);
+        return context.Runtime is { } runtime && !WindowProxies.SameOrigin(realm, runtime.Realm)
+            ? JsValue.Null
+            : IdlMarshal.Wrap(realm, context.Document);
+    }
+
+    private static partial JsValue HTMLIFrameElementContentWindow(JsRealm realm, Element self, JsObject wrapper)
+    {
+        if (!IFrameBinding.IsFrameElement(self))
+        {
+            return JsValue.Null;
+        }
+
+        var context = IFrameBinding.EnsureContext(self);
+        IFrameBinding.EnsureContentWindow(realm, context);
+        return context.Runtime is { } runtime ? JsValue.Object(WindowProxies.For(realm, runtime.Realm)) : JsValue.Null;
+    }
 
     private static partial JsValue HTMLElementFocus(JsRealm realm, Element self, JsValue[] args)
     {
@@ -215,6 +239,36 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLElementOffsetTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetTop);
     private static partial JsValue HTMLElementOffsetWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetWidth);
     private static partial JsValue HTMLElementOffsetHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).OffsetHeight);
+    private static partial JsValue ElementClientTop(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "top"));
+    private static partial JsValue ElementClientLeft(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ClientEdge(realm, self, "left"));
+
+    // CSSOM View §7 clientTop and clientLeft: zero without a box or for an
+    // inline box, else the border width. Scrollbars overlay the padding box,
+    // so none sits between the border and padding edges.
+    private static int ClientEdge(JsRealm realm, Element self, string side)
+    {
+        if (WindowBinding.LayoutHostForRealm(realm) is not { } host
+            || !host.TryGetBoxSizes(self, out _)
+            || host.GetComputedProperty(self, "display") == "inline")
+        {
+            return 0;
+        }
+
+        // CSS Backgrounds §3.3: the computed width is zero when the style is
+        // none or hidden. The resolved width the host reports ignores that.
+        if (host.GetComputedProperty(self, $"border-{side}-style") is "none" or "hidden")
+        {
+            return 0;
+        }
+
+        var width = host.GetComputedProperty(self, $"border-{side}-width");
+        return width.EndsWith("px", StringComparison.Ordinal)
+            && double.TryParse(width.AsSpan(0, width.Length - 2), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px)
+            && double.IsFinite(px)
+            ? (int)Math.Truncate(px)
+            : 0;
+    }
+
     private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientWidth);
     private static partial JsValue ElementClientHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientHeight);
 
@@ -234,4 +288,21 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementScrollTo(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, false);
     private static partial JsValue ElementScrollBy(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, true);
     private static partial JsValue ElementScrollIntoView(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollIntoView(realm, self, args);
+
+    private static partial JsValue DocumentAll(JsRealm realm, Document self, JsObject wrapper) => IdlInterfaces.Wrap(realm, self.All);
+
+    // HTML §16.3.4: clear(), captureEvents() and releaseEvents() must do nothing.
+    private static partial JsValue DocumentClear(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+    private static partial JsValue DocumentCaptureEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+    private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+
+    // execCommand §"Methods to query and execute commands": Starling has no
+    // editing, and a command that does nothing must not be supported. Each
+    // method then answers as for an unsupported command.
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string commandId, bool showUI, string value) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandIndeterm(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandState(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.False;
+    private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string commandId) => JsValue.String(string.Empty);
 }

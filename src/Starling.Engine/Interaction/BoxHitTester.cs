@@ -81,18 +81,35 @@ public static class BoxHitTester
     {
         ArgumentNullException.ThrowIfNull(root);
 
-        var query = new HitQuery(x, y, viewportX, viewportY, scrollOffsets, stickyShifts);
+        var query = new HitQuery(x, y, viewportX, viewportY, scrollOffsets, stickyShifts, AllHits: null);
         var hit = HitStackingContext(root, query, originX: 0, originY: 0);
         return hit is null ? new HitResult(null, null) : new HitResult(hit, FindLinkAnchor(hit));
     }
 
+    /// <summary>
+    /// Every box that is a hit target at the page-coordinate point, topmost
+    /// first, by the rules of the single-hit overload. A box can appear more
+    /// than once when it paints in more than one step.
+    /// </summary>
+    public static IReadOnlyList<Box> HitTestAll(BlockBox root, double x, double y, double viewportX, double viewportY, Func<DomElement, (double X, double Y)>? scrollOffsets, Func<DomElement, (double X, double Y)>? stickyShifts)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+
+        var hits = new List<Box>();
+        HitStackingContext(root, new HitQuery(x, y, viewportX, viewportY, scrollOffsets, stickyShifts, hits), originX: 0, originY: 0);
+        return hits;
+    }
+
+    /// <summary>When <see cref="AllHits"/> is set, the walk records every hit
+    /// there and continues past the topmost one.</summary>
     private sealed record HitQuery(
         double X,
         double Y,
         double ViewportX,
         double ViewportY,
         Func<DomElement, (double X, double Y)>? ScrollOffsets,
-        Func<DomElement, (double X, double Y)>? StickyShifts);
+        Func<DomElement, (double X, double Y)>? StickyShifts,
+        List<Box>? AllHits);
 
     /// <summary>
     /// Tests the paint steps of a stacking context from the topmost down
@@ -160,7 +177,7 @@ public static class BoxHitTester
                 var hit = kind is PaintStepKind.StackingContext
                     ? HitStackingContext(stepBox, query, state.OriginX, state.OriginY)
                     : HitOwnContent(stepBox, query, state.OriginX + stepBox.Frame.X, state.OriginY + stepBox.Frame.Y);
-                if (hit is not null)
+                if (hit is not null && query.AllHits is null)
                 {
                     return hit;
                 }
@@ -171,6 +188,17 @@ public static class BoxHitTester
     }
 
     private static Box? HitOwnContent(Box box, HitQuery query, double frameX, double frameY)
+    {
+        var hit = FindOwnContentHit(box, query, frameX, frameY);
+        if (hit is not null)
+        {
+            query.AllHits?.Add(hit);
+        }
+
+        return hit;
+    }
+
+    private static Box? FindOwnContentHit(Box box, HitQuery query, double frameX, double frameY)
     {
         if (!IsHitTarget(box))
         {

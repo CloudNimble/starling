@@ -330,10 +330,8 @@ public sealed partial class JsRealm
     // Populated by Starling.Bindings.Observers.* installs.
     public JsObject? MutationObserverPrototype { get; set; }
     public JsObject? MutationObserverConstructor { get; set; }
-    public JsObject? MutationRecordPrototype { get; set; }
     public JsObject? IntersectionObserverPrototype { get; set; }
     public JsObject? IntersectionObserverConstructor { get; set; }
-    public JsObject? IntersectionObserverEntryPrototype { get; set; }
     public JsObject? ResizeObserverPrototype { get; set; }
     public JsObject? ResizeObserverConstructor { get; set; }
     public JsObject? ResizeObserverEntryPrototype { get; set; }

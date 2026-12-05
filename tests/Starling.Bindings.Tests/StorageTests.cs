@@ -247,6 +247,45 @@ public sealed class StorageTests
         """).AsString.Should().Be("k,length:true:false:true:2");
     }
 
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    [DataRow("file:///a/one.html", "file:///b/two.html")]
+    [DataRow("data:text/html,one", "data:text/html,two")]
+    [DataRow("file:///a/one.html", "data:text/html,two")]
+    public void Opaque_origin_pages_do_not_share_local_storage(string first, string second)
+    {
+        Eval(BuildEnv(first), "localStorage.setItem('k', 'secret'); result = localStorage.getItem('k');").AsString.Should().Be("secret");
+
+        Eval(BuildEnv(second), "result = String(localStorage.getItem('k'));").AsString.Should().Be("null");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public void A_file_page_keeps_local_storage_across_a_reload()
+    {
+        Eval(BuildEnv("file:///a/one.html"), "localStorage.setItem('k', 'kept'); result = 0;");
+
+        Eval(BuildEnv("file:///a/one.html?again#top"), "result = String(localStorage.getItem('k'));").AsString.Should().Be("kept");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public void A_data_page_does_not_keep_local_storage_across_a_reload()
+    {
+        Eval(BuildEnv("data:text/html,one"), "localStorage.setItem('k', 'gone'); result = 0;");
+
+        Eval(BuildEnv("data:text/html,one"), "result = String(localStorage.getItem('k'));").AsString.Should().Be("null");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public void Tuple_origin_pages_share_local_storage()
+    {
+        Eval(BuildEnv("https://a.example.com/one"), "localStorage.setItem('k', 'shared'); result = 0;");
+
+        Eval(BuildEnv("https://a.example.com/two"), "result = String(localStorage.getItem('k'));").AsString.Should().Be("shared");
+    }
+
     private JsRuntime BuildEnv(string url)
     {
         var doc = new Document();

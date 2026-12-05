@@ -147,4 +147,22 @@ public sealed class BroadcastChannelTests
         hub.Count.Should().Be(1);
         b.Log.Should().BeEmpty();
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-postmessage", "9.5 postMessage()")]
+    [DataRow("file:///tmp/a.html", "file:///tmp/a.html")]
+    [DataRow("data:text/html,a", "data:text/html,a")]
+    public void Opaque_origin_windows_do_not_share_a_channel(string first, string second)
+    {
+        var hub = new BroadcastChannelHub();
+        using var a = new SharedHostWindow(first, hub, new LockRegistry());
+        using var b = new SharedHostWindow(second, hub, new LockRegistry());
+        b.Run("new BroadcastChannel('c').onmessage = function (e) { log('got ' + e.data); };");
+        a.Run("var own = new BroadcastChannel('c'); own.onmessage = function (e) { log('own ' + e.data); }; new BroadcastChannel('c').postMessage(1);");
+
+        SharedHostWindow.Pump(a, b);
+
+        a.Log.Should().Equal("own 1");
+        b.Log.Should().BeEmpty();
+    }
 }

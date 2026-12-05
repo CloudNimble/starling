@@ -23,8 +23,8 @@ internal sealed class DedicatedWorkerGlobalScopeHost : WorkerGlobalScopeHost;
 
 /// <summary>What the page decided when it created a worker (HTML §10.2.6.3
 /// <c>new Worker()</c> steps): the parsed URL, the options and the client
-/// URL that the worker's same-origin fetch compares with.</summary>
-internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl, string Name, bool IsModule, WorkerNavigator Navigator)
+/// URL and origin that the worker's same-origin fetch compares with.</summary>
+internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl, Origin ClientOrigin, string Name, bool IsModule, WorkerNavigator Navigator)
 {
     /// <summary>The entry a <c>blob:</c> script URL resolved to when the
     /// constructor parsed it, so revoking the URL afterwards does not stop the worker.</summary>
@@ -47,6 +47,7 @@ internal sealed class DedicatedWorkerScope
     private readonly Document _clientDocument = new();
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _modules;
+    private readonly Origin _origin;
     private StarlingUrl _url;
     private WorkerLocation _location;
 
@@ -57,6 +58,10 @@ internal sealed class DedicatedWorkerScope
         _start = start;
         _url = start.ScriptUrl;
         _location = new WorkerLocation(_url);
+
+        // [HTML] "run a worker": a data: worker has a new opaque origin. A
+        // blob: worker takes its entry's origin, as the blob URL's origin.
+        _origin = start.ScriptUrl.IsData ? Origin.NewOpaque() : start.ScriptBlob?.Origin ?? Origin.Of(start.ScriptUrl);
         _runtime = new JsRuntime { AbortToken = thread.Termination };
         Realm = _runtime.Realm;
         _moduleHost = new StarlingModuleHost(_url, FetchModule, owner.Http);
@@ -89,7 +94,7 @@ internal sealed class DedicatedWorkerScope
     public void Boot()
     {
         var kind = _start.IsModule ? WorkerScriptKind.ModuleWorker : WorkerScriptKind.ClassicWorker;
-        var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, kind, _thread.Termination)
+        var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, _start.ScriptUrl, _start.ScriptBlob, _start.ClientUrl, _start.ClientOrigin, kind, _thread.Termination)
             .GetAwaiter().GetResult();
         if (fetched.IsErr)
         {
@@ -158,6 +163,7 @@ internal sealed class DedicatedWorkerScope
         realm.ConsoleSink = _owner.Console;
         ErrorReporting.ForwardUnhandledErrors(realm, _owner.ForwardError);
         WindowBinding.SetParsedDocumentUrl(_clientDocument, _url.ToString());
+        EnvironmentOrigins.Set(_clientDocument, _origin);
 
         EventTargetBinding.Install(realm);
         DomExceptionBinding.Install(realm);
@@ -168,7 +174,7 @@ internal sealed class DedicatedWorkerScope
         PerformanceBinding.InstallWorker(_runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds, _url.ToString());
         CryptoBinding.Install(_runtime);
-        FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _location.Origin);
+        FileApiBinding.UseBlobUrls(realm, _owner.Http.BlobUrls, () => _origin);
         WebAssemblyBinding.Install(_runtime);
         GeometryBindings.Install(realm);
 
@@ -287,7 +293,7 @@ internal sealed class DedicatedWorkerScope
 
         foreach (var (url, blob) in urls)
         {
-            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, WorkerScriptKind.ImportedScript, _thread.Termination)
+            var fetched = WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, WorkerScriptKind.ImportedScript, _thread.Termination)
                 .GetAwaiter().GetResult();
             if (fetched.IsErr)
             {
@@ -362,7 +368,7 @@ internal sealed class DedicatedWorkerScope
     private async Task<string?> FetchModule(StarlingUrl url, CancellationToken ct)
     {
         var blob = url.IsBlob ? FileApiBinding.ResolveSameOrigin(Realm, url) : null;
-        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
+        var fetched = await WorkerScriptFetch.FetchAsync(_owner.Http, url, blob, _url, _origin, WorkerScriptKind.ImportedModule, ct).ConfigureAwait(false);
         return fetched.IsOk ? fetched.Value.Source : null;
     }
 }

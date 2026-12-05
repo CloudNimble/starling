@@ -3,6 +3,9 @@ using Starling.Css.Cssom;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
+using Starling.Net;
+using Starling.Net.Fetch;
+using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
 
@@ -11,7 +14,7 @@ namespace Starling.Engine;
 /// <summary>
 /// HTML §4.2.4 "fetch and process the linked resource" for the
 /// <c>&lt;link&gt;</c> types that fire <c>load</c> and <c>error</c> while a page
-/// runs script: "stylesheet" and "modulepreload" (§4.6.8). A link
+/// runs script: "stylesheet", "preload" (§4.6.7.15) and "modulepreload" (§4.6.8). A link
 /// is processed when it becomes connected or its <c>href</c>, <c>rel</c> or
 /// <c>disabled</c> changes. Parser links get their event the
 /// same way; their fetch is often already cached.
@@ -45,10 +48,15 @@ internal sealed class LinkResourceLoader
         "script", "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker",
     };
 
+    private const int MaxPreloadBytes = 64 * 1024 * 1024;
+
     private readonly StylesheetFetcher _stylesheets;
     private readonly ScriptFetcher _scripts;
+    private readonly StarlingHttpClient _http;
     private readonly StarlingUrl _baseUrl;
     private readonly IScriptSession _session;
+    // Ends with the navigation or with the page, whichever comes first.
+    private readonly CancellationTokenSource _lifetime;
     private readonly CancellationToken _ct;
     // Guarded by _pending: the live pump and an off-thread script continuation
     // can both reach the DOM hooks.
@@ -58,13 +66,16 @@ internal sealed class LinkResourceLoader
     private readonly Dictionary<Element, Request> _current = new(ReferenceEqualityComparer.Instance);
 
     public LinkResourceLoader(
-        StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingUrl baseUrl, IScriptSession session, CancellationToken ct)
+        StylesheetFetcher stylesheets, ScriptFetcher scripts, StarlingHttpClient http, StarlingUrl baseUrl, IScriptSession session,
+        CancellationToken ct)
     {
         _stylesheets = stylesheets;
         _scripts = scripts;
+        _http = http;
         _baseUrl = baseUrl;
         _session = session;
-        _ct = ct;
+        _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _ct = _lifetime.Token;
     }
 
     /// <summary>Queues the links the parser inserted, so they fire their events.</summary>
@@ -116,6 +127,30 @@ internal sealed class LinkResourceLoader
         }
 
         return true;
+    }
+
+    /// <summary>Aborts the fetches in flight. The page that owned them is gone.</summary>
+    public void Stop()
+    {
+        _lifetime.Cancel();
+        lock (_pending)
+        {
+            _pending.Clear();
+            _current.Clear();
+        }
+    }
+
+    /// <summary>Completes when the fetches queued now have finished, whatever their outcome.</summary>
+    public Task WhenFetchesSettle()
+    {
+        Task[] fetches;
+        lock (_pending)
+        {
+            fetches = [.. _pending.Select(static r => r.Fetch)];
+        }
+
+        return fetches.Length == 0 ? Task.CompletedTask : Task.WhenAll(fetches).ContinueWith(
+            static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     /// <summary>Completes the queued requests whose fetch has finished, without
@@ -181,6 +216,11 @@ internal sealed class LinkResourceLoader
         }
 
         DocumentStyleSheets.SetLinkSheet(link, null, null);
+        if (link.IsConnected && HasRelToken(link, "preload"))
+        {
+            return CreatePreload(link);
+        }
+
         if (!link.IsConnected || !HasRelToken(link, "modulepreload") || link.GetAttribute("href") is not { Length: > 0 } href)
         {
             return null;
@@ -204,6 +244,57 @@ internal sealed class LinkResourceLoader
         var moduleFetch = _scripts.FetchSourceAsync(url, _ct);
         return new Request(link, moduleFetch, () =>
             moduleFetch.IsCompletedSuccessfully && moduleFetch.Result is not null && _session.PreloadModule(url));
+    }
+
+    // HTML §4.6.7.15: a preload with a valid destination fetches its resource.
+    // Style sheets and scripts land in the caches their fetchers keep.
+    private Request? CreatePreload(Element link)
+    {
+        var asValue = link.GetAttribute("as");
+        if (asValue is null || !Destinations.Contains(asValue)
+            || link.GetAttribute("href") is not { Length: > 0 } href || UrlParser.Parse(href, _baseUrl) is not { IsOk: true } parsed)
+        {
+            return null;
+        }
+
+        var url = parsed.Value;
+        var fetch = asValue.ToLowerInvariant() switch
+        {
+            "style" => Succeeded(_stylesheets.FetchSheetAsync(url, _ct)),
+            "script" => Succeeded(_scripts.FetchSourceAsync(url, _ct)),
+            var destination => FetchPreloadAsync(url, destination, link.GetAttribute("crossorigin")),
+        };
+        return new Request(link, fetch, () => fetch.IsCompletedSuccessfully && fetch.Result);
+
+        static async Task<bool> Succeeded<T>(Task<T?> fetch) where T : class =>
+            await fetch.ConfigureAwait(false) is not null;
+    }
+
+    private async Task<bool> FetchPreloadAsync(StarlingUrl url, string destination, string? crossOrigin)
+    {
+        // HTML §2.5.4 "create a potential-CORS request": fonts and fetches are always CORS.
+        var cors = crossOrigin is not null || destination.Equals("font", StringComparison.OrdinalIgnoreCase)
+            || destination.Equals("fetch", StringComparison.OrdinalIgnoreCase);
+        var request = new NetworkRequest
+        {
+            Method = "GET",
+            Url = url,
+            BlobUrlEntry = null,
+            Headers = new HttpHeaders(),
+            Body = null,
+            Origin = Origin.Of(_baseUrl),
+            Referrer = _baseUrl is { IsHttp: true } or { IsHttps: true } ? _baseUrl : null,
+            ReferrerPolicy = ReferrerPolicy.Unset,
+            Mode = cors ? RequestMode.Cors : RequestMode.NoCors,
+            Credentials = "use-credentials".Equals(crossOrigin, StringComparison.OrdinalIgnoreCase) ? RequestCredentials.Include
+                : cors ? RequestCredentials.SameOrigin : RequestCredentials.Include,
+            Redirect = RequestRedirect.Follow,
+            Cache = RequestCache.Default,
+            Integrity = "",
+            UnsafeRequest = false,
+        };
+        var response = await _http.FetchSubresourceAsync(request, MaxPreloadBytes, _ct).ConfigureAwait(false);
+        return response.IsOk && (response.Value.Type == ResponseType.Opaque || response.Value.Status is >= 200 and < 300);
     }
 
     private void Complete(Request request)

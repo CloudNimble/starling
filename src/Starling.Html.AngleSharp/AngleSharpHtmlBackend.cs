@@ -86,6 +86,16 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
         return fragment;
     }
 
+    // The copy walk does not attach shadow roots, so declarative shadow root
+    // templates stay ordinary template elements.
+    /// <inheritdoc/>
+    public StarlingDom.Document ParseWithDeclarativeShadowRoots(string html) => Parse(html, scriptingEnabled: false);
+
+    /// <inheritdoc/>
+    public StarlingDom.DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup,
+        StarlingDom.Element context, StarlingDom.Document ownerDocument)
+        => ParseFragment(markup, context, ownerDocument);
+
     // Deep-copies a single AngleSharp node (and its subtree) into a detached
     // Starling node owned by <paramref name="owner"/>. Returns null for node kinds
     // the Starling DOM does not model.

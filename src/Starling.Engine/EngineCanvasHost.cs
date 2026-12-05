@@ -16,15 +16,22 @@ internal static class EngineCanvasHost
 {
     public static CanvasHost Create(ImageFetcher images, FontFaceRegistry webFonts, Document document, StarlingUrl documentUrl)
     {
-        var documentOrigin = UrlComponents.Origin(documentUrl);
+        var documentOrigin = Origin.Of(documentUrl);
         return new CanvasHost(new ImageSharpCanvasRasterizer(webFonts), element =>
-            images.TryResolve(element, out var resolved)
+            HtmlImageElements.HasRequests(element) ? RequestState(element)
+            : images.TryResolve(element, out var resolved)
                 ? new CanvasImageState.Available(new CanvasImage(resolved.Source, element.OwnerDocument == document && IsSameOrigin(element, documentUrl, documentOrigin)))
                 : images.HasFailed(element) ? new CanvasImageState.Broken() : new CanvasImageState.Pending())
         {
             DecodeImage = DecodeOrNull,
         };
     }
+
+    // HTML §4.12.5.1.15: the current request decides, and an opaque response taints.
+    private static CanvasImageState RequestState(Element image) =>
+        HtmlImageElements.CurrentImage(image) is { } loaded
+            ? new CanvasImageState.Available(new CanvasImage(loaded.Image, loaded.CorsSameOrigin))
+            : HtmlImageElements.IsBroken(image) ? new CanvasImageState.Broken() : new CanvasImageState.Pending();
 
     private static DecodedImage? DecodeOrNull(ReadOnlyMemory<byte> bytes)
     {
@@ -38,11 +45,11 @@ internal static class EngineCanvasHost
         }
     }
 
-    // The fetcher does not record which candidate it loaded or use CORS. An
-    // image counts as same-origin only when it is in the page document, its src
+    // An image of a document without image requests, such as a frame's:
+    // it counts as same-origin only when it is in the page document, its src
     // is a data: URL or has the document's origin, and no srcset or <picture>
     // could have chosen another. Frames share this host but may have another origin.
-    private static bool IsSameOrigin(Element image, StarlingUrl documentUrl, string documentOrigin)
+    private static bool IsSameOrigin(Element image, StarlingUrl documentUrl, Origin documentOrigin)
     {
         if (image.HasAttribute("srcset") || image.ParentElement is { LocalName: "picture" } || image.GetAttribute("src") is not { } src)
         {
@@ -54,6 +61,6 @@ internal static class EngineCanvasHost
             return false;
         }
 
-        return parsed.Value.IsData || (documentOrigin != "null" && UrlComponents.Origin(parsed.Value) == documentOrigin);
+        return parsed.Value.IsData || Origin.Of(parsed.Value) == documentOrigin;
     }
 }

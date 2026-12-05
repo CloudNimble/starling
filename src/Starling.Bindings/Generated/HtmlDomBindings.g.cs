@@ -48,6 +48,7 @@ internal static partial class HtmlDomBindings
         InstallHTMLStyleElement(realm);
         InstallHTMLLinkElement(realm);
         InstallHTMLScriptElement(realm);
+        InstallHTMLImageElement(realm);
     }
 
     private static void InstallValidityState(JsRealm realm)
@@ -261,6 +262,82 @@ internal static partial class HtmlDomBindings
             var arg1 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 1));
             return DocumentElementFromPoint(realm, self, thisValue.AsObject, arg0, arg1);
         });
+        IdlInterfaces.Operation(realm, prototype, "elementsFromPoint", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "elementsFromPoint");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "elementsFromPoint");
+            var arg0 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 1));
+            return DocumentElementsFromPoint(realm, self, thisValue.AsObject, arg0, arg1);
+        });
+        IdlInterfaces.Getter(realm, prototype, "applets", thisValue =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "applets");
+            return IdlMarshal.WrapHtmlCollection(realm, () => self.Applets);
+        });
+        IdlInterfaces.Getter(realm, prototype, "all", thisValue =>
+            DocumentAll(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "all"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "clear", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "clear");
+            return DocumentClear(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "captureEvents", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "captureEvents");
+            return DocumentCaptureEvents(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "releaseEvents", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "releaseEvents");
+            return DocumentReleaseEvents(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "execCommand", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "execCommand");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "execCommand");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "execCommand", 1);
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? false : JsValue.ToBoolean(value1);
+            var value2 = IdlMarshal.Argument(args, 2);
+            var arg2 = value2.IsUndefined ? "" : IdlMarshal.ToDomString(realm, value2);
+            return DocumentExecCommand(realm, self, thisValue.AsObject, arg0, arg1, arg2);
+        });
+        IdlInterfaces.Operation(realm, prototype, "queryCommandEnabled", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "queryCommandEnabled");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "queryCommandEnabled");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "queryCommandEnabled", 1);
+            return DocumentQueryCommandEnabled(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "queryCommandIndeterm", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "queryCommandIndeterm");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "queryCommandIndeterm");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "queryCommandIndeterm", 1);
+            return DocumentQueryCommandIndeterm(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "queryCommandState", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "queryCommandState");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "queryCommandState");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "queryCommandState", 1);
+            return DocumentQueryCommandState(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "queryCommandSupported", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "queryCommandSupported");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "queryCommandSupported");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "queryCommandSupported", 1);
+            return DocumentQueryCommandSupported(realm, self, thisValue.AsObject, arg0);
+        });
+        IdlInterfaces.Operation(realm, prototype, "queryCommandValue", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "queryCommandValue");
+            IdlMarshal.RequireArguments(realm, args, 1, null, "queryCommandValue");
+            var arg0 = IdlMarshal.RequireString(realm, args, 0, "queryCommandValue", 1);
+            return DocumentQueryCommandValue(realm, self, thisValue.AsObject, arg0);
+        });
     }
 
     private static void InstallElement(JsRealm realm)
@@ -355,6 +432,10 @@ internal static partial class HtmlDomBindings
             var arg0 = ToCheckVisibilityOptions(realm, IdlMarshal.Argument(args, 0));
             return ElementCheckVisibility(realm, self, thisValue.AsObject, arg0);
         });
+        IdlInterfaces.Getter(realm, prototype, "clientTop", thisValue =>
+            ElementClientTop(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "clientTop"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "clientLeft", thisValue =>
+            ElementClientLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "clientLeft"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "clientWidth", thisValue =>
             ElementClientWidth(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "clientWidth"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "clientHeight", thisValue =>
@@ -1039,6 +1120,24 @@ internal static partial class HtmlDomBindings
             JsValue.Boolean(IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLScriptElement", "async").Async), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLScriptElement", "async").Async = JsValue.ToBoolean(value));
     }
 
+    private static void InstallHTMLImageElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLImageElement");
+        IdlInterfaces.Getter(realm, prototype, "naturalWidth", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "naturalWidth").ImageNaturalWidth)));
+        IdlInterfaces.Getter(realm, prototype, "naturalHeight", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "naturalHeight").ImageNaturalHeight)));
+        IdlInterfaces.Getter(realm, prototype, "complete", thisValue =>
+            JsValue.Boolean(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "complete").ImageComplete));
+        IdlInterfaces.Getter(realm, prototype, "currentSrc", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "currentSrc").ImageCurrentSrc));
+        IdlInterfaces.RejectingOperation(realm, prototype, "decode", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "decode");
+            return HTMLImageElementDecode(realm, self, thisValue.AsObject);
+        });
+    }
+
     internal static void InstallDOMImplementation(JsRealm realm, JsObject prototype, DomImplementation implementation)
     {
         IdlInterfaces.Operation(realm, prototype, "createDocumentType", 3, (thisValue, args) =>
@@ -1129,11 +1228,37 @@ internal static partial class HtmlDomBindings
 
     private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double @x, double @y);
 
+    private static partial JsValue DocumentElementsFromPoint(JsRealm realm, Document self, JsObject wrapper, double @x, double @y);
+
+    private static partial JsValue DocumentAll(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentClear(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentCaptureEvents(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentExecCommand(JsRealm realm, Document self, JsObject wrapper, string @commandId, bool @showUI, string @value);
+
+    private static partial JsValue DocumentQueryCommandEnabled(JsRealm realm, Document self, JsObject wrapper, string @commandId);
+
+    private static partial JsValue DocumentQueryCommandIndeterm(JsRealm realm, Document self, JsObject wrapper, string @commandId);
+
+    private static partial JsValue DocumentQueryCommandState(JsRealm realm, Document self, JsObject wrapper, string @commandId);
+
+    private static partial JsValue DocumentQueryCommandSupported(JsRealm realm, Document self, JsObject wrapper, string @commandId);
+
+    private static partial JsValue DocumentQueryCommandValue(JsRealm realm, Document self, JsObject wrapper, string @commandId);
+
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementCheckVisibility(JsRealm realm, Element self, JsObject wrapper, CheckVisibilityOptions @options);
+
+    private static partial JsValue ElementClientTop(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue ElementClientLeft(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementClientWidth(JsRealm realm, Element self, JsObject wrapper);
 
@@ -1260,4 +1385,6 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLImageElementDecode(JsRealm realm, Element self, JsObject wrapper);
 }

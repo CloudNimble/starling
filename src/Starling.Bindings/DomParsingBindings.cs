@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Dom;
 using Starling.Html;
 using Starling.Js.Runtime;
 
@@ -32,5 +33,111 @@ internal static partial class DomParsingBindings
         }
 
         return JsValue.Object(wrapper);
+    }
+
+    // Web IDL overload resolution picks open(url, name, features) for three or
+    // more arguments and open(unused1, unused2) otherwise.
+    private static partial JsValue DocumentOpen(JsRealm realm, Document self, JsValue[] args)
+    {
+        if (args.Length < 3)
+        {
+            return IdlMarshal.Wrap(realm, self.Open());
+        }
+
+        IdlMarshal.ToUsvString(realm, args[0]);
+        IdlMarshal.ToDomString(realm, args[1]);
+        IdlMarshal.ToDomString(realm, args[2]);
+
+        // HTML §8.4.1: a document that is not fully active throws. Otherwise
+        // the window open steps run; Starling opens no new browsing contexts,
+        // which the rules for choosing a navigable allow, so they return null.
+        if (WindowBinding.ActiveRealm(realm, self) is null)
+        {
+            throw DomException.Create("InvalidAccessError", "The document is not fully active.");
+        }
+
+        return JsValue.Null;
+    }
+
+    private static partial JsValue DocumentWrite(JsRealm realm, Document self, JsValue[] args)
+    {
+        self.Write(DomStrings(realm, args), lineFeed: false);
+        return JsValue.Undefined;
+    }
+
+    private static partial JsValue DocumentWriteln(JsRealm realm, Document self, JsValue[] args)
+    {
+        self.Write(DomStrings(realm, args), lineFeed: true);
+        return JsValue.Undefined;
+    }
+
+    // Starling has no Trusted Types, so each (TrustedHTML or DOMString) value
+    // converts as a DOMString.
+    private static string[] DomStrings(JsRealm realm, JsValue[] args)
+    {
+        var strings = new string[args.Length];
+        for (var i = 0; i < args.Length; i++)
+        {
+            strings[i] = IdlMarshal.ToDomString(realm, args[i]);
+        }
+
+        return strings;
+    }
+
+    private static partial JsValue ElementGetHTML(JsRealm realm, Element self, JsValue[] args) =>
+        JsValue.String(self.GetHTML(ToShadowRootSelection(realm, IdlMarshal.Argument(args, 0))));
+
+    private static partial JsValue ShadowRootGetHTML(JsRealm realm, ShadowRoot self, JsValue[] args) =>
+        JsValue.String(self.GetHTML(ToShadowRootSelection(realm, IdlMarshal.Argument(args, 0))));
+
+    // Web IDL §3.2.17: GetHTMLOptions, members in lexicographic order.
+    private static ShadowRootSelection ToShadowRootSelection(JsRealm realm, JsValue value)
+    {
+        var options = IdlMarshal.ToDictionary(realm, value, "GetHTMLOptions");
+        var serializable = JsValue.ToBoolean(IdlMarshal.DictionaryMember(realm, options, "serializableShadowRoots"));
+        var rootsValue = IdlMarshal.DictionaryMember(realm, options, "shadowRoots");
+        var roots = new HashSet<ShadowRoot>(ReferenceEqualityComparer.Instance);
+        if (!rootsValue.IsUndefined)
+        {
+            if (!rootsValue.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError("Failed to read the 'shadowRoots' property from 'GetHTMLOptions': The value is not iterable."));
+            }
+
+            var vm = realm.ActiveVm;
+            var record = AbstractOperations.GetIterator(realm, vm, rootsValue);
+            while (AbstractOperations.IteratorStep(realm, vm, ref record) is { } step)
+            {
+                roots.Add(DomWrappers.UnwrapNode(AbstractOperations.IteratorValue(vm, step)) as ShadowRoot
+                    ?? throw new JsThrow(realm.NewTypeError("Failed to read the 'shadowRoots' property from 'GetHTMLOptions': A member is not of type 'ShadowRoot'.")));
+            }
+        }
+
+        return new ShadowRootSelection(serializable, roots);
+    }
+
+    /// <summary>HTML §8.5.2 static <c>Document.parseHTMLUnsafe()</c>.
+    /// Generated extensions add no static operations, so this installs it on
+    /// the Document interface object.</summary>
+    internal static void InstallParseHtmlUnsafe(JsRealm realm)
+    {
+        var documentInterface = IdlInterfaces.InterfaceObject(realm, "Document");
+        IdlInterfaces.Operation(realm, documentInterface, "parseHTMLUnsafe", 1, (_, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "Document", "parseHTMLUnsafe");
+            var html = IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(args[0])?.Data ?? IdlMarshal.ToDomString(realm, args[0]);
+            var document = Document.ParseHTMLUnsafe(html);
+
+            // A new Document's URL is about:blank. Its origin is that of the
+            // current global's associated Document.
+            WindowBinding.SetParsedDocumentUrl(document, "about:blank");
+            var wrapper = DomWrappers.Wrap(realm, document);
+            if (realm.DocumentPrototype is { } documentPrototype)
+            {
+                wrapper.SetPrototypeOf(documentPrototype);
+            }
+
+            return JsValue.Object(wrapper);
+        });
     }
 }

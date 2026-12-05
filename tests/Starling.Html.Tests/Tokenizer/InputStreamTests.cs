@@ -97,6 +97,41 @@ public class InputStreamTests
         Drain(s).Should().Equal('a', '\n', 'x');
     }
 
+    [TestMethod]
+    public void Insertion_point_bounds_reading_and_receives_inserted_input()
+    {
+        var s = new PreprocessedStream();
+        s.SaveAndSetInsertionPointAtCursor();
+        s.InsertAtInsertionPoint("ab");
+        s.Read().Should().Be('a');
+
+        // A nested script's insertion point sits before the unread "b".
+        s.SaveAndSetInsertionPointAtCursor();
+        s.InsertAtInsertionPoint("x\r\ny");
+        Drain(s).Should().Equal('x', '\n', 'y');
+
+        s.RestoreInsertionPoint();
+        s.InsertAtInsertionPoint("c");
+        Drain(s).Should().Equal('b', 'c');
+        s.HasInputPastInsertionPoint.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public void Input_past_the_insertion_point_waits_until_the_point_is_cleared()
+    {
+        var s = new PreprocessedStream();
+        s.SaveAndSetInsertionPointAtCursor();
+        s.InsertAtInsertionPoint("ab");
+        s.Read().Should().Be('a');
+        s.SaveAndSetInsertionPointAtCursor();
+
+        s.Read().Should().Be(-1);
+        s.HasInputPastInsertionPoint.Should().BeTrue();
+
+        s.ClearInsertionPoint();
+        Drain(s).Should().Equal('b');
+    }
+
     private static List<int> Drain(PreprocessedStream s)
     {
         var result = new List<int>();

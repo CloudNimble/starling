@@ -25,7 +25,8 @@ namespace Starling.Bindings;
 /// <para>Scope: just what WPT's iframe-driven tests touch.
 /// <c>contentDocument</c>/<c>contentWindow</c> work; <c>src</c> fetches +
 /// parses + runs scripts in a fresh realm and fires <c>load</c> on the
-/// iframe. No same-origin checks, no postMessage, no frame history. The
+/// iframe. A window of another origin is a <see cref="CrossOriginWindow"/>.
+/// Same-origin frame windows have no <c>postMessage</c>, and frames have no history. The
 /// engine, not this binding, paints a frame's child document.</para>
 /// <para>The loader uses the parent's <see cref="StarlingHttpClient"/> so
 /// loopback test servers (WPT corpus) are reachable from inside frames
@@ -277,23 +278,24 @@ public static class IFrameBinding
         RegisterParent(runtime.Realm, ctx.DocumentUrl, state, parent.Http, parent.LoggerFactory);
     }
 
+    // A window of another origin is a cross-origin window, and HTML
+    // "frameElement" is null when the container document is of another origin.
     private static void WireFrameWindow(BrowsingContext ctx, ParentEnv parent)
     {
+        var childRealm = ctx.Runtime!.Realm;
         var child = ctx.WindowObject!;
-        var parentWindow = parent.Realm.GlobalObject;
-        var parentTop = parentWindow.Get("top");
-        if (parentTop.IsUndefined || !parentTop.IsObject)
-        {
-            parentTop = JsValue.Object(parentWindow);
-        }
+        var parentWindow = WindowProxies.For(childRealm, parent.Realm);
+        var topWindow = WindowProxies.For(childRealm, WindowProxies.TopOf(parent.Realm));
+        var frameElement = WindowProxies.SameOrigin(childRealm, parent.Realm)
+            ? JsValue.Object(DomWrappers.Wrap(parent.Realm, ctx.Frame))
+            : JsValue.Null;
 
         child.DefineOwnProperty("parent",
             PropertyDescriptor.Data(JsValue.Object(parentWindow), writable: true, enumerable: true, configurable: true));
         child.DefineOwnProperty("top",
-            PropertyDescriptor.Data(parentTop, writable: true, enumerable: true, configurable: true));
+            PropertyDescriptor.Data(JsValue.Object(topWindow), writable: true, enumerable: true, configurable: true));
         child.DefineOwnProperty("frameElement",
-            PropertyDescriptor.Data(JsValue.Object(DomWrappers.Wrap(parent.Realm, ctx.Frame)),
-                writable: false, enumerable: true, configurable: true));
+            PropertyDescriptor.Data(frameElement, writable: false, enumerable: true, configurable: true));
         child.DefineOwnProperty("length",
             PropertyDescriptor.Data(JsValue.Number(0), writable: true, enumerable: true, configurable: true));
     }

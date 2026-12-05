@@ -81,6 +81,19 @@ public static class ElementMarkup
             using var reactions = new CustomElementReactionScope(element);
             parent?.InsertBefore(ParseFragment(contextElement, markup), before);
         }
+
+        /// <summary>HTML §8.5.2 <c>getHTML()</c>.</summary>
+        public string GetHTML(ShadowRootSelection shadowRoots) => HtmlSerializer.SerializeChildren(element, shadowRoots);
+
+        /// <summary>HTML §8.5.2 <c>setHTMLUnsafe()</c>: the markup may hold
+        /// declarative shadow roots, and a template element receives it in its
+        /// template contents.</summary>
+        public void SetHTMLUnsafe(string html)
+        {
+            ArgumentNullException.ThrowIfNull(html);
+            Node target = element is HtmlTemplateElement template ? template.Content : element;
+            UnsafelySetHtml(target, element, html);
+        }
     }
 
     extension(ShadowRoot shadowRoot)
@@ -100,6 +113,56 @@ public static class ElementMarkup
                 }
 
                 shadowRoot.AppendChild(fragment);
+            }
+        }
+
+        /// <summary>HTML §8.5.2 <c>ShadowRoot.getHTML()</c>.</summary>
+        public string GetHTML(ShadowRootSelection shadowRoots) => HtmlSerializer.SerializeChildren(shadowRoot, shadowRoots);
+
+        /// <summary>HTML §8.5.2 <c>ShadowRoot.setHTMLUnsafe()</c>: the host is
+        /// the context element.</summary>
+        public void SetHTMLUnsafe(string html)
+        {
+            ArgumentNullException.ThrowIfNull(html);
+            UnsafelySetHtml(shadowRoot, shadowRoot.Host, html);
+        }
+    }
+
+    extension(Document)
+    {
+        /// <summary>HTML §8.5.2 <c>Document.parseHTMLUnsafe()</c>: a new HTML
+        /// document with no browsing context, parsed with declarative shadow
+        /// roots allowed and scripting disabled. Its scripts never run. The
+        /// caller sets the document's origin.</summary>
+        public static Document ParseHTMLUnsafe(string html)
+        {
+            ArgumentNullException.ThrowIfNull(html);
+            var document = HtmlParsing.Backend.ParseWithDeclarativeShadowRoots(html);
+            MarkScriptsStarted(document);
+            document.ContentType = "text/html";
+            return document;
+        }
+    }
+
+    // HTML §8.5.2 "unsafely set HTML": parse with declarative shadow roots
+    // allowed, then replace all with the fragment within target.
+    private static void UnsafelySetHtml(Node target, Element context, string html)
+    {
+        using var reactions = new CustomElementReactionScope(context);
+        var fragment = HtmlParsing.Backend.ParseFragmentWithDeclarativeShadowRoots(html, context, context.OwnerDocument ?? new Document());
+        MarkScriptsStarted(fragment);
+        target.ReplaceChildren([fragment]);
+    }
+
+    // The fragment parser marks every script it creates "already started",
+    // including those in declarative shadow roots.
+    private static void MarkScriptsStarted(Node root)
+    {
+        foreach (var node in root.ShadowIncludingDescendants())
+        {
+            if (node is Element { LocalName: "script" } script)
+            {
+                script.ScriptAlreadyStarted = true;
             }
         }
     }

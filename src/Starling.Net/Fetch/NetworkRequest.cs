@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Net.Http;
+using Origin = global::Starling.Url.Origin;
 using StarlingUrl = global::Starling.Url.Url;
 
 namespace Starling.Net.Fetch;
@@ -26,8 +27,8 @@ public sealed record NetworkRequest
     /// <summary>The body bytes, or null for a request without a body.</summary>
     public required ReadOnlyMemory<byte>? Body { get; init; }
 
-    /// <summary>The serialized origin of the client, <c>null</c> when opaque.</summary>
-    public required string Origin { get; init; }
+    /// <summary>The origin of the request's client.</summary>
+    public required Origin Origin { get; init; }
 
     /// <summary>The URL the request names as its referrer, or null for no referrer.</summary>
     public required StarlingUrl? Referrer { get; init; }
@@ -123,3 +124,12 @@ public sealed class NetworkResponse : IAsyncDisposable
         }
     }
 }
+
+/// <summary>A buffered subresource response from
+/// <see cref="StarlingHttpClient.FetchSubresourceAsync"/>.</summary>
+/// <param name="Type">Opaque for a no-cors response from another origin. The
+/// other values mean the response is CORS-same-origin.</param>
+/// <param name="Status">The HTTP status, also for an opaque response.</param>
+/// <param name="ContentType">The <c>Content-Type</c> value, or null when absent or opaque.</param>
+/// <param name="Body">The body bytes.</param>
+public sealed record SubresourceResponse(ResponseType Type, int Status, string? ContentType, byte[] Body);
