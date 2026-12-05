@@ -72,6 +72,9 @@ public sealed record ScriptSessionOptions(
     /// callers that do not need interruption (PNG/headless tests, unit
     /// tests).</summary>
     public CancellationToken AbortToken { get; init; }
+
+    /// <summary>Draws the page's canvases. Null makes <c>getContext('2d')</c> return null.</summary>
+    public required CanvasHost? CanvasHost { get; init; }
 }
 
 /// <summary>

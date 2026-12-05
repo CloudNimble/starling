@@ -55,18 +55,7 @@ public static class JsonObj
             var value = args.Length > 0 ? args[0] : JsValue.Undefined;
             var replacer = args.Length > 1 ? args[1] : JsValue.Undefined;
             var space = args.Length > 2 ? args[2] : JsValue.Undefined;
-            var state = StringifyState.Create(realm, replacer, space);
-            var wrapper = realm.NewOrdinaryObject();
-            wrapper.DefineOwnProperty("",
-                PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
-            var sb = new StringBuilder();
-            if (!state.SerializeProperty("", wrapper, sb))
-            {
-                return JsValue.Undefined;
-            }
-
-            state.CheckLength(sb);
-            return JsValue.String(sb.ToString());
+            return Stringify(realm, value, replacer, space);
         });
 
         // §25.5.3 JSON.rawJSON (text): a frozen null-prototype object whose text
@@ -211,6 +200,25 @@ public static class JsonObj
     /// <summary>%JSON.parse% without a reviver, independent of the global
     /// <c>JSON</c> binding. Throws a SyntaxError for invalid text.</summary>
     public static JsValue ParseText(JsRealm realm, string text) => new JsonParser(text, realm).Parse();
+
+    /// <summary>%JSON.stringify%: the JSON text, or undefined when the value
+    /// has no JSON form. Throws <see cref="JsThrow"/> as the script function does.</summary>
+    public static JsValue Stringify(JsRealm realm, JsValue value, JsValue replacer, JsValue space)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        var state = StringifyState.Create(realm, replacer, space);
+        var wrapper = realm.NewOrdinaryObject();
+        wrapper.DefineOwnProperty("",
+            PropertyDescriptor.Data(value, writable: true, enumerable: true, configurable: true));
+        var sb = new StringBuilder();
+        if (!state.SerializeProperty("", wrapper, sb))
+        {
+            return JsValue.Undefined;
+        }
+
+        state.CheckLength(sb);
+        return JsValue.String(sb.ToString());
+    }
 
     // ===========================================================
     // Parser — RFC 8259 with the ECMAScript additions on numbers

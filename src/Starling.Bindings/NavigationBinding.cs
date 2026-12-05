@@ -52,7 +52,7 @@ public static class NavigationBinding
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(state);
         var realm = runtime.Realm;
-        FetchBinding.InstallAbort(realm);
+        AbortBinding.Install(realm);
         NavigationBindings.Install(realm);
         RegisterEventTarget<WindowNavigation>(realm);
         RegisterEventTarget<NavigationHistoryEntry>(realm);
@@ -1214,7 +1214,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         Navigation.OngoingNavigateEvent = null;
         if (runScript)
         {
-            NavigationBindings.Script(navigateEvent).Signal.DoAbort(Realm, reason);
+            NavigationBindings.Script(navigateEvent).Signal.SignalAbort(Realm, reason);
         }
 
         if (_ongoingTracker is { } tracker)
@@ -1527,9 +1527,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     private AbortSignalObject NewSignal()
     {
-        var signal = new AbortSignalObject(Realm.AbortSignalPrototype);
-        EventTargetBinding.BindWrapper(signal, signal.HostTarget);
-        return signal;
+        return AbortSignalObject.Create(Realm);
     }
 
     // Web IDL "invoke a callback function" whose return type is a promise type.

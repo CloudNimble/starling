@@ -15,7 +15,7 @@ internal static partial class SvgBindings
         IdlMarshal.WrapString(self.BaseVal);
 
     private static partial void SetSVGAnimatedStringBaseVal(JsRealm realm, SvgAnimatedString self, JsObject wrapper, JsValue value) =>
-        self.BaseVal = IdlMarshal.ToDomString(realm, value);
+        self.BaseVal = IdlInterfaces.Unwrap<Js.Hosting.TrustedScriptUrl>(value)?.Data ?? IdlMarshal.ToDomString(realm, value);
 
     private static partial JsValue SVGSVGElementCreateSVGTransformFromMatrix(JsRealm realm, SvgSvgElement self, JsValue[] args) =>
         IdlInterfaces.Wrap(realm, self.CreateSVGTransformFromMatrix(GeometryBindings.ToMatrix2D(realm, IdlMarshal.Argument(args, 0))));

@@ -480,6 +480,106 @@ public sealed class WorkerTests
     }
 
     [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#concept-cors-check", "CORS check")]
+    public async Task Worker_fetch_reads_cross_origin_responses_only_through_cors()
+    {
+        await using var other = await LocalServer.Start(ctx =>
+        {
+            if (ctx.Request.Url!.AbsolutePath == "/open")
+            {
+                ctx.Response.Headers["Access-Control-Allow-Origin"] = ctx.Request.Headers["Origin"];
+            }
+
+            ctx.Response.OutputStream.Write(Encoding.UTF8.GetBytes("origin=" + ctx.Request.Headers["Origin"] + " referer=" + ctx.Request.Headers["Referer"]));
+        });
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.ContentType = "text/javascript";
+            ctx.Response.OutputStream.Write(Encoding.UTF8.GetBytes($$"""
+                function read(path) {
+                  return fetch('{{other.BaseUrl}}' + path).then(function (r) { return r.type + ':' + r.status; }, function (e) { return e.name; });
+                }
+                Promise.all([read('/closed'), read('/open').then(function () {
+                  return fetch('{{other.BaseUrl}}/open').then(function (r) { return r.text(); });
+                })]).then(function (results) { postMessage(results.join('|')); });
+                """));
+        });
+        using var page = new LoopbackPage(server.BaseUrl + "/index.html");
+        page.Run("""
+            var worker = new Worker('scripts/worker.js');
+            worker.onmessage = function (e) { log(e.data); };
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal($"TypeError|origin={server.BaseUrl} referer={server.BaseUrl}/");
+    }
+
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#scheme-fetch", "Scheme fetch")]
+    public async Task Worker_fetch_reads_its_own_blob_urls_and_not_a_cross_origin_one()
+    {
+        using var page = new LoopbackPage(PageUrl);
+        page.Run($$"""
+            var pageUrl = URL.createObjectURL(new Blob(['from page'], { type: 'text/plain' }));
+            var worker = new Worker({{DataWorker("""
+                onmessage = function (e) {
+                  var own = URL.createObjectURL(new Blob(['from worker'], { type: 'text/x-own' }));
+                  Promise.all([
+                    fetch(own).then(function (r) { return r.text().then(function (t) { return r.headers.get('content-type') + ':' + t; }); }),
+                    fetch(e.data).then(function () { return 'read'; }, function (err) { return err.name; }),
+                  ]).then(function (results) { postMessage(results.join('|')); });
+                };
+                """)}});
+            worker.onmessage = function (e) { log(e.data); };
+            worker.postMessage(pageUrl);
+            """);
+
+        await page.PumpUntilLogged(1);
+
+        page.Log.Should().Equal("text/x-own:from worker|TypeError");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/workers.html#terminate-a-worker", "terminate a worker")]
+    public async Task Terminating_a_worker_closes_its_unread_response_body()
+    {
+        var closed = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            if (ctx.Request.Url!.AbsolutePath == "/worker.js")
+            {
+                ctx.Response.ContentType = "text/javascript";
+                ctx.Response.OutputStream.Write(Encoding.UTF8.GetBytes("fetch('/endless').then(function () { postMessage('headers'); });"));
+                return;
+            }
+
+            ctx.Response.SendChunked = true;
+            try
+            {
+                for (var i = 0; i < 400; i++)
+                {
+                    await ctx.Response.OutputStream.WriteAsync(new byte[16 * 1024]);
+                    await ctx.Response.OutputStream.FlushAsync();
+                    await Task.Delay(25);
+                }
+            }
+            catch (Exception ex) when (ex is System.Net.HttpListenerException or IOException or ObjectDisposedException)
+            {
+                closed.TrySetResult();
+            }
+        });
+        using var page = new LoopbackPage(server.BaseUrl + "/index.html");
+        page.Run("""
+            var worker = new Worker('/worker.js');
+            worker.onmessage = function (e) { log(e.data); worker.terminate(); };
+            """);
+        await page.PumpUntilLogged(1);
+
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [SpecFact]
     [Spec("html", ScopeUrl, ScopeSection)]
     public async Task Fetch_in_a_worker_resolves_against_the_worker_script()
     {
@@ -613,11 +713,18 @@ public sealed class WorkerTests
                         channel.port1.postMessage({ i: i, who: who, list: [i, who] });
                     });
                     var clone = structuredClone({ point: new DOMPoint(i, 2), blob: blob, map: new Map([[i, who]]), bytes: new Uint8Array([i & 255]) });
+                    var teed = new ReadableStream({ start: function (c) { c.enqueue(who); c.close(); } });
+                    for (var t = 0; t < 260; t++) { teed = teed.tee()[0]; }
+                    var controller = new AbortController();
+                    var dependent = AbortSignal.any([controller.signal]);
+                    controller.abort(who);
                     var facts = [
                         url.href === 'https://example.test/a/p/' + i + '?q=' + who + '#h', text === 'é' + i + who, digest === abc,
                         (await blob.text()) === 'x' + i + who, chunks.join(',') === i + ',' + who,
                         echoed.i === i && echoed.list[1] === who, clone.point.x === i, (await clone.blob.text()) === 'x' + i + who,
-                        clone.map.get(i) === who, clone.bytes[0] === (i & 255), ('e\u0301' + i).normalize('NFC') === 'é' + i];
+                        clone.map.get(i) === who, clone.bytes[0] === (i & 255), ('e\u0301' + i).normalize('NFC') === 'é' + i,
+                        (await teed.getReader().read()).value === who, dependent.reason === who,
+                        (await new Response('r' + i, { headers: { 'x-who': who } }).clone().text()) === 'r' + i];
                     if (facts.every(function (f) { return f === true; })) { ok++; } else { errors.push(i + ':' + facts.join(',')); }
                 } catch (e) {
                     errors.push(i + ':' + e.name + ':' + e.message);

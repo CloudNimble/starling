@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -107,11 +109,87 @@ public static class DomExceptionBinding
 
         realm.GlobalObject.DefineOwnProperty("DOMException",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        InstallQuotaExceededError(realm, ctor, proto);
     }
 
-    private static JsObject MakeInstance(JsRealm realm, string name, string message)
+    private static readonly ConditionalWeakTable<JsRealm, JsObject> QuotaPrototypes = new();
+
+    /// <summary>A <c>QuotaExceededError</c> instance (Web IDL §2.8.3). Null
+    /// means the quota or request is unknown.</summary>
+    private sealed class QuotaExceededErrorObject(JsObject prototype, double? quota, double? requested) : JsObject(prototype)
     {
-        var o = new JsObject(realm.DomExceptionPrototype!);
+        public double? Quota { get; } = quota;
+        public double? Requested { get; } = requested;
+    }
+
+    // Web IDL §2.8.3: the DOMException-derived interface. Its instances carry
+    // own name and message like every DOMException here, so the generated
+    // wrapper path does not fit.
+    private static void InstallQuotaExceededError(JsRealm realm, JsObject domException, JsObject domExceptionPrototype)
+    {
+        const string Name = "QuotaExceededError";
+        var proto = new JsObject(domExceptionPrototype);
+        QuotaPrototypes.AddOrUpdate(realm, proto);
+        var ctor = new JsNativeFunction(realm, Name, 0, (newTarget, args) =>
+        {
+            IdlInterfaces.RequireNew(realm, newTarget, Name);
+            var message = args.Length > 0 && !args[0].IsUndefined ? IdlMarshal.ToDomString(realm, args[0]) : "";
+            var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "QuotaExceededErrorOptions");
+            var quota = OptionalSize(realm, IdlMarshal.DictionaryMember(realm, options, "quota"), "quota");
+            var requested = OptionalSize(realm, IdlMarshal.DictionaryMember(realm, options, "requested"), "requested");
+            if (quota is { } q && requested is { } r && r < q)
+            {
+                throw new JsThrow(realm.NewRangeError("QuotaExceededError: requested must not be less than quota."));
+            }
+
+            var instance = new QuotaExceededErrorObject(IdlInterfaces.NewTargetPrototype(realm, newTarget, Name, proto), quota, requested);
+            instance.DefineOwnProperty("name", PropertyDescriptor.Data(JsValue.String(Name), writable: true, enumerable: false, configurable: true));
+            instance.DefineOwnProperty("message", PropertyDescriptor.Data(JsValue.String(message), writable: true, enumerable: false, configurable: true));
+            return JsValue.Object(instance);
+        }, isConstructor: true);
+        ctor.SetPrototypeOf(domException);
+        ctor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
+        proto.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        proto.DefineOwnProperty(SymbolCtor.ToStringTag,
+            PropertyDescriptor.Data(JsValue.String(Name), writable: false, enumerable: false, configurable: true));
+        IdlInterfaces.Getter(realm, proto, "quota", thisValue => Nullable(Receiver(thisValue, "quota").Quota));
+        IdlInterfaces.Getter(realm, proto, "requested", thisValue => Nullable(Receiver(thisValue, "requested").Requested));
+        realm.GlobalObject.DefineOwnProperty(Name,
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+
+        QuotaExceededErrorObject Receiver(JsValue thisValue, string member) =>
+            thisValue.IsObject && thisValue.AsObject is QuotaExceededErrorObject error
+                ? error
+                : throw new JsThrow(realm.NewTypeError($"QuotaExceededError.{member}: illegal invocation."));
+
+        static JsValue Nullable(double? value) => value is { } number ? JsValue.Number(number) : JsValue.Null;
+    }
+
+    private static double? OptionalSize(JsRealm realm, JsValue value, string member)
+    {
+        if (value.IsUndefined)
+        {
+            return null;
+        }
+
+        var number = IdlMarshal.ToDouble(realm, value);
+        return number >= 0 ? number : throw new JsThrow(realm.NewRangeError($"QuotaExceededError: {member} must not be negative."));
+    }
+
+    private static JsObject MakeInstance(JsRealm realm, string name, string message) =>
+        Describe(new JsObject(realm.DomExceptionPrototype!), name, message);
+
+    // Web IDL §2.8.3: the platform throws QuotaExceededError as the derived
+    // interface, with quota and requested unknown when the thrower does not say.
+    private static JsObject MakeThrown(JsRealm realm, string name, string message) =>
+        name == "QuotaExceededError" && QuotaPrototypes.TryGetValue(realm, out var quotaPrototype)
+            ? Describe(new QuotaExceededErrorObject(quotaPrototype, null, null), name, message)
+            : MakeInstance(realm, name, message);
+
+    private static JsObject Describe(JsObject o, string name, string message)
+    {
         o.DefineOwnProperty("name", PropertyDescriptor.Data(JsValue.String(name), writable: true, enumerable: false, configurable: true));
         o.DefineOwnProperty("message", PropertyDescriptor.Data(JsValue.String(message), writable: true, enumerable: false, configurable: true));
         return o;
@@ -120,11 +198,11 @@ public static class DomExceptionBinding
     /// <summary>Build a <see cref="JsThrow"/> carrying a DOMException with the
     /// given DOM error name (§4.4) — for bindings to throw.</summary>
     public static JsThrow Throw(JsRealm realm, string name, string message = "")
-        => new(JsValue.Object(MakeInstance(realm, name, message)));
+        => new(JsValue.Object(MakeThrown(realm, name, message)));
 
     /// <summary>Build a real DOMException value (not thrown) with the given DOM
     /// error name, so its <c>constructor</c> is the realm's DOMException — for
     /// bindings that need a DOMException as a value (e.g. AbortSignal.reason).</summary>
     public static JsValue Make(JsRealm realm, string name, string message = "")
-        => JsValue.Object(MakeInstance(realm, name, message));
+        => JsValue.Object(MakeThrown(realm, name, message));
 }

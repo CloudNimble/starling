@@ -8,7 +8,7 @@ internal static partial class DomParsingBindings
 {
     private static partial JsValue DOMParserParseFromString(JsRealm realm, DomParser self, JsValue[] args)
     {
-        var markup = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+        var markup = IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(args[0])?.Data ?? IdlMarshal.ToDomString(realm, args[0]);
         var keyword = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
         var type = DomParser.ParseType(keyword);
         if (type == DomParserSupportedType.Unknown)

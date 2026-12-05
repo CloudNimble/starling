@@ -227,11 +227,14 @@ public sealed class SessionHistory
 }
 
 /// <summary>Each new document receives its own history view and its host's storage sheds.</summary>
-public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, SessionHistory history, IndexedDbStorage indexedDb, SessionClipboard clipboard)
+public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, BroadcastChannelHub broadcastChannels,
+    LockRegistry locks, SessionHistory history, IndexedDbStorage indexedDb, SessionClipboard clipboard, NavigationTiming navigation)
 {
     public SessionClipboard Clipboard { get; } = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
     public WebStorage LocalStorage { get; } = localStorage ?? throw new ArgumentNullException(nameof(localStorage));
     public WebStorage SessionStorage { get; } = sessionStorage ?? throw new ArgumentNullException(nameof(sessionStorage));
+    public BroadcastChannelHub BroadcastChannels { get; } = broadcastChannels ?? throw new ArgumentNullException(nameof(broadcastChannels));
+    public LockRegistry Locks { get; } = locks ?? throw new ArgumentNullException(nameof(locks));
     public SessionHistory History { get; } = history;
     public IndexedDbStorage IndexedDb { get; } = indexedDb ?? throw new ArgumentNullException(nameof(indexedDb));
     public string StorageUrl { get; private init; } = history.Reload();
@@ -240,6 +243,9 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     /// host cannot load another document for the window. A frame's window never has one.</summary>
     public Action<DocumentNavigationRequest>? RequestNavigation { get; init; }
 
+    /// <summary>The timing of the navigation that created the document.</summary>
+    public NavigationTiming Navigation { get; } = navigation ?? throw new ArgumentNullException(nameof(navigation));
+
     /// <summary>True for the window of a child navigable, such as an iframe.</summary>
     public bool IsNested { get; private init; }
 
@@ -247,13 +253,18 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(LocalStorage, SessionStorage, history, IndexedDb, Clipboard) { StorageUrl = url == "about:blank" ? StorageUrl : url, IsNested = true };
+        return new(LocalStorage, SessionStorage, BroadcastChannels, Locks, history, IndexedDb, Clipboard, NavigationTiming.StartNow(NavigationTimingType.Navigate))
+        {
+            StorageUrl = url == "about:blank" ? StorageUrl : url,
+            IsNested = true,
+        };
     }
 
     public static WindowState Create(string url)
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new());
+        return new(new(), new(), new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new(),
+            NavigationTiming.StartNow(NavigationTimingType.Navigate));
     }
 }

@@ -28,6 +28,8 @@ public sealed class WindowHost
 
     public External External { get; } = new();
 
+    public TrustedTypePolicyFactory TrustedTypes { get; } = new();
+
     /// <summary>HTML window.status: the status bar text, which nothing displays.</summary>
     public string Status { get; set; } = "";
 

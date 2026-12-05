@@ -36,6 +36,31 @@ public class StarlingHttpClientTests
     }
 
     [TestMethod]
+    public async Task Response_timing_orders_the_new_connection_request_and_response()
+    {
+        var body = Encoding.UTF8.GetBytes("ok");
+        using var server = await StubHttpServer.StartAsync(_ =>
+        {
+            Thread.Sleep(30);
+            return BuildResponse(body, "text/plain");
+        });
+
+        using var client = new StarlingHttpClient();
+        var before = System.Diagnostics.Stopwatch.GetTimestamp();
+        var result = await client.GetAsync(StarlingUrlParser.Parse($"http://localhost:{server.Port}/").Value, CancellationToken.None);
+
+        result.IsOk.Should().BeTrue();
+        var timing = result.Value.Timing;
+        var connection = timing.Connection!;
+        connection.SecureConnectionStart.Should().BeNull();
+        long[] order = [before, connection.DomainLookupStart, connection.DomainLookupEnd, connection.ConnectStart,
+            connection.ConnectEnd, timing.RequestStart, timing.ResponseStart, timing.ResponseEnd];
+        order.Should().BeInAscendingOrder();
+        System.Diagnostics.Stopwatch.GetElapsedTime(timing.RequestStart, timing.ResponseStart).TotalMilliseconds
+            .Should().BeGreaterThanOrEqualTo(25);
+    }
+
+    [TestMethod]
     public async Task End_to_end_GET_decodes_gzip_response()
     {
         var payload = Encoding.UTF8.GetBytes("<!doctype html><body>compressed body content</body>");
