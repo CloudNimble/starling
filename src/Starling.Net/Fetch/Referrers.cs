@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Net;
 using Starling.Net.Http;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -33,7 +32,7 @@ public static class Referrers
         }
 
         var sameOrigin = Origin.Of(referrer) == Origin.Of(currentUrl);
-        var downgrade = IsPotentiallyTrustworthy(referrer) && !IsPotentiallyTrustworthy(currentUrl);
+        var downgrade = referrer.IsPotentiallyTrustworthy && !currentUrl.IsPotentiallyTrustworthy;
         return (policy == ReferrerPolicy.Unset ? DefaultPolicy : policy) switch
         {
             ReferrerPolicy.NoReferrer => null,
@@ -62,34 +61,6 @@ public static class Referrers
         }
 
         return policy;
-    }
-
-    /// <summary>A potentially trustworthy URL (Secure Contexts §3.1 and §3.2).</summary>
-    public static bool IsPotentiallyTrustworthy(StarlingUrl url)
-    {
-        ArgumentNullException.ThrowIfNull(url);
-        if (url.Scheme == "about")
-        {
-            return url.Path is "blank" or "srcdoc";
-        }
-
-        if (url.Scheme is "data" or "file" or "https" or "wss")
-        {
-            return true;
-        }
-
-        if (url.Host is not { Length: > 0 } host)
-        {
-            return false;
-        }
-
-        if (host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var address = host.StartsWith('[') && host.EndsWith(']') ? host[1..^1] : host;
-        return IPAddress.TryParse(address, out var ip) && IPAddress.IsLoopback(ip);
     }
 
     private static bool IsLocalScheme(StarlingUrl url) => url.Scheme is "about" or "blob" or "data";

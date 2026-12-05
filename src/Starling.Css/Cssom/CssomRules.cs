@@ -382,11 +382,17 @@ public sealed class CssomImportRule : CssomRule
     /// rule's position, under its media, <c>supports()</c> and <c>layer</c>.</summary>
     internal override CssRule CascadeRule => StyleSheet is { } sheet ? Wrap(sheet.CascadeSheet.Rules) : _source;
 
+    /// <summary>True once a fetch of the imported sheet failed.</summary>
+    internal bool LoadFailed { get; private set; }
+
     internal void Attach(CssomStyleSheet sheet)
     {
         StyleSheet = sheet;
+        LoadFailed = false;
         NotifyChanged();
     }
+
+    internal void MarkFailed() => LoadFailed = true;
 
     /// <summary>A change inside the imported sheet changes this rule's cascade form.</summary>
     internal void NotifyImportChanged() => NotifyChanged();

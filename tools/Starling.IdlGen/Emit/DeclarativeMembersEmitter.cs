@@ -149,6 +149,7 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             bool isElement = InheritsFrom(iface, "Element");
             bool isGlobal = iface.ExtendedAttributes.Any(a => a.Name == "Global");
             var lines = new List<string>();
+            var secureLines = new List<string>();
             foreach (var surfaceMember in obj.Members)
             {
                 var member = iface.Members.FirstOrDefault(x => NameOf(x) == surfaceMember.Name);
@@ -160,7 +161,7 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
                 members?.Add(new DeclarativeMember(obj.Name, surfaceMember.Name, kind, detail));
                 if (line is not null)
                 {
-                    lines.Add(line);
+                    (obj.SecureContext || surfaceMember.SecureContext ? secureLines : lines).Add(line);
                 }
             }
 
@@ -172,21 +173,29 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
                 lines.Add($"m.Unscopables({string.Join(", ", unscopables.Select(n => $"\"{n}\""))});");
             }
 
-            if (lines.Count == 0)
-            {
-                continue;
-            }
-
-            sb.AppendLine();
-            sb.AppendLine(CultureInfo.InvariantCulture, $"        if (m.{(isGlobal ? "Global" : "Interface")}(\"{obj.Name}\"))");
-            sb.AppendLine("        {");
-            foreach (string line in lines)
-            {
-                sb.AppendLine(CultureInfo.InvariantCulture, $"            {line}");
-            }
-
-            sb.AppendLine("        }");
+            string select = $"m.{(isGlobal ? "Global" : "Interface")}(\"{obj.Name}\")";
+            EmitBlock(sb, select, lines);
+            // Web IDL §3.3.19: a [SecureContext] member is absent from a non-secure realm.
+            EmitBlock(sb, select + " && m.IsSecureContext", secureLines);
         }
+    }
+
+    private static void EmitBlock(StringBuilder sb, string condition, List<string> lines)
+    {
+        if (lines.Count == 0)
+        {
+            return;
+        }
+
+        sb.AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"        if ({condition})");
+        sb.AppendLine("        {");
+        foreach (string line in lines)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"            {line}");
+        }
+
+        sb.AppendLine("        }");
     }
 
     private Dictionary<(string, string), string> EnumeratedCalls(IEnumerable<JsonElement> rows)
