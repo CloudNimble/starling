@@ -10,9 +10,9 @@ namespace Starling.Net.Tests.ServerSentEvents;
 public sealed class EventStreamParserTests
 {
     private const string ParsingUrl = "https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream";
-    private const string ParsingSection = "9.2.5 Parsing an event stream";
+    private const string ParsingSection = "Parsing an event stream";
     private const string InterpretingUrl = "https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation";
-    private const string InterpretingSection = "9.2.6 Interpreting an event stream";
+    private const string InterpretingSection = "Interpreting an event stream";
 
     [SpecFact]
     [Spec("html", InterpretingUrl, InterpretingSection)]

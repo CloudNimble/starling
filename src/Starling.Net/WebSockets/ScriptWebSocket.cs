@@ -212,13 +212,20 @@ public sealed class ScriptWebSocket
 
                 connection = result.Value;
             }
-            catch (OperationCanceledException) when (!lifetime.IsCancellationRequested)
+            catch (Exception) when (lifetime.IsCancellationRequested)
             {
-                PostFinal(new WebSocketEvent.Failed());
                 return;
             }
-            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+            catch (ObjectDisposedException)
             {
+                // The page disposed its client during teardown.
+                return;
+            }
+            catch (Exception)
+            {
+                // close() while connecting, or a request the transport rejected
+                // before sending, such as a header value it will not encode.
+                PostFinal(new WebSocketEvent.Failed());
                 return;
             }
 

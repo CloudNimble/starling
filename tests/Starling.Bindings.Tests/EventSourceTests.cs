@@ -13,11 +13,11 @@ public sealed class EventSourceTests
 {
     private const string Spec = "html";
     private const string InterfaceUrl = "https://html.spec.whatwg.org/multipage/server-sent-events.html#the-eventsource-interface";
-    private const string InterfaceSection = "9.2.2 The EventSource interface";
+    private const string InterfaceSection = "The EventSource interface";
     private const string ProcessingUrl = "https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model";
-    private const string ProcessingSection = "9.2.3 Processing model";
+    private const string ProcessingSection = "Processing model";
     private const string DispatchUrl = "https://html.spec.whatwg.org/multipage/server-sent-events.html#dispatchMessage";
-    private const string DispatchSection = "9.2.6 Interpreting an event stream";
+    private const string DispatchSection = "Interpreting an event stream";
 
     [SpecFact]
     [Spec(Spec, InterfaceUrl, InterfaceSection)]
@@ -206,7 +206,7 @@ public sealed class EventSourceTests
     }
 
     [SpecFact]
-    [Spec("fetch", "https://fetch.spec.whatwg.org/#cors-check", "3.2.3 CORS check")]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#cors-check", "CORS check")]
     [DataRow(null, null, false, "error,2")]
     [DataRow("origin", null, false, "message")]
     [DataRow("*", null, false, "message")]
@@ -272,6 +272,67 @@ public sealed class EventSourceTests
 
         seen["Origin"].Should().BeNull();
         seen["Cookie"].Should().Be("sid=7");
+    }
+
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#http-redirect-fetch", "HTTP-redirect fetch")]
+    [DataRow("page", "error,2")]
+    [DataRow("null", "message")]
+    [DataRow("*", "message")]
+    public async Task Redirect_between_two_other_origins_makes_the_request_origin_opaque(string allowOrigin, string expected)
+    {
+        var origins = new ConcurrentDictionary<string, string?>();
+        await using var page = await LocalServer.Start(_ => { });
+        await using var final = await LocalServer.Start(async ctx =>
+        {
+            origins["final"] = ctx.Request.Headers["Origin"];
+            ctx.Response.Headers["Access-Control-Allow-Origin"] = allowOrigin == "page" ? page.BaseUrl : allowOrigin;
+            await WriteStreamAsync(ctx, "data: x\n\n");
+            await Task.Delay(5000);
+        });
+        await using var first = await LocalServer.Start(ctx =>
+        {
+            origins["first"] = ctx.Request.Headers["Origin"];
+            ctx.Response.StatusCode = 307;
+            ctx.Response.Headers["Location"] = final.BaseUrl + "/events";
+            ctx.Response.Headers["Access-Control-Allow-Origin"] = page.BaseUrl;
+        });
+        using var session = new LoopbackPage(page.BaseUrl + "/");
+        session.Run($$"""
+            var es = new EventSource('{{first.BaseUrl}}/start');
+            es.onmessage = function () { log('message'); es.close(); };
+            es.onerror = function () { log('error,' + es.readyState); };
+            """);
+
+        await session.PumpUntilLogged(1);
+
+        session.Log.Should().Equal(expected);
+        origins["first"].Should().Be(page.BaseUrl);
+        origins["final"].Should().Be("null");
+    }
+
+    [TestMethod]
+    public async Task Disposing_the_session_stops_reconnection()
+    {
+        var count = 0;
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            Interlocked.Increment(ref count);
+            await WriteStreamAsync(ctx, "retry: 20\ndata: x\n\n");
+        });
+        var page = new LoopbackPage(server.BaseUrl + "/");
+        page.Run("""
+            var es = new EventSource('/events');
+            es.onmessage = function () { log('message'); };
+            """);
+        await page.PumpUntilLogged(1);
+
+        page.Session.Dispose();
+        var atDispose = Volatile.Read(ref count);
+        await Task.Delay(300);
+        page.Http.Dispose();
+
+        Volatile.Read(ref count).Should().BeLessThanOrEqualTo(atDispose + 1);
     }
 
     [TestMethod]

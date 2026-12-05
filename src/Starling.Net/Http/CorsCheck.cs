@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 namespace Starling.Net.Http;
 
-/// <summary>The CORS check of the Fetch Standard (§3.2.3), for a response to a
+/// <summary>The CORS check of the Fetch Standard, for a response to a
 /// cross-origin request.</summary>
 public static class CorsCheck
 {

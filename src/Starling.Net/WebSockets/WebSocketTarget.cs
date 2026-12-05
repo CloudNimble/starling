@@ -43,7 +43,7 @@ public sealed class WebSocketTarget
                 return Result<WebSocketTarget, string>.Err($"The subprotocol '{protocol}' is invalid.");
             }
 
-            // Browsers and the WPT suite treat names that differ only in case as
+            // The WPT suite treats names that differ only in case as
             // repeats, so the handshake never offers both.
             if (!seen.Add(protocol))
             {

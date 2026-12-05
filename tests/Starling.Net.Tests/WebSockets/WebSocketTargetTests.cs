@@ -10,7 +10,7 @@ namespace Starling.Net.Tests.WebSockets;
 public sealed class WebSocketTargetTests
 {
     private const string ConstructorUrl = "https://websockets.spec.whatwg.org/#dom-websocket-websocket";
-    private const string ConstructorSection = "3.1 The WebSocket interface";
+    private const string ConstructorSection = "The WebSocket interface";
     private static readonly Url.Url Base = UrlParser.Parse("https://example.test/app/page.html").Value;
 
     [SpecFact]

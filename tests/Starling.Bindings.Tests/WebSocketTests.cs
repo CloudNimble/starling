@@ -17,15 +17,15 @@ public sealed class WebSocketTests
 {
     private const string Spec = "websockets";
     private const string InterfaceUrl = "https://websockets.spec.whatwg.org/#the-websocket-interface";
-    private const string InterfaceSection = "3.1 The WebSocket interface";
+    private const string InterfaceSection = "The WebSocket interface";
     private const string CloseUrl = "https://websockets.spec.whatwg.org/#dom-websocket-close";
-    private const string CloseSection = "3.1 close()";
+    private const string CloseSection = "close()";
     private const string SendUrl = "https://websockets.spec.whatwg.org/#dom-websocket-send";
-    private const string SendSection = "3.2 send()";
+    private const string SendSection = "send()";
     private const string FeedbackUrl = "https://websockets.spec.whatwg.org/#feedback-from-the-protocol";
-    private const string FeedbackSection = "4 Feedback from the protocol";
+    private const string FeedbackSection = "Feedback from the protocol";
     private const string CloseEventUrl = "https://websockets.spec.whatwg.org/#the-closeevent-interface";
-    private const string CloseEventSection = "5 The CloseEvent interface";
+    private const string CloseEventSection = "The CloseEvent interface";
 
     [SpecFact]
     [Spec(Spec, InterfaceUrl, InterfaceSection)]

@@ -9,7 +9,7 @@ namespace Starling.Net.Tests.Http;
 public sealed class CorsCheckTests
 {
     private const string Url = "https://fetch.spec.whatwg.org/#cors-check";
-    private const string Section = "3.2.3 CORS check";
+    private const string Section = "CORS check";
     private const string Origin = "http://page.test";
 
     [SpecFact]
