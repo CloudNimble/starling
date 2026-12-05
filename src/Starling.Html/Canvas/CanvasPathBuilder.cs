@@ -17,8 +17,9 @@ public readonly record struct CanvasCornerRadius(double X, double Y);
 public sealed class CanvasPathBuilder
 {
     /// <summary>The most points one path holds. A command that would pass it
-    /// adds nothing, so repeated <c>addPath</c> cannot double a path without bound.</summary>
-    public const int MaxPoints = 1 << 22;
+    /// adds nothing, so repeated <c>addPath</c> cannot double a path without
+    /// bound, and one fill or hit test walks a bounded number of segments.</summary>
+    public const int MaxPoints = 1 << 18;
 
     private const double Tau = Math.PI * 2;
 

@@ -13,6 +13,8 @@ namespace Starling.Paint.Canvas;
 /// </summary>
 internal sealed class ImageSharpCanvasSurface : ICanvasSurface
 {
+    private const double MaxShadowOffset = 3e7;
+
     private readonly ImageSharpCanvasRasterizer _rasterizer;
     private readonly byte[] _pixels;
     private readonly bool _opaque;
@@ -266,8 +268,10 @@ internal sealed class ImageSharpCanvasSurface : ICanvasSurface
         {
             // The shadow lands on the bitmap only from shape pixels within its
             // blur extent of the bitmap shifted back by the offset.
-            var dx = (int)Math.Round(shadow.OffsetX);
-            var dy = (int)Math.Round(shadow.OffsetY);
+            // Geometry stays within ±1e7, so a larger offset moves the shadow
+            // off the bitmap just the same.
+            var dx = (int)Math.Round(Math.Clamp(shadow.OffsetX, -MaxShadowOffset, MaxShadowOffset));
+            var dy = (int)Math.Round(Math.Clamp(shadow.OffsetY, -MaxShadowOffset, MaxShadowOffset));
             var sigma = shadow.Blur / 2;
             var extent = CanvasBlur.Extent(sigma);
             var reach = Rectangle.Inflate(Bounds, extent, extent);

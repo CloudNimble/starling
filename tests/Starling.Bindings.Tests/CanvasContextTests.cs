@@ -422,18 +422,61 @@ public sealed class CanvasContextTests
 
     [SpecFact]
     [Spec("html", Canvas + "#dom-context-2d-createimagedata", "4.12.5.1.17")]
-    public void One_call_cannot_allocate_without_bound()
+    public void Pixel_buffers_have_a_size_limit()
     {
         Run("""
             function name(f) { try { f(); return 'none'; } catch (e) { return e.constructor.name; } }
             var ctx = document.createElement('canvas').getContext('2d');
             var huge = document.createElement('canvas'); huge.width = 100000; huge.height = 100000;
-            var big = huge.getContext('2d');
-            big.fillRect(0, 0, 10, 10);
-            var p = new Path2D('M0 0L1 1');
-            for (var i = 0; i < 40; i++) p.addPath(p);
+            huge.getContext('2d').fillRect(0, 0, 10, 10);
             log([name(function () { ctx.createImageData(5000, 5000); }), name(function () { new ImageData(5000, 5000); }),
-                 name(function () { ctx.getImageData(0, 0, 5000, 5000); }), huge.toDataURL()].join('|'));
-            """).Should().Equal("RangeError|RangeError|RangeError|data:,");
+                 name(function () { ctx.getImageData(0, 0, 5000, 5000); }), huge.toDataURL(), ctx.createImageData(4096, 4096).width].join('|'));
+            """).Should().Equal("RangeError|RangeError|RangeError|data:,|4096");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-path2d-addpath", "4.12.5.1.7")]
+    public void Path_growth_stops_at_the_point_limit()
+    {
+        // Each unit square holds 8 points. Doubling past 2^15 squares would pass
+        // 2^18 points, so no square starts at x = 2^15 or later.
+        Run("""
+            var ctx = document.createElement('canvas').getContext('2d');
+            var p = new Path2D();
+            p.rect(0, 0, 1, 1);
+            for (var i = 0; i < 30; i++) p.addPath(p, { e: Math.pow(2, i) });
+            var last = -1; for (var k = 0; k < 30; k++) { if (ctx.isPointInPath(p, Math.pow(2, k) + 0.5, 0.5)) last = k; } log(last);
+            """).Should().Equal("14");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#shadows", "4.12.5.1.19")]
+    public void Extreme_shadows_still_draw_the_shape()
+    {
+        Run("""
+            var c = document.createElement('canvas'); c.width = 10; c.height = 10;
+            var ctx = c.getContext('2d');
+            ctx.shadowColor = 'blue'; ctx.shadowBlur = 1e9; ctx.shadowOffsetX = 1e300; ctx.shadowOffsetY = -1e300;
+            ctx.fillStyle = 'red';
+            ctx.fillRect(0, 0, 5, 5);
+            var d = ctx.getImageData(0, 0, 10, 10).data;
+            log([d[0], d[2], d[3], d[(9 * 10 + 9) * 4 + 3]].join('|'));
+            """).Should().Equal("255|0|255|0");
+    }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#dom-context-2d-measuretext", "4.12.5.1.10")]
+    public void Huge_fonts_measure_in_proportion()
+    {
+        Run("""
+            var c = document.createElement('canvas'); c.width = 10; c.height = 10;
+            var ctx = c.getContext('2d');
+            ctx.font = '1000px sans-serif';
+            var small = ctx.measureText('W').width;
+            ctx.font = '100000px sans-serif';
+            var large = ctx.measureText('W').width;
+            ctx.fillText('W', -20000, 50000);
+            log([ctx.font, Math.abs(large / small - 100) < 0.5].join('|'));
+            """).Should().Equal("100000px sans-serif|true");
     }
 }

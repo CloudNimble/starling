@@ -23,6 +23,12 @@ namespace Starling.Paint.Canvas;
 /// </summary>
 public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
 {
+    /// <summary>The largest size a glyph outline is built at. Larger text
+    /// scales this outline, so a huge font size costs no more than this one.</summary>
+    public const float MaxOutlineSize = 1024;
+
+    private const int MaxCachedFonts = 256;
+
     private readonly Lazy<FontCollection> _fonts;
     private readonly ConcurrentDictionary<(FontSpec Spec, float Size), Font> _fontCache = new();
 
@@ -40,12 +46,14 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(options);
-        var resolved = ResolveFont(font);
-        var textOptions = TextOptions(resolved, options);
-        var advance = text.Length == 0 ? 0 : TextMeasurer.MeasureAdvance(text, textOptions).Width;
+        var (resolved, factor) = ResolveFont(font);
+        var textOptions = TextOptions(resolved, font, options);
+        var advance = text.Length == 0 ? 0 : TextMeasurer.MeasureAdvance(text, textOptions).Width * factor;
         var ink = text.Length == 0 ? FontRectangle.Empty : TextMeasurer.MeasureBounds(text, textOptions);
+        var f = (float)factor;
+        ink = new FontRectangle(ink.X * f, ink.Y * f, ink.Width * f, ink.Height * f);
         var metrics = resolved.FontMetrics;
-        var scale = resolved.Size / metrics.UnitsPerEm;
+        var scale = resolved.Size / metrics.UnitsPerEm * factor;
         var ascent = metrics.HorizontalMetrics.Ascender * scale;
         var descent = Math.Abs(metrics.HorizontalMetrics.Descender * scale);
 
@@ -106,12 +114,12 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
     /// <summary>Device-space bounds that hold every pixel the text can touch.</summary>
     internal RectangleF TextDeviceBounds(CanvasTextRun run, CanvasStrokeStyle? stroke, CanvasMatrix transform)
     {
-        var font = ResolveFont(run.Font);
-        var options = TextOptions(font, run.Options);
+        var (font, factor) = ResolveFont(run.Font);
+        var options = TextOptions(font, run.Font, run.Options);
         var ink = TextMeasurer.MeasureBounds(run.Text, options);
-        var pad = (stroke?.LineWidth ?? 0) * Math.Max(1, stroke?.MiterLimit ?? 1) + 1;
+        var pad = ((stroke?.LineWidth ?? 0) * Math.Max(1, stroke?.MiterLimit ?? 1) + 1) / factor;
         double left = ink.Left - pad, top = ink.Top - pad, right = ink.Right + pad, bottom = ink.Bottom + pad;
-        var local = RunTransform(run, transform);
+        var local = RunTransform(run, transform, factor);
         Span<(double X, double Y)> corners = [local.Apply(left, top), local.Apply(right, top), local.Apply(left, bottom), local.Apply(right, bottom)];
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity, maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
         foreach (var (x, y) in corners)
@@ -127,16 +135,17 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
 
     internal CanvasCoverage RasterizeText(Rectangle area, CanvasTextRun run, CanvasStrokeStyle? stroke, CanvasMatrix transform)
     {
-        var font = ResolveFont(run.Font);
+        var (font, factor) = ResolveFont(run.Font);
+        var plain = TextOptions(font, run.Font, run.Options);
         var options = new RichTextOptions(font)
         {
-            TextBaseline = TextBaseline.Alphabetic,
-            FontFallbackResolver = ImageSharpFontLookup.SystemFallback,
-            TextDirection = run.Options.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
-            KerningMode = run.Options.Kerning ? KerningMode.Standard : KerningMode.None,
-            Tracking = (float)(run.Options.LetterSpacing / run.Font.SizePx),
+            TextBaseline = plain.TextBaseline,
+            FontFallbackResolver = plain.FontFallbackResolver,
+            TextDirection = plain.TextDirection,
+            KerningMode = plain.KerningMode,
+            Tracking = plain.Tracking,
         };
-        var toDevice = CanvasGeometry.ToMatrix(RunTransform(run, transform));
+        var toDevice = CanvasGeometry.ToMatrix(RunTransform(run, transform, factor));
         return CanvasCoverage.Rasterize(area, toDevice, IntersectionRule.NonZero, canvas =>
         {
             var white = Brushes.Solid(Color.White);
@@ -146,7 +155,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
                 return;
             }
 
-            var pen = new SolidPen(new PenOptions(Color.White, (float)stroke.LineWidth)
+            var pen = new SolidPen(new PenOptions(Color.White, (float)(stroke.LineWidth / factor))
             {
                 StrokeOptions = new StrokeOptions
                 {
@@ -169,23 +178,33 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         });
     }
 
-    private static CanvasMatrix RunTransform(CanvasTextRun run, CanvasMatrix transform) =>
-        transform.Multiply(new CanvasMatrix(run.ScaleX, 0, 0, 1, run.X, run.Y));
+    // The run's own scale and position, then the outline factor that brings a
+    // capped outline size up to the requested one.
+    private static CanvasMatrix RunTransform(CanvasTextRun run, CanvasMatrix transform, double factor) =>
+        transform.Multiply(new CanvasMatrix(run.ScaleX * factor, 0, 0, factor, run.X, run.Y));
 
-    private static TextOptions TextOptions(Font font, CanvasTextOptions options) => new(font)
+    // Tracking is in em of the requested size, which the outline factor keeps.
+    private static TextOptions TextOptions(Font font, CanvasFont requested, CanvasTextOptions options) => new(font)
     {
         TextBaseline = TextBaseline.Alphabetic,
         FontFallbackResolver = ImageSharpFontLookup.SystemFallback,
         TextDirection = options.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
         KerningMode = options.Kerning ? KerningMode.Standard : KerningMode.None,
-        Tracking = (float)(options.LetterSpacing / font.Size),
+        Tracking = requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0,
     };
 
-    private Font ResolveFont(CanvasFont font)
+    // The font at its outline size, and the factor from that size to the requested one.
+    private (Font Font, double Factor) ResolveFont(CanvasFont font)
     {
         var spec = new FontSpec(font.Families, font.Weight >= 600, font.Italic,
             [new Layout.Text.FontVariation("wght", font.Weight)]);
-        var size = (float)font.SizePx;
-        return _fontCache.GetOrAdd((spec, size), static (key, fonts) => ImageSharpFontLookup.CreateFont(fonts.Value, key.Spec, key.Size), _fonts);
+        var size = (float)Math.Min(font.SizePx, MaxOutlineSize);
+        if (_fontCache.Count >= MaxCachedFonts)
+        {
+            _fontCache.Clear();
+        }
+
+        var resolved = _fontCache.GetOrAdd((spec, size), static (key, fonts) => ImageSharpFontLookup.CreateFont(fonts.Value, key.Spec, key.Size), _fonts);
+        return (resolved, font.SizePx / size);
     }
 }
