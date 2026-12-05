@@ -187,7 +187,7 @@ internal sealed class DedicatedWorkerScope
         DomExceptionBinding.Install(realm);
         CoreWebApiBinding.Install(_runtime);
         FetchBinding.Install(_runtime, _owner.Http, _clientDocument);
-        TimersBinding.Install(_runtime, _thread.Loop);
+        TimersBinding.Install(_runtime, _thread.Loop, "WorkerGlobalScope");
         MessagingBinding.InstallChannel(_runtime);
         PerformanceBinding.InstallWorker(_runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds, () => _thread.NowMilliseconds, _url.ToString());

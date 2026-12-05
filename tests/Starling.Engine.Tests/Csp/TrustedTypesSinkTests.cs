@@ -267,6 +267,78 @@ public sealed class TrustedTypesSinkTests
         body.Should().Equal(("out", "true"), ("seen", "require-trusted-types-for|report"));
     }
 
+    private const string EvalUrl = "https://w3c.github.io/webappsec-csp/#can-compile-strings";
+    private const string EvalSection = "4.4.1 EnsureCSPDoesNotBlockStringCompilation";
+
+    [SpecFact]
+    [Spec("csp", EvalUrl, EvalSection)]
+    [DataRow("eval('1')", "eval|1")]
+    [DataRow("(0, eval)('1')", "eval|1")]
+    [DataRow("new Function('a', 'return a')", "Function|(a\n) {\nreturn a\n}")]
+    [DataRow("new (Object.getPrototypeOf(async function () {}).constructor)('return 1')", "Function|(\n) {\nreturn 1\n}")]
+    public async Task String_compilation_refuses_a_plain_string(string compile, string sample)
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline' 'unsafe-eval'", Probe(compile, "true"));
+
+        body.Should().Equal(("out", "EvalError|true"), ("sample", sample));
+    }
+
+    [SpecFact]
+    [Spec("csp", EvalUrl, EvalSection)]
+    public async Task String_compilation_takes_TrustedScript_arguments_and_a_default_policy_that_keeps_the_string()
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline' 'unsafe-eval'", """
+            <script>
+            var p = trustedTypes.createPolicy('p', { createScript: function (s) { return s; } });
+            function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
+            var results = [
+                attempt(function () { return eval(p.createScript('1 + 1')); }),
+                attempt(function () { return new Function(p.createScript('a'), p.createScript('return a * 3'))(2); }),
+                attempt(function () { return new Function('a', p.createScript('return a'))(1); }),
+            ];
+            trustedTypes.createPolicy('default', { createScript: function (s, type, sink) {
+                return s.indexOf('rewrite') >= 0 ? s + ';' : s;
+            } });
+            results.push(attempt(function () { return eval('4'); }), attempt(function () { return eval('"rewrite"'); }));
+            document.body.dataset.out = results.join('|');
+            </script>
+            """);
+
+        body.Should().Equal(("out", "2|6|EvalError|4|EvalError"));
+    }
+
+    [SpecFact]
+    [Spec("csp", EvalUrl, EvalSection)]
+    public async Task Trusted_types_eval_allows_only_trusted_scripts_while_trusted_types_are_enforced()
+    {
+        var enforced = await RunAsync(Require + "; script-src 'unsafe-inline' 'trusted-types-eval'", """
+            <script>
+            var p = trustedTypes.createPolicy('p', { createScript: function (s) { return s; } });
+            function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
+            document.body.dataset.out = [attempt(function () { return eval(p.createScript('5')); }), attempt(function () { return eval('5'); })].join('|');
+            </script>
+            """);
+        var unenforced = await RunAsync("script-src 'unsafe-inline' 'trusted-types-eval'", """
+            <script>
+            try { eval('5'); document.body.dataset.out = 'ok'; } catch (e) { document.body.dataset.out = e.name; }
+            </script>
+            """);
+
+        enforced.Should().Equal(("out", "5|EvalError"));
+        unenforced.Should().Equal(("out", "EvalError"));
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps", "8.6 Timers")]
+    [DataRow("setTimeout('document.body.dataset.ran = 1')", "Window setTimeout|document.body.dataset.ran = 1")]
+    [DataRow("setInterval('document.body.dataset.ran = 1')", "Window setInterval|document.body.dataset.ran = 1")]
+    public async Task A_string_timer_refuses_a_plain_string_when_it_starts(string start, string sample)
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline' 'unsafe-eval'", Probe(start, "true"));
+
+        body.Should().Equal(("out", "TypeError|true"), ("sample", sample));
+    }
+
     // A page script that tries one assignment and records the error name, whether
     // the element arrived, and the sample of the first violation.
     private static string Probe(string assign, string inserted) => $$"""

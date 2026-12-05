@@ -546,7 +546,7 @@ public sealed class TimersTests
                 errors.Add(msg);
             }
         };
-        TimersBinding.Install(runtime, loop);
+        TimersBinding.Install(runtime, loop, "Window");
         return (runtime, loop, errors);
     }
 

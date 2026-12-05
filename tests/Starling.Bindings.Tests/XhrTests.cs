@@ -265,7 +265,7 @@ public sealed class XhrTests
         });
         var env = FetchTests.NewEnv(server.BaseUrl);
         var loop = new Starling.Loop.WebEventLoop();
-        TimersBinding.Install(env.Runtime, loop);
+        TimersBinding.Install(env.Runtime, loop, "Window");
         FetchTests.Eval(env.Runtime, $@"
             globalThis.log = [];
             var x = new XMLHttpRequest();

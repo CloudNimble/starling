@@ -7,8 +7,8 @@ using Starling.Net.Csp;
 namespace Starling.Bindings;
 
 /// <summary>
-/// CSP §4.4.1 "EnsureCSPDoesNotBlockStringCompilation" and §4.5.1
-/// "EnsureCSPDoesNotBlockWasmByteCompilation" for one realm.
+/// CSP §4.4.1 "EnsureCSPDoesNotBlockStringCompilation", with its Trusted Types
+/// steps, and §4.5.1 "EnsureCSPDoesNotBlockWasmByteCompilation" for one realm.
 /// </summary>
 internal static class StringCompilation
 {
@@ -22,7 +22,7 @@ internal static class StringCompilation
     public static void Install(JsRealm realm, Func<CspList> policies, Action<ImmutableArray<CspViolation>> report)
     {
         Registrations.AddOrUpdate(realm, new Registration(policies, report));
-        realm.HostEnsureCanCompileStrings = code =>
+        realm.HostEnsureCanCompileStrings = compilation =>
         {
             var list = policies();
             if (list.IsEmpty)
@@ -30,7 +30,12 @@ internal static class StringCompilation
                 return;
             }
 
-            var verdict = list.CheckEval(code);
+            if (compilation is { Type: not StringCompilationType.Timer, Trusted: false })
+            {
+                EnsureTrustedScript(realm, compilation);
+            }
+
+            var verdict = list.CheckEval(compilation.Code);
             report(verdict.Violations);
             if (verdict.Blocked)
             {
@@ -38,6 +43,33 @@ internal static class StringCompilation
                     "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script."));
             }
         };
+    }
+
+    // CSP §4.4.1 step 2: a string that is not a TrustedScript passes the
+    // TrustedScript check, which must leave it as it is.
+    private static void EnsureTrustedScript(JsRealm realm, StringCompilationRequest compilation)
+    {
+        if (TrustedTypeSinks.FactoryOf(realm) is not { } factory)
+        {
+            return;
+        }
+
+        var sink = compilation.Type == StringCompilationType.Function ? "Function" : "eval";
+        string? compliant;
+        try
+        {
+            compliant = factory.CompliantString(Js.Hosting.TrustedTypeKind.Script, compilation.Code, sink);
+        }
+        catch (JsThrow)
+        {
+            compliant = null;
+        }
+
+        if (!string.Equals(compliant, compilation.Code, StringComparison.Ordinal))
+        {
+            throw new JsThrow(realm.NewEvalError(
+                $"Refused to evaluate a string as JavaScript because this document requires 'TrustedScript' assignment for '{sink}'."));
+        }
     }
 
     /// <summary>Whether <paramref name="realm"/> may compile WebAssembly bytes.</summary>

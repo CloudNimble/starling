@@ -256,15 +256,15 @@ public static class GeneratorIntrinsics
         {
             // CreateDynamicFunction converts every parameter in order, then the body.
             var vm = realm.ActiveVm;
-            var parameters = new string[Math.Max(args.Length - 1, 0)];
-            for (var i = 0; i < parameters.Length; i++)
+            var parts = new string[args.Length];
+            for (var i = 0; i < parts.Length; i++)
             {
-                parameters[i] = AbstractOperations.ToStringJs(vm, args[i]);
+                parts[i] = AbstractOperations.ToStringJs(vm, args[i]);
             }
 
-            var paramList = string.Join(",", parameters);
-            var body = args.Length > 0 ? AbstractOperations.ToStringJs(vm, args[^1]) : "";
-            realm.EnsureCanCompileStrings(keyword + " anonymous(" + paramList + "\n) {\n" + body + "\n}");
+            var paramList = parts.Length > 1 ? string.Join(",", parts, 0, parts.Length - 1) : "";
+            var body = parts.Length > 0 ? parts[^1] : "";
+            realm.EnsureCanCompileFunction(keyword + " anonymous(" + paramList + "\n) {\n" + body + "\n}", args, parts);
             FunctionCtor.CheckDynamicFunctionParts(realm, keyword, paramList, body);
             var source = "(" + keyword + " anonymous(" + paramList + "\n) {\n" + body + "\n})";
             var fn = Globals.RunGlobalSource(realm, source, "<anonymous>");

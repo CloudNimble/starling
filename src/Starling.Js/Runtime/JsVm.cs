@@ -451,13 +451,14 @@ public sealed partial class JsVm
     {
         // Eval code runs at its caller's function depth.
         var callerFunctionDepth = caller?.Body.FunctionDepth ?? 0;
-        var x = _runtime.Realm.CodeForEval(args.Length > 0 ? args[0] : JsValue.Undefined);
+        var argument = args.Length > 0 ? args[0] : JsValue.Undefined;
+        var x = _runtime.Realm.CodeForEval(argument);
         if (!x.IsString)
         {
             return x;
         }
 
-        _runtime.Realm.EnsureCanCompileStrings(x.AsString);
+        _runtime.Realm.EnsureCanCompileEval(argument, x.AsString);
 
         // §19.2.1.1 steps 4-6: derive the early-error context from the caller.
         // A [[HomeObject]] ⇒ the caller is a method (inMethod). A class

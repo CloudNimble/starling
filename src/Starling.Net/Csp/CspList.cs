@@ -361,7 +361,8 @@ public sealed class CspList
 
     /// <summary>CSP §4.4.1 "EnsureCSPDoesNotBlockStringCompilation", CSP part:
     /// whether the <c>script-src</c> (or <c>default-src</c>) of each policy
-    /// allows <c>'unsafe-eval'</c>.</summary>
+    /// allows <c>'unsafe-eval'</c>, or <c>'trusted-types-eval'</c> while an
+    /// enforced policy requires Trusted Types.</summary>
     /// <param name="source">The code, for the sample.</param>
     public CspVerdict CheckEval(string source)
     {
@@ -374,11 +375,12 @@ public sealed class CspList
 
         var blocked = false;
         var violations = ImmutableArray.CreateBuilder<CspViolation>(0);
+        // 'trusted-types-eval' allows only where an enforced policy requires Trusted Types.
+        var trustedTypesEnforced = RequiresTrustedTypes(includeReportOnly: false);
         foreach (var policy in policies)
         {
             var list = policy.SourceListOf(CspDirective.ScriptSrc) ?? policy.SourceListOf(CspDirective.DefaultSrc);
-            // 'trusted-types-eval' allows only where Trusted Types are enforced, which Starling does not do.
-            if (list is null || list.Has(CspKeyword.UnsafeEval))
+            if (list is null || list.Has(CspKeyword.UnsafeEval) || (trustedTypesEnforced && list.Has(CspKeyword.TrustedTypesEval)))
             {
                 continue;
             }

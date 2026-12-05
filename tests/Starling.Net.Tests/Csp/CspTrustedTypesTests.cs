@@ -70,6 +70,20 @@ public sealed class CspTrustedTypesTests
         verdict.Violations.Should().ContainSingle();
     }
 
+    [SpecFact]
+    [Spec("csp", "https://w3c.github.io/webappsec-csp/#can-compile-strings", "4.4.1 EnsureCSPDoesNotBlockStringCompilation")]
+    public void Trusted_types_eval_allows_eval_only_while_an_enforced_policy_requires_trusted_types()
+    {
+        List("script-src 'trusted-types-eval'; require-trusted-types-for 'script'").CheckEval("1").Blocked.Should().BeFalse();
+        List("script-src 'trusted-types-eval'").CheckEval("1").Blocked.Should().BeTrue();
+
+        var reportOnlyRequirement = new CspList(Self(), [
+            Policy("script-src 'trusted-types-eval'", CspDisposition.Enforce),
+            Policy("require-trusted-types-for 'script'", CspDisposition.Report),
+        ]);
+        reportOnlyRequirement.CheckEval("1").Blocked.Should().BeTrue();
+    }
+
     private static CspList List(string policy) => new(Self(), [Policy(policy, CspDisposition.Enforce)]);
 
     private static ContentSecurityPolicy Policy(string text, CspDisposition disposition) =>

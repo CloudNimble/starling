@@ -156,7 +156,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         // setTimeout / setInterval / rAF / idle callbacks ride the same simulated
         // WebEventLoop clock; PumpOnce and PumpFrame advance it.
-        TimersBinding.Install(_runtime, _loop);
+        TimersBinding.Install(_runtime, _loop, "Window");
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
         MessagingBinding.Install(_runtime);
