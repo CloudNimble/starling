@@ -6,13 +6,6 @@ using Starling.Url;
 
 namespace Starling.Js.Hosting;
 
-public enum LocationChange
-{
-    Rejected = 0,
-    UnchangedFragment,
-    FragmentChanged,
-}
-
 /// <summary>HTML "The Location interface" for one document. <paramref name="navigate"/>
 /// runs "Location-object navigate" with an absolute URL and whether to replace the current
 /// history entry; <paramref name="reload"/> reloads the document.</summary>
@@ -197,23 +190,4 @@ public sealed class DocumentAddress
     }
 
     public static DocumentAddress? For(Document document) => Addresses.TryGetValue(document, out var address) ? address : null;
-
-    public LocationChange Navigate(string currentUrl, string target, bool replace)
-    {
-        var next = _history.ResolveUrl(target);
-        if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var from) || !Uri.TryCreate(next, UriKind.Absolute, out var to)
-            || !string.Equals(from.Scheme, to.Scheme, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(from.Authority, to.Authority, StringComparison.OrdinalIgnoreCase)
-            || from.AbsolutePath != to.AbsolutePath || from.Query != to.Query)
-        {
-            return LocationChange.Rejected;
-        }
-
-        if (next != currentUrl && !_history.TryUpdateState(next, new SerializedValue.Null(), replace))
-        {
-            return LocationChange.Rejected;
-        }
-
-        return from.Fragment == to.Fragment ? LocationChange.UnchangedFragment : LocationChange.FragmentChanged;
-    }
 }

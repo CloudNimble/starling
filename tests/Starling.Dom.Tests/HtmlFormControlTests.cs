@@ -145,7 +145,7 @@ public sealed class HtmlFormControlTests
         input.AddEventListener("invalid", _ => events.Add("invalid"));
         form.AddEventListener("submit", _ => events.Add("submit"));
 
-        HtmlActivation.Submit(form, form, submittedFromSubmitMethod: false);
+        HtmlActivation.Submit(form, form, submittedFromSubmitMethod: false, userInvolved: false);
 
         events.Should().Equal("invalid");
     }
@@ -164,7 +164,7 @@ public sealed class HtmlFormControlTests
         form.AddEventListener("submit", e => submitter = ((SubmitEvent)e).Submitter);
         HtmlActivation.SetFormSubmissionHandler(doc, (f, _) => submitted = f);
 
-        HtmlActivation.Submit(form, button, submittedFromSubmitMethod: false);
+        HtmlActivation.Submit(form, button, submittedFromSubmitMethod: false, userInvolved: false);
 
         (submitter, submitted).Should().Be((button, form));
     }

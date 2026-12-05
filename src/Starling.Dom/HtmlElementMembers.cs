@@ -156,7 +156,7 @@ public static class HtmlElementMembers
         {
             if (element.LocalName == "form")
             {
-                HtmlActivation.Submit(element, element, submittedFromSubmitMethod: true);
+                HtmlActivation.Submit(element, element, submittedFromSubmitMethod: true, userInvolved: false);
             }
         }
 
@@ -169,7 +169,7 @@ public static class HtmlElementMembers
                 throw DomException.Create("NotFoundError", "The submitter is not owned by this form.");
             }
 
-            HtmlActivation.Submit(element, submitter ?? element, submittedFromSubmitMethod: false);
+            HtmlActivation.Submit(element, submitter ?? element, submittedFromSubmitMethod: false, userInvolved: false);
         }
 
         public void Reset() => HtmlActivation.Reset(element);
