@@ -402,6 +402,73 @@ public sealed class DynamicImageLoadTests
         server.Hits("/unknown.xyz").Should().Be(0);
     }
 
+    [SpecFact]
+    [Spec("html", UpdateImageData, "4.8.4.3.4")]
+    public async Task Images_from_markup_and_clones_load_after_load()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/a.svg", 3, 3, "red");
+        server.Svg("/b.svg", 4, 4, "red");
+        server.Page("/page", """
+            <div id=host></div><p id=out>waiting</p>
+            <script>
+              var seen = [];
+              function done(e) {
+                seen.push(e.target.getAttribute('data-k') + ':' + e.type + ':' + e.target.naturalWidth);
+                if (seen.length === 3) { document.getElementById('out').textContent = seen.sort().join(' '); }
+              }
+              document.addEventListener('load', done, true);
+              document.addEventListener('error', done, true);
+              document.addEventListener('click', function () {
+                var host = document.getElementById('host');
+                host.innerHTML = '<img data-k=inner src="/a.svg">';
+                host.insertAdjacentHTML('beforeend', '<img data-k=adjacent src="/b.svg">');
+                var clone = host.firstChild.cloneNode();
+                clone.setAttribute('data-k', 'clone');
+                host.appendChild(clone);
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+
+        (await AdvanceUntilAsync(session, "#out", text => text != "waiting")).Should().Be("adjacent:load:4 clone:load:3 inner:load:3");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/document-lifecycle.html#unloading-documents", "7.5")]
+    public async Task Navigating_away_abandons_image_loads_in_flight()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/slow.svg", 5, 5, "red");
+        server.Hold("/slow.svg");
+        server.Page("/first", """
+            <p id=out>first</p>
+            <script>
+              document.addEventListener('click', function () {
+                var img = new Image();
+                img.onload = function () { document.title = 'stale load'; };
+                img.src = '/slow.svg';
+              });
+            </script>
+            """);
+        server.Page("/second", "<p id=out>second</p>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/first")).IsOk.Should().BeTrue();
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+
+        (await session.NavigateAsync(server.Origin + "/second")).IsOk.Should().BeTrue();
+        server.Release("/slow.svg");
+        var state = await session.AdvanceAsync();
+
+        state.Url.Should().EndWith("/second");
+        state.Title.Should().NotBe("stale load");
+        (await TextAsync(session, "#out")).Should().Be("second");
+    }
+
     [TestMethod]
     public async Task Images_created_in_a_loop_share_a_bounded_number_of_connections()
     {
