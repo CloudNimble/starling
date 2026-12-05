@@ -9,19 +9,30 @@ namespace Starling.Bindings;
 /// <summary>Host event behind a <c>MessageEvent</c> wrapper.</summary>
 internal sealed class MessageEventHost(string type, EventInit init, JsObject ports) : Event(type, init)
 {
-    public JsValue Data { get; init; } = JsValue.Null;
-    public string Origin { get; init; } = "";
-    public string LastEventId { get; init; } = "";
-    public JsValue Source { get; init; } = JsValue.Null;
+    public JsValue Data { get; set; } = JsValue.Null;
+    public string Origin { get; set; } = "";
+    public string LastEventId { get; set; } = "";
+    public JsValue Source { get; set; } = JsValue.Null;
 
     /// <summary>The frozen array that <c>ports</c> returns on every read.</summary>
-    public JsObject Ports { get; } = ports;
+    public JsObject Ports { get; set; } = ports;
 }
 
-/// <summary>One end of a message channel (HTML §9.4.3).</summary>
+/// <summary>A message after StructuredSerializeWithTransfer: no references
+/// into any realm, so any thread may carry it. <see cref="Ports"/> are the
+/// transferred ports, which no realm owns until the message arrives.</summary>
+internal sealed record SerializedMessage(Value Data, MessagePortHost[] Ports);
+
+/// <summary>One end of a message channel (HTML §9.4.3). The two ends can live
+/// in realms on different threads, so every field is read and written under
+/// <see cref="MessagingBinding.PortLock"/>.</summary>
 internal sealed class MessagePortHost : EventTarget
 {
     public MessagePortHost? Entangled { get; set; }
+
+    /// <summary>The realm whose script holds this port, or null while the
+    /// port travels in a message.</summary>
+    public JsRealm? Owner { get; set; }
 
     /// <summary>True once the port message queue is enabled by <c>start()</c>
     /// or by setting <c>onmessage</c>.</summary>
@@ -30,13 +41,15 @@ internal sealed class MessagePortHost : EventTarget
     /// <summary>True after <c>close()</c> or after the port was transferred.</summary>
     public bool Closed { get; set; }
 
-    public Queue<(Value Data, JsObject[] Ports)> Pending { get; } = new();
+    public Queue<SerializedMessage> Pending { get; } = new();
 }
 
 /// <summary>
-/// HTML §9.4 same-window messaging: <c>MessageEvent</c>, <c>MessageChannel</c>,
+/// HTML §9.4 messaging: <c>MessageEvent</c>, <c>MessageChannel</c>,
 /// <c>MessagePort</c> and <c>window.postMessage</c>. Messages are structured
-/// clones delivered as tasks on a per-realm queue that the script session pumps.
+/// clones delivered as tasks on a per-realm queue that the realm's event loop
+/// pumps. A port can be transferred to a worker, whose realm runs on another
+/// thread.
 /// </summary>
 internal static class MessagingBinding
 {
@@ -45,9 +58,12 @@ internal static class MessagingBinding
         public JsObject MessageEventPrototype { get; } = messageEventPrototype;
         public JsObject PortPrototype { get; } = portPrototype;
 
-        /// <summary>The task queue, or null when no session pumps this realm.</summary>
+        /// <summary>The task queue, or null when no event loop pumps this realm.</summary>
         public Queue<Action>? Tasks { get; set; }
     }
+
+    /// <summary>Guards the state of every <see cref="MessagePortHost"/>.</summary>
+    internal static readonly Lock PortLock = new();
 
     private static readonly ConditionalWeakTable<JsRealm, RealmState> States = [];
     private static readonly ConditionalWeakTable<JsObject, JsObject[]> ChannelPorts = [];
@@ -63,40 +79,73 @@ internal static class MessagingBinding
         ErrorReporting.Getter<MessageEventHost>(realm, proto, "MessageEvent", "ports", e => JsValue.Object(e.Ports));
         EventTargetBinding.DefineSubtypeCtor(realm, proto, "MessageEvent", (type, init) =>
         {
-            var source = Member(init, "source");
-            if (!source.IsUndefined && !source.IsNull && !(source.IsObject && ReferenceEquals(source.AsObject, realm.GlobalObject))
-                && EventTargetBinding.ResolveHost(source) is not MessagePortHost)
-            {
-                throw new JsThrow(realm.NewTypeError("MessageEvent: 'source' is not a Window or MessagePort"));
-            }
-
+            var source = ToSource(realm, Member(init, "source"));
             var ports = Member(init, "ports");
-            var list = ports.IsUndefined ? [] : Iterate(realm, ports).ConvertAll(port =>
-                EventTargetBinding.ResolveHost(port) is MessagePortHost
-                    ? port.AsObject
-                    : throw new JsThrow(realm.NewTypeError("MessageEvent: 'ports' contains a value that is not a MessagePort")));
-            var data = Member(init, "data");
-            return new MessageEventHost(type, EventTargetBinding.ReadInit(init), FrozenArray(realm, [.. list]))
+            return new MessageEventHost(type, EventTargetBinding.ReadInit(init), FrozenArray(realm, ports.IsUndefined ? [] : ToPorts(realm, ports)))
             {
-                Data = data.IsUndefined ? JsValue.Null : data,
+                Data = Member(init, "data") is { IsUndefined: false } data ? data : JsValue.Null,
                 Origin = ErrorReporting.InitString(init, "origin"),
                 LastEventId = ErrorReporting.InitString(init, "lastEventId"),
-                Source = source.IsUndefined ? JsValue.Null : source,
+                Source = source,
             };
         });
+
+        // HTML §9.2 initMessageEvent(type, bubbles, cancelable, data, origin,
+        // lastEventId, source, ports): does nothing while the event is being
+        // dispatched.
+        EventTargetBinding.DefineMethod(realm, proto, "initMessageEvent", (thisV, args) =>
+        {
+            if (!EventTargetBinding.TryGetHostEvent(thisV, out var host) || host is not MessageEventHost e)
+            {
+                throw new JsThrow(realm.NewTypeError("Illegal invocation: receiver is not a MessageEvent"));
+            }
+
+            IdlMarshal.RequireArguments(realm, args, 1, "MessageEvent", "initMessageEvent");
+            var type = IdlMarshal.ToDomString(realm, args[0]);
+            var bubbles = JsValue.ToBoolean(Arg(args, 1));
+            var cancelable = JsValue.ToBoolean(Arg(args, 2));
+            var data = Arg(args, 3).IsUndefined ? JsValue.Null : Arg(args, 3);
+            var origin = Arg(args, 4).IsUndefined ? "" : IdlMarshal.ToUsvString(realm, Arg(args, 4));
+            var lastEventId = Arg(args, 5).IsUndefined ? "" : IdlMarshal.ToDomString(realm, Arg(args, 5));
+            var source = ToSource(realm, Arg(args, 6));
+            var ports = Arg(args, 7).IsUndefined ? [] : ToPorts(realm, Arg(args, 7));
+            if (e.IsBeingDispatched)
+            {
+                return JsValue.Undefined;
+            }
+
+            e.InitEvent(type, bubbles, cancelable);
+            e.Data = data;
+            e.Origin = origin;
+            e.LastEventId = lastEventId;
+            e.Source = source;
+            e.Ports = FrozenArray(realm, ports);
+            return JsValue.Undefined;
+        }, length: 1);
 
         var portProto = new JsObject(realm.EventTargetPrototype ?? realm.ObjectPrototype);
         EventTargetBinding.DefineMethod(realm, portProto, "postMessage", (thisV, args) =>
         {
             var self = Port(realm, thisV);
-            var (data, ports) = Serialize(realm, Arg(args, 0), ReadTransfer(realm, Arg(args, 1)), self);
-            if (self.Entangled is { } target)
+            IdlMarshal.RequireArguments(realm, args, 1, "MessagePort", "postMessage");
+            var message = Serialize(realm, args[0], ReadTransfer(realm, Arg(args, 1)), self);
+            MessagePortHost? target;
+            JsRealm? owner;
+            lock (PortLock)
             {
-                target.Pending.Enqueue((data, ports));
-                if (target.Enabled)
+                target = self.Entangled;
+                if (target is null)
                 {
-                    QueueDelivery(realm, target);
+                    return JsValue.Undefined;
                 }
+
+                target.Pending.Enqueue(message);
+                owner = target.Enabled ? target.Owner : null;
+            }
+
+            if (owner is not null)
+            {
+                PostTask(owner, realm, () => Deliver(owner, target));
             }
 
             return JsValue.Undefined;
@@ -109,11 +158,14 @@ internal static class MessagingBinding
         EventTargetBinding.DefineMethod(realm, portProto, "close", (thisV, _) =>
         {
             var self = Port(realm, thisV);
-            self.Closed = true;
-            if (self.Entangled is { } other)
+            lock (PortLock)
             {
-                other.Entangled = null;
-                self.Entangled = null;
+                self.Closed = true;
+                if (self.Entangled is { } other)
+                {
+                    other.Entangled = null;
+                    self.Entangled = null;
+                }
             }
 
             return JsValue.Undefined;
@@ -146,32 +198,13 @@ internal static class MessagingBinding
     /// <see cref="RunPendingTasks"/>.</summary>
     public static void Install(JsRuntime runtime)
     {
-        var realm = runtime.Realm;
-        if (!States.TryGetValue(realm, out var state))
+        if (!InstallChannel(runtime))
         {
             return;
         }
 
-        state.Tasks = new Queue<Action>();
-
-        var channelProto = new JsObject(realm.ObjectPrototype);
-        foreach (var (name, index) in new[] { ("port1", 0), ("port2", 1) })
-        {
-            EventTargetBinding.DefineAccessor(realm, channelProto, name, (thisV, _) =>
-                thisV.IsObject && ChannelPorts.TryGetValue(thisV.AsObject, out var ports)
-                    ? JsValue.Object(ports[index])
-                    : throw new JsThrow(realm.NewTypeError($"'get {name}' called on an object that is not a valid instance of MessageChannel.")));
-        }
-
-        DefineInterface(realm, "MessageChannel", channelProto, new JsNativeFunction(realm, "MessageChannel", 0, (newTarget, _) =>
-        {
-            var first = new MessagePortHost();
-            var second = new MessagePortHost { Entangled = first };
-            first.Entangled = second;
-            var channel = new JsObject(IdlInterfaces.NewTargetPrototype(realm, newTarget, "MessageChannel", channelProto));
-            ChannelPorts.Add(channel, [NewPort(state, first), NewPort(state, second)]);
-            return JsValue.Object(channel);
-        }, isConstructor: true));
+        var realm = runtime.Realm;
+        var state = States.TryGetValue(realm, out var s) ? s : throw new InvalidOperationException("MessageEvent is not installed.");
 
         // HTML §9.4.1 window.postMessage(message, targetOrigin, transfer) and
         // window.postMessage(message, options), within this window only.
@@ -205,21 +238,58 @@ internal static class MessagingBinding
                     : throw DomExceptionBinding.Throw(realm, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
             }
 
-            var (data, ports) = Serialize(realm, Arg(args, 0), ReadTransfer(realm, transfer), source: null);
+            var message = Serialize(realm, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(realm, transfer), source: null);
             if (required is not null && required != own)
             {
                 return JsValue.Undefined;
             }
 
-            QueueTask(realm, () => ErrorReporting.DispatchAtGlobal(realm,
-                new MessageEventHost("message", default, FrozenArray(realm, ports))
-                {
-                    Data = StructuredClone.Deserialize(realm, data),
-                    Origin = own,
-                    Source = JsValue.Object(realm.GlobalObject),
-                }, state.MessageEventPrototype));
+            QueueTask(realm, () =>
+            {
+                var ports = Adopt(realm, message.Ports);
+                ErrorReporting.DispatchAtGlobal(realm,
+                    new MessageEventHost("message", default, FrozenArray(realm, ports))
+                    {
+                        Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                        Origin = own,
+                        Source = JsValue.Object(realm.GlobalObject),
+                    }, state.MessageEventPrototype);
+            });
             return JsValue.Undefined;
         }, length: 1);
+    }
+
+    /// <summary>Give the realm a task queue and define <c>MessageChannel</c>.
+    /// Returns false when <c>MessageEvent</c> is not installed.</summary>
+    public static bool InstallChannel(JsRuntime runtime)
+    {
+        var realm = runtime.Realm;
+        if (!States.TryGetValue(realm, out var state))
+        {
+            return false;
+        }
+
+        state.Tasks = new Queue<Action>();
+
+        var channelProto = new JsObject(realm.ObjectPrototype);
+        foreach (var (name, index) in new[] { ("port1", 0), ("port2", 1) })
+        {
+            EventTargetBinding.DefineAccessor(realm, channelProto, name, (thisV, _) =>
+                thisV.IsObject && ChannelPorts.TryGetValue(thisV.AsObject, out var ports)
+                    ? JsValue.Object(ports[index])
+                    : throw new JsThrow(realm.NewTypeError($"'get {name}' called on an object that is not a valid instance of MessageChannel.")));
+        }
+
+        DefineInterface(realm, "MessageChannel", channelProto, new JsNativeFunction(realm, "MessageChannel", 0, (newTarget, _) =>
+        {
+            var first = new MessagePortHost { Owner = realm };
+            var second = new MessagePortHost { Owner = realm, Entangled = first };
+            first.Entangled = second;
+            var channel = new JsObject(IdlInterfaces.NewTargetPrototype(realm, newTarget, "MessageChannel", channelProto));
+            ChannelPorts.Add(channel, [NewPort(state, first), NewPort(state, second)]);
+            return JsValue.Object(channel);
+        }, isConstructor: true));
+        return true;
     }
 
     /// <summary>Queue a task for the session to run, or return false when no
@@ -233,6 +303,21 @@ internal static class MessagingBinding
         }
 
         return false;
+    }
+
+    /// <summary>Queue a task for <paramref name="target"/> from script running
+    /// in <paramref name="from"/>. The task queue belongs to the target's
+    /// thread, so a task from another realm crosses through the target's
+    /// thread-safe microtask queue first. Both queues are FIFO, so order holds.</summary>
+    internal static void PostTask(JsRealm target, JsRealm? from, Action task)
+    {
+        if (ReferenceEquals(target, from))
+        {
+            QueueTask(target, task);
+            return;
+        }
+
+        target.Microtasks.Enqueue(() => QueueTask(target, task));
     }
 
     /// <summary>Fire a trusted <c>MessageEvent</c> that carries no ports at
@@ -255,6 +340,36 @@ internal static class MessagingBinding
         target.DispatchEvent(ev);
     }
 
+    /// <summary>HTML "message port post message steps", receiving side: take
+    /// the transferred ports into <paramref name="realm"/>, deserialize the
+    /// data and fire <c>message</c> at <paramref name="target"/>, or
+    /// <c>messageerror</c> when the data cannot be deserialized.</summary>
+    internal static void DispatchSerialized(JsRealm realm, EventTarget target, SerializedMessage message)
+    {
+        if (!States.TryGetValue(realm, out var state))
+        {
+            return;
+        }
+
+        var ports = Adopt(realm, message.Ports);
+        MessageEventHost ev;
+        try
+        {
+            ev = new MessageEventHost("message", default, FrozenArray(realm, ports))
+            {
+                Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                IsTrusted = true,
+            };
+        }
+        catch (JsThrow)
+        {
+            ev = new MessageEventHost("messageerror", default, FrozenArray(realm, [])) { IsTrusted = true };
+        }
+
+        EventTargetBinding.Track(new JsEventWrapper(state.MessageEventPrototype, ev));
+        ErrorReporting.RunWithVm(realm, () => target.DispatchEvent(ev));
+    }
+
     public static bool HasPendingTasks(JsRealm realm) =>
         States.TryGetValue(realm, out var state) && state.Tasks is { Count: > 0 };
 
@@ -273,94 +388,130 @@ internal static class MessagingBinding
         }
     }
 
-    private static void QueueTask(JsRealm realm, Action task)
+    /// <summary>Web IDL overload resolution for <c>postMessage(message,
+    /// transfer)</c> and <c>postMessage(message, options)</c>: an object with
+    /// <c>@@iterator</c> is the transfer sequence, anything else is a
+    /// <c>StructuredSerializeOptions</c> dictionary.</summary>
+    internal static List<JsValue> ReadTransfer(JsRealm realm, JsValue second)
     {
-        if (!TryQueueTask(realm, task))
+        if (second.IsObject && !AbstractOperations.GetMethod(realm.ActiveVm, second, Js.Intrinsics.SymbolCtor.Iterator).IsNullish)
         {
-            ErrorReporting.RunWithVm(realm, task);
+            return Iterate(realm, second);
         }
+
+        var options = IdlMarshal.ToDictionary(realm, second, "StructuredSerializeOptions");
+        var transfer = IdlMarshal.DictionaryMember(realm, options, "transfer");
+        return transfer.IsUndefined ? [] : Iterate(realm, transfer);
     }
 
-    private static void Start(JsRealm realm, MessagePortHost port)
+    /// <summary>HTML StructuredSerializeWithTransfer for a transfer list of
+    /// <c>ArrayBuffer</c> and <c>MessagePort</c> objects. A transferred buffer
+    /// is detached. Each transferred port is replaced by a new port that takes
+    /// over its entanglement and queued messages.</summary>
+    internal static SerializedMessage Serialize(JsRealm realm, JsValue message, List<JsValue> transfer, MessagePortHost? source)
     {
-        if (port.Enabled)
-        {
-            return;
-        }
-
-        port.Enabled = true;
-        for (var i = 0; i < port.Pending.Count; i++)
-        {
-            QueueDelivery(realm, port);
-        }
-    }
-
-    private static void QueueDelivery(JsRealm realm, MessagePortHost port) => QueueTask(realm, () =>
-    {
-        if (port.Closed || !port.Enabled || !port.Pending.TryDequeue(out var message)
-            || !States.TryGetValue(realm, out var state))
-        {
-            return;
-        }
-
-        var ev = new MessageEventHost("message", default, FrozenArray(realm, message.Ports))
-        {
-            Data = StructuredClone.Deserialize(realm, message.Data),
-        };
-        EventTargetBinding.Track(new JsEventWrapper(state.MessageEventPrototype, ev));
-        port.DispatchEvent(ev);
-    });
-
-    /// <summary>StructuredSerializeWithTransfer for a transfer list of ports
-    /// only. Each transferred port is replaced by a new port that takes over
-    /// its entanglement and queued messages.</summary>
-    private static (Value Data, JsObject[] Ports) Serialize(JsRealm realm, JsValue message, List<JsValue> transfer, MessagePortHost? source)
-    {
-        var hosts = new List<MessagePortHost>(transfer.Count);
+        var memory = new Dictionary<JsObject, Value>(ReferenceEqualityComparer.Instance);
+        var buffers = new List<JsArrayBuffer>();
+        var hosts = new List<MessagePortHost>();
         foreach (var item in transfer)
         {
-            if (EventTargetBinding.ResolveHost(item) is not MessagePortHost port)
+            if (!item.IsObject)
             {
-                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Only MessagePort objects can be transferred.");
+                throw new JsThrow(realm.NewTypeError("Value in the transfer list is not an object."));
             }
 
-            if (ReferenceEquals(port, source) || port.Closed || hosts.Contains(port))
+            var obj = item.AsObject;
+            if (memory.ContainsKey(obj))
             {
-                throw DomExceptionBinding.Throw(realm, "DataCloneError", "The MessagePort cannot be transferred.");
+                throw DomExceptionBinding.Throw(realm, "DataCloneError", "The transfer list contains a value twice.");
             }
 
-            hosts.Add(port);
+            if (obj is JsArrayBuffer { IsShared: false, IsImmutable: false } buffer)
+            {
+                if (buffer.IsDetached)
+                {
+                    throw DomExceptionBinding.Throw(realm, "DataCloneError", "An ArrayBuffer is detached and could not be cloned.");
+                }
+
+                memory.Add(obj, new Value.Buffer(buffer.GetSpan().ToArray()));
+                buffers.Add(buffer);
+            }
+            else if (EventTargetBinding.ResolveHost(item) is MessagePortHost port)
+            {
+                bool closed;
+                lock (PortLock)
+                {
+                    closed = port.Closed;
+                }
+
+                if (ReferenceEquals(port, source) || closed)
+                {
+                    throw DomExceptionBinding.Throw(realm, "DataCloneError", "The MessagePort cannot be transferred.");
+                }
+
+                memory.Add(obj, new Value.TransferredPort(hosts.Count));
+                hosts.Add(port);
+            }
+            else
+            {
+                throw DomExceptionBinding.Throw(realm, "DataCloneError", "Only ArrayBuffer and MessagePort objects can be transferred.");
+            }
         }
 
-        var data = StructuredClone.Serialize(realm, message);
-        var state = States.TryGetValue(realm, out var s) ? s : throw new InvalidOperationException("MessagePort is not installed.");
-        var ports = new JsObject[hosts.Count];
-        for (var i = 0; i < hosts.Count; i++)
+        var data = StructuredClone.Serialize(realm, message, memory);
+        foreach (var buffer in buffers)
         {
-            var old = hosts[i];
-            var moved = new MessagePortHost { Entangled = old.Entangled };
-            if (old.Entangled is { } peer)
-            {
-                peer.Entangled = moved;
-            }
-
-            while (old.Pending.TryDequeue(out var pending))
-            {
-                moved.Pending.Enqueue(pending);
-            }
-
-            old.Entangled = null;
-            old.Closed = true;
-            ports[i] = NewPort(state, moved);
+            buffer.Detach();
         }
 
-        return (data, ports);
+        var moved = new MessagePortHost[hosts.Count];
+        lock (PortLock)
+        {
+            for (var i = 0; i < hosts.Count; i++)
+            {
+                var old = hosts[i];
+                var next = new MessagePortHost { Entangled = old.Entangled };
+                if (old.Entangled is { } peer)
+                {
+                    peer.Entangled = next;
+                }
+
+                while (old.Pending.TryDequeue(out var pending))
+                {
+                    next.Pending.Enqueue(pending);
+                }
+
+                old.Entangled = null;
+                old.Closed = true;
+                moved[i] = next;
+            }
+        }
+
+        return new SerializedMessage(data, moved);
     }
 
-    private static List<JsValue> ReadTransfer(JsRealm realm, JsValue transfer) =>
-        transfer.IsUndefined ? [] : Iterate(realm, transfer);
+    /// <summary>Make <paramref name="realm"/> the owner of ports that arrived
+    /// in a message and return their wrappers.</summary>
+    internal static JsObject[] Adopt(JsRealm realm, MessagePortHost[] hosts)
+    {
+        if (hosts.Length == 0)
+        {
+            return [];
+        }
 
-    private static List<JsValue> Iterate(JsRealm realm, JsValue iterable)
+        var state = States.TryGetValue(realm, out var s) ? s : throw new InvalidOperationException("MessagePort is not installed.");
+        lock (PortLock)
+        {
+            foreach (var host in hosts)
+            {
+                host.Owner = realm;
+            }
+        }
+
+        return Array.ConvertAll(hosts, host => NewPort(state, host));
+    }
+
+    internal static List<JsValue> Iterate(JsRealm realm, JsValue iterable)
     {
         var items = new List<JsValue>();
         var vm = realm.ActiveVm;
@@ -372,6 +523,65 @@ internal static class MessagingBinding
 
         return items;
     }
+
+    private static void QueueTask(JsRealm realm, Action task)
+    {
+        if (!TryQueueTask(realm, task))
+        {
+            ErrorReporting.RunWithVm(realm, task);
+        }
+    }
+
+    private static void Start(JsRealm realm, MessagePortHost port)
+    {
+        int count;
+        lock (PortLock)
+        {
+            if (port.Enabled)
+            {
+                return;
+            }
+
+            port.Enabled = true;
+            count = port.Pending.Count;
+        }
+
+        for (var i = 0; i < count; i++)
+        {
+            QueueTask(realm, () => Deliver(realm, port));
+        }
+    }
+
+    private static void Deliver(JsRealm realm, MessagePortHost port)
+    {
+        SerializedMessage? message;
+        lock (PortLock)
+        {
+            if (port.Closed || !port.Enabled || !ReferenceEquals(port.Owner, realm) || !port.Pending.TryDequeue(out message))
+            {
+                return;
+            }
+        }
+
+        DispatchSerialized(realm, port, message);
+    }
+
+    private static JsValue ToSource(JsRealm realm, JsValue source)
+    {
+        if (!source.IsUndefined && !source.IsNull && !(source.IsObject && ReferenceEquals(source.AsObject, realm.GlobalObject))
+            && EventTargetBinding.ResolveHost(source) is not MessagePortHost)
+        {
+            throw new JsThrow(realm.NewTypeError("MessageEvent: 'source' is not a Window or MessagePort"));
+        }
+
+        return source.IsUndefined ? JsValue.Null : source;
+    }
+
+    private static JsObject[] ToPorts(JsRealm realm, JsValue ports) =>
+        [.. Iterate(realm, ports).ConvertAll(port =>
+            EventTargetBinding.ResolveHost(port) is MessagePortHost
+                ? port.AsObject
+                : throw new JsThrow(realm.NewTypeError("MessageEvent: 'ports' contains a value that is not a MessagePort")))];
 
     private static JsObject NewPort(RealmState state, MessagePortHost host)
     {

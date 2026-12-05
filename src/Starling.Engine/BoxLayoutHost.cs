@@ -201,6 +201,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// </summary>
     public (BlockBox Root, StyleEngine Style) Materialized => (_root!, _style!);
 
+    /// <summary>Lays the document out when its layout is stale, so text
+    /// measurement records the font families the page uses.</summary>
+    internal void EnsureLaidOut() => EnsureFresh("font-loading");
+
     internal void AdoptLayout(BlockBox root, StyleEngine style,
         Func<string?, (BlockBox Root, StyleEngine Style)> relayout)
     {
@@ -664,6 +668,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     public string GetBaseComputedProperty(Element element, string propertyName)
         => ComputedProperty(element, propertyName, includeAnimations: false);
 
+    // The relayout's box-tree build composes every element's style, which is
+    // where CSS animations and transitions observe style changes.
+    public void FlushStyle() => EnsureFresh("flushStyle");
+
     private string ComputedProperty(Element element, string propertyName, bool includeAnimations)
     {
         if (string.IsNullOrEmpty(propertyName))
@@ -719,6 +727,25 @@ internal sealed class BoxLayoutHost : ILayoutHost
         }
     }
 
+    public IReadOnlyCollection<string> GetComputedCustomPropertyNames(Element element)
+    {
+        EnsureCascadeFresh("computedStyleMap");
+        if (_style is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            return [.. _style.Compute(element, context: null, _cascadeCache)?.CustomProperties.Keys ?? []];
+        }
+        catch
+        {
+            // Detached elements can make the cascade throw; GetComputedProperty falls back the same way.
+            return [];
+        }
+    }
+
     // The style of the nearest ancestor that generates a box: a
     // display: contents ancestor's children belong to its parent's box.
     private ComputedStyle? ParentBoxStyle(Element element)
@@ -753,7 +780,13 @@ internal sealed class BoxLayoutHost : ILayoutHost
         try
         {
             var elementStyle = _style.Compute(element, context: null, _cascadeCache);
-            var pseudo = _style.ComputePseudoElement(element, PseudoElementHelpers.FromName(pseudoElement), elementStyle);
+            var kind = PseudoElementHelpers.FromName(pseudoElement);
+            var pseudo = _style.ComputePseudoElement(element, kind, elementStyle);
+            if (pseudo is not null && element.OwnerDocument is { } document)
+            {
+                pseudo = AnimationTimeline.For(document).Compositor.SamplePseudoElement(element, kind, pseudo);
+            }
+
             return pseudo?.GetResolvedPropertyValue(propertyName, elementStyle) ?? string.Empty;
         }
         catch

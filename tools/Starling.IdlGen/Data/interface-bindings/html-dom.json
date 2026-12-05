@@ -10,10 +10,9 @@
     { "interface": "Document", "members": ["implementation", "createElement", "createElementNS", "createAttribute", "createAttributeNS", "createCDATASection", "createEvent", "adoptNode", "importNode", "head", "body", "activeElement", "title", "URL", "documentURI", "domain", "referrer", "lastModified", "dir", "location", "defaultView", "characterSet", "charset", "inputEncoding", "readyState", "compatMode", "hidden", "visibilityState", "hasFocus", "styleSheets", "getAnimations", "images", "forms", "scripts", "embeds", "plugins", "links", "anchors", "getElementsByName", "scrollingElement", "elementFromPoint"] },
     { "interface": "Element", "members": ["cloneNode", "innerHTML", "outerHTML", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "getAttributeNode", "getAttributeNodeNS", "setAttributeNode", "setAttributeNodeNS", "removeAttributeNode", "getBoundingClientRect", "getClientRects", "checkVisibility", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight", "scrollTop", "scrollLeft", "scroll", "scrollTo", "scrollBy", "scrollIntoView", "computedStyleMap", "animate", "getAnimations"] },
     { "interface": "ShadowRoot", "members": ["mode", "delegatesFocus", "slotAssignment", "clonable", "serializable", "host", "innerHTML"] },
-    { "interface": "HTMLElement", "target": "Element", "members": ["attributeStyleMap"] },
-    { "interface": "HTMLElement", "members": ["click", "focus", "blur", "translate", "draggable", "spellcheck", "autocorrect", "writingSuggestions", "autocapitalize", "innerText", "outerText", "style", "dataset", "offsetParent", "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "contentEditable", "isContentEditable"] },
-    { "interface": "SVGElement", "members": ["focus", "blur", "style", "dataset"] },
-    { "interface": "MathMLElement", "members": ["focus", "blur", "style", "dataset"] },
+    { "interface": "HTMLElement", "members": ["click", "focus", "blur", "translate", "draggable", "spellcheck", "autocorrect", "writingSuggestions", "autocapitalize", "innerText", "outerText", "style", "attributeStyleMap", "dataset", "offsetParent", "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "contentEditable", "isContentEditable"] },
+    { "interface": "SVGElement", "members": ["focus", "blur", "style", "attributeStyleMap", "dataset"] },
+    { "interface": "MathMLElement", "members": ["focus", "blur", "style", "attributeStyleMap", "dataset"] },
     { "interface": "HTMLInputElement", "members": ["checked", "form", "indeterminate", "list", "value", "valueAsDate", "valueAsNumber", "stepUp", "stepDown", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "labels", "select", "selectionStart", "selectionEnd", "selectionDirection", "setRangeText", "setSelectionRange", "showPicker"] },
     { "interface": "HTMLButtonElement", "members": ["form", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "labels"] },
     { "interface": "HTMLSelectElement", "members": ["form", "type", "options", "length", "item", "namedItem", "add", "remove", "selectedOptions", "selectedIndex", "value", "willValidate", "validity", "validationMessage", "checkValidity", "reportValidity", "setCustomValidity", "labels", "showPicker"] },
@@ -36,18 +35,15 @@
     { "interface": "HTMLScriptElement", "target": "Element", "members": ["async"] }
   ],
   "instanceMembers": [
-    { "interface": "DOMImplementation", "implementation": "DomImplementation", "members": ["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"] },
-    { "interface": "StylePropertyMap", "implementation": "Element", "members": ["get", "getAll", "has", "set", "append", "delete", "clear", "size"] },
-    { "interface": "StylePropertyMapReadOnly", "implementation": "ComputedStyleProperties", "members": ["get", "getAll", "has", "size"] }
+    { "interface": "DOMImplementation", "implementation": "DomImplementation", "members": ["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"] }
   ],
   "associatedDocumentConstructors": [],
   "escapeHatches": [
     "Document.implementation", "Document.body",
-    "StylePropertyMap.get", "StylePropertyMap.getAll", "StylePropertyMap.set", "StylePropertyMap.append", "StylePropertyMapReadOnly.get", "StylePropertyMapReadOnly.getAll",
     "Node.baseURI", "Document.createElement", "Document.createElementNS", "Document.createAttributeNS", "Document.importNode", "Document.createEvent", "Document.URL", "Document.documentURI", "Document.domain", "Document.referrer", "Document.location", "Document.defaultView", "Document.styleSheets", "Document.getAnimations", "Document.getElementsByName", "Document.scrollingElement", "Document.elementFromPoint", "Element.checkVisibility",
     "Element.getBoundingClientRect", "Element.getClientRects", "Element.clientHeight", "Element.clientWidth", "Element.scrollWidth", "Element.scrollHeight", "Element.scrollTop", "Element.scrollLeft", "Element.scroll", "Element.scrollBy", "Element.scrollTo", "Element.scrollIntoView", "Element.computedStyleMap", "Element.animate", "Element.getAnimations",
     "HTMLElement.focus", "HTMLElement.innerText", "HTMLElement.outerText", "HTMLElement.style", "HTMLElement.dataset", "HTMLElement.attributeStyleMap", "HTMLElement.offsetParent", "HTMLElement.offsetLeft", "HTMLElement.offsetTop", "HTMLElement.offsetWidth", "HTMLElement.offsetHeight",
-    "SVGElement.focus", "SVGElement.style", "SVGElement.dataset", "MathMLElement.focus", "MathMLElement.style", "MathMLElement.dataset",
+    "SVGElement.focus", "SVGElement.style", "SVGElement.attributeStyleMap", "SVGElement.dataset", "MathMLElement.focus", "MathMLElement.style", "MathMLElement.attributeStyleMap", "MathMLElement.dataset",
     "HTMLInputElement.valueAsDate", "HTMLInputElement.valueAsNumber", "HTMLInputElement.labels", "HTMLInputElement.setRangeText", "HTMLInputElement.showPicker", "HTMLSelectElement.showPicker",
     "HTMLButtonElement.labels", "HTMLSelectElement.options", "HTMLSelectElement.add", "HTMLSelectElement.remove", "HTMLSelectElement.selectedOptions", "HTMLSelectElement.labels",
     "HTMLTextAreaElement.labels", "HTMLTextAreaElement.setRangeText", "HTMLOutputElement.labels", "HTMLFormElement.elements", "HTMLFormElement.requestSubmit", "HTMLFieldSetElement.elements",
@@ -55,7 +51,6 @@
     "HTMLCanvasElement.getContext", "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument"
   ],
   "implementedAs": {
-    "StylePropertyMap.size": "InlinePropertyCount", "StylePropertyMap.has": "HasStyleProperty", "StylePropertyMap.delete": "DeleteStyleProperty", "StylePropertyMap.clear": "ClearStyle",
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
     "HTMLTemplateElement.content": "TemplateContent",
     "HTMLInputElement.list": "SuggestionList", "HTMLInputElement.select": "SelectText",

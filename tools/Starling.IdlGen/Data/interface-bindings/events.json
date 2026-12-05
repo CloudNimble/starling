@@ -53,7 +53,7 @@
     "PageRevealEvent.constructor", "PageRevealEvent.viewTransition",
     "PageSwapEvent.constructor", "PageSwapEvent.activation", "PageSwapEvent.viewTransition",
     "ToggleEvent.constructor", "CommandEvent.constructor", "ProgressEvent.constructor",
-    "AnimationPlaybackEvent.constructor", "ContentVisibilityAutoStateChangeEvent.constructor"
+    "AnimationPlaybackEvent.constructor", "AnimationPlaybackEvent.currentTime", "AnimationPlaybackEvent.timelineTime", "ContentVisibilityAutoStateChangeEvent.constructor"
   ],
   "notImplemented": ["AnimationEvent.animation", "TransitionEvent.animation", "MouseEvent.layerX", "MouseEvent.layerY"]
 }

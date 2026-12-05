@@ -111,6 +111,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         AnimationFrameBinding.Install(_runtime, _loop);
         _animationClock = WebAnimationsBinding.AttachFrameClock(_runtime, _document, _loop);
         MessagingBinding.Install(_runtime);
+        WorkerBinding.Install(_runtime, options.Http, _document);
         _indexedDb = IndexedDbBinding.Install(_runtime, options.WindowState);
         IdleCallbackBindings.Install(_runtime, _loop);
 
@@ -716,6 +717,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _disposed = true;
         WebSocketBinding.Shutdown(_runtime);
+        WorkerBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
         ScriptSrcHook.Register(_runtime.Realm, null);

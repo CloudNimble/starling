@@ -206,7 +206,11 @@ public sealed class ImageSharpTextMeasurer : ITextMeasurer, IDisposable
     }
 
     private Font CreateFont(FontSpec spec, float size)
-        => ImageSharpFontLookup.CreateFont(_collection, spec, size);
+    {
+        // A CSS-connected face loads when text that uses its family is laid out.
+        _webFonts?.NoteRequested(spec.Families);
+        return ImageSharpFontLookup.CreateFont(_collection, spec, size);
+    }
 
     private readonly record struct FontCacheKey(FontSpec Spec, float Size);
 

@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Starling.Css.FontFace;
+using Starling.Css.Media;
 using Starling.Css.Parser;
 
 namespace Starling.Css.Spec.Tests.CssFonts4;
@@ -24,7 +25,7 @@ public sealed class FontFaceAtRuleTests
                 src: url("OpenSans.ttf") format("truetype");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
     }
 
@@ -39,7 +40,7 @@ public sealed class FontFaceAtRuleTests
                 src: url("open-sans.ttf");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.FamilyName.Should().Be("Open Sans");
     }
 
@@ -55,7 +56,7 @@ public sealed class FontFaceAtRuleTests
                 src: url("foo.woff2") format("woff2");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         var src = rule.Sources.Should().ContainSingle().Subject.Should()
             .BeOfType<UrlFontSource>().Subject;
         src.Url.Should().Be("foo.woff2");
@@ -72,7 +73,7 @@ public sealed class FontFaceAtRuleTests
                 src: url("foo.ttf");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         var src = rule.Sources.Should().ContainSingle().Subject.Should()
             .BeOfType<UrlFontSource>().Subject;
         src.Url.Should().Be("foo.ttf");
@@ -89,7 +90,7 @@ public sealed class FontFaceAtRuleTests
                 src: local("Foo Regular");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Sources.Should().ContainSingle()
             .Which.Should().BeOfType<LocalFontSource>()
             .Which.Name.Should().Be("Foo Regular");
@@ -106,7 +107,7 @@ public sealed class FontFaceAtRuleTests
                 src: local("Foo Regular"), url("foo.ttf") format("truetype");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Sources.Should().HaveCount(2);
         rule.Sources[0].Should().BeOfType<LocalFontSource>()
             .Which.Name.Should().Be("Foo Regular");
@@ -127,7 +128,7 @@ public sealed class FontFaceAtRuleTests
                 font-weight: bold;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Bold.Should().BeTrue();
     }
 
@@ -142,7 +143,7 @@ public sealed class FontFaceAtRuleTests
                 font-weight: 700;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Bold.Should().BeTrue();
     }
 
@@ -157,7 +158,7 @@ public sealed class FontFaceAtRuleTests
                 font-weight: 400;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Bold.Should().BeFalse();
     }
 
@@ -174,7 +175,7 @@ public sealed class FontFaceAtRuleTests
                 font-weight: 100 700;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Bold.Should().BeTrue();
     }
 
@@ -191,7 +192,7 @@ public sealed class FontFaceAtRuleTests
                 font-style: italic;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Italic.Should().BeTrue();
     }
 
@@ -207,7 +208,7 @@ public sealed class FontFaceAtRuleTests
                 font-style: oblique;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Italic.Should().BeTrue();
     }
 
@@ -222,7 +223,7 @@ public sealed class FontFaceAtRuleTests
                 font-style: normal;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Italic.Should().BeFalse();
     }
 
@@ -237,7 +238,7 @@ public sealed class FontFaceAtRuleTests
                 src: url("foo.ttf");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Bold.Should().BeFalse();
         rule.Italic.Should().BeFalse();
     }
@@ -252,7 +253,7 @@ public sealed class FontFaceAtRuleTests
         var sheet = CssParser.ParseStyleSheet("""
             @font-face { font-family: "Solo"; }
             """);
-        FontFaceParser.ParseAll(sheet).Should().BeEmpty();
+        FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().BeEmpty();
     }
 
     [SpecFact]
@@ -263,7 +264,7 @@ public sealed class FontFaceAtRuleTests
         var sheet = CssParser.ParseStyleSheet("""
             @font-face { src: url("orphan.ttf"); }
             """);
-        FontFaceParser.ParseAll(sheet).Should().BeEmpty();
+        FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().BeEmpty();
     }
 
     // ── unicode-range descriptor ──────────────────────────────────────────
@@ -280,7 +281,7 @@ public sealed class FontFaceAtRuleTests
                 unicode-range: U+0041;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.UnicodeRange.Should().NotBeNull();
         rule.UnicodeRange!.Contains(0x0041).Should().BeTrue();
         rule.UnicodeRange.Contains(0x0042).Should().BeFalse();
@@ -298,7 +299,7 @@ public sealed class FontFaceAtRuleTests
                 unicode-range: U+00-FF;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.UnicodeRange.Should().NotBeNull();
         rule.UnicodeRange!.Contains(0x00).Should().BeTrue();
         rule.UnicodeRange.Contains(0xFF).Should().BeTrue();
@@ -316,7 +317,7 @@ public sealed class FontFaceAtRuleTests
                 src: url("full.ttf");
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.UnicodeRange.Should().BeNull();
     }
 
@@ -335,7 +336,7 @@ public sealed class FontFaceAtRuleTests
                 src: url("b.ttf");
             }
             """);
-        var rules = FontFaceParser.ParseAll(sheet).ToList();
+        var rules = FontFaceParser.ParseAll(sheet, MediaContext.Default).ToList();
         rules.Should().HaveCount(2);
         rules[0].FamilyName.Should().Be("A");
         rules[1].FamilyName.Should().Be("B");
@@ -356,7 +357,7 @@ public sealed class FontFaceAtRuleTests
                 font-variation-settings: 'wght' 400;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         // Once implemented: a typed VariationSettings property should be non-null.
         rule.Should().NotBeNull("rule parses even when variation-settings is present");
     }
@@ -376,7 +377,7 @@ public sealed class FontFaceAtRuleTests
                 size-adjust: 110%;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Should().NotBeNull("rule still parses when size-adjust is present");
         // Future: Assert rule.SizeAdjust == 1.10.
     }
@@ -395,7 +396,7 @@ public sealed class FontFaceAtRuleTests
                 font-feature-settings: 'liga' 0;
             }
             """);
-        var rule = FontFaceParser.ParseAll(sheet).Should().ContainSingle().Subject;
+        var rule = FontFaceParser.ParseAll(sheet, MediaContext.Default).Should().ContainSingle().Subject;
         rule.Should().NotBeNull("rule parses even with font-feature-settings present");
     }
 }

@@ -328,6 +328,25 @@ public sealed class WebAnimationsBindingTests
         page.Log.Should().Equal("ac", "4", "true", "4,1,true", "1,3", "SyntaxError");
     }
 
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#processing-a-keyframes-argument", section: "6.6.4")]
+    [SpecFact]
+    public void Keyframe_lists_longer_than_the_limit_throw_RangeError_and_close_the_iterator()
+    {
+        using var page = NewPage();
+
+        page.Run("""
+            var returned = false, pulled = 0;
+            var endless = { [Symbol.iterator]() { return { next() { pulled++; return { done: false, value: { opacity: 0 } }; }, return() { returned = true; return {}; } }; } };
+            log(errorName(() => el.animate(endless, 1000)) + ':' + returned + ':' + pulled);
+            log(errorName(() => el.animate({ opacity: endless }, 1000)));
+            var atLimit = [];
+            for (var i = 0; i < 10000; i++) { atLimit.push({ opacity: i % 2 }); }
+            log(el.animate(atLimit, 1000).effect.getKeyframes().length);
+            """);
+
+        page.Log.Should().Equal("RangeError:true:10001", "RangeError", "10000");
+    }
+
     [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-animatable-getanimations", section: "6.3")]
     [SpecFact]
     public void GetAnimations_with_subtree_handles_a_very_deep_tree()

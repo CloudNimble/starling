@@ -111,6 +111,9 @@ internal static partial class CssomBindings
     internal static void InstallWithStyleAttributes(JsRealm realm)
     {
         Install(realm);
+
+        // CSSStyleRule.styleMap returns a StylePropertyMap of the Typed OM group.
+        TypedOmBindings.Install(realm);
         if (!IdlInterfaces.TryBeginGroup(realm, "CssomStyleAttributes"))
         {
             return;

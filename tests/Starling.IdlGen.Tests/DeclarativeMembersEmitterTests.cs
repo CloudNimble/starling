@@ -77,7 +77,8 @@ public class DeclarativeMembersEmitterTests
     private static string Emit(out List<DeclarativeMember> members, params (string Tag, string Interface)[] tags)
     {
         var docs = new[] { IdlParser.Parse(Idl) };
-        return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), WindowSurface.Build(docs))
+        return new DeclarativeMembersEmitter(IdlMerger.Merge(docs), WindowSurface.Build(docs),
+            WindowSurface.Build(docs, WindowSurface.DedicatedWorkerGlobals))
             .Emit(tags.Length > 0 ? tags : Tags, [], out members);
     }
 

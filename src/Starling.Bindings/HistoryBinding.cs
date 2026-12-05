@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
+using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Hosting;
 using Starling.Js.Runtime;
@@ -8,16 +9,28 @@ namespace Starling.Bindings;
 
 public static class HistoryBinding
 {
-    /// <summary>Expose the host's entry list and return its same-document traversal operation.</summary>
-    public static Func<int, bool> Install(JsRuntime runtime, SessionHistory history)
+    /// <summary>Expose the host's entry list and return the traversal that the host's back and
+    /// forward controls start. It returns false when the target entry belongs to another document.</summary>
+    public static Func<int, bool> Install(JsRuntime runtime, Document document, SessionHistory history)
     {
         ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(history);
         var realm = runtime.Realm;
         HistoryBindings.Install(realm);
         realm.GlobalObject.DefineOwnProperty("history",
             PropertyDescriptor.Data(IdlInterfaces.Wrap(realm, history), writable: true, enumerable: true, configurable: true));
-        return delta => HistoryBindings.Traverse(realm, history, delta);
+        return delta =>
+        {
+            if (NavigationBindings.For(document) is not { } navigation)
+            {
+                return false;
+            }
+
+            var handled = false;
+            navigation.Run(() => handled = navigation.TraverseBy(delta, UserInvolvement.BrowserUI));
+            return handled;
+        };
     }
 }
 
@@ -44,25 +57,33 @@ internal static partial class HistoryBindings
         return cache.Deserialized;
     }
 
-    internal static bool Traverse(JsRealm realm, SessionHistory history, int delta)
+    /// <summary>Fire <c>popstate</c> at the realm's Window with the current entry's classic state.</summary>
+    internal static void FirePopState(JsRealm realm, SessionHistory history)
     {
-        if (!history.TryTraverseSameDocument(delta))
-        {
-            return false;
-        }
-
         var target = EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject));
         target?.DispatchEvent(new PopStateEvent("popstate")
         {
             IsTrusted = true,
             State = HistoryState(realm, history, IdlInterfaces.Wrap(realm, history).AsObject),
         });
-        return true;
     }
 
+    // HTML "delta traverse": a delta of zero reloads. Script cannot load another document, so a
+    // reload or a traversal to another document stops after the navigate event.
     private static partial JsValue HistoryGo(JsRealm realm, SessionHistory self, JsObject wrapper, int delta)
     {
-        Traverse(((IdlInterfaces.PlatformObject)wrapper).Realm, self, delta);
+        var navigation = Navigation(wrapper);
+        navigation.Run(() =>
+        {
+            if (delta == 0)
+            {
+                navigation.Reload(UserInvolvement.None, null, null);
+            }
+            else
+            {
+                navigation.TraverseBy(delta, UserInvolvement.None);
+            }
+        });
         return JsValue.Undefined;
     }
 
@@ -71,19 +92,28 @@ internal static partial class HistoryBindings
     private static partial JsValue HistoryForward(JsRealm realm, SessionHistory self, JsObject wrapper) => HistoryGo(realm, self, wrapper, 1);
 
     private static partial JsValue HistoryPushState(JsRealm realm, SessionHistory self, JsObject wrapper, JsValue data, string unused, string? url) =>
-        Mutate(realm, self, data, url, replace: false);
+        Mutate(realm, self, wrapper, data, url, replace: false);
 
     private static partial JsValue HistoryReplaceState(JsRealm realm, SessionHistory self, JsObject wrapper, JsValue data, string unused, string? url) =>
-        Mutate(realm, self, data, url, replace: true);
+        Mutate(realm, self, wrapper, data, url, replace: true);
 
-    private static JsValue Mutate(JsRealm realm, SessionHistory history, JsValue data, string? url, bool replace)
+    // HTML "shared history push/replace state steps".
+    private static JsValue Mutate(JsRealm realm, SessionHistory history, JsObject wrapper, JsValue data, string? url, bool replace)
     {
+        var serialized = StructuredClone.Serialize(realm, data);
         var resolved = history.ResolveUrl(url);
-        if (!history.TryUpdateState(resolved, StructuredClone.Serialize(realm, data), replace))
+        if (!history.CanRewriteUrl(resolved))
         {
             throw DomExceptionBinding.Throw(realm, "SecurityError", "History cannot rewrite this URL.");
         }
 
+        var navigation = Navigation(wrapper);
+        navigation.Run(() => navigation.PushOrReplaceState(resolved, serialized, replace));
         return JsValue.Undefined;
     }
+
+    // The navigation API of the Window whose history the wrapper is.
+    private static NavigationContext Navigation(JsObject wrapper) =>
+        NavigationBindings.For(WindowBinding.AssociatedDocument(((IdlInterfaces.PlatformObject)wrapper).Realm))
+            ?? throw new InvalidOperationException("The Window has no navigation API.");
 }

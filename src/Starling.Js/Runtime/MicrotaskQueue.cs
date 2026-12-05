@@ -51,6 +51,11 @@ public sealed class MicrotaskQueue
     /// installs a friendlier reporter once a console sink is available.</summary>
     public Action<Exception> UncaughtHandler { get; set; } = static ex => throw ex;
 
+    /// <summary>Invoked after each <see cref="Enqueue"/>, on the enqueuing
+    /// thread, so a host that sleeps between tasks can wake up for a job that
+    /// another thread queued.</summary>
+    public Action? Enqueued { get; set; }
+
     /// <summary>Count of jobs queued in the internal buffer. Host-scheduled
     /// jobs aren't reflected here — they live on the host loop.</summary>
     public int PendingCount
@@ -77,9 +82,15 @@ public sealed class MicrotaskQueue
             if (scheduler is null)
             {
                 _queue.Enqueue(job);
-                return;
             }
         }
+
+        if (scheduler is null)
+        {
+            Enqueued?.Invoke();
+            return;
+        }
+
         scheduler(job);
     }
 

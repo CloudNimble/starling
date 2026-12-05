@@ -71,7 +71,10 @@ public static class WindowBinding
         RealmToDocument.AddOrUpdate(realm, document);
         ActiveRealms.AddOrUpdate(document, realm);
         var address = Hosting.DocumentAddress.Attach(document, state.History);
-        HtmlActivation.SetHyperlinkHandler(document, (_, href) => NavigateLocation(realm, document, href, replace: false));
+        HtmlActivation.SetHyperlinkHandler(document, (anchor, href, userInvolved) =>
+            NavigationBindings.For(document)?.FollowHyperlink(anchor, href, userInvolved) ?? false);
+        HtmlActivation.SetFormSubmissionHandler(document, (form, submitter, userInvolved) =>
+            NavigationBindings.For(document)?.SubmitForm(form, submitter, userInvolved) ?? false);
         var initialUrl = address.InitialUrl;
         if (options.LayoutHost is { } layoutHost)
         {
@@ -216,7 +219,8 @@ public static class WindowBinding
         // 6) B5-5: history, storage, cookies, performance. HistoryBinding
         //    installs first so WindowBinding.UrlFor consults its current entry
         //    when other bindings read the document URL during their own setup.
-        var traverse = HistoryBinding.Install(runtime, state.History);
+        var traverse = HistoryBinding.Install(runtime, document, state.History);
+        NavigationBinding.Install(runtime, document, state);
         StorageBinding.Install(runtime, state.LocalStorage.ForDocument(state.StorageUrl), state.SessionStorage.ForDocument(state.StorageUrl));
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
@@ -259,9 +263,8 @@ public static class WindowBinding
         CssBinding.Install(realm);
         WebAnimationsBinding.Install(runtime, document);
 
-        // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor,
-        //     seeded from the document's @font-face rules.
-        FontFaceBinding.Install(realm, document);
+        // 14) CSS Font Loading 3: document.fonts (FontFaceSet) + FontFace ctor.
+        FontFaceBinding.Install(runtime, document, options.HttpClient);
 
         // 15) Small WebAssembly JS API spike backed by Wasmtime.NET.
         WebAssemblyBinding.Install(runtime);
@@ -279,6 +282,10 @@ public static class WindowBinding
     /// if <see cref="Install"/> was never called.</summary>
     internal static JsRuntime? RuntimeForRealm(JsRealm realm)
         => RealmToRuntime.TryGetValue(realm, out var r) ? r : null;
+
+    /// <summary>Make <see cref="RuntimeForRealm"/> find a realm that has no
+    /// Window, such as a worker's.</summary>
+    internal static void RegisterRuntime(JsRuntime runtime) => RealmToRuntime.AddOrUpdate(runtime.Realm, runtime);
 
     /// <summary>Resolve the optional layout host for the realm. Bindings
     /// that surface layout-readback APIs (rect, offsets, computed style)
@@ -360,12 +367,18 @@ public static class WindowBinding
             () => UrlFor(realm, doc),
             (url, replace) =>
             {
-                if (!NavigateLocation(realm, doc, url, replace))
+                if (!NavigateLocation(doc, url, replace))
                 {
                     realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
                 }
             },
-            () => realm.ConsoleSink(ConsoleLevel.Warn, "location.reload() ignored: reloading is not wired."),
+            () =>
+            {
+                if (NavigationBindings.For(doc) is not { } navigation || navigation.Reload(UserInvolvement.None, null, null))
+                {
+                    realm.ConsoleSink(ConsoleLevel.Warn, "location.reload() ignored: reloading is not wired.");
+                }
+            },
             new DomStringList(Hosting.FrameContext.AncestorOrigins(doc)));
         var loc = IdlInterfaces.Wrap(realm, location).AsObject;
 
@@ -424,25 +437,22 @@ public static class WindowBinding
         => (RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc))
             || IFrameBinding.WindowForDocument(realm, doc) is not null;
 
-    private static bool NavigateLocation(JsRealm realm, Document doc, string target, bool replace)
+    // HTML "Location-object navigate". Returns false when the navigation needs another document.
+    private static bool NavigateLocation(Document doc, string target, bool replace)
     {
-        if (Hosting.DocumentAddress.For(doc) is not { } address)
+        if (NavigationBindings.For(doc) is not { } navigation)
         {
             return false;
         }
-        var oldUrl = UrlFor(realm, doc);
-        var change = address.Navigate(oldUrl, target, replace);
-        if (change == Hosting.LocationChange.FragmentChanged)
-        {
-            FireWindowEvent(realm, new HashChangeEvent("hashchange")
-            {
-                OldURL = oldUrl,
-                NewURL = UrlFor(realm, doc),
-            });
-        }
 
-        return change != Hosting.LocationChange.Rejected;
+        var outcome = NavigationOutcome.Handled;
+        navigation.Run(() => outcome = navigation.Navigate(target,
+            replace ? NavigationHistoryBehavior.Replace : NavigationHistoryBehavior.Auto, UserInvolvement.None, null, null, null, null));
+        return outcome == NavigationOutcome.Handled;
     }
+
+    internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
+        ActiveRealms.TryGetValue(doc, out var active) && ReferenceEquals(active, realm);
 
     /// <summary>Get the document's base URL (without falling back to
     /// about:blank). Returns null when the document was installed without one;
@@ -581,6 +591,10 @@ public static class WindowBinding
     internal static bool HasTransientActivation(JsRealm realm) =>
         RealmParts.TryGetValue(realm, out var parts) && parts.Host.Navigator.UserActivation.IsActive;
 
+    /// <summary>The navigator of the realm's window, or null for a realm without one.</summary>
+    internal static Hosting.WindowNavigator? NavigatorFor(JsRealm realm) =>
+        RealmParts.TryGetValue(realm, out var parts) ? parts.Host.Navigator : null;
+
     /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
     /// it to the window target for host-driven document loading.</summary>
     public static void FireDomContentLoaded(JsRuntime runtime)
@@ -649,7 +663,7 @@ public static class WindowBinding
     private static void FirePageTransition(JsRealm realm, string type) =>
         FireWindowEvent(realm, new PageTransitionEvent(type, new EventInit(Bubbles: true, Cancelable: true)) { Persisted = false });
 
-    private static void FireWindowEvent(JsRealm realm, Event ev)
+    internal static void FireWindowEvent(JsRealm realm, Event ev)
     {
         if (EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject)) is not { } hostTarget)
         {
