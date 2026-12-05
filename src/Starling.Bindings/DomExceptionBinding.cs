@@ -1,3 +1,4 @@
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -107,6 +108,70 @@ public static class DomExceptionBinding
 
         realm.GlobalObject.DefineOwnProperty("DOMException",
             PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        InstallQuotaExceededError(realm, ctor, proto);
+    }
+
+    /// <summary>A <c>QuotaExceededError</c> instance (Web IDL §2.8.3). Null
+    /// means the quota or request is unknown.</summary>
+    private sealed class QuotaExceededErrorObject(JsObject prototype, double? quota, double? requested) : JsObject(prototype)
+    {
+        public double? Quota { get; } = quota;
+        public double? Requested { get; } = requested;
+    }
+
+    // Web IDL §2.8.3: the DOMException-derived interface. Its instances carry
+    // own name and message like every DOMException here, so the generated
+    // wrapper path does not fit.
+    private static void InstallQuotaExceededError(JsRealm realm, JsObject domException, JsObject domExceptionPrototype)
+    {
+        const string Name = "QuotaExceededError";
+        var proto = new JsObject(domExceptionPrototype);
+        var ctor = new JsNativeFunction(realm, Name, 0, (newTarget, args) =>
+        {
+            IdlInterfaces.RequireNew(realm, newTarget, Name);
+            var message = args.Length > 0 && !args[0].IsUndefined ? IdlMarshal.ToDomString(realm, args[0]) : "";
+            var options = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 1), "QuotaExceededErrorOptions");
+            var quota = OptionalSize(realm, IdlMarshal.DictionaryMember(realm, options, "quota"), "quota");
+            var requested = OptionalSize(realm, IdlMarshal.DictionaryMember(realm, options, "requested"), "requested");
+            if (quota is { } q && requested is { } r && r < q)
+            {
+                throw new JsThrow(realm.NewRangeError("QuotaExceededError: requested must not be less than quota."));
+            }
+
+            var instance = new QuotaExceededErrorObject(IdlInterfaces.NewTargetPrototype(realm, newTarget, Name, proto), quota, requested);
+            instance.DefineOwnProperty("name", PropertyDescriptor.Data(JsValue.String(Name), writable: true, enumerable: false, configurable: true));
+            instance.DefineOwnProperty("message", PropertyDescriptor.Data(JsValue.String(message), writable: true, enumerable: false, configurable: true));
+            return JsValue.Object(instance);
+        }, isConstructor: true);
+        ctor.SetPrototypeOf(domException);
+        ctor.DefineOwnProperty("prototype",
+            PropertyDescriptor.Data(JsValue.Object(proto), writable: false, enumerable: false, configurable: false));
+        proto.DefineOwnProperty("constructor",
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+        proto.DefineOwnProperty(SymbolCtor.ToStringTag,
+            PropertyDescriptor.Data(JsValue.String(Name), writable: false, enumerable: false, configurable: true));
+        IdlInterfaces.Getter(realm, proto, "quota", thisValue => Nullable(Receiver(thisValue, "quota").Quota));
+        IdlInterfaces.Getter(realm, proto, "requested", thisValue => Nullable(Receiver(thisValue, "requested").Requested));
+        realm.GlobalObject.DefineOwnProperty(Name,
+            PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
+
+        QuotaExceededErrorObject Receiver(JsValue thisValue, string member) =>
+            thisValue.IsObject && thisValue.AsObject is QuotaExceededErrorObject error
+                ? error
+                : throw new JsThrow(realm.NewTypeError($"QuotaExceededError.{member}: illegal invocation."));
+
+        static JsValue Nullable(double? value) => value is { } number ? JsValue.Number(number) : JsValue.Null;
+    }
+
+    private static double? OptionalSize(JsRealm realm, JsValue value, string member)
+    {
+        if (value.IsUndefined)
+        {
+            return null;
+        }
+
+        var number = IdlMarshal.ToDouble(realm, value);
+        return number >= 0 ? number : throw new JsThrow(realm.NewRangeError($"QuotaExceededError: {member} must not be negative."));
     }
 
     private static JsObject MakeInstance(JsRealm realm, string name, string message)
