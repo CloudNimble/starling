@@ -31,7 +31,8 @@
     { "interface": "HTMLTemplateElement", "target": "Element", "members": ["content"] },
     { "interface": "HTMLStyleElement", "target": "Element", "members": ["sheet"] },
     { "interface": "HTMLLinkElement", "target": "Element", "members": ["sheet"] },
-    { "interface": "HTMLScriptElement", "target": "Element", "members": ["async"] }
+    { "interface": "HTMLScriptElement", "target": "Element", "members": ["async"] },
+    { "interface": "HTMLImageElement", "members": ["naturalWidth", "naturalHeight", "complete", "currentSrc", "decode"] }
   ],
   "instanceMembers": [
     { "interface": "DOMImplementation", "implementation": "DomImplementation", "members": ["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"] }
@@ -47,7 +48,7 @@
     "HTMLButtonElement.labels", "HTMLSelectElement.options", "HTMLSelectElement.add", "HTMLSelectElement.remove", "HTMLSelectElement.selectedOptions", "HTMLSelectElement.labels",
     "HTMLTextAreaElement.labels", "HTMLTextAreaElement.setRangeText", "HTMLOutputElement.labels", "HTMLFormElement.elements", "HTMLFormElement.requestSubmit", "HTMLFieldSetElement.elements",
     "HTMLDataListElement.options", "HTMLProgressElement.labels", "HTMLMeterElement.labels", "SubmitEvent.constructor",
-    "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument"
+    "HTMLStyleElement.sheet", "HTMLLinkElement.sheet", "HTMLIFrameElement.contentWindow", "HTMLIFrameElement.contentDocument", "HTMLImageElement.decode"
   ],
   "implementedAs": {
     "Document.charset": "CharacterSet", "Document.inputEncoding": "CharacterSet", "Document.plugins": "Embeds", "Document.createAttribute": "CreateNamedAttribute",
@@ -61,7 +62,9 @@
     "HTMLFieldSetElement.type": "ControlType", "HTMLFormElement.length": "FormLength",
     "HTMLOptionElement.text": "OptionTextContent", "HTMLOptionElement.index": "OptionIndex",
     "HTMLLabelElement.control": "LabelControl",
-    "HTMLProgressElement.value": "ProgressValue", "HTMLProgressElement.position": "ProgressPosition"
+    "HTMLProgressElement.value": "ProgressValue", "HTMLProgressElement.position": "ProgressPosition",
+    "HTMLImageElement.naturalWidth": "ImageNaturalWidth", "HTMLImageElement.naturalHeight": "ImageNaturalHeight",
+    "HTMLImageElement.complete": "ImageComplete", "HTMLImageElement.currentSrc": "ImageCurrentSrc"
   },
   "notImplemented": []
 }

@@ -48,6 +48,7 @@ internal static partial class HtmlDomBindings
         InstallHTMLStyleElement(realm);
         InstallHTMLLinkElement(realm);
         InstallHTMLScriptElement(realm);
+        InstallHTMLImageElement(realm);
     }
 
     private static void InstallValidityState(JsRealm realm)
@@ -1039,6 +1040,24 @@ internal static partial class HtmlDomBindings
             JsValue.Boolean(IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLScriptElement", "async").Async), (thisValue, value) => IdlMarshal.Receiver<Element>(realm, thisValue, "HTMLScriptElement", "async").Async = JsValue.ToBoolean(value));
     }
 
+    private static void InstallHTMLImageElement(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "HTMLImageElement");
+        IdlInterfaces.Getter(realm, prototype, "naturalWidth", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "naturalWidth").ImageNaturalWidth)));
+        IdlInterfaces.Getter(realm, prototype, "naturalHeight", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "naturalHeight").ImageNaturalHeight)));
+        IdlInterfaces.Getter(realm, prototype, "complete", thisValue =>
+            JsValue.Boolean(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "complete").ImageComplete));
+        IdlInterfaces.Getter(realm, prototype, "currentSrc", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "currentSrc").ImageCurrentSrc));
+        IdlInterfaces.RejectingOperation(realm, prototype, "decode", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.ElementReceiver(realm, thisValue, "HTMLImageElement", "decode");
+            return HTMLImageElementDecode(realm, self, thisValue.AsObject);
+        });
+    }
+
     internal static void InstallDOMImplementation(JsRealm realm, JsObject prototype, DomImplementation implementation)
     {
         IdlInterfaces.Operation(realm, prototype, "createDocumentType", 3, (thisValue, args) =>
@@ -1260,4 +1279,6 @@ internal static partial class HtmlDomBindings
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper);
+
+    private static partial JsValue HTMLImageElementDecode(JsRealm realm, Element self, JsObject wrapper);
 }
