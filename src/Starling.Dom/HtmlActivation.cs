@@ -91,27 +91,27 @@ public static class HtmlActivation
         switch (HtmlFormControls.InputType(element))
         {
             case "checkbox":
-            {
-                var wasChecked = HtmlFormControls.Checked(element);
-                HtmlFormControls.SetChecked(element, !wasChecked);
-                return new PreActivation.CheckboxToggled(wasChecked);
-            }
-            case "radio":
-            {
-                var wasChecked = HtmlFormControls.Checked(element);
-                Element? previous = null;
-                foreach (var other in HtmlFormControls.OtherRadioGroupMembers(element))
                 {
-                    if (HtmlFormControls.Checked(other))
-                    {
-                        previous = other;
-                        break;
-                    }
+                    var wasChecked = HtmlFormControls.Checked(element);
+                    HtmlFormControls.SetChecked(element, !wasChecked);
+                    return new PreActivation.CheckboxToggled(wasChecked);
                 }
+            case "radio":
+                {
+                    var wasChecked = HtmlFormControls.Checked(element);
+                    Element? previous = null;
+                    foreach (var other in HtmlFormControls.OtherRadioGroupMembers(element))
+                    {
+                        if (HtmlFormControls.Checked(other))
+                        {
+                            previous = other;
+                            break;
+                        }
+                    }
 
-                HtmlFormControls.SetChecked(element, true);
-                return new PreActivation.RadioChecked(wasChecked, previous);
-            }
+                    HtmlFormControls.SetChecked(element, true);
+                    return new PreActivation.RadioChecked(wasChecked, previous);
+                }
             default:
                 return PreActivation.None.Instance;
         }

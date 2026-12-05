@@ -145,28 +145,28 @@ public abstract class Node : EventTarget
         switch (node)
         {
             case DocumentFragment fragment:
-            {
-                var elements = 0;
-                for (var c = fragment.FirstChild; c is not null; c = c.NextSibling)
                 {
-                    if (c is Text)
+                    var elements = 0;
+                    for (var c = fragment.FirstChild; c is not null; c = c.NextSibling)
                     {
-                        throw DomException.Create("HierarchyRequestError", "A document cannot have a Text child.");
+                        if (c is Text)
+                        {
+                            throw DomException.Create("HierarchyRequestError", "A document cannot have a Text child.");
+                        }
+
+                        if (c is Element)
+                        {
+                            elements++;
+                        }
                     }
 
-                    if (c is Element)
+                    if (elements > 1 || (elements == 1 && ElementPlacementInvalid(child, replaced)))
                     {
-                        elements++;
+                        throw DomException.Create("HierarchyRequestError", "A document can have only one element child.");
                     }
-                }
 
-                if (elements > 1 || (elements == 1 && ElementPlacementInvalid(child, replaced)))
-                {
-                    throw DomException.Create("HierarchyRequestError", "A document can have only one element child.");
+                    break;
                 }
-
-                break;
-            }
 
             case Element when ElementPlacementInvalid(child, replaced):
                 throw DomException.Create("HierarchyRequestError", "A document can have only one element child.");
