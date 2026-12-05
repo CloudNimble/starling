@@ -267,80 +267,14 @@ public sealed partial class JsVm
         return result;
     }
 
-    // ----- Globals: one helper per opcode, each today's interpreter path -----
+    // ----- Globals: one helper per opcode -----
 
-    internal JsValue JitLoadGlobal(CallFrame frame, int nameIdx)
-    {
-        var name = (string)frame.Constants[nameIdx]!;
-        _lastLoadName = name;
-        if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell))
-        {
-            return evCell.Value;
-        }
+    internal JsValue JitLoadGlobal(CallFrame frame, int nameIdx) => LoadGlobalUnchecked(frame, nameIdx);
 
-        var realm = _runtime.Realm;
-        if (realm.GlobalLexicals.Count != 0 && realm.GlobalLexicals.TryGetValue(name, out var lex))
-        {
-            if (!lex.Initialized)
-            {
-                throw new JsThrow(realm.NewReferenceError("Cannot access '" + name + "' before initialization"));
-            }
+    internal JsValue JitLoadGlobalChecked(CallFrame frame, int nameIdx) => LoadGlobalChecked(frame, nameIdx);
 
-            return lex.Value;
-        }
-
-        var globalObj = realm.GlobalObject;
-        return AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj));
-    }
-
-    internal JsValue JitLoadGlobalChecked(CallFrame frame, int nameIdx)
-    {
-        var name = (string)frame.Constants[nameIdx]!;
-        _lastLoadName = name;
-        if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell))
-        {
-            return evCell.Value;
-        }
-
-        var realm = _runtime.Realm;
-        if (realm.GlobalLexicals.Count != 0 && realm.GlobalLexicals.TryGetValue(name, out var lex))
-        {
-            if (!lex.Initialized)
-            {
-                throw new JsThrow(realm.NewReferenceError("Cannot access '" + name + "' before initialization"));
-            }
-
-            return lex.Value;
-        }
-
-        var globalObj = realm.GlobalObject;
-        if (!globalObj.Has(name))
-        {
-            if (realm.ThrowOnUnresolvedGlobalRead && !realm.LenientGlobalNames.Contains(name))
-            {
-                throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
-            }
-
-            return JsValue.Undefined;
-        }
-
-        return AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj));
-    }
-
-    // Compiled code also calls this at every point where it writes cached
-    // globals back; inlining it there only grows the code.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void JitStoreGlobal(CallFrame frame, int nameIdx, JsValue value)
-    {
-        var name = (string)frame.Constants[nameIdx]!;
-        if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell))
-        {
-            evCell.Value = value;
-            return;
-        }
-
-        StoreGlobalEnvironment(frame, name, value);
-    }
+    internal void JitStoreGlobal(CallFrame frame, int nameIdx, JsValue value) => StoreGlobal(frame, nameIdx, value);
 
     /// <summary>Reads the free identifier at <paramref name="nameIdx"/> when it
     /// names an own data property of the global object that no eval var or
