@@ -114,6 +114,10 @@ public abstract class SerializedValue
         public IReadOnlyList<double> Elements { get; }
     }
 
+    public sealed class CryptoKey(Net.Crypto.WebCryptoKey key) : SerializedValue
+    {
+        public Net.Crypto.WebCryptoKey Key { get; } = key;
+    }
     public sealed class Object : SerializedValue { public Dictionary<string, SerializedValue> Properties { get; } = []; }
     public sealed class Array(uint length) : SerializedValue
     {
