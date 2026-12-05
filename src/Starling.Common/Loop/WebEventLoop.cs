@@ -33,6 +33,11 @@ public sealed class WebEventLoop
     public int PendingAnimationFrameCount => _animationCallbacks.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
 
+    /// <summary>The HTML "update animations and send events" step of each
+    /// frame, run with the frame time before the animation frame callbacks.
+    /// Null when nothing animates.</summary>
+    public Action<double>? UpdateAnimations { get; set; }
+
     public void QueueMicrotask(Action callback)
     {
         ArgumentNullException.ThrowIfNull(callback);
@@ -150,6 +155,12 @@ public sealed class WebEventLoop
         _nowMs = nowMs;
         RunUntilIdle();
         RunTimedOutIdleCallbacks();
+
+        if (UpdateAnimations is { } updateAnimations)
+        {
+            updateAnimations(nowMs);
+            DrainMicrotasks();
+        }
 
         if (_animationCallbacks.Count > 0)
         {

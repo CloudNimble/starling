@@ -62,8 +62,8 @@ public sealed partial class StarlingEngine
     // running a full RenderWithStyle cascade. Keyed on the box-tree root (rebuilt
     // every layout) so a relayout re-primes against the fresh cascade — picking
     // up any animation-* changes — while frame-to-frame ticks on the same tree
-    // skip the walk. The AnimationEngine itself now persists per document (see
-    // Painter.GetAnimationTimeline), so playback survives the re-prime via
+    // skip the walk. The AnimationEngine itself persists per document (see
+    // AnimationTimeline.For), so playback survives the re-prime via
     // OnAnimationsCascaded's match-by-name.
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Starling.Layout.Box.Box, object> _primedTrees = new();
 
@@ -1156,7 +1156,7 @@ public sealed partial class StarlingEngine
     /// <summary>
     /// Whether a layout of <paramref name="page"/> at its own viewport and
     /// <paramref name="nowMs"/> would rebuild the tree the page already holds.
-    /// Call after <see cref="PrepareAnimationFrame"/>, whose event listeners
+    /// Call after <see cref="PrepareAnimationFrame(LaidOutPage, long)"/>, whose event listeners
     /// can mutate the DOM. False after any DOM mutation, late image or web
     /// font, media or interaction context change, and whenever an animation
     /// or transition changes a style at <paramref name="nowMs"/>.
@@ -1168,30 +1168,38 @@ public sealed partial class StarlingEngine
             && Starling.Layout.LayoutEngine.StaticTreeHoldsAt(page.Style, page.Document, page.Root, nowMs);
 
     /// <summary>
-    /// Advance the page's animation/transition clocks to <paramref name="nowMs"/>,
+    /// Advance the page's animation clock to <paramref name="nowMs"/>,
     /// priming declarative animations if this box tree has not been primed yet,
     /// so a subsequent render samples the animated values. Public so a host's
     /// animation loop can drive the same path used by <see cref="RenderFrame"/>.
-    /// Script (WAAPI) animations already live in the document's persistent
-    /// <see cref="Css.Animations.AnimationEngine"/>, so there is nothing to
-    /// re-import here.
+    /// Script animations live in the document's persistent animation state, so
+    /// there is nothing to re-import here.
     /// </summary>
     public void PrepareAnimationFrame(LaidOutPage page, long nowMs)
+        => PrepareAnimationFrame(page, nowMs, advanceClock: true);
+
+    /// <summary>The frame's "update animations and send events" step. A page
+    /// session whose event loop already advanced the clock passes
+    /// <paramref name="advanceClock"/> false.</summary>
+    internal void PrepareAnimationFrame(LaidOutPage page, long nowMs, bool advanceClock)
     {
         ArgumentNullException.ThrowIfNull(page);
         RefreshStyleSheets(page);
         PrimeDeclarativeAnimations(page);
-        page.Style.AnimationEngine.Tick(nowMs);
-        page.Style.TransitionEngine.Tick(nowMs);
-        // Dispatch the animation/transition DOM events the engines queued —
-        // boundary facts from the ticks above plus transitionrun facts the
-        // previous frame's style pass recorded. This runs before this frame's
-        // style/paint work, matching the HTML event-loop's "update animations
-        // and send events" step, and never from inside Compose (listeners
-        // mutate the DOM). JS listeners are bridged onto the host EventTarget,
-        // so they run on this thread — the same one that pumps rAF callbacks.
-        Css.Animations.AnimationEventDispatcher.DispatchPending(
-            page.Style.AnimationEngine, page.Style.TransitionEngine);
+        var timeline = Css.Animations.AnimationTimeline.For(page.Document);
+        if (advanceClock)
+        {
+            timeline.Document.AdvanceClock(Css.WebAnimations.FrameClockSource.Host, nowMs);
+        }
+
+        timeline.UpdateAnimations();
+
+        // Dispatch the animation DOM events queued by the update above and by
+        // the previous frame's style pass. This runs before this frame's
+        // style/paint work and never from inside Compose (listeners mutate
+        // the DOM). JS listeners run on this thread, the one that pumps rAF
+        // callbacks.
+        timeline.SendEvents();
     }
 
     // The page's style engine outlives layouts, so a CSSOM edit must reach it
@@ -1396,11 +1404,6 @@ public sealed partial class StarlingEngine
             LoggerFactory: _loggerFactory)
         {
             WindowState = windowState,
-            // Register element.animate() animations straight into the document's
-            // persistent AnimationEngine (held by its timeline), so they outlive
-            // the per-layout StyleEngine without a per-frame re-import.
-            AnimationHost = new EngineAnimationHost(
-                _painter.GetAnimationTimeline(document).Animations),
             ViewportWidth = (int)viewport.Width,
             ViewportHeight = (int)viewport.Height,
             DevicePixelRatio = devicePixelRatio,

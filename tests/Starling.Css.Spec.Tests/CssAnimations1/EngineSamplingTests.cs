@@ -329,7 +329,7 @@ public sealed class EngineSamplingTests
         OpacityAt(engine, el).Should().BeApproximately(0.5, 1e-6);
 
         // Iteration 1 at 25ms → 75% reversed → 0.75.
-        engine.Reset();
+        engine = new AnimationEngine();
         engine.RegisterKeyframes(FadeRule());
         engine.OnAnimationsCascaded(el, new[] { Decl(durationMs: 100, iterationCount: 2, direction: AnimationDirection.Alternate) });
         engine.Tick(125); // 25ms into iter 1 → reverse at 0.25 → value 1 - 0.25 = 0.75

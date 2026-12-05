@@ -1,13 +1,34 @@
 {
   "name": "Animation",
-  "interfaces": [],
-  "extensions": [],
-  "instanceMembers": [
-    { "interface": "Animation", "implementation": "ScriptAnimation", "members": ["id", "startTime", "currentTime", "playState", "playbackRate", "finished", "ready", "play", "pause", "cancel", "finish", "reverse"], "getterOnly": ["id", "startTime"] },
-    { "interface": "KeyframeEffect", "implementation": "IReadOnlyList<AnimationKeyframeSpec>", "members": ["getKeyframes"] },
-    { "interface": "AnimationEffect", "implementation": "AnimationEffectTimingSpec", "members": ["getTiming", "getComputedTiming"] }
+  "namespaces": ["Starling.Css.WebAnimations"],
+  "interfaces": [
+    { "name": "AnimationTimeline", "implementation": "WebTimeline" },
+    { "name": "DocumentTimeline", "implementation": "Starling.Css.WebAnimations.DocumentTimeline" },
+    { "name": "AnimationEffect", "implementation": "AnimationEffect" },
+    { "name": "KeyframeEffect", "implementation": "KeyframeEffect" },
+    { "name": "Animation", "implementation": "WebAnimation", "parent": "EventTarget", "allowMissingParent": true },
+    { "name": "CSSAnimation", "implementation": "CssAnimation" },
+    { "name": "CSSTransition", "implementation": "CssTransition" }
+  ],
+  "extensions": [
+    { "interface": "Document", "members": ["timeline"] },
+    { "interface": "ShadowRoot", "members": ["getAnimations"] }
   ],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["Animation.currentTime", "Animation.startTime", "Animation.playState", "Animation.finished", "Animation.ready", "KeyframeEffect.getKeyframes", "AnimationEffect.getTiming", "AnimationEffect.getComputedTiming"],
-  "notImplemented": []
+  "escapeHatches": [
+    "AnimationTimeline.currentTime", "AnimationTimeline.duration", "AnimationTimeline.play",
+    "DocumentTimeline.constructor",
+    "AnimationEffect.getTiming", "AnimationEffect.getComputedTiming", "AnimationEffect.updateTiming",
+    "KeyframeEffect.constructor", "KeyframeEffect.pseudoElement", "KeyframeEffect.getKeyframes", "KeyframeEffect.setKeyframes",
+    "Animation.constructor", "Animation.effect", "Animation.timeline", "Animation.startTime", "Animation.currentTime",
+    "Animation.playbackRate", "Animation.ready", "Animation.finished", "Animation.commitStyles", "Animation.overallProgress",
+    "Document.timeline", "ShadowRoot.getAnimations"
+  ],
+  "notImplemented": [
+    "Animation.onfinish", "Animation.oncancel", "Animation.onremove",
+    "Animation.trigger", "Animation.rangeStart", "Animation.rangeEnd",
+    "AnimationEffect.parent", "AnimationEffect.previousSibling", "AnimationEffect.nextSibling",
+    "AnimationEffect.before", "AnimationEffect.after", "AnimationEffect.replace", "AnimationEffect.remove",
+    "KeyframeEffect.iterationComposite"
+  ]
 }
