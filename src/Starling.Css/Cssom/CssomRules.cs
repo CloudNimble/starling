@@ -345,8 +345,7 @@ public sealed class CssomStartingStyleRule : CssomGroupingRule
     private protected override CssRule BuildCascadeRule() => _source with { Rules = ChildCascadeRules() };
 }
 
-/// <summary>An <c>@import</c> rule (CSSOM §6.4.5 CSSImportRule). Starling
-/// does not fetch imported sheets, so <see cref="StyleSheet"/> is null.</summary>
+/// <summary>An <c>@import</c> rule (CSSOM §6.4.5 CSSImportRule).</summary>
 public sealed class CssomImportRule : CssomRule
 {
     private readonly AtRule _source;
@@ -367,8 +366,11 @@ public sealed class CssomImportRule : CssomRule
 
     public CssomMediaList Media { get; }
 
-    /// <summary>The imported sheet; always null because Starling does not fetch it.</summary>
-    public CssomStyleSheet? StyleSheet => null;
+    /// <summary>The imported sheet, or null until it loads and when it
+    /// failed, formed a cycle or went past a limit.</summary>
+    public CssomStyleSheet? StyleSheet { get; private set; }
+
+    internal AtRule Source => _source;
 
     /// <summary>Null without a <c>layer</c> keyword, empty for an anonymous layer.</summary>
     public string? LayerName { get; }
@@ -376,7 +378,44 @@ public sealed class CssomImportRule : CssomRule
     /// <summary>The condition of <c>supports()</c>, or null without one.</summary>
     public string? SupportsText => _supports is null ? null : CssomText.Verbatim(_supports);
 
-    internal override CssRule CascadeRule => _source;
+    /// <summary>CSS Cascade 5 §6.4: the imported rules take effect at the
+    /// rule's position, under its media, <c>supports()</c> and <c>layer</c>.</summary>
+    internal override CssRule CascadeRule => StyleSheet is { } sheet ? Wrap(sheet.CascadeSheet.Rules) : _source;
+
+    internal void Attach(CssomStyleSheet sheet)
+    {
+        StyleSheet = sheet;
+        NotifyChanged();
+    }
+
+    /// <summary>A change inside the imported sheet changes this rule's cascade form.</summary>
+    internal void NotifyImportChanged() => NotifyChanged();
+
+    private AtRule Wrap(IReadOnlyList<CssRule> rules)
+    {
+        var wrapped = new List<CssRule>(rules);
+        if (LayerName is { } layer)
+        {
+            wrapped = [Block(layer.Length == 0 ? "@layer {}" : $"@layer {layer} {{}}", wrapped)];
+        }
+
+        if (SupportsText is { } supports)
+        {
+            wrapped = [Block($"@supports ({supports}) {{}}", wrapped)];
+        }
+
+        if (Media.Length > 0)
+        {
+            wrapped = [Block($"@media {Media.MediaText} {{}}", wrapped)];
+        }
+
+        return wrapped.Count == 1 && wrapped[0] is AtRule outer
+            ? outer
+            : Block("@media all {}", wrapped);
+    }
+
+    private static AtRule Block(string text, List<CssRule> rules) =>
+        (AtRule)CssParser.ParseStyleSheet(text).Rules[0] with { Rules = rules };
 
     internal override string Serialize()
     {

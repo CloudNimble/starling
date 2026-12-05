@@ -45,6 +45,13 @@ public sealed class CssomStyleSheet : IStyleSheet
         }
     }
 
+    /// <summary>The sheet that <paramref name="ownerRule"/> imported from <paramref name="href"/>.</summary>
+    internal CssomStyleSheet(StyleSheet parsed, CssomImportRule ownerRule, string href, bool originClean)
+        : this(parsed with { Media = ownerRule.Media.Length == 0 ? null : ownerRule.Media.MediaText }, ownerNode: null, href, originClean)
+    {
+        OwnerRule = ownerRule;
+    }
+
     private CssomStyleSheet(Document constructorDocument, string media, bool disabled)
     {
         _text = string.Empty;
@@ -88,11 +95,11 @@ public sealed class CssomStyleSheet : IStyleSheet
     /// element's <c>media</c> attribute or the constructor's media option.</summary>
     public CssomMediaList Media { get; }
 
-    /// <summary>Always null: Starling does not load <c>@import</c> sheets.</summary>
-    public CssomStyleSheet? ParentStyleSheet => null;
+    /// <summary>The sheet whose <c>@import</c> rule imported this one, or null.</summary>
+    public CssomStyleSheet? ParentStyleSheet => OwnerRule?.ParentStyleSheet;
 
-    /// <summary>Always null: Starling does not load <c>@import</c> sheets.</summary>
-    public CssomRule? OwnerRule => null;
+    /// <summary>The <c>@import</c> rule that imported this sheet, or null.</summary>
+    public CssomImportRule? OwnerRule { get; }
 
     /// <summary>A disabled sheet contributes no rules to the cascade.</summary>
     public bool Disabled
@@ -217,6 +224,7 @@ public sealed class CssomStyleSheet : IStyleSheet
     private void MarkChanged()
     {
         _cascade = null;
+        OwnerRule?.NotifyImportChanged();
         OwnerNode?.OwnerDocument?.NotifyStyleSheetsChanged();
         foreach (var root in _adopters)
         {
