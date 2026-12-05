@@ -32,6 +32,29 @@ public sealed class CspFrameTests
     }
 
     [SpecFact]
+    [Spec("csp3", "https://w3c.github.io/webappsec-csp/#directive-sandbox", "6.3.2 sandbox")]
+    public async Task A_frame_response_sandbox_directive_disables_its_scripts()
+    {
+        await using var page = CspTestServer.Start();
+        foreach (var name in new[] { "strict", "scripts", "report" })
+        {
+            page.Serve($"/{name}.js", new CspTestServer.Route("text/javascript", "1"));
+        }
+
+        page.Page("/strict", "<!doctype html><script src=/strict.js></script>", ("Content-Security-Policy", "sandbox"));
+        page.Page("/scripts", "<!doctype html><script src=/scripts.js></script>", ("Content-Security-Policy", "sandbox allow-scripts"));
+        page.Page("/report", "<!doctype html><script src=/report.js></script>", ("Content-Security-Policy-Report-Only", "sandbox"));
+        page.Page("/", "<!doctype html><body><iframe src=/strict></iframe><iframe src=/scripts></iframe><iframe src=/report></iframe><script>1</script>");
+
+        using var laidOut = await LoadAsync(page.Origin + "/");
+
+        page.Hits("/strict").Should().Be(1);
+        page.Hits("/strict.js").Should().Be(0);
+        page.Hits("/scripts.js").Should().Be(1);
+        page.Hits("/report.js").Should().Be(1);
+    }
+
+    [SpecFact]
     [Spec("csp3", FetchUrl, FetchSection)]
     public async Task A_frame_response_policy_governs_the_frame_document_loads()
     {

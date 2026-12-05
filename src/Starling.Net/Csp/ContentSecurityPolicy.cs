@@ -27,6 +27,7 @@ public enum CspDirective
     FrameAncestors,
     RequireTrustedTypesFor,
     TrustedTypes,
+    Sandbox,
 }
 
 public enum CspDisposition
@@ -119,9 +120,10 @@ public sealed class ContentSecurityPolicy
         ["frame-ancestors"] = CspDirective.FrameAncestors,
         ["require-trusted-types-for"] = CspDirective.RequireTrustedTypesFor,
         ["trusted-types"] = CspDirective.TrustedTypes,
+        ["sandbox"] = CspDirective.Sandbox,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private readonly SourceList?[] _sourceLists = new SourceList?[(int)CspDirective.TrustedTypes + 1];
+    private readonly SourceList?[] _sourceLists = new SourceList?[(int)CspDirective.Sandbox + 1];
 
     private ContentSecurityPolicy(string serialized, CspDisposition disposition, CspSource source)
     {
@@ -142,6 +144,10 @@ public sealed class ContentSecurityPolicy
 
     /// <summary>The <c>trusted-types</c> directive, or null without one.</summary>
     public TrustedTypesDirective? TrustedTypes { get; private set; }
+
+    /// <summary>The value of the <c>sandbox</c> directive, which HTML parses
+    /// into sandboxing flags, or null without one.</summary>
+    public string? Sandbox { get; private set; }
 
     /// <summary>True when the policy has no directive Starling enforces.</summary>
     public bool IsEmpty { get; private set; } = true;
@@ -169,7 +175,8 @@ public sealed class ContentSecurityPolicy
                 if (LookUp(name) is { } directive && (seen & (1L << (int)directive)) == 0)
                 {
                     seen |= 1L << (int)directive;
-                    if (!(directive == CspDirective.FrameAncestors && source == CspSource.Meta))
+                    // HTML ignores frame-ancestors and sandbox in a meta policy.
+                    if (!(directive is CspDirective.FrameAncestors or CspDirective.Sandbox && source == CspSource.Meta))
                     {
                         policy.Add(directive, nameEnd < 0 ? [] : token[nameEnd..]);
                     }
@@ -225,6 +232,9 @@ public sealed class ContentSecurityPolicy
                 break;
             case CspDirective.TrustedTypes:
                 TrustedTypes = ParseTrustedTypes(value);
+                break;
+            case CspDirective.Sandbox:
+                Sandbox = value.Trim(AsciiWhitespace).ToString();
                 break;
             default:
                 var expressions = new List<SourceExpression>();

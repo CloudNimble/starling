@@ -521,6 +521,8 @@ public static partial class IFrameBinding
     private static void LoadIntoFrame(
         BrowsingContext ctx, ParentEnv parent, string url, FrameResources.FrameDocument body, SandboxingFlagSet sandboxingFlags)
     {
+        // The flags apply before parsing, so <noscript> parses with scripting disabled.
+        sandboxingFlags = sandboxingFlags.Union(DocumentDirectives.SandboxFlags(body.Policies));
         var document = FrameDocumentParser.Parse(body.Document, body.ContentType, sandboxingFlags);
         AssignDocument(ctx, document, url, sandboxingFlags);
         EnvironmentPolicies.OpenForResponse(document, url, body.Policies);

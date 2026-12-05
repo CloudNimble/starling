@@ -97,6 +97,15 @@ public sealed class CspParsingTests
     }
 
     [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/webappsec-csp/#directive-sandbox", "6.3.2 sandbox")]
+    public void A_header_policy_keeps_sandbox_and_a_meta_policy_drops_it()
+    {
+        ContentSecurityPolicy.Parse("SANDBOX  allow-scripts ; img-src 'none'", CspDisposition.Enforce, CspSource.Header).Sandbox.Should().Be("allow-scripts");
+        ContentSecurityPolicy.Parse("sandbox", CspDisposition.Enforce, CspSource.Header).Sandbox.Should().Be("");
+        ContentSecurityPolicy.Parse("sandbox allow-scripts", CspDisposition.Enforce, CspSource.Meta).IsEmpty.Should().BeTrue();
+    }
+
+    [SpecFact]
     [Spec(Spec, ParseUrl, ParseSection)]
     public void A_huge_hostile_header_parses_in_linear_time_with_a_bounded_token_count()
     {

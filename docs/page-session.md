@@ -170,10 +170,11 @@ A page obeys the `Content-Security-Policy` and `Content-Security-Policy-Report-O
 - Inline scripts, event handler attributes, `javascript:` URLs, `<style>` elements and `style` attributes obey `script-src` and `style-src`. Nonces, hashes, `'strict-dynamic'` and `'unsafe-hashes'` work. A header policy hides `nonce` attributes.
 - `eval`, `new Function`, string timers and WebAssembly compilation need `'unsafe-eval'`. WebAssembly also accepts `'wasm-unsafe-eval'`.
 - `base-uri`, `form-action` and `frame-ancestors` apply. An enforced `frame-ancestors` overrides `X-Frame-Options`.
+- An enforced `sandbox` directive in a frame document's response adds its sandboxing flags to the frame's.
 - Each violation fires `securitypolicyviolation` at the element when it is connected, else at the document. The sample is filled only with `'report-sample'`. A report-only policy reports and blocks nothing.
 - An about:blank frame and data: and blob: workers copy their creator's policies. Every other frame and worker uses the policies of its own response.
 
-Starling does not send reports to `report-uri` or `report-to`. It does not enforce `sandbox` or Trusted Types directives.
+Starling does not send reports to `report-uri` or `report-to`. It ignores `sandbox` on a top-level page, and it does not enforce Trusted Types directives.
 
 This is not a sandbox for hostile content. The embedding host must set its own content and network trust policy. An email client must not treat page rendering as HTML sanitization.
 
