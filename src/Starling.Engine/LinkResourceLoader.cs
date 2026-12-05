@@ -32,8 +32,9 @@ internal sealed class LinkResourceLoader
     private sealed record Request(Element Link, Task Fetch, Func<bool> Complete);
 
     /// <summary>The imports a sheet gained after it loaded, from an inserted
-    /// <c>&lt;style&gt;</c>, new text or <c>insertRule</c>.</summary>
-    private sealed record ImportLoad(CssomStyleSheet Sheet, Task<LoadedImports> Fetch);
+    /// <c>&lt;style&gt;</c>, new text or <c>insertRule</c>. <see cref="Cancel"/>
+    /// aborts the fetches when the sheet leaves the document.</summary>
+    private sealed record ImportLoad(CssomStyleSheet Sheet, Task<LoadedImports> Fetch, CancellationTokenSource Cancel);
 
     private sealed record LoadedLinkSheet(FetchedSheet Fetched, LoadedImports Imports);
 
@@ -162,6 +163,11 @@ internal sealed class LinkResourceLoader
         {
             _pending.Clear();
             _current.Clear();
+            foreach (var import in _imports)
+            {
+                import.Cancel.Dispose();
+            }
+
             _imports.Clear();
         }
     }
@@ -361,7 +367,9 @@ internal sealed class LinkResourceLoader
         }
 
         _scannedVersion = document.MutationVersion;
-        foreach (var (sheet, rule) in CssImportLoader.ImportRules(document.StyleSheets).ToList())
+        var rules = CssImportLoader.ImportRules(document.StyleSheets).ToList();
+        CancelDetachedImports([.. document.StyleSheets, .. rules.Select(static r => r.Sheet)]);
+        foreach (var (sheet, rule) in rules)
         {
             if (rule.StyleSheet is not null || _requestedImports.TryGetValue(rule, out _) || Chain(sheet) is not { } chain)
             {
@@ -369,11 +377,41 @@ internal sealed class LinkResourceLoader
             }
 
             _requestedImports.Add(rule, rule);
-            var load = new ImportLoad(sheet, _stylesheets.Imports.LoadRuleAsync(rule, chain, _ct));
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var load = new ImportLoad(sheet, _stylesheets.Imports.LoadRuleAsync(rule, chain, cancel.Token), cancel);
             lock (_pending)
             {
                 _imports.Add(load);
             }
+        }
+    }
+
+    // CSSOM §6.1: a sheet whose owner left the document is no longer in
+    // the document's sheets, so the imports it is loading are aborted.
+    private void CancelDetachedImports(IReadOnlyCollection<CssomStyleSheet> live)
+    {
+        var liveSet = new HashSet<CssomStyleSheet>(live, ReferenceEqualityComparer.Instance);
+        List<ImportLoad>? detached = null;
+        lock (_pending)
+        {
+            for (var i = 0; i < _imports.Count;)
+            {
+                if (liveSet.Contains(_imports[i].Sheet))
+                {
+                    i++;
+                }
+                else
+                {
+                    (detached ??= []).Add(_imports[i]);
+                    _imports.RemoveAt(i);
+                }
+            }
+        }
+
+        foreach (var import in detached ?? [])
+        {
+            import.Cancel.Cancel();
+            import.Cancel.Dispose();
         }
     }
 
@@ -412,6 +450,7 @@ internal sealed class LinkResourceLoader
 
     private static void CompleteImport(ImportLoad import)
     {
+        import.Cancel.Dispose();
         if (import.Fetch.IsCompletedSuccessfully)
         {
             CssImportLoader.Attach(import.Sheet, import.Fetch.Result);

@@ -73,6 +73,28 @@ public sealed class ResourceCancellationTests
     }
 
     [SpecFact]
+    [Spec("cssom", "https://drafts.csswg.org/cssom/#remove-a-css-style-sheet", "6.1")]
+    public async Task Removing_a_style_element_aborts_its_import_fetch()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Hold("/held-import.css");
+        server.Page("/page", "<p id=out>page</p><script>var s; document.addEventListener('click', function () {"
+            + " if (s) { s.remove(); return; }"
+            + " s = document.createElement('style'); s.textContent = '@import url(/held-import.css);'; document.head.appendChild(s); });</script>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        await server.Requested("/held-import.css").WaitAsync(TimeSpan.FromSeconds(10));
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+
+        await server.Aborted("/held-import.css").WaitAsync(TimeSpan.FromSeconds(10));
+        await session.WaitForResourceFetchesAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [SpecFact]
     [Spec("html", Unload, "7.5")]
     [DataRow("image")]
     [DataRow("stylesheet")]
