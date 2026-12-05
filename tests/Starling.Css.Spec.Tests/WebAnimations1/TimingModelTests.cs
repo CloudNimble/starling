@@ -24,10 +24,10 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Linear_easing_midpoint_yields_progress_half()
     {
-        var timing = new EffectTiming { Duration = 1000, Iterations = 1 };
-        var result = TimingModel.ComputeProgress(timing, localTime: 500);
+        var timing = Timing(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000), Iterations = 1 });
+        var result = timing.Compute(500, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.Active);
+        result.Phase.Should().Be(AnimationEffectPhase.Active);
         result.CurrentIteration.Should().Be(0);
         result.Progress.Should().BeApproximately(0.5, 1e-9);
     }
@@ -44,10 +44,10 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Before_phase_fill_none_yields_null_progress()
     {
-        var timing = new EffectTiming { Delay = 200, Duration = 1000, Iterations = 1, Fill = FillMode.None };
-        var result = TimingModel.ComputeProgress(timing, localTime: 100);
+        var timing = Timing(new OptionalEffectTiming { Delay = 200, Duration = new IterationDuration.Milliseconds(1000), Iterations = 1, Fill = FillMode.None });
+        var result = timing.Compute(100, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.Before);
+        result.Phase.Should().Be(AnimationEffectPhase.Before);
         result.Progress.Should().BeNull();
     }
 
@@ -60,10 +60,10 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Before_phase_fill_backwards_yields_progress_zero()
     {
-        var timing = new EffectTiming { Delay = 200, Duration = 1000, Iterations = 1, Fill = FillMode.Backwards };
-        var result = TimingModel.ComputeProgress(timing, localTime: 50);
+        var timing = Timing(new OptionalEffectTiming { Delay = 200, Duration = new IterationDuration.Milliseconds(1000), Iterations = 1, Fill = FillMode.Backwards });
+        var result = timing.Compute(50, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.Before);
+        result.Phase.Should().Be(AnimationEffectPhase.Before);
         result.Progress.Should().BeApproximately(0.0, 1e-9);
     }
 
@@ -79,10 +79,10 @@ public sealed class TimingModelTests
     [SpecFact]
     public void After_phase_fill_forwards_yields_progress_one()
     {
-        var timing = new EffectTiming { Duration = 1000, Iterations = 1, Fill = FillMode.Forwards };
-        var result = TimingModel.ComputeProgress(timing, localTime: 1500);
+        var timing = Timing(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000), Iterations = 1, Fill = FillMode.Forwards });
+        var result = timing.Compute(1500, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.After);
+        result.Phase.Should().Be(AnimationEffectPhase.After);
         result.Progress.Should().BeApproximately(1.0, 1e-9);
     }
 
@@ -93,10 +93,10 @@ public sealed class TimingModelTests
     [SpecFact]
     public void After_phase_fill_none_yields_null_progress()
     {
-        var timing = new EffectTiming { Duration = 1000, Iterations = 1, Fill = FillMode.None };
-        var result = TimingModel.ComputeProgress(timing, localTime: 1500);
+        var timing = Timing(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000), Iterations = 1, Fill = FillMode.None });
+        var result = timing.Compute(1500, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.After);
+        result.Phase.Should().Be(AnimationEffectPhase.After);
         result.Progress.Should().BeNull();
     }
 
@@ -113,10 +113,10 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Direction_reverse_inverts_progress()
     {
-        var timing = new EffectTiming { Duration = 1000, Iterations = 1, Direction = PlaybackDirection.Reverse };
-        var result = TimingModel.ComputeProgress(timing, localTime: 250);
+        var timing = Timing(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000), Iterations = 1, Direction = PlaybackDirection.Reverse });
+        var result = timing.Compute(250, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.Active);
+        result.Phase.Should().Be(AnimationEffectPhase.Active);
         result.Progress.Should().BeApproximately(0.75, 1e-9);
     }
 
@@ -136,15 +136,15 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Alternate_odd_iteration_plays_in_reverse()
     {
-        var timing = new EffectTiming { Duration = 1000, Iterations = 2, Direction = PlaybackDirection.Alternate };
+        var timing = Timing(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000), Iterations = 2, Direction = PlaybackDirection.Alternate });
 
         // Iteration 0: t in [0, 1000) → forward
-        var iter0Result = TimingModel.ComputeProgress(timing, localTime: 250);
+        var iter0Result = timing.Compute(250, playbackRate: 1);
         iter0Result.CurrentIteration.Should().Be(0);
         iter0Result.Progress.Should().BeApproximately(0.25, 1e-9);
 
         // Iteration 1: t in [1000, 2000) → reverse; at t=1250 fraction=0.25 → directed=0.75
-        var iter1Result = TimingModel.ComputeProgress(timing, localTime: 1250);
+        var iter1Result = timing.Compute(1250, playbackRate: 1);
         iter1Result.CurrentIteration.Should().Be(1);
         iter1Result.Progress.Should().BeApproximately(0.75, 1e-9);
     }
@@ -161,10 +161,10 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Two_iterations_currentIteration_advances_after_first_duration()
     {
-        var timing = new EffectTiming { Duration = 1000, Iterations = 2 };
-        var result = TimingModel.ComputeProgress(timing, localTime: 1200);
+        var timing = Timing(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(1000), Iterations = 2 });
+        var result = timing.Compute(1200, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.Active);
+        result.Phase.Should().Be(AnimationEffectPhase.Active);
         result.CurrentIteration.Should().Be(1);
         result.Progress.Should().BeApproximately(0.2, 1e-9);
     }
@@ -182,20 +182,20 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Delay_shifts_active_phase_start()
     {
-        var timing = new EffectTiming { Delay = 300, Duration = 1000, Iterations = 1 };
+        var timing = Timing(new OptionalEffectTiming { Delay = 300, Duration = new IterationDuration.Milliseconds(1000), Iterations = 1 });
 
         // Just before delay: before-phase, no fill → null.
-        var before = TimingModel.ComputeProgress(timing, localTime: 299);
-        before.Phase.Should().Be(AnimationPhase.Before);
+        var before = timing.Compute(299, playbackRate: 1);
+        before.Phase.Should().Be(AnimationEffectPhase.Before);
 
         // Exactly at delay: active-phase, progress 0.
-        var atStart = TimingModel.ComputeProgress(timing, localTime: 300);
-        atStart.Phase.Should().Be(AnimationPhase.Active);
+        var atStart = timing.Compute(300, playbackRate: 1);
+        atStart.Phase.Should().Be(AnimationEffectPhase.Active);
         atStart.Progress.Should().BeApproximately(0.0, 1e-9);
 
         // Midway through active interval: progress 0.5.
-        var mid = TimingModel.ComputeProgress(timing, localTime: 800);
-        mid.Phase.Should().Be(AnimationPhase.Active);
+        var mid = timing.Compute(800, playbackRate: 1);
+        mid.Phase.Should().Be(AnimationEffectPhase.Active);
         mid.Progress.Should().BeApproximately(0.5, 1e-9);
     }
 
@@ -211,10 +211,17 @@ public sealed class TimingModelTests
     [SpecFact]
     public void Infinite_iterations_never_enter_after_phase()
     {
-        var timing = new EffectTiming { Duration = 500, Iterations = double.PositiveInfinity };
-        var result = TimingModel.ComputeProgress(timing, localTime: 1_000_000);
+        var timing = Timing(new OptionalEffectTiming { Duration = new IterationDuration.Milliseconds(500), Iterations = double.PositiveInfinity });
+        var result = timing.Compute(1_000_000, playbackRate: 1);
 
-        result.Phase.Should().Be(AnimationPhase.Active);
+        result.Phase.Should().Be(AnimationEffectPhase.Active);
         result.Progress.Should().NotBeNull();
+    }
+
+    private static EffectTiming Timing(OptionalEffectTiming update)
+    {
+        var timing = EffectTiming.Default.With(update, out var error);
+        error.Should().BeNull();
+        return timing;
     }
 }

@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Animations;
+using Starling.Css.Properties;
+using Starling.Css.Values;
+using Starling.Dom;
+
+namespace Starling.Css.WebAnimations;
+
+/// <summary>
+/// An animation that <c>animation-name</c> created (CSS Animations 2 §4).
+/// Style updates its timing and play state until script takes over a member:
+/// after <c>play()</c> or <c>pause()</c>, <c>animation-play-state</c> no
+/// longer applies; after <c>updateTiming()</c>, the members script set stay;
+/// after <c>setKeyframes()</c>, the <c>@keyframes</c> rule no longer applies.
+/// </summary>
+public sealed class CssAnimation : WebAnimation
+{
+    private bool _playStateFromScript;
+
+    internal CssAnimation(DocumentAnimations home, Element owner, AnimationDeclaration declaration, int nameIndex, Func<string, KeyframesRule?> keyframes)
+        : base(home, effect: null, home.Timeline)
+    {
+        AnimationName = declaration.Name;
+        OwningElement = owner;
+        NameIndex = nameIndex;
+        SetEffect(new CssAnimationEffect(owner, declaration, keyframes));
+        PlayCore(autoRewind: true);
+        TryCompletePendingTask();
+        if (declaration.PlayState == Animations.AnimationPlayState.Paused)
+        {
+            PauseCore();
+            TryCompletePendingTask();
+        }
+    }
+
+    /// <summary>The <c>animation-name</c> that created this animation.</summary>
+    public string AnimationName { get; }
+
+    /// <summary>The element whose style created this animation.</summary>
+    public Element? OwningElement { get; }
+
+    /// <summary>The position of the name in <c>animation-name</c>, which
+    /// orders animations of one element.</summary>
+    public int NameIndex { get; internal set; }
+
+    /// <summary>False when no <c>@keyframes</c> rule has the name and script
+    /// set no keyframes. Such a name creates no running animation.</summary>
+    public bool HasKeyframes => Effect is not CssAnimationEffect effect || effect.HasKeyframes;
+
+    /// <summary>True after script called <c>cancel()</c>. Style does not
+    /// restart the animation while its name stays listed.</summary>
+    public bool CanceledByScript { get; private set; }
+
+    public override void Play()
+    {
+        _playStateFromScript = true;
+        CanceledByScript = false;
+        base.Play();
+    }
+
+    public override void Pause()
+    {
+        _playStateFromScript = true;
+        base.Pause();
+    }
+
+    public override void Reverse()
+    {
+        _playStateFromScript = true;
+        base.Reverse();
+    }
+
+    public override void Cancel()
+    {
+        CanceledByScript = true;
+        base.Cancel();
+    }
+
+    /// <summary>Applies a changed <c>animation-*</c> declaration for the same name.</summary>
+    internal void UpdateFromStyle(AnimationDeclaration declaration)
+    {
+        if (Effect is CssAnimationEffect effect)
+        {
+            effect.UpdateFromStyle(declaration);
+        }
+
+        if (_playStateFromScript || CanceledByScript)
+        {
+            return;
+        }
+
+        var paused = declaration.PlayState == Animations.AnimationPlayState.Paused;
+        if (paused && PlayState != WebAnimations.AnimationPlayState.Paused)
+        {
+            PauseCore();
+            TryCompletePendingTask();
+        }
+        else if (!paused && PlayState == WebAnimations.AnimationPlayState.Paused)
+        {
+            PlayCore(autoRewind: false);
+            TryCompletePendingTask();
+        }
+    }
+
+    /// <summary>Stops the animation because its name left <c>animation-name</c>.</summary>
+    internal void CancelFromStyle() => base.Cancel();
+}
+
+/// <summary>The keyframe effect of a <see cref="CssAnimation"/>: its
+/// keyframes come from the <c>@keyframes</c> rule of the same name, and its
+/// timing from the <c>animation-*</c> properties.</summary>
+internal sealed class CssAnimationEffect : KeyframeEffect
+{
+    private readonly Func<string, KeyframesRule?> _lookup;
+    private readonly HashSet<string> _scriptTiming = new(StringComparer.Ordinal);
+    private AnimationDeclaration _declaration;
+    private bool _scriptKeyframes;
+    private KeyframesRule? _convertedRule;
+    private TimingFunction? _convertedEasing;
+    private IReadOnlyList<EffectKeyframe> _converted = [];
+
+    public CssAnimationEffect(Element target, AnimationDeclaration declaration, Func<string, KeyframesRule?> lookup)
+        : base(target, [], TimingFrom(EffectTiming.Default, declaration, []))
+    {
+        _lookup = lookup;
+        _declaration = declaration;
+    }
+
+    public bool HasKeyframes => _scriptKeyframes || _lookup(_declaration.Name) is not null;
+
+    public override IReadOnlyList<EffectKeyframe> Keyframes
+    {
+        get
+        {
+            if (_scriptKeyframes)
+            {
+                return base.Keyframes;
+            }
+
+            var rule = _lookup(_declaration.Name);
+            if (rule is null)
+            {
+                return [];
+            }
+
+            if (!ReferenceEquals(rule, _convertedRule) || !Equals(_convertedEasing, _declaration.TimingFunction))
+            {
+                _converted = Convert(rule, _declaration.TimingFunction);
+                _convertedRule = rule;
+                _convertedEasing = _declaration.TimingFunction;
+            }
+
+            return _converted;
+        }
+    }
+
+    public override void SetKeyframes(IReadOnlyList<EffectKeyframe> keyframes)
+    {
+        _scriptKeyframes = true;
+        base.SetKeyframes(keyframes);
+    }
+
+    public void UpdateFromStyle(AnimationDeclaration declaration)
+    {
+        _declaration = declaration;
+        SetTiming(TimingFrom(Timing, declaration, _scriptTiming));
+    }
+
+    private protected override void OnScriptTimingUpdate(OptionalEffectTiming update)
+    {
+        Mark(update.Delay is not null, "delay");
+        Mark(update.Duration is not null, "duration");
+        Mark(update.Iterations is not null, "iterations");
+        Mark(update.Direction is not null, "direction");
+        Mark(update.Fill is not null, "fill");
+        Mark(update.EndDelay is not null, "endDelay");
+        Mark(update.IterationStart is not null, "iterationStart");
+        Mark(update.Easing is not null, "easing");
+
+        void Mark(bool set, string member)
+        {
+            if (set)
+            {
+                _scriptTiming.Add(member);
+            }
+        }
+    }
+
+    private static EffectTiming TimingFrom(EffectTiming current, AnimationDeclaration declaration, HashSet<string> fromScript)
+    {
+        var update = new OptionalEffectTiming
+        {
+            Delay = fromScript.Contains("delay") ? null : declaration.DelayMs,
+            Duration = fromScript.Contains("duration") ? null : new IterationDuration.Milliseconds(Math.Max(0, declaration.DurationMs)),
+            Iterations = fromScript.Contains("iterations") ? null : Math.Max(0, double.IsNaN(declaration.IterationCount) ? 1 : declaration.IterationCount),
+            Direction = fromScript.Contains("direction") ? null : declaration.Direction switch
+            {
+                AnimationDirection.Reverse => PlaybackDirection.Reverse,
+                AnimationDirection.Alternate => PlaybackDirection.Alternate,
+                AnimationDirection.AlternateReverse => PlaybackDirection.AlternateReverse,
+                _ => PlaybackDirection.Normal,
+            },
+            Fill = fromScript.Contains("fill") ? null : declaration.FillMode switch
+            {
+                AnimationFillMode.Forwards => FillMode.Forwards,
+                AnimationFillMode.Backwards => FillMode.Backwards,
+                AnimationFillMode.Both => FillMode.Both,
+                _ => FillMode.None,
+            },
+        };
+        var timing = current.With(update, out var error);
+        return error is null ? timing : current;
+    }
+
+    // CSS Animations 2 §4.3: the keyframe timing function applies per
+    // keyframe; a keyframe without its own uses animation-timing-function.
+    private static List<EffectKeyframe> Convert(KeyframesRule rule, TimingFunction animationEasing)
+    {
+        var fallback = Easing.FromTimingFunction(animationEasing);
+        var frames = new List<EffectKeyframe>(rule.Frames.Count);
+        foreach (var frame in rule.Frames)
+        {
+            var properties = new List<KeyframeProperty>(frame.Declarations.Count);
+            foreach (var declaration in frame.Declarations)
+            {
+                if (PropertyRegistry.TryGetPropertyId(declaration.Property, out var id))
+                {
+                    properties.Add(KeyframeProperty.FromValue(id, declaration.Value));
+                }
+            }
+
+            var easing = frame.SegmentTimingFunction is { } segment ? Easing.FromTimingFunction(segment) : fallback;
+            frames.Add(new EffectKeyframe(frame.Offset, frame.Offset, easing, null, properties));
+        }
+
+        return frames;
+    }
+}
+
+/// <summary>An animation that a <c>transition</c> created (CSS Transitions 2 §4).</summary>
+public sealed class CssTransition : WebAnimation
+{
+    internal CssTransition(DocumentAnimations home, Element owner, PropertyId property, CssValue from, CssValue to, double durationMs, double delayMs, TimingFunction easing)
+        : base(home, effect: null, home.Timeline)
+    {
+        OwningElement = owner;
+        Property = property;
+        From = from;
+        To = to;
+        TransitionProperty = PropertyRegistry.Name(property);
+        var timing = EffectTiming.Default.With(new OptionalEffectTiming
+        {
+            Duration = new IterationDuration.Milliseconds(durationMs),
+            Delay = delayMs,
+            Fill = FillMode.Backwards,
+            Easing = Easing.FromTimingFunction(easing),
+        }, out _);
+        SetEffect(new KeyframeEffect(owner,
+        [
+            new EffectKeyframe(null, 0, Easing.Linear, null, [KeyframeProperty.FromValue(property, from)]),
+            new EffectKeyframe(null, 1, Easing.Linear, null, [KeyframeProperty.FromValue(property, to)]),
+        ], timing));
+        PlayCore(autoRewind: true);
+        TryCompletePendingTask();
+    }
+
+    /// <summary>The transitioned property's name.</summary>
+    public string TransitionProperty { get; }
+
+    public PropertyId Property { get; }
+
+    public CssValue From { get; }
+
+    public CssValue To { get; }
+
+    /// <summary>The element whose style change started the transition.</summary>
+    public Element? OwningElement { get; }
+}

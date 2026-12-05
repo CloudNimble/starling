@@ -57,6 +57,12 @@ public interface ILayoutHost
     /// has no computed style.</summary>
     string GetComputedProperty(Element element, string propertyName);
 
+    /// <summary>Computed value of <paramref name="propertyName"/> on
+    /// <paramref name="element"/> before animations and transitions apply,
+    /// formatted as <see cref="GetComputedProperty"/> formats it. Default:
+    /// empty, meaning unknown.</summary>
+    string GetBaseComputedProperty(Element element, string propertyName) => string.Empty;
+
     /// <summary>Computed value of <paramref name="propertyName"/> on the
     /// <paramref name="pseudoElement"/> (<c>"before"</c>, <c>"after"</c> or
     /// <c>"marker"</c>) of <paramref name="element"/>, formatted as

@@ -1,13 +1,13 @@
 using AwesomeAssertions;
+using Starling.Dom;
+
 namespace Starling.Engine.Tests;
 
 /// <summary>
-/// End-to-end coverage for the Web Animations API (<c>element.animate</c>) on
-/// the default Starling JS engine: a page script registers a programmatic
-/// animation, which must flow through the engine's per-document script-animation
-/// store into the live AnimationEngine and be sampled by <see cref="StarlingEngine.RenderFrame"/>
-/// — exactly the path declarative <c>@keyframes</c> use. Frames at different
-/// timestamps must differ while the animation is in flight.
+/// <c>element.animate</c> through <see cref="StarlingEngine.RenderFrame"/>,
+/// which drives the document clock from the host's frame times: frames at
+/// different times differ while the animation runs, and the animation's
+/// promises and events reach script.
 /// </summary>
 [TestClass]
 public class WebAnimationsRenderTests
@@ -41,12 +41,65 @@ public class WebAnimationsRenderTests
 
             f0.Width.Should().Be(f500.Width).And.Be(f999.Width);
 
-            // If element.animate() reached the compositor, the div's background
-            // colour changes over time — the frames must not be byte-identical.
             f0.Rgba.SequenceEqual(f500.Rgba).Should().BeFalse(
                 "element.animate() should change the background between t=0 and t=500ms");
             f500.Rgba.SequenceEqual(f999.Rgba).Should().BeFalse(
                 "element.animate() should change the background between t=500 and t=999ms");
+        }
+        finally
+        {
+            if (File.Exists(fixture))
+            {
+                File.Delete(fixture);
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task Rendered_frames_settle_finished_before_firing_finish()
+    {
+        var fixture = Path.Combine(Path.GetTempPath(), $"starling-waapi-{Guid.NewGuid():N}.html");
+        try
+        {
+            File.WriteAllText(fixture, """
+                <!doctype html><html><head><title>t</title></head><body>
+                <div id="t" style="width:20px;height:20px"></div>
+                <script>
+                var events = [];
+                function note(text) { events.push(text); document.title = events.join(','); }
+                var a = document.getElementById('t').animate({ opacity: [0, 1] }, 100);
+                a.finished.then(() => note('finished'));
+                a.onfinish = e => note('finish@' + e.currentTime);
+                </script></body></html>
+                """);
+
+            var engine = new StarlingEngine();
+            var laid = await engine.LayoutPageAsync(
+                new Uri(fixture).AbsoluteUri,
+                new RenderOptions(new ViewportSize(60, 60), FontSize: 16f),
+                CancellationToken.None);
+            laid.IsOk.Should().BeTrue(laid.IsErr ? laid.Error.Message : "");
+            using var page = laid.Value;
+
+            using (engine.RenderFrame(page, nowMs: 0))
+            {
+            }
+
+            var running = page.Document.Title;
+            using (engine.RenderFrame(page, nowMs: 50))
+            {
+            }
+
+            using (engine.RenderFrame(page, nowMs: 200))
+            {
+            }
+
+            using (engine.RenderFrame(page, nowMs: 250))
+            {
+            }
+
+            running.Should().Be("t");
+            page.Document.Title.Should().Be("finished,finish@100");
         }
         finally
         {

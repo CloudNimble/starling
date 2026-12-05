@@ -123,6 +123,69 @@ public static class Interpolator
     }
 
     /// <summary>
+    /// Combines <paramref name="value"/> with <paramref name="underlying"/> for
+    /// the <c>add</c> composite operation (CSS Values 4 §5.2 "value addition").
+    /// Numbers, percentages, absolute lengths, angles and colors add per
+    /// component. Transform lists concatenate. A pair that has no addition
+    /// returns <paramref name="value"/>, as the <c>replace</c> operation would.
+    /// </summary>
+    public static CssValue Add(PropertyId property, CssValue underlying, CssValue value)
+    {
+        if (property == PropertyId.Transform)
+        {
+            var a = underlying as CssTransform ?? CssTransformParser.Parse(underlying);
+            var b = value as CssTransform ?? CssTransformParser.Parse(value);
+            return new CssTransform([.. a.Functions, .. b.Functions]);
+        }
+
+        return Sum(underlying, value) ?? value;
+    }
+
+    /// <summary>
+    /// Combines <paramref name="value"/> with <paramref name="underlying"/> for
+    /// the <c>accumulate</c> composite operation (CSS Values 4 §5.3). Transform
+    /// lists with matching functions add each argument. Other values add as
+    /// <see cref="Add"/> does.
+    /// </summary>
+    public static CssValue Accumulate(PropertyId property, CssValue underlying, CssValue value)
+    {
+        if (property == PropertyId.Transform)
+        {
+            var a = underlying as CssTransform ?? CssTransformParser.Parse(underlying);
+            var b = value as CssTransform ?? CssTransformParser.Parse(value);
+            if (a.Functions.Count == b.Functions.Count && CanLerpPairwise(a.Functions, b.Functions))
+            {
+                var sum = new List<CssTransformFunction>(a.Functions.Count);
+                for (var i = 0; i < a.Functions.Count; i++)
+                {
+                    sum.Add(AddFunction(a.Functions[i], b.Functions[i]));
+                }
+
+                return new CssTransform(sum);
+            }
+
+            return Add(property, underlying, value);
+        }
+
+        return Sum(underlying, value) ?? value;
+    }
+
+    private static CssValue? Sum(CssValue a, CssValue b) => (a, b) switch
+    {
+        (CssNumber x, CssNumber y) => new CssNumber(x.Value + y.Value),
+        (CssPercentage x, CssPercentage y) => new CssPercentage(x.Value + y.Value),
+        (CssLength x, CssLength y) when x.Unit == y.Unit => new CssLength(x.Value + y.Value, x.Unit),
+        (CssLength x, CssLength y) when TryToPx(x, out var xp) && TryToPx(y, out var yp) => new CssLength(xp + yp, CssLengthUnit.Px),
+        (CssAngle x, CssAngle y) => new CssAngle(x.InDegrees + y.InDegrees, CssAngleUnit.Degrees),
+        (CssColor x, CssColor y) => new CssColor(
+            (byte)Math.Min(255, x.R + y.R),
+            (byte)Math.Min(255, x.G + y.G),
+            (byte)Math.Min(255, x.B + y.B),
+            (byte)Math.Min(255, x.A + y.A)),
+        _ => null,
+    };
+
+    /// <summary>
     /// Returns true when <paramref name="property"/> is animatable per the
     /// CSS property registry. The shortlist mirrors the properties we
     /// currently interpolate; anything else falls back to discrete switch.
@@ -238,6 +301,17 @@ public static class Interpolator
 
         return true;
     }
+
+    // CSS Transforms 2 §16: scale factors accumulate as (a - 1) + (b - 1) + 1.
+    private static CssTransformFunction AddFunction(CssTransformFunction a, CssTransformFunction b) => (a, b) switch
+    {
+        (CssTranslate ta, CssTranslate tb) when ta.X.IsPercent == tb.X.IsPercent && ta.Y.IsPercent == tb.Y.IsPercent =>
+            new CssTranslate(new CssLengthOrPercent(ta.X.Value + tb.X.Value, ta.X.IsPercent), new CssLengthOrPercent(ta.Y.Value + tb.Y.Value, ta.Y.IsPercent)),
+        (CssScale sa, CssScale sb) => new CssScale(sa.X + sb.X - 1, sa.Y + sb.Y - 1),
+        (CssRotate ra, CssRotate rb) => new CssRotate(ra.AngleRadians + rb.AngleRadians),
+        (CssSkew ka, CssSkew kb) => new CssSkew(ka.XRadians + kb.XRadians, ka.YRadians + kb.YRadians),
+        _ => new CssMatrix(a.ToMatrix(0, 0).Multiply(b.ToMatrix(0, 0))),
+    };
 
     private static CssTransformFunction LerpFunction(CssTransformFunction a, CssTransformFunction b, double p)
     {
