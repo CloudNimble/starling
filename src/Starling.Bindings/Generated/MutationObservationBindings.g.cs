@@ -20,6 +20,7 @@ internal static partial class MutationObservationBindings
         }
 
         InstallMutationObserver(realm);
+        InstallMutationRecord(realm);
     }
 
     private static void InstallMutationObserver(JsRealm realm)
@@ -44,6 +45,29 @@ internal static partial class MutationObservationBindings
         });
     }
 
+    private static void InstallMutationRecord(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<MutationRecord>(realm, "MutationRecord", null);
+        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
+            MutationRecordType(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "type"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "target", thisValue =>
+            IdlMarshal.Wrap<Node>(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "target").Target));
+        IdlInterfaces.Getter(realm, prototype, "addedNodes", thisValue =>
+            MutationRecordAddedNodes(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "addedNodes"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "removedNodes", thisValue =>
+            MutationRecordRemovedNodes(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "removedNodes"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "previousSibling", thisValue =>
+            MutationRecordPreviousSibling(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "previousSibling"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "nextSibling", thisValue =>
+            MutationRecordNextSibling(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "nextSibling"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "attributeName", thisValue =>
+            MutationRecordAttributeName(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "attributeName"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "attributeNamespace", thisValue =>
+            MutationRecordAttributeNamespace(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "attributeNamespace"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "oldValue", thisValue =>
+            MutationRecordOldValue(realm, IdlMarshal.Receiver<MutationRecord>(realm, thisValue, "MutationRecord", "oldValue"), thisValue.AsObject));
+    }
+
     internal sealed class MutationCallbackAdapter(JsRealm context, JsValue value) : IdlCallbackFunction(context, value, "MutationCallback")
     {
         internal void InvokeAndReport(JsValue thisValue, JsValue[] @mutations, MutationObserver @observer)
@@ -58,4 +82,20 @@ internal static partial class MutationObservationBindings
     private static partial JsValue MutationObserverTakeRecords(JsRealm realm, MutationObserver self, JsObject wrapper);
 
     private static partial Func<MutationObserver> ConstructMutationObserver(JsRealm realm, MutationCallbackAdapter @callback);
+
+    private static partial JsValue MutationRecordType(JsRealm realm, MutationRecord self, JsObject wrapper);
+
+    private static partial JsValue MutationRecordAddedNodes(JsRealm realm, MutationRecord self, JsObject wrapper);
+
+    private static partial JsValue MutationRecordRemovedNodes(JsRealm realm, MutationRecord self, JsObject wrapper);
+
+    private static partial JsValue MutationRecordPreviousSibling(JsRealm realm, MutationRecord self, JsObject wrapper);
+
+    private static partial JsValue MutationRecordNextSibling(JsRealm realm, MutationRecord self, JsObject wrapper);
+
+    private static partial JsValue MutationRecordAttributeName(JsRealm realm, MutationRecord self, JsObject wrapper);
+
+    private static partial JsValue MutationRecordAttributeNamespace(JsRealm realm, MutationRecord self, JsObject wrapper);
+
+    private static partial JsValue MutationRecordOldValue(JsRealm realm, MutationRecord self, JsObject wrapper);
 }

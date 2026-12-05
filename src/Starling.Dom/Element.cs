@@ -251,6 +251,29 @@ public class Element : Node
 
     public DomTokenList ClassList { get; }
 
+    /// <summary>DOM §4.9 <c>slot</c>: reflects the <c>slot</c> attribute.</summary>
+    public string Slot
+    {
+        get => GetAttribute("slot") ?? string.Empty;
+        set => SetAttribute("slot", value);
+    }
+
+    /// <summary>CSS Shadow Parts §4.3 <c>part</c>: the tokens of the
+    /// <c>part</c> attribute. Every read returns the same list.</summary>
+    public DomTokenList Part => _part ??= TokenListFor("part");
+
+    private DomTokenList? _part;
+
+    /// <summary>DOM §4.2.2.3 <c>assignedSlot</c>: the slot this element is
+    /// assigned to, or null when there is none or its shadow root is closed.</summary>
+    public Element? AssignedSlot => FindOpenSlot(this);
+
+    // DOM §4.2.2.3 "find a slot" with the open flag set.
+    internal static Element? FindOpenSlot(Node slottable) =>
+        slottable.ParentNode is Element { ShadowRoot: { Mode: ShadowRootMode.Open } shadow }
+            ? shadow.AssignedSlot(slottable)
+            : null;
+
     /// <summary>A live <see cref="DomTokenList"/> over an arbitrary reflected
     /// attribute (e.g. <c>rel</c> for <c>relList</c>, <c>sandbox</c>, <c>sizes</c>,
     /// <c>for</c> for an output's <c>htmlFor</c>). Reads/writes the attribute, so

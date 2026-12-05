@@ -48,6 +48,14 @@ internal interface ICustomElementHost
     /// upgrade when a definition exists.</summary>
     void Cloned(Element clone);
 
+    /// <summary>DOM "move" step 22: a custom element moved within its tree.</summary>
+    void Moved(Element element);
+
+    /// <summary>Runs <paramref name="action"/> on a new element queue, so the
+    /// reactions it causes run before it returns, even inside an outer
+    /// [CEReactions] scope.</summary>
+    void RunIsolated(Action action);
+
     /// <summary>True when the definition that applies to the element disables
     /// shadow roots.</summary>
     bool DisablesShadow(Element element);

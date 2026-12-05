@@ -1,21 +1,32 @@
+using System.Text;
+
 namespace Starling.Dom;
 
 public abstract class CharacterData : Node
 {
-    private string _data;
+    // Appends to long data go to a builder, so a parser that appends many
+    // small chunks to one node costs linear time. _data caches the builder's
+    // contents and is null after an append until something reads it.
+    private const int BuilderThreshold = 256;
+    private string? _data;
+    private StringBuilder? _appended;
 
     protected CharacterData(string data)
     {
         _data = data;
     }
 
+    private string Current => _data ??= _appended!.ToString();
+
+    private int CurrentLength => _data?.Length ?? _appended!.Length;
+
     /// <summary>Setting replaces all of the data, so live range boundaries in
     /// this node move to offset 0 even when the value is unchanged.
     /// <a href="https://dom.spec.whatwg.org/#dom-characterdata-data">DOM §4.10</a></summary>
     public string Data
     {
-        get => _data;
-        set => ReplaceDataCore(0, _data.Length, value ?? string.Empty);
+        get => Current;
+        set => ReplaceDataCore(0, CurrentLength, value ?? string.Empty);
     }
 
     public override string? NodeValue
@@ -33,7 +44,7 @@ public abstract class CharacterData : Node
 
     /// <summary>The number of UTF-16 code units in the data.
     /// <a href="https://dom.spec.whatwg.org/#dom-characterdata-length">DOM §4.10</a></summary>
-    public int Length => _data.Length;
+    public int Length => CurrentLength;
 
     /// <summary>
     /// <a href="https://dom.spec.whatwg.org/#concept-cd-substring">Substring data</a>:
@@ -42,19 +53,20 @@ public abstract class CharacterData : Node
     /// </summary>
     public string SubstringData(uint offset, uint count)
     {
-        if (offset > (uint)_data.Length)
+        var length = CurrentLength;
+        if (offset > (uint)length)
         {
             throw DomException.Create("IndexSizeError",
-                $"substringData: offset {offset} is past the data length {_data.Length}.");
+                $"substringData: offset {offset} is past the data length {length}.");
         }
 
-        uint available = (uint)_data.Length - offset;
+        uint available = (uint)length - offset;
         uint take = count > available ? available : count;
-        return _data.Substring((int)offset, (int)take);
+        return Current.Substring((int)offset, (int)take);
     }
 
     /// <summary>Append data to the end. <a href="https://dom.spec.whatwg.org/#dom-characterdata-appenddata">DOM §4.10</a></summary>
-    public void AppendData(string data) => ReplaceData((uint)_data.Length, 0, data);
+    public void AppendData(string data) => ReplaceData((uint)CurrentLength, 0, data);
 
     /// <summary>Insert data at offset. Throws IndexSizeError when offset is past the end.</summary>
     public void InsertData(uint offset, string data) => ReplaceData(offset, 0, data);
@@ -71,27 +83,51 @@ public abstract class CharacterData : Node
     /// </summary>
     public void ReplaceData(uint offset, uint count, string data)
     {
-        if (offset > (uint)_data.Length)
+        var length = CurrentLength;
+        if (offset > (uint)length)
         {
             throw DomException.Create("IndexSizeError",
-                $"replaceData: offset {offset} is past the data length {_data.Length}.");
+                $"replaceData: offset {offset} is past the data length {length}.");
         }
 
-        uint available = (uint)_data.Length - offset;
+        uint available = (uint)length - offset;
         uint remove = count > available ? available : count;
         ReplaceDataCore((int)offset, (int)remove, data ?? string.Empty);
     }
 
     private void ReplaceDataCore(int offset, int count, string data)
     {
-        var oldData = _data;
-        _data = string.Concat(oldData.AsSpan(0, offset), data, oldData.AsSpan(offset + count));
+        var oldLength = CurrentLength;
+        bool changed;
+        Func<string> oldData;
+        if (offset == oldLength && count == 0 && oldLength >= BuilderThreshold)
+        {
+            changed = data.Length > 0;
+            if (changed)
+            {
+                _appended ??= new StringBuilder(_data);
+                _appended.Append(data);
+                _data = null;
+            }
+
+            var appended = _appended;
+            oldData = changed ? () => appended!.ToString(0, oldLength) : () => Current;
+        }
+        else
+        {
+            var old = Current;
+            _data = string.Concat(old.AsSpan(0, offset), data, old.AsSpan(offset + count));
+            _appended = null;
+            changed = !string.Equals(old, _data, StringComparison.Ordinal);
+            oldData = () => old;
+        }
+
         DomRange.OnReplaceData(this, offset, count, data.Length);
 
         // The mutation record is due even when the data is unchanged; layout is not.
-        if (!string.Equals(oldData, _data, StringComparison.Ordinal))
+        if (changed)
         {
-            OwnerDocument?.NoteCharacterDataChange(this, oldData);
+            OwnerDocument?.NoteCharacterDataChange(this, oldLength);
             OnTreeMutated(affectsLayout: ParentNode is null || !NeverRenders(ParentNode));
             OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.TextChanged);
             // HTML §4.2.6: a style element's sheet follows its child text.
@@ -114,6 +150,10 @@ public class Text : CharacterData
     public override NodeKind Kind => NodeKind.Text;
 
     public override string NodeName => "#text";
+
+    /// <summary>DOM §4.2.2.3 <c>assignedSlot</c>: the slot this text is
+    /// assigned to, or null when there is none or its shadow root is closed.</summary>
+    public Element? AssignedSlot => Element.FindOpenSlot(this);
 
     public override string ToString() => $"Text({Data.Length} chars)";
 

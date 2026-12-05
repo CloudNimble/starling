@@ -27,6 +27,12 @@ internal sealed class SessionPage : IDisposable
     {
     }
 
+    /// <summary>A page whose scripts stop when <paramref name="abortToken"/> is canceled.</summary>
+    public SessionPage(CancellationToken abortToken)
+        : this(WindowState.Create(Url), static _ => new CanvasImageState.Pending(), abortToken)
+    {
+    }
+
     /// <summary>A page whose window shares <paramref name="windowState"/>, and so its storage, with other pages.</summary>
     public SessionPage(WindowState windowState)
         : this(windowState, static _ => new CanvasImageState.Pending())
@@ -40,7 +46,7 @@ internal sealed class SessionPage : IDisposable
     {
     }
 
-    private SessionPage(WindowState windowState, Func<Element, CanvasImageState> resolveImage)
+    private SessionPage(WindowState windowState, Func<Element, CanvasImageState> resolveImage, CancellationToken abortToken = default)
     {
         var document = new Document();
         Document = document;
@@ -59,6 +65,7 @@ internal sealed class SessionPage : IDisposable
         {
             WindowState = windowState,
             DevicePixelRatio = 1,
+            AbortToken = abortToken,
             CanvasHost = new CanvasHost(new ImageSharpCanvasRasterizer(webFonts: null), resolveImage)
             {
                 DecodeImage = static bytes =>

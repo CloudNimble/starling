@@ -27,4 +27,8 @@ public sealed class HtmlTemplateElement : Element
     /// <summary>The template's content fragment, created on first access and
     /// owned by a dedicated inert document.</summary>
     public DocumentFragment Content => _content ??= new Document().CreateDocumentFragment();
+
+    /// <summary>HTML §13.2.6.4.4: a declarative shadow root template parses
+    /// its contents into <paramref name="shadowRoot"/>.</summary>
+    internal void UseAsTemplateContents(ShadowRoot shadowRoot) => _content = shadowRoot;
 }

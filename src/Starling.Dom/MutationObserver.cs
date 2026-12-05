@@ -130,7 +130,7 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
         }
     }
 
-    private static void OnCharacterDataChanged(Document doc, Node target, string oldValue)
+    private static void OnCharacterDataChanged(Document doc, Node target, Func<string> oldValue)
     {
         if (LiveStates(doc) is { } states)
         {
@@ -204,13 +204,13 @@ public sealed class MutationObserver(Action<MutationObserver> notify)
         }
     }
 
-    private void MaybeQueueCharacterData(Node target, string oldValue)
+    private void MaybeQueueCharacterData(Node target, Func<string> oldValue)
     {
         foreach (var observation in _observations)
         {
             if (observation.Options.CharacterData != ObservedValue.Ignore && Matches(observation.Target, target, observation.Options.Subtree))
             {
-                Enqueue(new MutationRecord.Data(target, observation.Options.CharacterData == ObservedValue.ChangesWithOldValue ? oldValue : null));
+                Enqueue(new MutationRecord.Data(target, observation.Options.CharacterData == ObservedValue.ChangesWithOldValue ? oldValue() : null));
                 return;
             }
         }

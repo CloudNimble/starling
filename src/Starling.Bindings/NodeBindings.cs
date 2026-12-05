@@ -43,6 +43,8 @@ public static class NodeBindings
         TraversalBindings.Install(realm);
         XPathBindings.Install(realm);
         DomTreeBindings.Install(realm);
+        DomTreeBindings.InstallPart(realm);
+        HtmlAllCollectionBinding.Install(realm);
         HtmlDomBindings.Install(realm);
         PointerCaptureBindings.Install(realm);
         FormCollectionBindings.Install(realm);
@@ -125,25 +127,6 @@ public static class NodeBindings
 
             return JsValue.Undefined;
         }, length: 1);
-
-        // DOM moveBefore(node, child).
-        EventTargetBinding.DefineMethod(realm, nodeProto, "moveBefore", (thisV, args) =>
-        {
-            if (DomWrappers.UnwrapNode(thisV) is { } parent && args.Length > 0 && DomWrappers.UnwrapNode(args[0]) is { } node)
-            {
-                var refNode = args.Length > 1 ? DomWrappers.UnwrapNode(args[1]) : null;
-                try
-                {
-                    parent.MoveBefore(node, refNode);
-                }
-                catch (DomException ex)
-                {
-                    throw IdlMarshal.Translate(realm, ex);
-                }
-            }
-            return JsValue.Undefined;
-        }, length: 2);
-
 
         // ---- CharacterData mixin (DOM §4.9) — exposed on Node.prototype so
         // Text/Comment/CData/ProcessingInstruction inherit them. Methods that

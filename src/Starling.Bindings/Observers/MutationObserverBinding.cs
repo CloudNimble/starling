@@ -18,6 +18,5 @@ public static class MutationObserverBinding
         MutationObservationBindings.Install(realm);
         realm.MutationObserverConstructor = realm.GlobalObject.Get("MutationObserver").AsObject;
         realm.MutationObserverPrototype = IdlInterfaces.ExistingPrototype(realm, "MutationObserver");
-        realm.MutationRecordPrototype ??= new JsObject(realm.ObjectPrototype);
     }
 }
