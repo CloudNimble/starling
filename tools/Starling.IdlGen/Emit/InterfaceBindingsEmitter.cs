@@ -721,6 +721,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private string? DomArgument(IdlType type, int index, string member, int required)
     {
+        if (TrustedSinkConversion(model.ResolveTypedef(type), $"IdlMarshal.Argument(args, {index})") is { } trusted)
+        {
+            return trusted;
+        }
+
         type = Reduce(model.ResolveTypedef(type));
         if (type.ExtendedAttributes.Any(a => a.Name == "LegacyNullToEmptyString") || type.Nullable && type.Name == "unsigned long")
         {
@@ -756,7 +761,13 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             return $"IdlMarshal.ToSharedUint8Array(realm, {value})";
         }
 
-        type = Reduce(model.ResolveTypedef(type));
+        type = model.ResolveTypedef(type);
+        if (TrustedSinkConversion(type, value) is { } trusted)
+        {
+            return trusted;
+        }
+
+        type = Reduce(type);
         if (CallbackConversion(type, value) is { } callback)
         {
             return callback;
@@ -909,10 +920,40 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         };
     }
 
+    // Trusted Types "get trusted type compliant string" with no policy enforced:
+    // a value of an accepted trusted type gives its own data, never a
+    // script-visible toString; any other value is converted as the string member.
+    private string? TrustedSinkConversion(IdlType type, string value)
+    {
+        if (!type.IsUnion)
+        {
+            return null;
+        }
+
+        var members = type.Union.Select(model.ResolveTypedef).SelectMany(m => m.IsUnion ? m.Union : [m]).ToList();
+        var trusted = members.Where(m => TrustedImplementations.ContainsKey(m.Name)).Select(m => m.Name).Distinct().ToList();
+        var others = members.Where(m => !TrustedImplementations.ContainsKey(m.Name)).ToList();
+        if (trusted.Count == 0 || others is not [{ Name: "DOMString" or "USVString", IsUnion: false } text])
+        {
+            return null;
+        }
+
+        string implementation = trusted.Count == 1 ? TrustedImplementations[trusted[0]] : "TrustedValue";
+        string? fallback = Convert(text with { Nullable = text.Nullable || type.Nullable }, value);
+        return fallback is null ? null : $"(IdlInterfaces.Unwrap<{implementation}>({value})?.Data ?? {fallback})";
+    }
+
+    private static readonly Dictionary<string, string> TrustedImplementations = new()
+    {
+        ["TrustedHTML"] = "TrustedHtml",
+        ["TrustedScript"] = "TrustedScript",
+        ["TrustedScriptURL"] = "TrustedScriptUrl",
+    };
+
     // No value converts to an interface that Starling does not implement, so a
     // union loses such a member. A union with one member left is that member.
-    // Trusted Types sinks also drop their trusted member: no policy is enforced,
-    // and string conversion runs the trusted value's stringifier.
+    // Trusted Types sinks also drop their trusted member here, so their
+    // parameter type is the string; TrustedSinkConversion reads trusted data.
     private IdlType Reduce(IdlType type)
     {
         if (!type.IsUnion)

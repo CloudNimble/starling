@@ -108,4 +108,53 @@ public sealed class TrustedTypesTests
 
         page.Log.Should().Equal("eval 2", "empty undefined", "indirect 6", "object true");
     }
+
+    [SpecFact]
+    [Spec("trusted-types", "https://w3c.github.io/trusted-types/dist/spec/#get-trusted-type-compliant-string-algorithm", "4.1.3 Get Trusted Type compliant string")]
+    public void Sinks_read_the_data_of_a_trusted_value_and_not_its_toString()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var policy = trustedTypes.createPolicy('p', {
+                createHTML: function (s) { return s; },
+                createScript: function (s) { return s; },
+                createScriptURL: function (s) { return s; }
+            });
+            var html = policy.createHTML('<b>real</b>');
+            var script = policy.createScript('real script');
+            TrustedHTML.prototype.toString = function () { return '<i>forged</i>'; };
+            TrustedScript.prototype.toString = function () { return 'forged script'; };
+            TrustedScriptURL.prototype.toString = function () { return 'forged url'; };
+
+            var div = document.createElement('div');
+            div.innerHTML = html;
+            log('innerHTML ' + div.innerHTML);
+            div.innerHTML = '';
+            div.insertAdjacentHTML('beforeend', html);
+            log('insertAdjacentHTML ' + div.innerHTML);
+            var range = document.createRange();
+            range.selectNodeContents(div);
+            log('createContextualFragment ' + range.createContextualFragment(html).firstChild.outerHTML);
+            log('DOMParser ' + new DOMParser().parseFromString(html, 'text/html').body.innerHTML);
+            var frame = document.createElement('iframe');
+            frame.srcdoc = html;
+            log('srcdoc ' + frame.getAttribute('srcdoc'));
+            div.setAttribute('data-x', script);
+            log('setAttribute ' + div.getAttribute('data-x'));
+            div.setAttributeNS(null, 'data-y', policy.createScriptURL('real url'));
+            log('setAttributeNS ' + div.getAttribute('data-y'));
+            div.innerHTML = script;
+            log('wrong type ' + div.innerHTML);
+            """);
+
+        page.Log.Should().Equal(
+            "innerHTML <b>real</b>",
+            "insertAdjacentHTML <b>real</b>",
+            "createContextualFragment <b>real</b>",
+            "DOMParser <b>real</b>",
+            "srcdoc <b>real</b>",
+            "setAttribute real script",
+            "setAttributeNS real url",
+            "wrong type forged script");
+    }
 }
