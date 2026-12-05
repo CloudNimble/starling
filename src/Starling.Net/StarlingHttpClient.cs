@@ -150,7 +150,13 @@ public sealed partial class StarlingHttpClient : IDisposable
             var responseStart = Stopwatch.GetTimestamp();
 
             var body = await response.Content.ReadAsByteArrayAsync(requestCts.Token).ConfigureAwait(false);
-            message.Options.TryGetValue(SecureConnector.TimingKey, out var connection);
+            // The pool may serve this request on a freed connection while the
+            // connection it caused is still opening; that one did not carry it.
+            if (message.Options.TryGetValue(SecureConnector.TimingKey, out var connection) && connection.ConnectEnd > responseStart)
+            {
+                connection = null;
+            }
+
             // A new connection opens after the send began; the request starts once it is open.
             var timing = new ResponseTiming(Math.Max(sendStart, connection?.ConnectEnd ?? sendStart), responseStart, Stopwatch.GetTimestamp())
             {

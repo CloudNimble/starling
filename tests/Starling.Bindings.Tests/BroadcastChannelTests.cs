@@ -56,6 +56,24 @@ public sealed class BroadcastChannelTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-postmessage", "9.5 postMessage()")]
+    public void Each_receiver_gets_its_own_copy_of_the_data()
+    {
+        var hub = new BroadcastChannelHub();
+        using var a = new Window("https://a.test/", hub);
+        using var b = new Window("https://a.test/", hub);
+        using var c = new Window("https://a.test/", hub);
+        b.Run("new BroadcastChannel('c').onmessage = function (e) { e.data[0] = 99; log(e.data[0]); };");
+        c.Run("new BroadcastChannel('c').onmessage = function (e) { log(e.data[0] + ':' + (e.data instanceof Uint8Array)); };");
+        a.Run("var bytes = new Uint8Array([7]); new BroadcastChannel('c').postMessage(bytes); bytes[0] = 1;");
+
+        Pump(a, b, c);
+
+        b.Log.Should().Equal("99");
+        c.Log.Should().Equal("7:true");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-close", "9.5 close()")]
     public void A_closed_channel_rejects_posts_and_receives_nothing()
     {
