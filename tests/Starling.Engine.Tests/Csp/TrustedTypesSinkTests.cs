@@ -432,6 +432,50 @@ public sealed class TrustedTypesSinkTests
             ("seen", "trusted-types trusted-types-policy a report,trusted-types trusted-types-policy b enforce,trusted-types trusted-types-policy b report"));
     }
 
+    // Each case lists "type|outcome", where type is what getPropertyType or
+    // getAttributeType reports and outcome is how a plain string assignment ends.
+    [SpecFact]
+    [Spec(Spec, "https://w3c.github.io/trusted-types/dist/spec/#dom-trustedtypepolicyfactory-getattributetype", "2.3.2 TrustedTypePolicyFactory")]
+    public async Task The_reported_type_of_a_property_or_attribute_matches_its_enforcement()
+    {
+        var body = await RunAsync(Require + "; script-src 'unsafe-inline'", """
+            <div id=host></div>
+            <script>
+            var HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg', MATH = 'http://www.w3.org/1998/Math/MathML';
+            var XLINK = 'http://www.w3.org/1999/xlink';
+            var host = document.getElementById('host');
+            function make(ns, tag) { var e = document.createElementNS(ns, tag); host.appendChild(e); return e; }
+            function attempt(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+            var results = [];
+            [[HTML, 'iframe', 'srcdoc'], [HTML, 'script', 'src'], [HTML, 'script', 'text'], [HTML, 'script', 'textContent'],
+             [HTML, 'script', 'innerText'], [HTML, 'div', 'innerHTML'], [HTML, 'div', 'outerHTML'], [SVG, 'g', 'innerHTML'],
+             [HTML, 'div', 'title'], [HTML, 'iframe', 'src'], [HTML, 'div', 'textContent']].forEach(function (c) {
+                var type = trustedTypes.getPropertyType(c[1], c[2], c[0]);
+                var e = make(c[0], c[1]);
+                results.push(c[1] + '.' + c[2] + ':' + type + '|' + attempt(function () { e[c[2]] = 'x'; }));
+            });
+            [[HTML, 'iframe', null, 'srcdoc'], [HTML, 'script', null, 'src'], [SVG, 'script', null, 'href'], [SVG, 'script', XLINK, 'href'],
+             [HTML, 'div', null, 'onclick'], [SVG, 'g', null, 'onclick'], [MATH, 'mi', null, 'onclick'], [HTML, 'div', null, 'title'],
+             [HTML, 'iframe', null, 'src'], [SVG, 'a', null, 'href'], [HTML, 'script', XLINK, 'href'], [HTML, 'div', null, 'onfoo']].forEach(function (c) {
+                var type = trustedTypes.getAttributeType(c[1], c[3], c[0], c[2]);
+                var e = make(c[0], c[1]);
+                results.push(c[1] + '@' + c[3] + ':' + type + '|' + attempt(function () { e.setAttributeNS(c[2], c[3], 'x'); }));
+            });
+            document.body.dataset.out = results.join(',');
+            </script>
+            """);
+
+        body.Should().Equal(("out", string.Join(',',
+            "iframe.srcdoc:TrustedHTML|TypeError", "script.src:TrustedScriptURL|TypeError", "script.text:TrustedScript|TypeError",
+            "script.textContent:TrustedScript|TypeError", "script.innerText:TrustedScript|TypeError", "div.innerHTML:TrustedHTML|TypeError",
+            "div.outerHTML:TrustedHTML|TypeError", "g.innerHTML:TrustedHTML|TypeError", "div.title:null|ok", "iframe.src:null|ok",
+            "div.textContent:null|ok",
+            "iframe@srcdoc:TrustedHTML|TypeError", "script@src:TrustedScriptURL|TypeError", "script@href:TrustedScriptURL|TypeError",
+            "script@href:TrustedScriptURL|TypeError", "div@onclick:TrustedScript|TypeError", "g@onclick:TrustedScript|TypeError",
+            "mi@onclick:TrustedScript|TypeError", "div@title:null|ok", "iframe@src:null|ok", "a@href:null|ok", "script@href:null|ok",
+            "div@onfoo:null|ok")));
+    }
+
     // A page script that tries one assignment and records the error name, whether
     // the element arrived, and the sample of the first violation.
     private static string Probe(string assign, string inserted) => $$"""
