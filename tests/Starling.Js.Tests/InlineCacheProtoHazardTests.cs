@@ -7,9 +7,8 @@ using Starling.Spec;
 namespace Starling.Js.Tests;
 
 /// <summary>
-/// Adversarial tests targeting the one-hop inherited-property READ cache and
-/// the add-new-property WRITE cache introduced with prototype-chain inline
-/// caches. Each test exercises a call site many times so the cache fills,
+/// Adversarial tests targeting the inherited-property READ cache and the
+/// add-new-property WRITE cache. Each test exercises a call site many times so the cache fills,
 /// then tries to trip a stale or wrong cached result.
 /// </summary>
 [TestClass]
@@ -721,9 +720,8 @@ public class InlineCacheProtoHazardTests
     }
 
     [TestMethod]
-    public void Deep_two_hop_chain_read_not_cached_but_correct()
+    public void Deep_two_hop_chain_read_correct()
     {
-        // The IC only caches one hop; two-hop must still work via slow path.
         Eval(@"
             function read(o) { return o.x; }
             var grandProto = { x: 77 };
@@ -1025,7 +1023,7 @@ public class InlineCacheProtoHazardTests
     [TestMethod]
     public void Write_add_cache_proto_change_on_receiver_invalidates_transition()
     {
-        // The add-transition cache checks o.Prototype == ic.Holder. Changing the
+        // The add-transition cache checks o.Prototype == ic.Proto. Changing the
         // receiver's prototype must invalidate the cached transition.
         Eval(@"
             var protoA = {};
@@ -1081,5 +1079,319 @@ public class InlineCacheProtoHazardTests
             for (var i = 0; i < 5; i++) { Object.create(p).x = i; }
             calls;
         ").AsNumber.Should().Be(5);
+    }
+
+    // =========================================================================
+    // 14. Multi-hop chains: the property lives four prototypes above the receiver
+    // =========================================================================
+
+    // `Shaped` puts x and m on a holder that has only data properties. `Dict`
+    // gives the holder an accessor x beside a method m, as a WebIDL interface
+    // prototype has. Both read 1 from x and 'm1' from m() until a test mutates
+    // the chain.
+    private const string Chain = @"
+        function read(o) { return o.x; }
+        function callM(o) { return o.m(); }
+        function build(top) {
+            var c3 = Object.create(top), c2 = Object.create(c3), c1 = Object.create(c2), o = Object.create(c1);
+            o.z = 0;
+            return { top: top, c3: c3, c2: c2, c1: c1, o: o };
+        }
+        function Shaped() { return build({ x: 1, m: function () { return 'm1'; } }); }
+        function Dict() {
+            var top = { m: function () { return 'm1'; } };
+            Object.defineProperty(top, 'x', { get: function () { return 1; }, configurable: true });
+            return build(top);
+        }
+        function warm(o) { var s = ''; for (var i = 0; i < 100; i++) { s = read(o) + callM(o); } return s; }
+        function show(o) {
+            var m;
+            try { m = callM(o); } catch (e) { m = e.constructor.name; }
+            return String(read(o)) + '|' + m;
+        }
+    ";
+
+    private static string EvalChain(string body) => Eval(Chain + body).AsString;
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_warm_read_returns_holder_value(string kind)
+    {
+        EvalChain($"var c = {kind}(); warm(c.o) + '/' + show(c.o);").Should().Be("1m1/1|m1");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_shadow_added_on_receiver_wins(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            Object.defineProperty(c.o, 'x', {{ value: 5, configurable: true }}); c.o.m = function () {{ return 'own'; }};
+            show(c.o);").Should().Be("5|own");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_shadow_added_on_intermediate_prototype_wins(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            Object.defineProperty(c.c2, 'x', {{ value: 7, configurable: true }}); c.c2.m = function () {{ return 'mid'; }};
+            show(c.o);").Should().Be("7|mid");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_shadow_added_on_intermediate_through_a_warm_store_site_wins(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            function put(t) {{ t.m = function () {{ return 'put'; }}; }}
+            for (var i = 0; i < 100; i++) {{ put(Object.create(c.c3)); }}
+            put(c.c2);
+            show(c.o);").Should().Be("1|put");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_accessor_shadow_defined_on_intermediate_wins(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            Object.defineProperty(c.c1, 'x', {{ get: function () {{ return 8; }}, configurable: true }});
+            show(c.o);").Should().Be("8|m1");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_property_added_to_dictionary_mode_intermediate_wins(string kind)
+    {
+        EvalChain($@"var c = {kind}();
+            c.c2.gone = 1; delete c.c2.gone;
+            warm(c.o);
+            Object.defineProperty(c.c2, 'x', {{ value: 7, configurable: true }}); c.c2.m = function () {{ return 'mid'; }};
+            show(c.o);").Should().Be("7|mid");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_property_deleted_from_holder_reads_undefined(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            delete c.top.x; delete c.top.m;
+            show(c.o);").Should().Be("undefined|TypeError");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_method_assigned_on_holder_is_seen(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            c.top.m = function () {{ return 'm2'; }};
+            show(c.o);").Should().Be("1|m2");
+    }
+
+    [TestMethod]
+    public void Multi_hop_getter_replaced_on_holder_is_seen()
+    {
+        EvalChain(@"var c = Dict(); warm(c.o);
+            Object.defineProperty(c.top, 'x', { get: function () { return 2; }, configurable: true });
+            show(c.o);").Should().Be("2|m1");
+    }
+
+    [TestMethod]
+    public void Multi_hop_data_turned_into_accessor_and_back_is_seen()
+    {
+        EvalChain(@"var c = Shaped(); warm(c.o);
+            var seen = [];
+            Object.defineProperty(c.top, 'x', { get: function () { return 2; }, configurable: true });
+            seen.push(show(c.o)); warm(c.o);
+            Object.defineProperty(c.top, 'x', { value: 3, writable: true, configurable: true });
+            seen.push(show(c.o)); warm(c.o);
+            c.top.x = 4;
+            seen.push(show(c.o));
+            seen.join(',');").Should().Be("2|m1,3|m1,4|m1");
+    }
+
+    [TestMethod]
+    public void Multi_hop_accessor_without_getter_reads_undefined_until_one_is_defined()
+    {
+        EvalChain(@"var c = Shaped();
+            Object.defineProperty(c.top, 'x', { set: function (v) { }, configurable: true });
+            var seen = [];
+            warm(c.o); seen.push(show(c.o));
+            Object.defineProperty(c.top, 'x', { get: function () { return 6; } });
+            seen.push(show(c.o));
+            seen.join(',');").Should().Be("undefined|m1,6|m1");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_setPrototypeOf_on_receiver_reads_new_chain(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            Object.setPrototypeOf(c.o, {{ x: 9, m: function () {{ return 'new'; }} }});
+            show(c.o);").Should().Be("9|new");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_setPrototypeOf_on_intermediate_reads_new_chain(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            Object.setPrototypeOf(c.c2, {{ x: 9, m: function () {{ return 'new'; }} }});
+            show(c.o);").Should().Be("9|new");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_setPrototypeOf_null_on_intermediate_reads_undefined(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            Object.setPrototypeOf(c.c3, null);
+            show(c.o);").Should().Be("undefined|TypeError");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_same_receiver_shape_on_two_chains_reads_each_chain(string kind)
+    {
+        EvalChain($@"var a = {kind}(), b = build({{ x: 2, m: function () {{ return 'm2'; }} }});
+            var seen = [];
+            for (var i = 0; i < 50; i++) {{ seen = [show(a.o), show(b.o)]; }}
+            seen.join(',');").Should().Be("1|m1,2|m2");
+    }
+
+    [TestMethod]
+    public void Multi_hop_getter_and_method_receive_the_original_receiver()
+    {
+        EvalChain(@"
+            var top = { m: function () { return this.id; } };
+            Object.defineProperty(top, 'x', { get: function () { return this.id; } });
+            var c1 = Object.create(Object.create(Object.create(top)));
+            var a = Object.create(c1); a.id = 'a';
+            var b = Object.create(c1); b.id = 'b';
+            var s = '';
+            for (var i = 0; i < 50; i++) { s = read(a) + read(b) + callM(a) + callM(b); }
+            s;").Should().Be("abab");
+    }
+
+    [TestMethod]
+    public void Getter_on_Object_prototype_receives_a_primitive_receiver()
+    {
+        EvalChain(@"
+            Object.defineProperty(Object.prototype, 'x', {
+                get: function () { 'use strict'; return typeof this; }, configurable: true
+            });
+            var s = '';
+            for (var i = 0; i < 50; i++) { s = read(5) + '|' + read('str') + '|' + read(true) + '|' + read({}); }
+            delete Object.prototype.x;
+            s;").Should().Be("number|string|boolean|object");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_proxy_spliced_into_a_warm_chain_runs_its_get_trap(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            var traps = 0;
+            Object.setPrototypeOf(c.c2, new Proxy(c.c3, {{
+                get: function (t, k, r) {{ traps++; return k === 'x' ? 42 : Reflect.get(t, k, r); }}
+            }}));
+            show(c.o) + '|' + traps;").Should().Be("42|m1|2");
+    }
+
+    [TestMethod]
+    public void Multi_hop_proxy_in_chain_runs_its_get_trap_on_every_read()
+    {
+        EvalChain(@"var traps = 0;
+            var top = { x: 1 };
+            var proxy = new Proxy(top, { get: function (t, k, r) { traps++; return Reflect.get(t, k, r); } });
+            var o = Object.create(Object.create(Object.create(proxy))); o.z = 0;
+            var sum = 0;
+            for (var i = 0; i < 50; i++) { sum += read(o); }
+            sum + '|' + traps;").Should().Be("50|50");
+    }
+
+    [TestMethod]
+    public void Multi_hop_getter_that_throws_propagates_and_later_reads_recover()
+    {
+        EvalChain(@"var fail = false;
+            var top = {};
+            Object.defineProperty(top, 'x', { get: function () { if (fail) { throw new RangeError('boom'); } return 1; } });
+            var c = build(top);
+            for (var i = 0; i < 100; i++) { read(c.o); }
+            var seen = [];
+            fail = true;
+            try { read(c.o); seen.push('no throw'); } catch (e) { seen.push(e.constructor.name + ':' + e.message); }
+            fail = false;
+            seen.push(read(c.o));
+            seen.join(',');").Should().Be("RangeError:boom,1");
+    }
+
+    [TestMethod]
+    public void Multi_hop_getter_that_shadows_itself_during_its_call_is_replaced_on_the_next_read()
+    {
+        EvalChain(@"var calls = 0;
+            var top = {};
+            var c = build(top);
+            Object.defineProperty(top, 'x', { configurable: true, get: function () {
+                calls++;
+                if (calls === 101) { Object.defineProperty(c.c1, 'x', { value: 'shadow' }); }
+                return 'getter';
+            } });
+            for (var i = 0; i < 100; i++) { read(c.o); }
+            var seen = [read(c.o), read(c.o), read(c.o), calls];
+            seen.join(',');").Should().Be("getter,shadow,shadow,101");
+    }
+
+    [TestMethod]
+    public void Multi_hop_getter_that_relinks_the_chain_during_its_call_is_left_behind()
+    {
+        EvalChain(@"var calls = 0;
+            var top = {};
+            var c = build(top);
+            Object.defineProperty(top, 'x', { configurable: true, get: function () {
+                calls++;
+                if (calls === 101) { Object.setPrototypeOf(c.c2, { x: 'relinked' }); }
+                return 'getter';
+            } });
+            for (var i = 0; i < 100; i++) { read(c.o); }
+            var seen = [read(c.o), read(c.o), calls];
+            seen.join(',');").Should().Be("getter,relinked,101");
+    }
+
+    [TestMethod]
+    public void Multi_hop_getter_that_replaces_itself_during_its_call_is_replaced_on_the_next_read()
+    {
+        EvalChain(@"var top = {};
+            var c = build(top);
+            var swap = false;
+            Object.defineProperty(top, 'x', { configurable: true, get: function () {
+                if (swap) { Object.defineProperty(top, 'x', { configurable: true, get: function () { return 'second'; } }); }
+                return 'first';
+            } });
+            for (var i = 0; i < 100; i++) { read(c.o); }
+            swap = true;
+            [read(c.o), read(c.o)].join(',');").Should().Be("first,second");
+    }
+
+    [TestMethod]
+    [DataRow("Shaped")]
+    [DataRow("Dict")]
+    public void Multi_hop_frozen_holder_still_reads_its_values(string kind)
+    {
+        EvalChain($@"var c = {kind}(); warm(c.o);
+            Object.freeze(c.top);
+            show(c.o);").Should().Be("1|m1");
     }
 }

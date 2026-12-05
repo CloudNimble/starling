@@ -218,6 +218,9 @@ internal sealed class JsDocumentWrapper : JsObject
     {
         _doc = doc;
         _realm = realm;
+
+        // A named element never hides an expando or a prototype property.
+        ExposeOnlyUnshadowedNames();
     }
 
     private static bool NameAccessible(Element e) =>
@@ -410,6 +413,9 @@ internal sealed class JsDatasetObject : JsObject
     public JsDatasetObject(JsObject proto, Element element) : base(proto)
     {
         _element = element;
+
+        // A data-* attribute hides a prototype property of the same name.
+        DisableInlineCache();
     }
 
     // camelCase → data-kebab-case
