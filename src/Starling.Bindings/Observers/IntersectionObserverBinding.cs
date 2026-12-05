@@ -239,25 +239,11 @@ public static class IntersectionObserverBinding
         Data(entry, "target", JsValue.Object(DomWrappers.Wrap(realm, target)));
         Data(entry, "isIntersecting", JsValue.Boolean(intersecting));
         Data(entry, "intersectionRatio", JsValue.Number(ratio));
-        Data(entry, "boundingClientRect", JsValue.Object(BuildRect(realm, bounds)));
-        Data(entry, "intersectionRect", JsValue.Object(BuildRect(realm, inter)));
-        Data(entry, "rootBounds", JsValue.Object(BuildRect(realm, root)));
+        Data(entry, "boundingClientRect", GeometryBindings.WrapReadOnlyRect(realm, bounds));
+        Data(entry, "intersectionRect", GeometryBindings.WrapReadOnlyRect(realm, inter));
+        Data(entry, "rootBounds", GeometryBindings.WrapReadOnlyRect(realm, root));
         Data(entry, "time", JsValue.Number(0));
         return entry;
-    }
-
-    private static JsObject BuildRect(JsRealm realm, LayoutRect r)
-    {
-        var o = new JsObject(realm.ObjectPrototype);
-        Data(o, "x", JsValue.Number(r.X));
-        Data(o, "y", JsValue.Number(r.Y));
-        Data(o, "width", JsValue.Number(r.Width));
-        Data(o, "height", JsValue.Number(r.Height));
-        Data(o, "top", JsValue.Number(r.Top));
-        Data(o, "right", JsValue.Number(r.Right));
-        Data(o, "bottom", JsValue.Number(r.Bottom));
-        Data(o, "left", JsValue.Number(r.Left));
-        return o;
     }
 
     private static void Data(JsObject o, string name, JsValue value)

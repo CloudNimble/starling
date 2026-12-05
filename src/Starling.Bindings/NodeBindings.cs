@@ -42,6 +42,7 @@ public static class NodeBindings
         InstallDocument(realm);
 
         TraversalBindings.Install(realm);
+        XPathBindings.Install(realm);
         DomTreeBindings.Install(realm);
         HtmlDomBindings.Install(realm);
         PointerCaptureBindings.Install(realm);
@@ -852,38 +853,6 @@ public static class NodeBindings
     {
         var fn = parentProto.Get(name);
         return AbstractOperations.Call(realm.ActiveVm, fn, thisV, args);
-    }
-
-    /// <summary>Build a plain DOMRect-shaped JS object from a snapshot rect.
-    /// Spec calls for a real <c>DOMRect</c> prototype; the bag here is
-    /// duck-compatible for the read-only paths every test we care about
-    /// touches (<c>r.width</c>, <c>r.top</c>, etc.).</summary>
-    internal static JsObject BuildDomRect(JsRealm realm, LayoutRect rect)
-    {
-        var o = new JsObject(realm.ObjectPrototype);
-        o.Set("x", JsValue.Number(rect.X));
-        o.Set("y", JsValue.Number(rect.Y));
-        o.Set("width", JsValue.Number(rect.Width));
-        o.Set("height", JsValue.Number(rect.Height));
-        o.Set("top", JsValue.Number(rect.Top));
-        o.Set("right", JsValue.Number(rect.Right));
-        o.Set("bottom", JsValue.Number(rect.Bottom));
-        o.Set("left", JsValue.Number(rect.Left));
-        // CSSOM View §6 — DOMRectReadOnly.toJSON() serializes the members.
-        EventTargetBinding.DefineMethod(realm, o, "toJSON", (_, _) =>
-        {
-            var j = new JsObject(realm.ObjectPrototype);
-            j.Set("x", JsValue.Number(rect.X));
-            j.Set("y", JsValue.Number(rect.Y));
-            j.Set("width", JsValue.Number(rect.Width));
-            j.Set("height", JsValue.Number(rect.Height));
-            j.Set("top", JsValue.Number(rect.Top));
-            j.Set("right", JsValue.Number(rect.Right));
-            j.Set("bottom", JsValue.Number(rect.Bottom));
-            j.Set("left", JsValue.Number(rect.Left));
-            return JsValue.Object(j);
-        }, length: 0);
-        return o;
     }
 
     /// <summary>A minimal CanvasRenderingContext2D supporting the text-metrics

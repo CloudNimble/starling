@@ -1,21 +1,45 @@
 {
   "name": "WindowServices",
-  "interfaces": [],
+  "exotics": [
+    { "interface": "PluginArray", "implementation": "PluginArray", "supportedNames": "SupportedNames" },
+    { "interface": "MimeTypeArray", "implementation": "MimeTypeArray", "supportedNames": "SupportedNames" },
+    { "interface": "Plugin", "implementation": "Plugin", "supportedNames": "SupportedNames" }
+  ],
+  "interfaces": [
+    { "name": "Navigator", "implementation": "WindowNavigator" },
+    { "name": "PluginArray", "implementation": "PluginArray" },
+    { "name": "MimeTypeArray", "implementation": "MimeTypeArray" },
+    { "name": "Plugin", "implementation": "Plugin" },
+    { "name": "MimeType", "implementation": "MimeType" },
+    { "name": "UserActivation", "implementation": "UserActivation" },
+    { "name": "Location", "implementation": "WindowLocation" },
+    { "name": "Screen", "implementation": "Screen" },
+    { "name": "BarProp", "implementation": "BarProp" },
+    { "name": "External", "implementation": "External" },
+    { "name": "VisualViewport", "implementation": "VisualViewport" },
+    { "name": "MediaQueryList", "implementation": "MediaQueryList" },
+    { "name": "MediaQueryListEvent", "implementation": "MediaQueryListEvent" }
+  ],
   "extensions": [{ "interface": "Document", "members": ["cookie"] }],
   "instanceMembers": [
-    { "interface": "Window", "implementation": "WindowViewport", "members": ["scrollX", "scrollY", "pageXOffset", "pageYOffset"] },
+    { "interface": "Window", "implementation": "WindowViewport",
+      "members": ["scrollX", "scrollY", "pageXOffset", "pageYOffset", "screen", "visualViewport", "matchMedia", "moveTo", "moveBy", "resizeTo", "resizeBy", "screenX", "screenLeft", "screenY", "screenTop", "outerWidth", "outerHeight"] },
     { "interface": "Window", "implementation": "DocumentAddress", "members": ["origin", "isSecureContext"] },
-    { "interface": "MediaQueryList", "implementation": "MediaQueryResult", "members": ["matches", "media"] },
-    { "interface": "Navigator", "implementation": "WindowNavigator",
-      "members": ["userAgent", "appName", "appVersion", "platform", "vendor", "language", "languages", "onLine", "cookieEnabled", "javaEnabled", "pdfViewerEnabled", "hardwareConcurrency", "maxTouchPoints"] },
-    { "interface": "Location", "implementation": "WindowLocation",
-      "members": ["protocol", "host", "hostname", "port", "pathname", "search"],
-      "getterOnly": ["protocol", "host", "hostname", "port", "pathname", "search"] },
-    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] },
-    { "interface": "Crypto", "implementation": "WindowCrypto", "members": ["getRandomValues", "randomUUID"] }
+    { "interface": "Window", "implementation": "WindowHost",
+      "members": ["navigator", "clientInformation", "locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar", "status", "close", "closed", "blur", "originAgentCluster", "crossOriginIsolated", "captureEvents", "releaseEvents", "external", "alert", "confirm", "prompt", "print"] },
+    { "interface": "Performance", "implementation": "WindowPerformance", "members": ["timeOrigin", "now"] }
   ],
-  "implementedAs": { "Window.pageXOffset": "ScrollX", "Window.pageYOffset": "ScrollY" },
+  "implementedAs": {
+    "Window.pageXOffset": "ScrollX", "Window.pageYOffset": "ScrollY", "Window.screenLeft": "ScreenX", "Window.screenTop": "ScreenY"
+  },
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["Navigator.languages", "Crypto.getRandomValues"],
-  "notImplemented": []
+  "escapeHatches": [
+    "Navigator.languages", "Window.alert",
+    "MediaQueryList.addListener", "MediaQueryList.removeListener", "MediaQueryListEvent.constructor"
+  ],
+  "notImplemented": [
+    "Navigator.clipboard", "Navigator.preferences", "Navigator.storage", "Navigator.locks",
+    "Navigator.registerProtocolHandler", "Navigator.unregisterProtocolHandler", "Navigator.oscpu", "Navigator.taintEnabled",
+    "VisualViewport.onresize", "VisualViewport.onscroll", "VisualViewport.onscrollend", "MediaQueryList.onchange"
+  ]
 }

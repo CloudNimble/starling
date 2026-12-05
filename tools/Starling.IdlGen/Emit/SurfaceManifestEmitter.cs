@@ -95,6 +95,7 @@ public sealed class SurfaceManifestEmitter(WebIdlModel model, IReadOnlySet<strin
             Type = TypeName(type),
             Nullable = type.Nullable,
             Readonly = attr.Readonly,
+            PutForwards = attr.Readonly ? attr.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards")?.Identifier : null,
             Required = required.Contains($"{interfaceName}.{attr.Name}"),
             Descriptor = new SurfaceDescriptor
             {
@@ -229,6 +230,11 @@ public sealed record SurfaceMember
 
     [JsonPropertyName("readonly")]
     public bool? Readonly { get; init; }
+
+    /// <summary>The member that assignment forwards to, for a readonly
+    /// <c>[PutForwards]</c> attribute. Such an attribute still has a setter.</summary>
+    [JsonPropertyName("putForwards")]
+    public string? PutForwards { get; init; }
 
     [JsonPropertyName("argumentCount")]
     public int? ArgumentCount { get; init; }

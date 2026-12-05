@@ -144,11 +144,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             parent = $"IdlInterfaces.OptionalParent(realm, {parent})";
         }
 
-        var body = new List<string>();
+        var prototypeBody = new List<string>();
+        var unforgeableBody = new List<string>();
         var operations = new HashSet<(string Name, bool Static)>();
         var attributes = new HashSet<(string Name, bool Static)>();
         foreach (var member in iface.Members)
         {
+            // Web IDL §3.7.6: a [LegacyUnforgeable] member is an own property of each instance.
+            var body = member.ExtendedAttributes.Any(a => a.Name == "LegacyUnforgeable") ? unforgeableBody : prototypeBody;
             switch (member)
             {
                 case IdlConstant or IdlConstructor:
@@ -165,6 +168,9 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                         body.Add($"        IdlInterfaces.Operation(realm, prototype, \"toString\", 0, (thisValue, args) =>");
                         body.Add($"            {Wrap(attribute.Type, Receiver(bound.Implementation, bound.Name, "toString") + "." + MemberName(bound.Name, attribute.Name))});");
                     }
+                    break;
+                case IdlOperation { Name: null, Special: IdlSpecialKind.Getter } when group.Exotics?.Any(e => e.Interface == bound.Name && e.IndexedGetter is not null) == true:
+                    // The exotic wrapper supplies the indexed properties.
                     break;
                 case IdlOperation { Name: { } name } operation:
                     if (operations.Add((name, operation.Static)))
@@ -195,13 +201,18 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         if (iface.Members.Any(m => m is IdlOperation { Special: IdlSpecialKind.Getter, Arguments: [{ Type.Name: "unsigned long" }] })
             && !iface.Members.Any(m => m is IdlIterable))
         {
-            body.Add("        IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+            prototypeBody.Add("        IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+        }
+
+        if (unforgeableBody.Count > 0)
+        {
+            prototypeBody.Add($"        IdlInterfaces.RegisterUnforgeable<{bound.Implementation}>(realm, instance => Install{bound.Name}Unforgeable(realm, instance));");
         }
 
         Line();
         Line($"    private static void Install{bound.Name}(JsRealm realm)");
         Line("    {");
-        string assign = body.Count > 0 ? "var prototype = " : "";
+        string assign = prototypeBody.Count > 0 ? "var prototype = " : "";
         // A level 2 fragment can restate the level 1 constructor; identical
         // signatures are one constructor.
         var constructors = iface.Members.OfType<IdlConstructor>()
@@ -245,7 +256,22 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             Line("        });");
         }
 
-        foreach (string line in body)
+        foreach (string line in prototypeBody)
+        {
+            Line(line);
+        }
+
+        Line("    }");
+        if (unforgeableBody.Count == 0)
+        {
+            return;
+        }
+
+        // The members target the new instance; the runtime then makes them non-configurable.
+        Line();
+        Line($"    private static void Install{bound.Name}Unforgeable(JsRealm realm, JsObject prototype)");
+        Line("    {");
+        foreach (string line in unforgeableBody)
         {
             Line(line);
         }
@@ -362,6 +388,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
 
         Record(bound.Name, attribute.Name, BindingKind.Typed);
+        if (attribute.Readonly && attribute.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards") is { } forwards)
+        {
+            // Web IDL §3.7.6: assignment sets the named attribute of the attribute's value.
+            body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            body.Add($"            {getter}, (thisValue, value) => IdlInterfaces.PutForwards(realm, {getter}, \"{forwards.Identifier}\", value));");
+            return;
+        }
+
         if (attribute.Readonly)
         {
             string define = attribute.ExtendedAttributes.Any(a => a.Name == "Replaceable") ? "ReplaceableGetter" : "Getter";
@@ -763,6 +797,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "any" => value,
             "boolean" => $"JsValue.ToBoolean({value})",
             "long" => $"AbstractOperations.ToInt32(realm, {value})",
+            "unsigned short" when type.ExtendedAttributes.Any(a => a.Name == "Clamp") => $"IdlMarshal.ToClampedUnsignedShort(realm, {value})",
             "unsigned short" => $"IdlMarshal.ToUnsignedShort(realm, {value})",
             "unsigned long" => $"IdlMarshal.ToUnsignedLong(realm, {value})",
             "double" => $"IdlMarshal.ToDouble(realm, {value})",
@@ -952,7 +987,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private static int Required(IReadOnlyList<IdlArgument> arguments) => arguments.TakeWhile(a => !a.Optional && !a.Variadic).Count();
 
-    private static string Pascal(string name) => char.ToUpperInvariant(name[0]) + name[1..];
+    // A dashed attribute such as `font-family` maps to the member of its
+    // camel-cased twin, `FontFamily`.
+    private static string Pascal(string name) =>
+        string.Concat(name.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
 
     private void Line(string text = "") => _sb.Append(text).Append('\n');
 }

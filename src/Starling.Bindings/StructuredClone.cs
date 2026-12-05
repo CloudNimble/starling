@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
 using System.Runtime.CompilerServices;
+using Starling.Css.Geometry;
 using Starling.Js.Runtime;
 using Value = Starling.Js.Hosting.SerializedValue;
 
@@ -66,6 +67,12 @@ internal static class StructuredClone
                 JsDataView { IsOutOfBounds: false } d => new Value.DataView((Value.Buffer)Visit(JsValue.Object(d.Buffer)), d.ByteOffset, d.ViewByteLength),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebFile f } => new Value.File(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified),
                 IdlInterfaces.PlatformObject { Implementation: Net.WebBlob b } => new Value.Blob(b.Bytes.ToArray(), b.Type),
+                IdlInterfaces.PlatformObject { Implementation: DomPointReadOnly p } => new Value.Point(p is DomPoint, p.X, p.Y, p.Z, p.W),
+                IdlInterfaces.PlatformObject { Implementation: DomRectReadOnly r } => new Value.Rect(r is DomRect, r.X, r.Y, r.Width, r.Height),
+                IdlInterfaces.PlatformObject { Implementation: DomQuad q } => new Value.Quad(QuadPoint(q.P1), QuadPoint(q.P2), QuadPoint(q.P3), QuadPoint(q.P4)),
+                IdlInterfaces.PlatformObject { Implementation: DomMatrixReadOnly m } => new Value.Matrix(m is DomMatrix, m.Is2D,
+                    m.Is2D ? [m.M11, m.M12, m.M21, m.M22, m.M41, m.M42] : m.ToFloat64Array()),
+                IdlInterfaces.PlatformObject { Implementation: Net.Crypto.WebCryptoKey k } => new Value.CryptoKey(k),
                 _ when obj.GetType() == typeof(JsObject) && !obj.IsErrorExotic && !obj.IsArgumentsExotic
                     && obj.Prototype != realm.DomExceptionPrototype
                     && EventTargetBinding.ResolveHost(value) is null && !EventTargetBinding.TryGetHostEvent(value, out _) => new Value.Object(),
@@ -99,6 +106,9 @@ internal static class StructuredClone
             }
             return copy;
         }
+
+        // Geometry § 7 sub-serialization: a point shared with another value stays shared.
+        Value.Point QuadPoint(DomPoint point) => (Value.Point)Visit(IdlInterfaces.Wrap(realm, point));
     }
 
     public static JsValue Deserialize(JsRealm realm, Value source)
@@ -137,6 +147,8 @@ internal static class StructuredClone
                 Value.DataView d => new JsDataView(realm.DataViewPrototype, (JsArrayBuffer)Visit(d.Backing).AsObject, d.ByteOffset, d.ByteLength, false),
                 Value.Blob b => IdlInterfaces.Wrap(realm, new Net.WebBlob(b.Bytes.ToArray(), b.Type)).AsObject,
                 Value.File f => IdlInterfaces.Wrap(realm, new Net.WebFile(f.Bytes.ToArray(), f.Type, f.Name, f.LastModified)).AsObject,
+                Value.Point or Value.Rect or Value.Quad or Value.Matrix => Geometry(value),
+                Value.CryptoKey k => IdlInterfaces.Wrap(realm, k.Key.Copy()).AsObject,
                 _ => throw new InvalidOperationException(),
             };
             seen.Add(value, obj);
@@ -167,5 +179,23 @@ internal static class StructuredClone
             }
             return JsValue.Object(obj);
         }
+
+        JsObject Geometry(Value value)
+        {
+            GeometryBindings.InstallWindow(realm);
+            object implementation = value switch
+            {
+                Value.Point p => p.Mutable ? new DomPoint(p.X, p.Y, p.Z, p.W) : new DomPointReadOnly(p.X, p.Y, p.Z, p.W),
+                Value.Rect r => r.Mutable ? new DomRect(r.X, r.Y, r.Width, r.Height) : new DomRectReadOnly(r.X, r.Y, r.Width, r.Height),
+                Value.Quad q => DomQuad.FromPoints(QuadPoint(q.P1), QuadPoint(q.P2), QuadPoint(q.P3), QuadPoint(q.P4)),
+                Value.Matrix m when AbstractMatrix.TryFromSequence(m.Elements.ToArray(), out var matrix) =>
+                    m.Mutable ? new DomMatrix(matrix) : new DomMatrixReadOnly(matrix),
+                _ => throw new InvalidOperationException(),
+            };
+            return IdlInterfaces.Wrap(realm, implementation).AsObject;
+        }
+
+        DomPoint QuadPoint(Value.Point point) =>
+            IdlInterfaces.Unwrap<DomPoint>(Visit(point)) ?? throw new InvalidOperationException("A quad point is a DOMPoint.");
     }
 }

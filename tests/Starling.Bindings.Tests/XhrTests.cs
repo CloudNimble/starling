@@ -43,18 +43,18 @@ public sealed class XhrTests
         });
         var env = FetchTests.NewEnv(server.BaseUrl);
         FetchTests.Eval(env.Runtime, $@"
-            globalThis.status = null; globalThis.token = null; globalThis.all = null;
+            globalThis.responseStatus = null; globalThis.token = null; globalThis.all = null;
             var x = new XMLHttpRequest();
             x.open('GET', '{server.BaseUrl}/created');
             x.onload = function() {{
-                globalThis.status = x.status;
+                globalThis.responseStatus = x.status;
                 globalThis.token = x.getResponseHeader('x-token');
                 globalThis.all = x.getAllResponseHeaders();
             }};
             x.send();
         ");
-        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("status").IsNumber);
-        env.Runtime.GetGlobal("status").AsNumber.Should().Be(201);
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("responseStatus").IsNumber);
+        env.Runtime.GetGlobal("responseStatus").AsNumber.Should().Be(201);
         env.Runtime.GetGlobal("token").AsString.Should().Be("abc");
         env.Runtime.GetGlobal("all").AsString.Should().Contain("X-Token: abc");
     }

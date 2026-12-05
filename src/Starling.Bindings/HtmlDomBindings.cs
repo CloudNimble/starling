@@ -257,9 +257,9 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementClientHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(Offsets(realm, self).ClientHeight);
 
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper) =>
-        JsValue.Object(NodeBindings.BuildDomRect(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? rect : default));
+        GeometryBindings.WrapRect(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? rect : default);
     private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper) =>
-        NodeBindings.MakeArray(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? [JsValue.Object(NodeBindings.BuildDomRect(realm, rect))] : []);
+        GeometryBindings.WrapRectList(realm, WindowBinding.LayoutHostForRealm(realm)?.TryGetBoundingClientRect(self, out var rect) == true ? [rect] : []);
 
     private static partial JsValue ElementScrollWidth(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, false));
     private static partial JsValue ElementScrollHeight(JsRealm realm, Element self, JsObject wrapper) => JsValue.Number(ElementScrolling.Size(WindowBinding.LayoutHostForRealm(realm), self, true));

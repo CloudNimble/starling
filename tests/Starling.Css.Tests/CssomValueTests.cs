@@ -16,7 +16,7 @@ public sealed class CssomValueTests
     private static CssomStyleRule FirstRule(string css)
     {
         var sheet = new CssomStyleSheet(CssParser.ParseStyleSheet(css));
-        return (CssomStyleRule)sheet.Rules.First(r => r is not null)!;
+        return sheet.CssRules.Rules.OfType<CssomStyleRule>().First();
     }
 
     [TestMethod]

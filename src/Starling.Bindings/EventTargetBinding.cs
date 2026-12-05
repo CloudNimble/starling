@@ -638,9 +638,9 @@ public static class EventTargetBinding
             return existing;
         }
 
-        if (IdlInterfaces.TryWrap(realm, ev) is { } generated)
+        if (IdlInterfaces.IsBound(realm, ev))
         {
-            return generated;
+            return IdlInterfaces.Wrap(realm, ev).AsObject;
         }
 
         // When the host event is a CustomEvent that originated from JS (and
