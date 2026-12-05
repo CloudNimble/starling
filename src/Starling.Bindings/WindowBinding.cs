@@ -226,6 +226,7 @@ public static class WindowBinding
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, state.History);
         StorageBinding.Install(runtime, state.LocalStorage.ForDocument(state.StorageUrl), state.SessionStorage.ForDocument(state.StorageUrl));
+        BroadcastChannelBinding.Install(runtime, state.BroadcastChannels);
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
@@ -428,6 +429,8 @@ public static class WindowBinding
         ActiveRealms.TryGetValue(doc, out var active) ? active : IFrameBinding.RealmForDocument(realm, doc);
 
     internal static void DeactivateDocument(Document doc) => ActiveRealms.Remove(doc);
+
+    internal static JsRealm? ActiveRealm(Document doc) => ActiveRealms.TryGetValue(doc, out var realm) ? realm : null;
 
     /// <summary>True when the document is the realm's own document or an iframe's
     /// content document — i.e. associated with a browsing context. A document

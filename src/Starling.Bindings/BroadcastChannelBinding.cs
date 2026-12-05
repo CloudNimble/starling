@@ -21,8 +21,7 @@ internal static class BroadcastChannelBinding
 
     private static readonly ConditionalWeakTable<JsRealm, RealmChannels> Realms = new();
 
-    /// <summary>Defines <c>BroadcastChannel</c> in a realm whose session runs
-    /// its task queue.</summary>
+    /// <summary>Defines <c>BroadcastChannel</c> in a window realm.</summary>
     public static void Install(JsRuntime runtime, BroadcastChannelHub hub)
     {
         var realm = runtime.Realm;
@@ -67,38 +66,40 @@ internal static class BroadcastChannelBinding
         Realms.TryGetValue(realm, out var channels) ? channels : throw new InvalidOperationException("BroadcastChannel is not installed.");
 
     // HTML §9.5 "message delivery": a task on the destination's event loop.
-    // Another session may post from its own thread, so the task crosses through
-    // the thread-safe microtask queue.
-    internal static void Deliver(JsRealm realm, StrongBox<BroadcastChannel?> box, SerializedValue message, string origin) =>
-        realm.Microtasks.Enqueue(() =>
+    // A realm that no session pumps runs it as a microtask.
+    internal static void Deliver(JsRealm realm, WindowEventLoop? loop, StrongBox<BroadcastChannel?> box, SerializedValue message, string origin)
+    {
+        void Run()
         {
-            void Run()
+            if (box.Value is not { Closed: false } channel)
             {
-                if (box.Value is not { Closed: false } channel)
-                {
-                    return;
-                }
-
-                var target = WebSocketBinding.Target(realm, channel);
-                JsValue data;
-                try
-                {
-                    data = StructuredClone.Deserialize(realm, message);
-                }
-                catch (JsThrow)
-                {
-                    MessagingBinding.DispatchMessage(realm, target, "messageerror", JsValue.Null, origin, "");
-                    return;
-                }
-
-                MessagingBinding.DispatchMessage(realm, target, "message", data, origin, "");
+                return;
             }
 
-            if (!MessagingBinding.TryQueueTask(realm, Run))
+            var target = WebSocketBinding.Target(realm, channel);
+            JsValue data;
+            try
             {
-                Run();
+                data = StructuredClone.Deserialize(realm, message);
             }
-        });
+            catch (JsThrow)
+            {
+                MessagingBinding.DispatchMessage(realm, target, "messageerror", JsValue.Null, origin, "");
+                return;
+            }
+
+            MessagingBinding.DispatchMessage(realm, target, "message", data, origin, "");
+        }
+
+        if (loop is not null)
+        {
+            loop.Post(Run);
+        }
+        else
+        {
+            realm.Microtasks.Enqueue(Run);
+        }
+    }
 }
 
 internal static partial class BroadcastChannelBindings
@@ -114,7 +115,8 @@ internal static partial class BroadcastChannelBindings
             var origin = WebSocketBinding.DocumentOrigin(realm, WindowBinding.AssociatedDocument(realm));
             object key = origin == "null" ? channels.OpaqueOrigin : origin;
             var box = new StrongBox<BroadcastChannel?>();
-            var channel = channels.Hub.Open(key, origin, name, (message, from) => BroadcastChannelBinding.Deliver(realm, box, message, from));
+            var loop = WindowEventLoop.For(realm);
+            var channel = channels.Hub.Open(key, origin, name, (message, from) => BroadcastChannelBinding.Deliver(realm, loop, box, message, from));
             box.Value = channel;
             channels.Open.Add(channel);
             return channel;

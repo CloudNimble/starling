@@ -75,6 +75,21 @@ public static class IFrameBinding
         Parents.AddOrUpdate(parentRealm, env);
     }
 
+    /// <summary>The realm of the window that contains the frame whose window is
+    /// <paramref name="frameRealm"/>, or null when it is not a live frame window.</summary>
+    internal static JsRealm? ParentWindow(JsRealm frameRealm)
+    {
+        foreach (var (frame, context) in Contexts)
+        {
+            if (context.Runtime is { } runtime && ReferenceEquals(runtime.Realm, frameRealm))
+            {
+                return frame.OwnerDocument is { } document ? WindowBinding.ActiveRealm(document) : null;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>True when <paramref name="e"/> is a frame element (iframe or
     /// frame).</summary>
     public static bool IsFrameElement(Element e) => FrameContext.IsFrameElement(e);
@@ -124,6 +139,11 @@ public static class IFrameBinding
     private static void AssignDocument(BrowsingContext ctx, Document doc, string url)
     {
         WindowBinding.DeactivateDocument(ctx.Document);
+        if (ctx.Runtime is { } replaced)
+        {
+            BroadcastChannelBinding.Shutdown(replaced);
+        }
+
         ctx.Context.Replace(doc, url);
         ctx.Runtime = null;
     }

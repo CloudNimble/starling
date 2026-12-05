@@ -74,6 +74,31 @@ public sealed class BroadcastChannelTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-postmessage", "9.5 postMessage()")]
+    public void A_frame_window_receives_on_its_parents_loop()
+    {
+        var hub = new BroadcastChannelHub();
+        using var a = new Window("https://a.test/", hub);
+        a.Run("""
+            var frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            var child = frame.contentWindow;
+            var sender = new child.BroadcastChannel('c');
+            new child.BroadcastChannel('c').onmessage = function (e) {
+                log('frame got ' + e.data.n + ':' + (e.data instanceof child.Object) + ':' + e.origin);
+            };
+            new BroadcastChannel('c').onmessage = function () { log('top got it'); };
+            sender.postMessage({ n: 1 });
+            log('sent');
+            """);
+
+        Pump(a);
+
+        // The about:blank frame has an opaque origin, so only its own channels match.
+        a.Log.Should().Equal("sent", "frame got 1:true:null");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-close", "9.5 close()")]
     public void A_closed_channel_rejects_posts_and_receives_nothing()
     {

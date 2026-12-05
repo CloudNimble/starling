@@ -116,7 +116,6 @@ internal sealed class StarlingScriptSession : IScriptSession
         TimersBinding.Install(_runtime, _loop);
         AnimationFrameBinding.Install(_runtime, _loop);
         MessagingBinding.Install(_runtime);
-        BroadcastChannelBinding.Install(_runtime, options.WindowState.BroadcastChannels);
         _indexedDb = IndexedDbBinding.Install(_runtime, options.WindowState);
         IdleCallbackBindings.Install(_runtime, _loop);
 

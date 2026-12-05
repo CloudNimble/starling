@@ -255,6 +255,9 @@ internal static class MessagingBinding
         target.DispatchEvent(ev);
     }
 
+    /// <summary>True when a session pumps the realm's task queue.</summary>
+    public static bool HasTaskQueue(JsRealm realm) => States.TryGetValue(realm, out var state) && state.Tasks is not null;
+
     public static bool HasPendingTasks(JsRealm realm) =>
         States.TryGetValue(realm, out var state) && state.Tasks is { Count: > 0 };
 
