@@ -41,6 +41,11 @@ public class JsObject
     /// dictionary mode. Read by the inline cache to validate a cached slot.</summary>
     internal Shape? Shape => _shape;
 
+    /// <summary>The dictionary-mode string-keyed storage, or <c>null</c> in
+    /// fast mode. An object never leaves dictionary mode, so the instance stays
+    /// the object's for life.</summary>
+    internal PropertyMap? DictionaryProperties => _properties;
+
     /// <summary>Read a fast-mode data slot by index. The caller (inline cache)
     /// must have validated <see cref="Shape"/> identity first.</summary>
     internal JsValue ReadSlot(int slot) => _slots[slot];
@@ -148,6 +153,14 @@ public class JsObject
         BumpEpochIfPrototype();
         return true;
     }
+
+    /// <summary>Moves this object to dictionary mode now. For an object whose
+    /// accesses go through <see cref="DictionaryProperties"/> indices.</summary>
+    private protected void UseDictionaryMode() => MigrateToDictionary();
+
+    /// <summary>Makes cached <see cref="DictionaryProperties"/> indices miss.
+    /// For a subclass whose reads stop matching the stored value.</summary>
+    private protected void InvalidateDictionaryIndices() => _properties?.InvalidateIndices();
 
     /// <summary>Attribute flags (Shape.Writable/Enumerable/Configurable) for a
     /// data descriptor.</summary>

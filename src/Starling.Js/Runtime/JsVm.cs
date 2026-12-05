@@ -1224,120 +1224,36 @@ public sealed partial class JsVm
                         }
 
                     // ----- Globals -----
-                    // gap:opcode-fast-path-bypasses-accessors — route global
-                    // reads/writes through AbstractOperations.Get/Set so accessor
-                    // descriptors on the global object (e.g. `location` defined via
-                    // Object.defineProperty with a getter) invoke their getter/setter
-                    // instead of silently returning undefined / overwriting the slot.
                     case Opcode.LoadGlobal:
                         {
                             var idx = ReadU16(code, ref ip);
-                            var name = (string)constants[idx]!;
-                            _lastLoadName = name;
-                            // wp:M3-73 — a free identifier resolves through this frame's
-                            // eval-introduced var store (a var/function a direct eval
-                            // injected) before the global object (spec order: local ->
-                            // upvalue -> var-env -> global).
-                            if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell0))
-                            {
-                                Push(frame, ref stack, ref sp, ref maxSp, evCell0.Value);
-                                break;
-                            }
-                            // §9.1.1.4.1 — the global [[DeclarativeRecord]] shadows
-                            // the global object. A hit that is still in its TDZ
-                            // throws even for the unchecked load (typeof of an
-                            // uninitialized lexical is a ReferenceError).
-                            var realmL = _runtime.Realm;
-                            if (realmL.GlobalLexicals.Count != 0 && realmL.GlobalLexicals.TryGetValue(name, out var lexL))
-                            {
-                                if (!lexL.Initialized)
-                                {
-                                    throw new JsThrow(realmL.NewReferenceError("Cannot access '" + name + "' before initialization"));
-                                }
-                                Push(frame, ref stack, ref sp, ref maxSp, lexL.Value);
-                                break;
-                            }
-                            var globalObj = realmL.GlobalObject;
-                            Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj)));
+                            Push(frame, ref stack, ref sp, ref maxSp, LoadGlobalUnchecked(frame, idx));
                             break;
                         }
                     case Opcode.LoadGlobalChecked:
                         {
-                            // §6.2.5.5 GetValue — reading a free identifier that resolves
-                            // to no binding is an unresolvable Reference and throws a
-                            // ReferenceError. Emitted for all free-identifier reads
-                            // (except the operand of typeof/delete). An embedder — e.g.
-                            // the browser, for graceful degradation of host globals it
-                            // hasn't implemented yet — can suppress the throw via the
-                            // realm's ThrowOnUnresolvedGlobalRead flag / LenientGlobalNames
-                            // allowlist (then the read yields undefined, the old behavior).
                             var idx = ReadU16(code, ref ip);
-                            var name = (string)constants[idx]!;
-                            _lastLoadName = name;
-                            // wp:M3-73 — resolve through the eval-introduced var store
-                            // before the global object (see LoadGlobal).
-                            if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell1))
-                            {
-                                Push(frame, ref stack, ref sp, ref maxSp, evCell1.Value);
-                                break;
-                            }
-                            var realm = _runtime.Realm;
-                            // §9.1.1.4.1 — the global [[DeclarativeRecord]] shadows
-                            // the global object; an uninitialized hit is a TDZ
-                            // ReferenceError.
-                            if (realm.GlobalLexicals.Count != 0 && realm.GlobalLexicals.TryGetValue(name, out var lexC))
-                            {
-                                if (!lexC.Initialized)
-                                {
-                                    throw new JsThrow(realm.NewReferenceError("Cannot access '" + name + "' before initialization"));
-                                }
-                                Push(frame, ref stack, ref sp, ref maxSp, lexC.Value);
-                                break;
-                            }
-                            var globalObj = realm.GlobalObject;
-                            if (!globalObj.Has(name))
-                            {
-                                if (realm.ThrowOnUnresolvedGlobalRead && !realm.LenientGlobalNames.Contains(name))
-                                {
-                                    throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
-                                }
-
-                                Push(frame, ref stack, ref sp, ref maxSp, JsValue.Undefined);
-                                break;
-                            }
-                            Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj)));
+                            Push(frame, ref stack, ref sp, ref maxSp, LoadGlobalChecked(frame, idx));
                             break;
                         }
                     case Opcode.StoreGlobal:
                         {
                             var idx = ReadU16(code, ref ip);
-                            var name = (string)constants[idx]!;
-                            var value = Pop(stack, ref sp);
-                            // wp:M3-73 — an assignment to a free identifier writes through
-                            // this frame's eval-introduced var store when it owns the name
-                            // (a var/function a direct eval injected), before the global
-                            // object. This is how the eval body's own `x = 4` and the
-                            // caller's post-eval writes hit the injected binding.
-                            if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell2))
-                            {
-                                evCell2.Value = value;
-                                break;
-                            }
-                            StoreGlobalEnvironment(frame, name, value);
+                            StoreGlobal(frame, idx, Pop(stack, ref sp));
                             break;
                         }
                     case Opcode.ResolveGlobalReference:
                         {
-                            var name = (string)constants[ReadU16(code, ref ip)]!;
+                            var idx = ReadU16(code, ref ip);
                             // An eval var Reference keeps the binding's cell, which
                             // names its owning store even after a delete.
-                            if (frame.FrameVarStore is { } refVars && refVars.TryGet(name, out var refCell))
+                            if (frame.FrameVarStore is { } refVars && refVars.TryGet((string)constants[idx]!, out var refCell))
                             {
                                 Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(refCell));
                                 break;
                             }
 
-                            var target = _runtime.Realm.GlobalLexicals.ContainsKey(name) || _runtime.Realm.GlobalObject.Has(name)
+                            var target = GlobalEnvironmentHasBinding(frame, idx)
                                 ? GlobalReferenceGlobalEnv
                                 : GlobalReferenceUnresolvable;
                             Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(target));
@@ -1345,7 +1261,7 @@ public sealed partial class JsVm
                         }
                     case Opcode.StoreGlobalReference:
                         {
-                            var name = (string)constants[ReadU16(code, ref ip)]!;
+                            var idx = ReadU16(code, ref ip);
                             var value = Pop(stack, ref sp);
                             var reference = Pop(stack, ref sp);
                             if (reference.IsObject)
@@ -1377,11 +1293,11 @@ public sealed partial class JsVm
                             }
                             else if ((int)reference.AsNumber == GlobalReferenceUnresolvable && frame.FrameStrict)
                             {
-                                throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
+                                throw new JsThrow(_runtime.Realm.NewReferenceError((string)constants[idx]! + " is not defined"));
                             }
                             else
                             {
-                                StoreGlobalEnvironment(frame, name, value);
+                                StoreGlobalEnvironment(frame, idx, value);
                             }
 
                             Push(frame, ref stack, ref sp, ref maxSp, value);
@@ -6505,45 +6421,6 @@ public sealed partial class JsVm
     // right side creates an eval binding.
     private const int GlobalReferenceUnresolvable = 0;
     private const int GlobalReferenceGlobalEnv = 2;
-
-    /// <summary>§9.1.1.4.5 SetMutableBinding on the global Environment Record:
-    /// the declarative part first, then the global object.</summary>
-    private void StoreGlobalEnvironment(CallFrame frame, string name, JsValue value)
-    {
-        // §9.1.1.4 — a global lexical binding shadows the global object for
-        // writes too: TDZ before initialization, and a const (immutable)
-        // binding always rejects with TypeError (global lexicals are strict).
-        var realm = _runtime.Realm;
-        if (realm.GlobalLexicals.Count != 0 && realm.GlobalLexicals.TryGetValue(name, out var lex))
-        {
-            if (!lex.Initialized)
-            {
-                throw new JsThrow(realm.NewReferenceError("Cannot access '" + name + "' before initialization"));
-            }
-            if (!lex.Mutable)
-            {
-                throw new JsThrow(realm.NewTypeError("Assignment to constant variable."));
-            }
-            lex.Value = value;
-            return;
-        }
-
-        var globalObj = realm.GlobalObject;
-        // §9.1.1.2.5 — in strict code, a binding that no longer exists on the
-        // global object (or its prototype chain) is a ReferenceError; no
-        // implicit global is created.
-        if (frame.FrameStrict && !globalObj.Has(name))
-        {
-            throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
-        }
-        // §10.1.9 — a strict assignment that the [[Set]] rejects
-        // (non-writable prop, accessor without setter) throws TypeError.
-        var ok = AbstractOperations.Set(this, globalObj, name, value, JsValue.Object(globalObj));
-        if (!ok && frame.FrameStrict)
-        {
-            throw new JsThrow(realm.NewTypeError("Cannot assign to read-only property '" + name + "'"));
-        }
-    }
 
     /// <summary>B1b-2a — build a class constructor at <c>BuildClass</c>-opcode
     /// dispatch time. Sets up the prototype chain, installs methods/static

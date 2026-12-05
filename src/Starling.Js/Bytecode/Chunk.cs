@@ -188,6 +188,11 @@ public sealed class Chunk
     /// limit) and indexes nothing.</summary>
     internal Runtime.InlineCache[] Caches { get; }
 
+    /// <summary>Per-name global binding caches for the global-name opcodes,
+    /// indexed by the name's constant-pool index. Null until the VM first
+    /// resolves a global name of this chunk.</summary>
+    internal Runtime.GlobalBindingCache?[]? GlobalBindingCaches;
+
     /// <summary>wp:M3-23 — find the nearest recorded source position at or
     /// before <paramref name="ip"/>. The VM's <c>ip</c> at a throw site has
     /// already advanced past the offending opcode's operand bytes, so the

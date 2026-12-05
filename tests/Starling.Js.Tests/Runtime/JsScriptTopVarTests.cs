@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 namespace Starling.Js.Tests.Runtime;
 
 /// <summary>
@@ -135,6 +136,171 @@ public class JsScriptTopVarTests
         Eval("x = 5; var x; x").AsNumber.Should().Be(5);
     }
 
+    // ------------------------------------------- Cached global bindings
+    // Each script reads or writes the binding from the same sites a few times
+    // before it changes, so a cached resolution that misses the change fails.
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-getvalue", "6.2.5.5 GetValue")]
+    [SpecFact]
+    public void Read_after_the_global_is_deleted_throws_until_it_is_recreated()
+    {
+        Eval("""
+            var x = 1, log = [];
+            for (var i = 0; i < 8; i++) {
+                if (i === 3) { delete globalThis.x; }
+                if (i === 6) { x = 'again'; }
+                try { log.push(x); } catch (e) { log.push(e.constructor.name); }
+            }
+            log.join()
+            """).AsString.Should().Be("1,1,1,ReferenceError,ReferenceError,ReferenceError,again,again");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor", "10.1.9.2 OrdinarySetWithOwnDescriptor")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-putvalue", "6.2.5.6 PutValue")]
+    [SpecFact]
+    public void Write_after_the_global_becomes_read_only_throws_in_strict_code_and_is_ignored_in_sloppy_code()
+    {
+        Eval("""
+            var x = 0, log = [];
+            function strictWrite(v) { 'use strict'; x = v; }
+            function strictIncrement() { 'use strict'; x++; }
+            function attempt(f, v) { try { f(v); return 'ok'; } catch (e) { return e.constructor.name; } }
+            for (var i = 0; i < 6; i++) {
+                if (i === 3) { Object.defineProperty(globalThis, 'x', { writable: false }); }
+                log.push(attempt(strictWrite, 10 * i), attempt(strictIncrement));
+                x = 100 + i;
+                log.push(x);
+            }
+            log.join()
+            """).AsString.Should().Be(
+            "ok,ok,100,ok,ok,101,ok,ok,102,TypeError,TypeError,102,TypeError,TypeError,102,TypeError,TypeError,102");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinaryget", "10.1.8.1 OrdinaryGet")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-ordinarysetwithowndescriptor", "10.1.9.2 OrdinarySetWithOwnDescriptor")]
+    [SpecFact]
+    public void Global_redefined_as_an_accessor_calls_its_getter_and_setter_until_it_is_data_again()
+    {
+        Eval("""
+            var x = 1, log = [], calls = 0;
+            for (var i = 0; i < 8; i++) {
+                if (i === 3) {
+                    Object.defineProperty(globalThis, 'x', {
+                        get: function () { calls++; return 'get' + calls; },
+                        set: function (v) { log.push('set' + v); },
+                    });
+                }
+                if (i === 6) { Object.defineProperty(globalThis, 'x', { value: 'data', writable: true }); }
+                log.push(x);
+                x = i;
+            }
+            log.join() + '|' + calls
+            """).AsString.Should().Be("1,0,1,get1,set3,get2,set4,get3,set5,data,6|3");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-globaldeclarationinstantiation", "16.1.7 GlobalDeclarationInstantiation")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-global-environment-records-getbindingvalue-n-s", "9.1.1.4.6 GetBindingValue")]
+    [SpecFact]
+    public void Later_script_let_shadows_a_configurable_global_for_earlier_functions()
+    {
+        var rt = new JsRuntime();
+        RunScript(rt, """
+            globalThis.x = 'property';
+            function readX() { return x; }
+            function writeX(v) { x = v; }
+            var before = [];
+            for (var i = 0; i < 3; i++) { writeX('property' + i); before.push(readX()); }
+            """);
+        RunScript(rt, "let x = 'lexical';");
+        RunScript(rt, """
+            var after = [];
+            for (var j = 0; j < 3; j++) { after.push(readX()); writeX('lexical' + j); }
+            var result = before.join() + '|' + after.join() + '|' + globalThis.x + '|' + x;
+            """);
+
+        rt.GetGlobal("result").AsString.Should().Be(
+            "property0,property1,property2|lexical,lexical0,lexical1|property2|lexical2");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-declarative-environment-records-getbindingvalue-n-s", "9.1.1.1.6 GetBindingValue")]
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-declarative-environment-records-setmutablebinding-n-v-s", "9.1.1.1.5 SetMutableBinding")]
+    [SpecFact]
+    public void Global_lexicals_keep_their_TDZ_and_const_checks_on_repeated_access()
+    {
+        var rt = new JsRuntime();
+        RunScript(rt, """
+            function readY() { return y; }
+            function writeY(v) { y = v; return y; }
+            function writeK(v) { k = v; return k; }
+            function attempt(f, v) { try { return String(f(v)); } catch (e) { return e.constructor.name; } }
+            """);
+        RunScript(rt, """
+            var log = [];
+            for (var i = 0; i < 3; i++) { log.push(attempt(readY), attempt(writeY, i)); }
+            let y = 'ready';
+            const k = 1;
+            for (var i = 0; i < 3; i++) { log.push(attempt(readY), attempt(writeY, i), attempt(writeK, i)); }
+            var result = log.join() + '|' + k;
+            """);
+
+        rt.GetGlobal("result").AsString.Should().Be(
+            "ReferenceError,ReferenceError,ReferenceError,ReferenceError,ReferenceError,ReferenceError,"
+            + "ready,0,TypeError,0,1,TypeError,1,2,TypeError|1");
+    }
+
+    [TestMethod]
+    public void Chunk_run_on_two_runtimes_uses_each_runtime_global_object()
+    {
+        var chunk = JsCompiler.Compile(new JsParser("""
+            var out = '';
+            for (var i = 0; i < 4; i++) { out += marker; }
+            """).ParseProgram());
+        var first = new JsRuntime();
+        first.SetGlobal("marker", JsValue.String("a"));
+        var second = new JsRuntime();
+        second.SetGlobal("marker", JsValue.String("b"));
+
+        new JsVm(first).Run(chunk);
+        new JsVm(second).Run(chunk);
+        first.SetGlobal("marker", JsValue.String("c"));
+        new JsVm(first).Run(chunk);
+
+        first.GetGlobal("out").AsString.Should().Be("cccc");
+        second.GetGlobal("out").AsString.Should().Be("bbbb");
+    }
+
+    [TestMethod]
+    public void Lazy_intrinsic_read_from_a_repeated_site_is_the_installed_constructor()
+    {
+        Eval("""
+            var log = [];
+            for (var i = 0; i < 6; i++) {
+                if (i === 4) { delete globalThis.Map; }
+                log.push(typeof Map === 'function' ? new Map([['k', i]]).get('k') : typeof Map);
+            }
+            log.join()
+            """).AsString.Should().Be("0,1,2,3,undefined,undefined");
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/#sec-evaldeclarationinstantiation", "19.2.1.3 EvalDeclarationInstantiation")]
+    [SpecFact]
+    public void Eval_var_shadows_the_global_for_later_reads_and_writes_in_its_function()
+    {
+        Eval("""
+            var g = 'global';
+            function f() {
+                var log = [];
+                for (var i = 0; i < 6; i++) {
+                    if (i === 3) { eval('var g = "eval"'); }
+                    log.push(g);
+                    g += i;
+                }
+                return log.join();
+            }
+            f() + '|' + g
+            """).AsString.Should().Be("global,global0,global01,eval,eval3,eval34|global012");
+    }
+
     // ----------------------------------------------------- Helpers
 
     private static JsValue Eval(string src)
@@ -143,4 +309,7 @@ public class JsScriptTopVarTests
         var chunk = JsCompiler.CompileForEval(program);
         return new JsVm(new JsRuntime()).Run(chunk);
     }
+
+    private static void RunScript(JsRuntime rt, string src)
+        => new JsVm(rt).Run(JsCompiler.Compile(new JsParser(src).ParseProgram()));
 }
