@@ -74,14 +74,17 @@ public sealed class ScriptEventSource
             : Result<ScriptEventSource, string>.Err($"The URL '{url}' is invalid.");
     }
 
-    /// <summary>Starts fetching the stream. <paramref name="dispatch"/> runs in
-    /// posted tasks and fires the event on the script object.</summary>
-    public void Connect(ScriptTaskHost host, Action<EventSourceEvent> dispatch)
+    /// <summary>Starts fetching the stream. <paramref name="origin"/> is the
+    /// document's serialized origin. <paramref name="dispatch"/> runs in posted
+    /// tasks and fires the event on the script object.</summary>
+    public void Connect(ScriptTaskHost host, string origin, Action<EventSourceEvent> dispatch)
     {
         ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(origin);
         ArgumentNullException.ThrowIfNull(dispatch);
         var token = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, host.Lifetime).Token;
-        _ = Task.Run(() => RunAsync(host, dispatch, token), CancellationToken.None);
+        var firstRequest = host.TrackPending();
+        _ = Task.Run(() => RunAsync(host, origin, firstRequest, dispatch, token), CancellationToken.None);
     }
 
     /// <summary><c>close()</c>: stops the fetch and any reconnection. Tasks
@@ -92,7 +95,7 @@ public sealed class ScriptEventSource
         _closed.Cancel();
     }
 
-    private async Task RunAsync(ScriptTaskHost host, Action<EventSourceEvent> dispatch, CancellationToken ct)
+    private async Task RunAsync(ScriptTaskHost host, string origin, IDisposable firstRequest, Action<EventSourceEvent> dispatch, CancellationToken ct)
     {
         var parser = new EventStreamParser();
         var items = new List<EventStreamItem>();
@@ -102,14 +105,14 @@ public sealed class ScriptEventSource
             while (!ct.IsCancellationRequested)
             {
                 Opened? opened;
-                using (host.TrackPending())
+                using (Interlocked.Exchange(ref firstRequest!, null) ?? host.TrackPending())
                 {
-                    opened = await OpenAsync(host.Client, parser.LastEventId, ct).ConfigureAwait(false);
+                    opened = await OpenAsync(host.Client, origin, parser.LastEventId, ct).ConfigureAwait(false);
                     if (opened is null)
                     {
                         PostReestablish(host, dispatch);
                     }
-                    else if (!opened.IsEventStream)
+                    else if (!opened.Accepted)
                     {
                         await opened.Response.DisposeAsync().ConfigureAwait(false);
                         PostFail(host, dispatch);
@@ -137,6 +140,10 @@ public sealed class ScriptEventSource
         catch (ObjectDisposedException)
         {
             // The page disposed its client during teardown.
+        }
+        finally
+        {
+            Interlocked.Exchange(ref firstRequest!, null)?.Dispose();
         }
     }
 
@@ -214,15 +221,25 @@ public sealed class ScriptEventSource
         dispatch(new EventSourceEvent.Errored());
     });
 
-    private sealed record Opened(HttpStreamResponse Response, string Origin, bool IsEventStream);
+    /// <summary>A response to announce or, when not <paramref name="Accepted"/>,
+    /// to fail the connection on.</summary>
+    private sealed record Opened(HttpStreamResponse Response, string Origin, bool Accepted);
 
-    /// <summary>Fetches the stream and follows redirects. Returns null for a
-    /// network error.</summary>
-    private async Task<Opened?> OpenAsync(StarlingHttpClient client, string lastEventId, CancellationToken ct)
+    /// <summary>Fetches the stream in CORS mode and follows redirects. Returns
+    /// null for a network error. A failed CORS check, a status other than 200
+    /// or another content type gives a response that is not accepted.</summary>
+    /// <remarks>The credentials mode is "include" with <see cref="WithCredentials"/>
+    /// and "same-origin" otherwise, so a cross-origin request without it sends
+    /// and stores no cookies.</remarks>
+    private async Task<Opened?> OpenAsync(StarlingHttpClient client, string documentOrigin, string lastEventId, CancellationToken ct)
     {
         var url = _url;
+        var requestOrigin = documentOrigin;
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
+            var urlOrigin = UrlComponents.Origin(url);
+            var crossOrigin = requestOrigin == "null" || urlOrigin != requestOrigin;
+            var credentials = WithCredentials || !crossOrigin;
             var headers = new HttpHeaders();
             headers.Set("Accept", "text/event-stream");
             if (lastEventId.Length > 0)
@@ -230,24 +247,42 @@ public sealed class ScriptEventSource
                 headers.Set("Last-Event-ID", lastEventId);
             }
 
-            var result = await client.OpenStreamAsync(HttpRequest.Get(url, headers), ct).ConfigureAwait(false);
+            if (crossOrigin)
+            {
+                headers.Set("Origin", requestOrigin);
+            }
+
+            var result = await client.OpenStreamAsync(HttpRequest.Get(url, headers), credentials, ct).ConfigureAwait(false);
             if (result.IsErr)
             {
                 return null;
             }
 
             var response = result.Value;
+            if (crossOrigin && !CorsCheck.Passes(response.Headers, requestOrigin, WithCredentials))
+            {
+                return new Opened(response, urlOrigin, Accepted: false);
+            }
+
             if (response.StatusCode is 301 or 302 or 303 or 307 or 308
                 && response.Headers.Get("Location") is { } location
                 && UrlParser.Parse(location, url) is { IsOk: true } next)
             {
                 await response.DisposeAsync().ConfigureAwait(false);
+
+                // Fetch "HTTP-redirect fetch": a cross-origin hop from a URL
+                // that is not the request's origin taints the origin.
+                if (UrlComponents.Origin(next.Value) != urlOrigin && requestOrigin != urlOrigin)
+                {
+                    requestOrigin = "null";
+                }
+
                 url = next.Value;
                 continue;
             }
 
-            var isEventStream = response.StatusCode == 200 && IsEventStreamType(response.Headers.Get("Content-Type"));
-            return new Opened(response, UrlComponents.Origin(url), isEventStream);
+            var accepted = response.StatusCode == 200 && IsEventStreamType(response.Headers.Get("Content-Type"));
+            return new Opened(response, urlOrigin, accepted);
         }
 
         return null;

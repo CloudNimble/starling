@@ -118,7 +118,10 @@ public sealed class ScriptWebSocket
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(dispatch);
         var socket = new ScriptWebSocket(target, host, dispatch);
-        _ = Task.Run(() => socket.RunAsync(origin), CancellationToken.None);
+        // Count the handshake from the constructor on, so a page that checks
+        // for idle right after creating the socket already sees it.
+        var handshake = host.TrackPending();
+        _ = Task.Run(() => socket.RunAsync(origin, handshake), CancellationToken.None);
         return socket;
     }
 
@@ -191,12 +194,12 @@ public sealed class ScriptWebSocket
         return true;
     }
 
-    private async Task RunAsync(string origin)
+    private async Task RunAsync(string origin, IDisposable handshake)
     {
         var lifetime = _host.Lifetime;
         WebSocketConnection connection;
         using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(lifetime, _abort.Token))
-        using (_host.TrackPending())
+        using (handshake)
         {
             try
             {

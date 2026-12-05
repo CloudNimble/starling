@@ -96,7 +96,7 @@ public sealed class WebSocketTransportTests
         });
         using var client = new StarlingHttpClient(new StarlingHttpClientOptions { RequestTimeout = TimeSpan.FromMilliseconds(300) });
 
-        var result = await client.OpenStreamAsync(HttpRequest.Get(Http(server.Port)), CancellationToken.None);
+        var result = await client.OpenStreamAsync(HttpRequest.Get(Http(server.Port)), includeCredentials: true, CancellationToken.None);
         await using var response = result.Value;
         var buffer = new byte[64];
         var first = await response.Body.ReadAsync(buffer);

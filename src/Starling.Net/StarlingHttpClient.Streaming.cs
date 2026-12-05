@@ -109,7 +109,9 @@ public sealed partial class StarlingHttpClient
     /// request timeout covers only the wait for headers. Redirects are returned,
     /// not followed. The caller disposes the response.
     /// </summary>
-    public async Task<Result<HttpStreamResponse, NetworkError>> OpenStreamAsync(HttpRequest request, CancellationToken ct)
+    /// <remarks>When <paramref name="includeCredentials"/> is false the jar
+    /// neither supplies cookies nor stores the response's cookies.</remarks>
+    public async Task<Result<HttpStreamResponse, NetworkError>> OpenStreamAsync(HttpRequest request, bool includeCredentials, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -135,7 +137,10 @@ public sealed partial class StarlingHttpClient
             request.Headers.Set("User-Agent", _options.UserAgent);
         }
 
-        ApplyRequestCookies(request, url);
+        if (includeCredentials)
+        {
+            ApplyRequestCookies(request, url);
+        }
 
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(_options.RequestTimeout);
@@ -148,7 +153,10 @@ public sealed partial class StarlingHttpClient
             var body = await response.Content.ReadAsStreamAsync(lifetime.Token).ConfigureAwait(false);
             var port = url.Port ?? url.DefaultPort ?? (url.IsHttps ? 443 : 80);
             var head = BuildResponse(response, url, port, []);
-            StoreResponseCookies(head, url);
+            if (includeCredentials)
+            {
+                StoreResponseCookies(head, url);
+            }
             var result = new HttpStreamResponse(head.StatusCode, head.Headers, body, response, message, lifetime);
             return Result<HttpStreamResponse, NetworkError>.Ok(result);
         }
