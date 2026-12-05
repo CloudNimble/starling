@@ -198,6 +198,12 @@ internal static partial class HtmlDomBindings
     }
 
     private static partial JsValue HTMLStyleElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
+
+    private static partial JsValue GetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.GetStyleElementDisabled(self);
+
+    private static partial void SetHTMLStyleElementDisabled(JsRealm realm, Element self, JsObject wrapper, JsValue value) => CssomBinding.SetStyleElementDisabled(self, value);
+
+    private static partial JsValue HTMLElementAccessKeyLabel(JsRealm realm, Element self, JsObject wrapper) => JsValue.String(HtmlAccessKeys.Label(self));
     private static partial JsValue HTMLLinkElementSheet(JsRealm realm, Element self, JsObject wrapper) => CssomBinding.StyleElementSheetAccessor(realm, JsValue.Object(wrapper));
     private static partial JsValue HTMLElementAttributeStyleMap(JsRealm realm, Element self, JsObject wrapper) =>
         IdlInterfaces.Wrap(realm, StylePropertyMapReadOnly.ForInlineStyle(self));

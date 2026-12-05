@@ -23,6 +23,17 @@ public sealed class DomTokenList : IReadOnlyList<string>
         _setValue = setValue;
     }
 
+    /// <summary>The attribute's supported tokens in ASCII lowercase, or null
+    /// when the attribute defines none.</summary>
+    public IReadOnlySet<string>? SupportedTokens { get; init; }
+
+    /// <summary>DOM <c>supports()</c>: whether the lowercased token is supported.
+    /// Throws <see cref="InvalidOperationException"/> when the attribute defines
+    /// no supported tokens.</summary>
+    public bool Supports(string token) => SupportedTokens is { } supported
+        ? supported.Contains(token.ToLowerInvariant())
+        : throw new InvalidOperationException("The attribute defines no supported tokens.");
+
     public int Count => Tokens.Count;
 
     public string this[int index] => Tokens[index];

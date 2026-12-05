@@ -436,11 +436,16 @@ public sealed partial class HtmlTreeBuilder
             _formElement = element;
         }
 
-        // A parser-inserted script runs when its end tag is parsed, never on
-        // connection (HTML §4.12.1.1).
-        if (_dynamic is not null && @namespace == HtmlNs && token.Name == "script")
+        if (@namespace == HtmlNs && token.Name == "script")
         {
-            element.ScriptAlreadyStarted = true;
+            HtmlElementMembers.ClearForceAsync(element);
+
+            // A parser-inserted script runs when its end tag is parsed, never on
+            // connection (HTML §4.12.1.1).
+            if (_dynamic is not null)
+            {
+                element.ScriptAlreadyStarted = true;
+            }
         }
 
         return element;

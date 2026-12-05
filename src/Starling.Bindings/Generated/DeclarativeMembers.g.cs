@@ -990,6 +990,7 @@ internal static class DeclarativeMembersGenerated
             m.Str("alt", "alt");
             m.Autocomplete("autocomplete", "autocomplete");
             m.Bool("defaultChecked", "checked");
+            m.Enumerated("colorSpace", "colorspace", ["limited-srgb", "display-p3"], "limited-srgb", "limited-srgb", "limited-srgb");
             m.Str("dirName", "dirname");
             m.Bool("disabled", "disabled");
             m.ActionUrl("formAction", "formaction");

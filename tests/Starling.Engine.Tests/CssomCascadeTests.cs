@@ -38,6 +38,64 @@ public sealed class CssomCascadeTests
         </script></body></html>
         """;
 
+    [Spec("css-conditional", "https://drafts.csswg.org/css-conditional-3/#dom-cssmediarule-matches", section: "7.2")]
+    [SpecFact]
+    public async Task Media_rule_matches_evaluates_its_media_list_against_the_viewport()
+    {
+        const string Html = """
+            <!doctype html><html><head><style>@media (min-width: 200px) {} @media (max-width: 100px) {} @media {} @media print {}</style></head>
+            <body><p id="out">?</p>
+            <script>
+                var rules = document.styleSheets[0].cssRules;
+                var log = [rules[0].matches, rules[1].matches, rules[2].matches, rules[3].matches].join();
+                rules[1].media.mediaText = 'screen and (max-width: 400px)';
+                log += '|' + rules[1].matches;
+                document.getElementById('out').textContent = log;
+            </script></body></html>
+            """;
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, Html);
+
+        page.Document.GetElementById("out")!.TextContent.Should().Be("true,false,true,false|true");
+    }
+
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics.html#dom-style-disabled", section: "4.2.6")]
+    [Spec("svg", "https://svgwg.org/svg2-draft/styling.html#InterfaceSVGStyleElement", section: "6.3")]
+    [SpecFact]
+    public async Task Style_disabled_turns_the_sheet_off_and_restyles()
+    {
+        const string Html = """
+            <!doctype html><html><head></head><body><div id="d"></div><p id="out">?</p>
+            <script>
+                var log = [];
+                var div = document.getElementById('d');
+                var detached = document.createElement('style');
+                detached.textContent = 'div { color: red; }';
+                detached.disabled = true;
+                log.push(detached.disabled);
+                var style = document.head.appendChild(document.createElement('style'));
+                style.textContent = 'div { color: rgb(0, 128, 0); }';
+                log.push(style.disabled + ' ' + getComputedStyle(div).color);
+                style.disabled = true;
+                log.push(style.disabled + ' ' + style.sheet.disabled + ' ' + getComputedStyle(div).color + ' ' + style.hasAttribute('disabled'));
+                style.sheet.disabled = false;
+                log.push(style.disabled + ' ' + getComputedStyle(div).color);
+                var svg = document.body.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+                var svgStyle = svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'style'));
+                svgStyle.textContent = 'div { color: rgb(0, 0, 255); }';
+                log.push(getComputedStyle(div).color + ' ' + (svgStyle.sheet instanceof CSSStyleSheet));
+                svgStyle.disabled = true;
+                log.push(svgStyle.disabled + ' ' + getComputedStyle(div).color);
+                document.getElementById('out').textContent = log.join('|');
+            </script></body></html>
+            """;
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, Html);
+
+        page.Document.GetElementById("out")!.TextContent.Should().Be(
+            "false|false rgb(0, 128, 0)|true true rgb(0, 0, 0) false|false rgb(0, 128, 0)|rgb(0, 0, 255) true|true rgb(0, 128, 0)");
+    }
+
     [Spec("cssom", "https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets", section: "6.1.4")]
     [SpecFact]
     public async Task Github_constructed_sheet_snippets_run_and_the_adopted_rule_paints()

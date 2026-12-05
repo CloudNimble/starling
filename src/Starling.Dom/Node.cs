@@ -821,6 +821,7 @@ public abstract class Node : EventTarget
             var fragNext = moved[^1].NextSibling;
             (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
                 this, moved, null, fragPrev, fragNext);
+            SlotChangeSignals.ChildrenChanged(this, moved, null);
             foreach (var node in moved)
             {
                 NotifyConnected(node);
@@ -838,6 +839,7 @@ public abstract class Node : EventTarget
         var insertedNext = child.NextSibling;
         (OwnerDocument ?? this as Document)?.ChildListMutated?.Invoke(
             this, new[] { child }, null, insertedPrev, insertedNext);
+        SlotChangeSignals.ChildrenChanged(this, [child], null);
         NotifyConnected(child);
         return child;
     }
@@ -1084,6 +1086,8 @@ public abstract class Node : EventTarget
                 parent, null, new[] { this }, oldPrev, oldNext);
         }
 
+        SlotChangeSignals.ChildrenChanged(parent, null, [this]);
+
         if (frameRemoved is not null)
         {
             NotifyFramesRemoved(frameRemoved);
@@ -1226,6 +1230,8 @@ public abstract class Node : EventTarget
 
         document?.ChildListMutated?.Invoke(oldParent, null, new[] { node }, oldPrevious, oldNext);
         document?.ChildListMutated?.Invoke(this, new[] { node }, null, newPrevious, child);
+        SlotChangeSignals.ChildrenChanged(oldParent, null, [node]);
+        SlotChangeSignals.ChildrenChanged(this, [node], null);
     }
 
     private static void MovingSteps(ICustomElementHost host, Element element)
