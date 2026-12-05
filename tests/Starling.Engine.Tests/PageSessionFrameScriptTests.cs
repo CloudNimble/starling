@@ -135,6 +135,33 @@ public sealed class PageSessionFrameScriptTests
         loaded.Value.Title.Should().Be("8", "the top page is level 0 and eight frames nest below it");
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint", "8.1.7.3")]
+    public async Task An_endless_promise_chain_in_a_frame_lets_load_and_advance_return()
+    {
+        using var origins = await FrameOrigins.StartAsync();
+        origins.OnA("/child.html", """
+            <script>
+            var jobs = 0;
+            setTimeout(function () {
+              (function next() {
+                if (++jobs % 1000 === 0) parent.document.body.setAttribute('data-frames', jobs);
+                Promise.resolve().then(next);
+              })();
+            }, 0);
+            </script>
+            """);
+        var parent = origins.OnA("/parent.html", "<iframe src=\"/child.html\"></iframe>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        (await session.NavigateAsync(parent)).IsOk.Should().BeTrue();
+        var loaded = await FrameCount(session);
+        await session.AdvanceAsync(16);
+
+        loaded.Should().BeGreaterThan(0);
+        (await FrameCount(session)).Should().BeGreaterThan(loaded);
+    }
+
     private static async Task<int> FrameCount(PageSession session)
     {
         return int.Parse((await session.QueryAsync("body"))[0].Html.Split("data-frames=\"")[1].Split('"')[0], System.Globalization.CultureInfo.InvariantCulture);
