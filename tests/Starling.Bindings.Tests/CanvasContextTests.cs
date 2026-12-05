@@ -643,4 +643,48 @@ public sealed class CanvasContextTests
         page.Errors.Should().BeEmpty();
         page.Log.Should().Equal("RangeError|InvalidStateError|InvalidStateError|InvalidStateError|TypeError|TypeError|TypeError|InvalidStateError|InvalidStateError|SecurityError");
     }
+
+    [SpecFact]
+    [Spec("html", Canvas + "#the-offscreencanvas-interface", "4.12.5.3")]
+    public void Offscreen_canvases_draw_transfer_and_encode()
+    {
+        var pixel = DecodedImage.FromBuffer(1, 1, [0, 255, 0, 255]);
+        using var page = new SessionPage(_ => new CanvasImageState.Available(new CanvasImage(pixel, OriginClean: false)));
+        page.Run("""
+            function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+            function px(context, x, y) { var d = context.getImageData(x, y, 1, 1).data; return d[0] + ',' + d[2] + ',' + d[3]; }
+            var oc = new OffscreenCanvas(4, 3);
+            var ctx = oc.getContext('2d');
+            var out = [Object.prototype.toString.call(oc), oc instanceof EventTarget, oc.width + 'x' + oc.height,
+              ctx instanceof OffscreenCanvasRenderingContext2D, ctx.canvas === oc, oc.getContext('2d') === ctx, oc.getContext('webgl'),
+              name(function () { oc.getContext('bogus'); }), name(function () { new OffscreenCanvas(-1, 1); }),
+              name(function () { OffscreenCanvas(1, 1); }), name(function () { new OffscreenCanvasRenderingContext2D(); })];
+            ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 4, 3);
+            out.push(px(ctx, 1, 1));
+            var target = document.createElement('canvas').getContext('2d');
+            target.drawImage(oc, 0, 0);
+            out.push(px(target, 3, 2));
+            var bitmap = oc.transferToImageBitmap();
+            out.push(bitmap.width + 'x' + bitmap.height, px(ctx, 1, 1));
+            target.clearRect(0, 0, 10, 10); target.drawImage(bitmap, 0, 0);
+            out.push(px(target, 0, 0));
+            ctx.fillStyle = 'blue'; ctx.fillRect(0, 0, 1, 1);
+            oc.width = 2;
+            out.push(oc.width, ctx.fillStyle, px(ctx, 0, 0));
+            out.push(name(function () { new OffscreenCanvas(1, 1).transferToImageBitmap(); }));
+            var tainted = new OffscreenCanvas(1, 1), t = tainted.getContext('2d');
+            var img = new Image(); img.src = 'foreign.png';
+            t.drawImage(img, 0, 0);
+            function outcome(p) { return p.then(function (blob) { return blob.type + ':' + (blob.size > 0); }, function (e) { return e.name; }); }
+            Promise.all([outcome(oc.convertToBlob()), outcome(oc.convertToBlob({ type: 'image/jpeg', quality: 0.5 })),
+                         outcome(tainted.convertToBlob()), outcome(new OffscreenCanvas(0, 1).convertToBlob())])
+              .then(function (results) { log(out.concat(results).join('|')); });
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        page.Log.Should().Equal(
+            "[object OffscreenCanvas]|true|4x3|true|true|true||TypeError|TypeError|TypeError|TypeError|255,0,255|255,0,255|4x3|0,0,0|255,0,255"
+            + "|2|#000000|0,0,0|InvalidStateError|image/png:true|image/jpeg:true|SecurityError|IndexSizeError");
+    }
 }

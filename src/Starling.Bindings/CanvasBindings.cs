@@ -125,7 +125,7 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue CanvasRenderingContext2DGetContextAttributes(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper)
+    private static JsValue ContextGetContextAttributes(JsRealm realm, CanvasContext2D self, JsObject wrapper)
     {
         var result = new JsObject(realm.ObjectPrototype);
         result.Set("alpha", JsValue.Boolean(self.Settings.Alpha));
@@ -136,7 +136,7 @@ internal static partial class CanvasBindings
         return JsValue.Object(result);
     }
 
-    private static partial JsValue CanvasRenderingContext2DSetTransform(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextSetTransform(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         if (args.Length >= 6)
         {
@@ -155,10 +155,10 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue GetCanvasRenderingContext2DStrokeStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) =>
+    private static JsValue GetContextStrokeStyle(JsRealm realm, CanvasContext2D self, JsObject wrapper) =>
         StyleValue(realm, self.StrokeStyle);
 
-    private static partial void SetCanvasRenderingContext2DStrokeStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper, JsValue value)
+    private static void SetContextStrokeStyle(JsRealm realm, CanvasContext2D self, JsObject wrapper, JsValue value)
     {
         if (IdlInterfaces.Unwrap<CanvasGradient>(value) is { } gradient)
         {
@@ -174,10 +174,10 @@ internal static partial class CanvasBindings
         }
     }
 
-    private static partial JsValue GetCanvasRenderingContext2DFillStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) =>
+    private static JsValue GetContextFillStyle(JsRealm realm, CanvasContext2D self, JsObject wrapper) =>
         StyleValue(realm, self.FillStyle);
 
-    private static partial void SetCanvasRenderingContext2DFillStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper, JsValue value)
+    private static void SetContextFillStyle(JsRealm realm, CanvasContext2D self, JsObject wrapper, JsValue value)
     {
         if (IdlInterfaces.Unwrap<CanvasGradient>(value) is { } gradient)
         {
@@ -193,7 +193,7 @@ internal static partial class CanvasBindings
         }
     }
 
-    private static partial JsValue CanvasRenderingContext2DCreatePattern(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextCreatePattern(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "CanvasRenderingContext2D", "createPattern");
         var image = ToImageSource(realm, args[0]);
@@ -201,7 +201,7 @@ internal static partial class CanvasBindings
         return IdlInterfaces.Wrap(realm, self.CreatePattern(image, repetition));
     }
 
-    private static partial JsValue CanvasRenderingContext2DFill(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextFill(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         if (IdlInterfaces.Unwrap<Path2D>(IdlMarshal.Argument(args, 0)) is { } path)
         {
@@ -215,7 +215,7 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue CanvasRenderingContext2DStroke(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextStroke(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         if (args.Length == 0)
         {
@@ -229,7 +229,7 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue CanvasRenderingContext2DClip(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextClip(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         if (IdlInterfaces.Unwrap<Path2D>(IdlMarshal.Argument(args, 0)) is { } path)
         {
@@ -243,7 +243,7 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue CanvasRenderingContext2DIsPointInPath(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextIsPointInPath(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "CanvasRenderingContext2D", "isPointInPath");
         if (args.Length >= 3 && IdlInterfaces.Unwrap<Path2D>(args[0]) is { } path)
@@ -254,7 +254,7 @@ internal static partial class CanvasBindings
         return JsValue.Boolean(self.IsPointInPath(Number(realm, args, 0), Number(realm, args, 1), ToFillRule(realm, IdlMarshal.Argument(args, 2))));
     }
 
-    private static partial JsValue CanvasRenderingContext2DIsPointInStroke(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextIsPointInStroke(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 2, "CanvasRenderingContext2D", "isPointInStroke");
         if (args.Length >= 3 && IdlInterfaces.Unwrap<Path2D>(args[0]) is { } path)
@@ -265,7 +265,7 @@ internal static partial class CanvasBindings
         return JsValue.Boolean(self.IsPointInStroke(Number(realm, args, 0), Number(realm, args, 1)));
     }
 
-    private static partial JsValue CanvasRenderingContext2DDrawImage(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextDrawImage(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 3, "CanvasRenderingContext2D", "drawImage");
         var count = Math.Min(args.Length, 9);
@@ -297,7 +297,7 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue CanvasRenderingContext2DCreateImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextCreateImageData(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 1, "CanvasRenderingContext2D", "createImageData");
         if (args.Length == 1)
@@ -311,7 +311,7 @@ internal static partial class CanvasBindings
         return WrapImageData(realm, Translating(realm, () => self.CreateImageData(sw, sh, colorSpace)));
     }
 
-    private static partial JsValue CanvasRenderingContext2DGetImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextGetImageData(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 4, "CanvasRenderingContext2D", "getImageData");
         var sx = EnforceLong(realm, args[0]);
@@ -322,7 +322,7 @@ internal static partial class CanvasBindings
         return WrapImageData(realm, Translating(realm, () => self.GetImageData(sx, sy, sw, sh)));
     }
 
-    private static partial JsValue CanvasRenderingContext2DPutImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextPutImageData(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 3, "CanvasRenderingContext2D", "putImageData");
         var count = Math.Min(args.Length, 7);
@@ -350,7 +350,7 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue CanvasRenderingContext2DSetLineDash(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextSetLineDash(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 1, "CanvasRenderingContext2D", "setLineDash");
         var segments = Sequence(realm, args[0], "setLineDash") ?? throw new JsThrow(realm.NewTypeError(
@@ -359,10 +359,10 @@ internal static partial class CanvasBindings
         return JsValue.Undefined;
     }
 
-    private static partial JsValue CanvasRenderingContext2DGetLineDash(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) =>
+    private static JsValue ContextGetLineDash(JsRealm realm, CanvasContext2D self, JsObject wrapper) =>
         JsValue.Object(new JsArray(realm, [.. self.GetLineDash().Select(JsValue.Number)]));
 
-    private static partial JsValue CanvasRenderingContext2DRoundRect(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args)
+    private static JsValue ContextRoundRect(JsRealm realm, CanvasContext2D self, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 4, "CanvasRenderingContext2D", "roundRect");
         var (x, y, w, h) = (Number(realm, args, 0), Number(realm, args, 1), Number(realm, args, 2), Number(realm, args, 3));
@@ -468,6 +468,122 @@ internal static partial class CanvasBindings
     };
 
     // CanvasImageSource: this engine draws <img> and <canvas> elements.
+    private static partial JsValue CanvasRenderingContext2DGetContextAttributes(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) => ContextGetContextAttributes(realm, self, wrapper);
+    private static partial JsValue OffscreenCanvasRenderingContext2DGetContextAttributes(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsObject wrapper) => ContextGetContextAttributes(realm, self, wrapper);
+    private static partial JsValue CanvasRenderingContext2DSetTransform(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextSetTransform(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DSetTransform(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextSetTransform(realm, self, args);
+    private static partial JsValue GetCanvasRenderingContext2DStrokeStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) => GetContextStrokeStyle(realm, self, wrapper);
+    private static partial JsValue GetOffscreenCanvasRenderingContext2DStrokeStyle(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsObject wrapper) => GetContextStrokeStyle(realm, self, wrapper);
+    private static partial void SetCanvasRenderingContext2DStrokeStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper, JsValue value) => SetContextStrokeStyle(realm, self, wrapper, value);
+    private static partial void SetOffscreenCanvasRenderingContext2DStrokeStyle(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsObject wrapper, JsValue value) => SetContextStrokeStyle(realm, self, wrapper, value);
+    private static partial JsValue GetCanvasRenderingContext2DFillStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) => GetContextFillStyle(realm, self, wrapper);
+    private static partial JsValue GetOffscreenCanvasRenderingContext2DFillStyle(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsObject wrapper) => GetContextFillStyle(realm, self, wrapper);
+    private static partial void SetCanvasRenderingContext2DFillStyle(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper, JsValue value) => SetContextFillStyle(realm, self, wrapper, value);
+    private static partial void SetOffscreenCanvasRenderingContext2DFillStyle(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsObject wrapper, JsValue value) => SetContextFillStyle(realm, self, wrapper, value);
+    private static partial JsValue CanvasRenderingContext2DCreatePattern(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextCreatePattern(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DCreatePattern(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextCreatePattern(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DFill(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextFill(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DFill(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextFill(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DStroke(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextStroke(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DStroke(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextStroke(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DClip(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextClip(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DClip(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextClip(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DIsPointInPath(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextIsPointInPath(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DIsPointInPath(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextIsPointInPath(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DIsPointInStroke(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextIsPointInStroke(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DIsPointInStroke(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextIsPointInStroke(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DDrawImage(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextDrawImage(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DDrawImage(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextDrawImage(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DCreateImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextCreateImageData(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DCreateImageData(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextCreateImageData(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DGetImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextGetImageData(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DGetImageData(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextGetImageData(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DPutImageData(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextPutImageData(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DPutImageData(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextPutImageData(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DSetLineDash(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextSetLineDash(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DSetLineDash(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextSetLineDash(realm, self, args);
+    private static partial JsValue CanvasRenderingContext2DGetLineDash(JsRealm realm, CanvasRenderingContext2D self, JsObject wrapper) => ContextGetLineDash(realm, self, wrapper);
+    private static partial JsValue OffscreenCanvasRenderingContext2DGetLineDash(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsObject wrapper) => ContextGetLineDash(realm, self, wrapper);
+    private static partial JsValue CanvasRenderingContext2DRoundRect(JsRealm realm, CanvasRenderingContext2D self, JsValue[] args) => ContextRoundRect(realm, self, args);
+    private static partial JsValue OffscreenCanvasRenderingContext2DRoundRect(JsRealm realm, OffscreenCanvasRenderingContext2D self, JsValue[] args) => ContextRoundRect(realm, self, args);
+
+    private static partial Func<OffscreenCanvas> ConstructOffscreenCanvas(JsRealm realm, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 2, "OffscreenCanvas", "constructor");
+        var width = EnforceUnsignedLongLong(realm, args[0]);
+        var height = EnforceUnsignedLongLong(realm, args[1]);
+        var host = HostForRealm(realm) ?? throw DomExceptionBinding.Throw(realm, "NotSupportedError", "This window cannot create canvases.");
+        return () => new OffscreenCanvas(host, width, height);
+    }
+
+    private static partial JsValue GetOffscreenCanvasWidth(JsRealm realm, OffscreenCanvas self, JsObject wrapper) => JsValue.Number(self.Width);
+
+    private static partial void SetOffscreenCanvasWidth(JsRealm realm, OffscreenCanvas self, JsObject wrapper, JsValue value) =>
+        self.Width = EnforceUnsignedLongLong(realm, value);
+
+    private static partial JsValue GetOffscreenCanvasHeight(JsRealm realm, OffscreenCanvas self, JsObject wrapper) => JsValue.Number(self.Height);
+
+    private static partial void SetOffscreenCanvasHeight(JsRealm realm, OffscreenCanvas self, JsObject wrapper, JsValue value) =>
+        self.Height = EnforceUnsignedLongLong(realm, value);
+
+    private static partial JsValue OffscreenCanvasGetContext(JsRealm realm, OffscreenCanvas self, JsValue[] args)
+    {
+        IdlMarshal.RequireArguments(realm, args, 1, "OffscreenCanvas", "getContext");
+        var contextId = Enum(realm, args[0], "OffscreenRenderingContextId", "2d", "bitmaprenderer", "webgl", "webgl2", "webgpu") switch
+        {
+            "2d" => OffscreenRenderingContextId.TwoD,
+            "bitmaprenderer" => OffscreenRenderingContextId.Bitmaprenderer,
+            "webgl" => OffscreenRenderingContextId.Webgl,
+            "webgl2" => OffscreenRenderingContextId.Webgl2,
+            _ => OffscreenRenderingContextId.Webgpu,
+        };
+        var settings = contextId == OffscreenRenderingContextId.TwoD ? ToSettings(realm, IdlMarshal.Argument(args, 1)) : CanvasContextSettings.Default;
+        return self.GetContext(contextId, settings) is { } context ? IdlInterfaces.Wrap(realm, context) : JsValue.Null;
+    }
+
+    // HTML §4.12.5.3 convertToBlob. The encoding happens now, and the promise
+    // settles with its outcome.
+    private static partial JsValue OffscreenCanvasConvertToBlob(JsRealm realm, OffscreenCanvas self, JsValue[] args)
+    {
+        try
+        {
+            var dictionary = IdlMarshal.ToDictionary(realm, IdlMarshal.Argument(args, 0), "ImageEncodeOptions");
+            var quality = IdlMarshal.DictionaryMember(realm, dictionary, "quality");
+            double? level = quality.IsUndefined ? null : AbstractOperations.ToNumber(realm, quality);
+            if (level is { } number && !double.IsFinite(number))
+            {
+                throw new JsThrow(realm.NewTypeError("The quality is not a finite number."));
+            }
+
+            var type = IdlMarshal.DictionaryMember(realm, dictionary, "type");
+            var mimeType = type.IsUndefined ? "image/png" : IdlMarshal.ToDomString(realm, type);
+            var (bytes, encodedType) = Translating(realm, () => self.ConvertToBlob(mimeType, level));
+            return FetchBinding.ResolvedPromise(realm, IdlInterfaces.Wrap(realm, new Net.WebBlob(bytes, encodedType)));
+        }
+        catch (JsThrow thrown)
+        {
+            return FetchBinding.RejectedPromise(realm, thrown.Value);
+        }
+    }
+
+    // Web IDL [EnforceRange] unsigned long long.
+    private static long EnforceUnsignedLongLong(JsRealm realm, JsValue value)
+    {
+        var number = AbstractOperations.ToNumber(realm, value);
+        if (!double.IsFinite(number))
+        {
+            throw new JsThrow(realm.NewTypeError("Value is not a finite number."));
+        }
+
+        number = Math.Truncate(number);
+        if (number is < 0 or > OffscreenCanvas.MaxDimension)
+        {
+            throw new JsThrow(realm.NewTypeError("Value is outside the 'unsigned long long' value range."));
+        }
+
+        return (long)number;
+    }
+
     private static CanvasSource ToImageSource(JsRealm realm, JsValue value)
     {
         if (DomWrappers.UnwrapAs<Element>(value) is { Namespace: Element.HtmlNamespace, LocalName: "img" or "canvas" } element)
@@ -480,7 +596,12 @@ internal static partial class CanvasBindings
             return new CanvasSource.BitmapSource(bitmap);
         }
 
-        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement or ImageBitmap)'."));
+        if (IdlInterfaces.Unwrap<OffscreenCanvas>(value) is { } offscreen)
+        {
+            return new CanvasSource.OffscreenSource(offscreen);
+        }
+
+        throw new JsThrow(realm.NewTypeError("The provided value is not of type '(HTMLImageElement or HTMLCanvasElement or ImageBitmap or OffscreenCanvas)'."));
     }
 
     // HTML §8.10 createImageBitmap. The work happens now, and the promise

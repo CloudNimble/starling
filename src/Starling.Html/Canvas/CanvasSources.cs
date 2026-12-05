@@ -20,6 +20,10 @@ public abstract record CanvasSource
     /// <summary>An <c>ImageBitmap</c>.</summary>
     /// <param name="Bitmap">The bitmap.</param>
     public sealed record BitmapSource(ImageBitmap Bitmap) : CanvasSource;
+
+    /// <summary>An <c>OffscreenCanvas</c>.</summary>
+    /// <param name="Canvas">The canvas.</param>
+    public sealed record OffscreenSource(OffscreenCanvas Canvas) : CanvasSource;
 }
 
 /// <summary>Resolves image arguments to pixels.</summary>
@@ -31,7 +35,7 @@ public static class CanvasSources
     /// <summary>
     /// HTML §4.12.5.1.15 "check the usability of the image argument". Throws
     /// <c>InvalidStateError</c> for a broken image, a canvas without pixels or
-    /// a closed bitmap. Gives null for an image that is not yet decoded, has
+    /// a closed bitmap or an offscreen canvas without pixels. Gives null for an image that is not yet decoded, has
     /// no area or is too large to draw.
     /// </summary>
     public static CanvasImage? Resolve(CanvasSource source, CanvasHost host)
@@ -42,6 +46,7 @@ public static class CanvasSources
         {
             CanvasSource.BitmapSource { Bitmap.Image: { } image } => image,
             CanvasSource.BitmapSource => throw DomException.Create("InvalidStateError", "The ImageBitmap is closed."),
+            CanvasSource.OffscreenSource { Canvas: var canvas } => canvas.AsSource(),
             CanvasSource.ElementSource { Element: var element } when CanvasElements.IsCanvas(element) => ResolveCanvas(element),
             CanvasSource.ElementSource { Element: var element } => ResolveImage(element, host),
             _ => throw new ArgumentOutOfRangeException(nameof(source)),

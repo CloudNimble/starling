@@ -49,6 +49,9 @@ public sealed class ImageBitmap
     /// <summary>The height in pixels, 0 once closed.</summary>
     public int Height => _image?.Image.IntrinsicHeight ?? 0;
 
+    /// <summary>A bitmap that owns <paramref name="image"/> as it is.</summary>
+    internal static ImageBitmap Wrap(CanvasImage image) => new(image);
+
     /// <summary>The pixels, or null once closed.</summary>
     internal CanvasImage? Image => _image;
 
