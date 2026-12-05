@@ -164,6 +164,9 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
                         body.Add($"            {Wrap(attribute.Type, Receiver(bound.Implementation, bound.Name, "toString") + "." + MemberName(bound.Name, attribute.Name))});");
                     }
                     break;
+                case IdlOperation { Name: null, Special: IdlSpecialKind.Getter } when group.Exotics?.Any(e => e.Interface == bound.Name && e.IndexedGetter is not null) == true:
+                    // The exotic wrapper supplies the indexed properties.
+                    break;
                 case IdlOperation { Name: { } name } operation:
                     if (operations.Add((name, operation.Static)))
                     {
@@ -376,6 +379,14 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         }
 
         Record(bound.Name, attribute.Name, BindingKind.Typed);
+        if (attribute.Readonly && attribute.ExtendedAttributes.FirstOrDefault(a => a.Name == "PutForwards") is { } forwards)
+        {
+            // Web IDL §3.7.6: assignment sets the named attribute of the attribute's value.
+            body.Add($"        IdlInterfaces.Accessor(realm, prototype, \"{attribute.Name}\", thisValue =>");
+            body.Add($"            {getter}, (thisValue, value) => IdlInterfaces.PutForwards(realm, {getter}, \"{forwards.Identifier}\", value));");
+            return;
+        }
+
         if (attribute.Readonly)
         {
             string define = attribute.ExtendedAttributes.Any(a => a.Name == "Replaceable") ? "ReplaceableGetter" : "Getter";
@@ -967,7 +978,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private static int Required(IReadOnlyList<IdlArgument> arguments) => arguments.TakeWhile(a => !a.Optional && !a.Variadic).Count();
 
-    private static string Pascal(string name) => char.ToUpperInvariant(name[0]) + name[1..];
+    // A dashed attribute such as `font-family` maps to the member of its
+    // camel-cased twin, `FontFamily`.
+    private static string Pascal(string name) =>
+        string.Concat(name.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(part => char.ToUpperInvariant(part[0]) + part[1..]));
 
     private void Line(string text = "") => _sb.Append(text).Append('\n');
 }

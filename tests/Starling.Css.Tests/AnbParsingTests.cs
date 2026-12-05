@@ -21,7 +21,7 @@ public sealed class AnbParsingTests
         var rule = new CssomStyleRule("foo", new CssomDeclarationBlock());
         rule.TrySetSelectorText("foo");
         rule.TrySetSelectorText($":nth-child({anb})");
-        var text = rule.SelectorTextRaw;
+        var text = rule.SelectorText;
         if (text == "foo")
         {
             return "parse error";

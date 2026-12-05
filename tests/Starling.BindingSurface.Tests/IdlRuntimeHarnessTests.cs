@@ -304,7 +304,7 @@ public sealed class IdlRuntimeHarnessTests
         string enumerable = descriptor.Enumerable ? "e" : "ne";
         string configurable = descriptor.Configurable ? "c" : "nc";
         string hasGetter = descriptor.Kind == "accessor" ? "get" : "noget";
-        string hasSetter = descriptor.Kind == "accessor" && member.Readonly is false ? "set" : "noset";
+        string hasSetter = descriptor.Kind == "accessor" && (member.Readonly is false || member.PutForwards is not null) ? "set" : "noset";
         string length = descriptor.Kind == "method"
             ? (member.RequiredArguments ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture)
             : "-";

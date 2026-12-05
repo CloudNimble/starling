@@ -179,6 +179,19 @@ internal static class IdlInterfaces
             return JsValue.Undefined;
         }));
 
+    /// <summary>Web IDL §3.7.6 <c>[PutForwards]</c> setter: assigns
+    /// <paramref name="value"/> to the <paramref name="forward"/> property of
+    /// the attribute's current value <paramref name="target"/>.</summary>
+    public static void PutForwards(JsRealm realm, JsValue target, string forward, JsValue value)
+    {
+        if (!target.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError($"Cannot set '{forward}' on a value that is not an object."));
+        }
+
+        AbstractOperations.Set(realm.ActiveVm, target.AsObject, forward, value);
+    }
+
     /// <summary>Web IDL §3.7.9: the iterator of an interface with an indexed property
     /// getter is <c>%Array.prototype.values%</c>.</summary>
     public static void ArrayValuesIterator(JsRealm realm, JsObject prototype) =>
