@@ -857,6 +857,11 @@ public abstract class Node : EventTarget
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
         HtmlFormControls.ChildrenChanged(this);
+        if (child is Element { IsConnectedToDocument: true } inserted && inserted.OwnerDocument is { IsMovingNodes: false } dialogDocument)
+        {
+            HtmlDialog.Inserted(inserted, dialogDocument);
+        }
+
         var childAffectsLayout = !NeverRenders(child) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: childAffectsLayout);
         if (childAffectsLayout)

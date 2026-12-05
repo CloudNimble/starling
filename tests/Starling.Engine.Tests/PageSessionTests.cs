@@ -1276,6 +1276,58 @@ public sealed class PageSessionTests
         (await session.QueryAsync("dialog[open]")).Should().BeEmpty();
     }
 
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#inert-subtrees", "6.3")]
+    public async Task Tab_moves_focus_only_inside_a_modal_dialog()
+    {
+        using var files = new Pages();
+        var url = files.Write("dialog-tab.html", """
+            <button id=before>before</button>
+            <dialog id=d><button id=one>one</button><button id=two>two</button></dialog>
+            <button id=after>after</button><p id=focus></p>
+            <script>
+            document.getElementById('d').showModal();
+            document.addEventListener('keyup', function () {
+              document.getElementById('focus').textContent = document.activeElement.id;
+            });
+            </script>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        List<string> focused = [];
+        for (var i = 0; i < 3; i++)
+        {
+            await session.PressKeyAsync("Tab");
+            focused.Add((await session.QueryAsync("#focus")).Single().Text);
+        }
+
+        focused.Should().Equal("two", "one", "two");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-light-dismiss", "4.11.4")]
+    public async Task A_dialog_opened_by_its_open_attribute_takes_Escape_and_light_dismiss()
+    {
+        using var files = new Pages();
+        var url = files.Write("dialog-open.html", """
+            <button id=outside>outside</button>
+            <dialog id=any open closedby=any>any</dialog>
+            <dialog id=esc open closedby=closerequest>esc</dialog>
+            """);
+        await using var session = new PageSession();
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.PressKeyAsync("Escape");
+        await session.AdvanceAsync();
+        var afterEscape = (await session.QueryAsync("dialog[open]")).Select(static e => e.Text.Trim()).ToList();
+        await session.ClickAsync("#outside");
+        await session.AdvanceAsync();
+
+        afterEscape.Should().Equal("any");
+        (await session.QueryAsync("dialog[open]")).Should().BeEmpty();
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-session-" + Guid.NewGuid());
