@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Runtime.CompilerServices;
+using System.Text;
+using Starling.Common;
+using Starling.Dom;
+using Starling.Js.Runtime;
+using Starling.Net;
+using Starling.Net.Fetch;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Bindings;
+
+public static partial class IFrameBinding
+{
+    // The fetches of one frame load that block the page's event loop end after this long.
+    private static readonly TimeSpan BlockingFetchLimit = TimeSpan.FromSeconds(10);
+
+    private static readonly ConditionalWeakTable<Element, CancellationTokenSource> FrameFetches = new();
+    private static readonly Lock FrameFetchLock = new();
+
+    // Starts the frame's document fetch, which the page's end also aborts. A
+    // fetch still in flight for the frame is aborted.
+    private static CancellationTokenSource BeginFrameFetch(Element frame, CancellationToken page)
+    {
+        var fetch = CancellationTokenSource.CreateLinkedTokenSource(page);
+        lock (FrameFetchLock)
+        {
+            if (FrameFetches.TryGetValue(frame, out var previous))
+            {
+                previous.Cancel();
+            }
+
+            FrameFetches.AddOrUpdate(frame, fetch);
+        }
+
+        return fetch;
+    }
+
+    private static void AbortFrameFetch(Element frame)
+    {
+        lock (FrameFetchLock)
+        {
+            if (FrameFetches.TryGetValue(frame, out var fetch))
+            {
+                FrameFetches.Remove(frame);
+                fetch.Cancel();
+            }
+        }
+    }
+
+    // Only the fetch's own completion disposes it, after the table lets go of
+    // it, so a cancel never meets a disposed source.
+    private static void EndFrameFetch(Element frame, CancellationTokenSource fetch)
+    {
+        lock (FrameFetchLock)
+        {
+            if (FrameFetches.TryGetValue(frame, out var current) && ReferenceEquals(current, fetch))
+            {
+                FrameFetches.Remove(frame);
+            }
+        }
+
+        fetch.Dispose();
+    }
+
+    // Built on the event loop: the fetch runs on a worker, which must not read the realm.
+    private static FetchClient? FrameClient(JsRealm parentRealm, ParentEnv parent) =>
+        ParseUrl(parent.DocumentUrl) is { } documentUrl ? new FetchClient(documentUrl, WindowProxies.OriginOf(parentRealm)) : null;
+
+    private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
+        FetchClient? client, ParentEnv parent, string url, CancellationToken ct) =>
+        client is not null && ParseUrl(url) is { } target
+            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, client, ct)
+            : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
+
+    // The page's event loop waits for a frame load's blocking fetches, so they
+    // share one deadline, whatever the server does.
+    private static CancellationTokenSource BlockingDeadline(CancellationToken ct)
+    {
+        var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(BlockingFetchLimit);
+        return deadline;
+    }
+
+    // A classic script of a frame document, fetched for the frame's own origin
+    // while the event loop waits. ct carries the load's blocking deadline.
+    private static string FetchFrameScript(BrowsingContext ctx, ParentEnv parent, string frameUrl, string url, CancellationToken ct)
+    {
+        if (ParseUrl(url) is not { } target || ParseUrl(frameUrl) is not { } documentUrl || ctx.Runtime is not { } runtime)
+        {
+            throw new IOException($"'{url}' is not a URL.");
+        }
+
+        var client = new FetchClient(documentUrl, WindowProxies.OriginOf(runtime.Realm));
+        var fetched = GuardedFetch.FetchSubresourceAsync(
+            () => parent.Http ?? throw new InvalidOperationException("The page has no HTTP client."),
+            target, client, CorsSettings.NoCors, "*/*", ct).GetAwaiter().GetResult();
+        return fetched.IsOk ? Encoding.UTF8.GetString(fetched.Value.Bytes) : throw new IOException(fetched.Error);
+    }
+
+    private static StarlingUrl? ParseUrl(string url) => Url.UrlParser.Parse(url) is { IsOk: true } parsed ? parsed.Value : null;
+
+    // The one rule of GuardedFetch. A URL that does not parse is not a file.
+    private static bool MayRead(string documentUrl, string url) =>
+        ParseUrl(url) is not { IsFile: true } target || (ParseUrl(documentUrl) is { } document && GuardedFetch.MayRead(document, target));
+}

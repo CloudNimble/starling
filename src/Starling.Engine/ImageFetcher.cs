@@ -582,23 +582,15 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     {
         if (url.IsFile)
         {
-            // A page from the network never reads the local file system.
-            if (!_client.Url.IsFile)
+            var file = await GuardedFetch.ReadFileAsync(url, _client.Url, _limits.MaxResponseBytes, ct).ConfigureAwait(false);
+            if (file.IsErr)
             {
-                ImageFetcherLog.UnsupportedImageScheme(_log, url.Scheme, url.ToString());
-                return null;
-            }
-
-            var path = url.ToFileSystemPath();
-            var info = new FileInfo(path);
-            if (!info.Exists || info.Length > _limits.MaxResponseBytes)
-            {
-                ImageFetcherLog.MissingLocalImage(_log, path);
+                ImageFetcherLog.MissingLocalImage(_log, file.Error);
                 return null;
             }
 
             // A file: document has an opaque origin, so its images taint a canvas.
-            return (await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false), false);
+            return (file.Value, false);
         }
 
         if (url.IsData)
@@ -721,8 +713,8 @@ internal static partial class ImageFetcherLog
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not resolve <img src='{Src}'>")]
     public static partial void CannotResolveImgSrc(ILogger logger, string src);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Missing local image: {Path}")]
-    public static partial void MissingLocalImage(ILogger logger, string path);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Local image not read: {Reason}")]
+    public static partial void MissingLocalImage(ILogger logger, string reason);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Image fetch failed {Url}: {Error}")]
     public static partial void ImageFetchFailed(ILogger logger, string url, string error);

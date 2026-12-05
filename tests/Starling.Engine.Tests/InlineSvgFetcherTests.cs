@@ -5,6 +5,7 @@ using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Html;
 using Starling.Layout.Tree;
+using Starling.Net;
 using Starling.Spec;
 using Starling.Url;
 

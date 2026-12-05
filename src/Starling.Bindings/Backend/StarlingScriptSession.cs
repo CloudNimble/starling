@@ -278,6 +278,13 @@ internal sealed class StarlingScriptSession : IScriptSession
 
     internal bool IsEnded => _disposed;
 
+    // Never disposed: a fetch that outlives the window still reads the token.
+    private readonly CancellationTokenSource _lifetime = new();
+
+    /// <summary>Cancelled when this window ends: the page navigates, the frame
+    /// goes away, or the session is disposed.</summary>
+    internal CancellationToken Lifetime => _lifetime.Token;
+
     /// <summary>Counts <paramref name="load"/> as host work until it completes, so
     /// <see cref="WhenFrameFetchesSettle"/> waits for it.</summary>
     internal void TrackFrameLoad(Task load)
@@ -1206,6 +1213,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         _disposed = true;
+        _lifetime.Cancel();
         foreach (var frame in _frames.ToArray())
         {
             frame.Dispose();
