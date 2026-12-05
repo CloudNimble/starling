@@ -131,11 +131,11 @@ internal static partial class AnimationBindings
             GetAnimationPlaybackRate(realm, IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "playbackRate"), thisValue.AsObject), (thisValue, value) =>
             SetAnimationPlaybackRate(realm, IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "playbackRate"), thisValue.AsObject, value));
         IdlInterfaces.Getter(realm, prototype, "playState", thisValue =>
-            JsValue.String(IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "playState").PlayState switch { AnimationPlayState.Idle => "idle", AnimationPlayState.Running => "running", AnimationPlayState.Paused => "paused", AnimationPlayState.Finished => "finished", _ => throw new InvalidOperationException("Invalid AnimationPlayState.") }));
+            AnimationPlayState(realm, IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "playState"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "replaceState", thisValue =>
             JsValue.String(IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "replaceState").ReplaceState switch { AnimationReplaceState.Active => "active", AnimationReplaceState.Removed => "removed", AnimationReplaceState.Persisted => "persisted", _ => throw new InvalidOperationException("Invalid AnimationReplaceState.") }));
         IdlInterfaces.Getter(realm, prototype, "pending", thisValue =>
-            JsValue.Boolean(IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "pending").Pending));
+            AnimationPending(realm, IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "pending"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "ready", thisValue =>
             AnimationReady(realm, IdlMarshal.Receiver<WebAnimation>(realm, thisValue, "Animation", "ready"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "finished", thisValue =>
@@ -267,6 +267,10 @@ internal static partial class AnimationBindings
     private static partial JsValue GetAnimationPlaybackRate(JsRealm realm, WebAnimation self, JsObject wrapper);
 
     private static partial void SetAnimationPlaybackRate(JsRealm realm, WebAnimation self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue AnimationPlayState(JsRealm realm, WebAnimation self, JsObject wrapper);
+
+    private static partial JsValue AnimationPending(JsRealm realm, WebAnimation self, JsObject wrapper);
 
     private static partial JsValue AnimationReady(JsRealm realm, WebAnimation self, JsObject wrapper);
 

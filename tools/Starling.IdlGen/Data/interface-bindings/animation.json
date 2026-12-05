@@ -21,7 +21,7 @@
     "AnimationEffect.getTiming", "AnimationEffect.getComputedTiming", "AnimationEffect.updateTiming",
     "KeyframeEffect.constructor", "KeyframeEffect.pseudoElement", "KeyframeEffect.getKeyframes", "KeyframeEffect.setKeyframes",
     "Animation.constructor", "Animation.effect", "Animation.timeline", "Animation.startTime", "Animation.currentTime",
-    "Animation.playbackRate", "Animation.ready", "Animation.finished", "Animation.commitStyles", "Animation.overallProgress",
+    "Animation.playbackRate", "Animation.playState", "Animation.pending", "Animation.ready", "Animation.finished", "Animation.commitStyles", "Animation.overallProgress",
     "Document.timeline", "ShadowRoot.getAnimations"
   ],
   "notImplemented": [

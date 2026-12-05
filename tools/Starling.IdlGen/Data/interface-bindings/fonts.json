@@ -1,13 +1,22 @@
 {
   "name": "FontFace",
   "namespaces": ["Starling.Css.FontLoading"],
-  "interfaces": [],
-  "extensions": [],
-  "instanceMembers": [
-    { "interface": "FontFace", "implementation": "FontFace", "members": ["family", "style", "weight", "stretch", "unicodeRange", "status", "load", "loaded"], "getterOnly": ["family", "style", "weight", "stretch", "unicodeRange"] },
-    { "interface": "FontFaceSet", "implementation": "FontFaceSet", "members": ["status", "add", "delete", "clear", "check", "load", "ready"] }
+  "interfaces": [
+    { "name": "FontFace", "implementation": "Starling.Css.FontLoading.FontFace" },
+    { "name": "FontFaceSetLoadEvent", "implementation": "FontFaceSetLoadEvent" },
+    { "name": "FontFaceSet", "implementation": "FontFaceSet", "parent": "EventTarget", "allowMissingParent": true }
+  ],
+  "extensions": [
+    { "interface": "Document", "members": ["fonts"] }
   ],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["FontFace.load", "FontFace.loaded", "FontFaceSet.add", "FontFaceSet.delete", "FontFaceSet.load", "FontFaceSet.ready"],
-  "notImplemented": []
+  "escapeHatches": [
+    "FontFace.constructor", "FontFace.load", "FontFace.loaded",
+    "FontFaceSetLoadEvent.constructor", "FontFaceSetLoadEvent.fontfaces",
+    "FontFaceSet.load", "FontFaceSet.ready", "FontFaceSet.setlike"
+  ],
+  "notImplemented": [
+    "FontFace.features", "FontFace.variations", "FontFace.palettes",
+    "FontFaceSet.onloading", "FontFaceSet.onloadingdone", "FontFaceSet.onloadingerror"
+  ]
 }

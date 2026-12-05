@@ -121,7 +121,7 @@ public sealed class AnimationPlaybackTests
         ready.State.Should().Be(AnimationPromiseState.Rejected);
         animation.Finished.Should().NotBeSameAs(finished);
         animation.Finished.State.Should().Be(AnimationPromiseState.Pending);
-        _document.Sample(element, PropertyId.Opacity, underlying: null, resolve: null).Should().BeNull();
+        _document.Sample(element, pseudoElement: null, PropertyId.Opacity, underlying: null, resolve: null).Should().BeNull();
 
         Frame(600);
         _events.Should().Equal("cancel@null");
@@ -327,9 +327,32 @@ public sealed class AnimationPlaybackTests
         Frame(0);
         Frame(500);
 
-        var width = _document.Sample(element, PropertyId.Width, new CssLength(10, CssLengthUnit.Px), resolve: null);
+        var width = _document.Sample(element, pseudoElement: null, PropertyId.Width, new CssLength(10, CssLengthUnit.Px), resolve: null);
 
         width.Should().BeOfType<CssLength>().Which.Value.Should().BeApproximately(60, 1e-9);
+    }
+
+    [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#dom-keyframeeffect-pseudoelement", section: "6.6")]
+    [SpecFact]
+    public void A_pseudo_element_effect_animates_only_that_pseudo_element()
+    {
+        var element = new Element("div");
+        var keyframes = KeyframeList.Create(
+            [
+                new KeyframeInput(null, Easing.Linear, null, [KeyframeProperty.Parse("opacity", "0.25")]),
+                new KeyframeInput(null, Easing.Linear, null, [KeyframeProperty.Parse("opacity", "0.25")]),
+            ], out _);
+        var effect = new KeyframeEffect(element, keyframes, Timing(new OptionalEffectTiming())) { PseudoElement = "::before" };
+        new WebAnimation(_document, effect, _document.Timeline).Play();
+        Frame(0);
+        Frame(100);
+
+        var before = _document.Sample(element, "::before", PropertyId.Opacity, new CssNumber(1), resolve: null);
+        var own = _document.Sample(element, pseudoElement: null, PropertyId.Opacity, new CssNumber(1), resolve: null);
+
+        before.Should().BeOfType<CssNumber>().Which.Value.Should().BeApproximately(0.25, 1e-9);
+        own.Should().BeNull();
+        _document.AnimatesPseudoElement(element).Should().BeTrue();
     }
 
     [Spec("web-animations-1", "https://www.w3.org/TR/web-animations-1/#the-effect-value-of-a-keyframe-animation-effect", section: "5.3.4")]
@@ -344,7 +367,7 @@ public sealed class AnimationPlaybackTests
         Frame(0);
         Frame(250);
 
-        var opacity = _document.Sample(element, PropertyId.Opacity, new CssNumber(0.8), resolve: null);
+        var opacity = _document.Sample(element, pseudoElement: null, PropertyId.Opacity, new CssNumber(0.8), resolve: null);
 
         opacity.Should().BeOfType<CssNumber>().Which.Value.Should().BeApproximately(0.2, 1e-9);
     }
@@ -414,7 +437,7 @@ public sealed class AnimationPlaybackTests
     }
 
     private double Opacity(Element element)
-        => ((CssNumber)_document.Sample(element, PropertyId.Opacity, underlying: null, resolve: null)!).Value;
+        => ((CssNumber)_document.Sample(element, pseudoElement: null, PropertyId.Opacity, underlying: null, resolve: null)!).Value;
 
     private static void AssertInvalidState(Action action)
         => action.Should().Throw<DomException>().Which.Name.Should().Be("InvalidStateError");

@@ -45,7 +45,7 @@ public sealed class CssTypedOmBindingTests
         var rt = NewSession();
         Eval(rt, "result = CSS.px(10).value;").AsNumber.Should().Be(10);
         Eval(rt, "result = CSS.px(10).unit;").AsString.Should().Be("px");
-        Eval(rt, "result = CSS.percent(50).unit;").AsString.Should().Be("%");
+        Eval(rt, "result = CSS.percent(50).unit;").AsString.Should().Be("percent");
         Eval(rt, "result = CSS.number(5).unit;").AsString.Should().Be("number");
         Eval(rt, "result = String(CSS.px(10));").AsString.Should().Be("10px");
         Eval(rt, "result = String(CSS.percent(50));").AsString.Should().Be("50%");

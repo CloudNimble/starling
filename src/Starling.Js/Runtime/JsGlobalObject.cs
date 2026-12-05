@@ -99,7 +99,7 @@ public sealed class JsGlobalObject : JsObject
     /// <summary>Runs the installer reserved for <paramref name="name"/> if it
     /// has not run, whatever the script did to the global since. Engine code
     /// calls this when it needs the intrinsic itself, not the global binding.</summary>
-    internal void EnsureInstalled(string name)
+    public void EnsureInstalled(string name)
     {
         if (_installers.TryGetValue(name, out var installer))
         {

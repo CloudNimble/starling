@@ -55,18 +55,11 @@ public sealed partial class InterfaceBindingsEmitter
                 string length = MemberName(iface.Name, "length");
                 Line($"    internal static readonly {wrapper}.Indexed {iface.Name}Properties = new(");
                 string getter = index.Name is null ? Identifier(exotic.IndexedGetter!) : MemberName(iface.Name, index.Name);
-                if (indexSetter is null)
+                Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length, iface.Name, type)}, {names}){(indexSetter is null ? ";" : "")}");
+                if (indexSetter is not null)
                 {
-                    Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length)}, {names});");
-                }
-                else
-                {
-                    // Web IDL §3.9.2: an indexed setter receives every array index, also one past the length.
-                    string value = Convert(indexSetter.Arguments[1].Type, "value")
-                        ?? throw new InvalidOperationException($"{iface.Name}: no conversion for the indexed setter value.");
-                    Line($"        self => self.{length}, (realm, self, index) => {IndexedResult(index, getter, length)}, {names})");
                     Line("    {");
-                    Line($"        SetIndex = (realm, self, index, value) => self.{Identifier(exotic.IndexedSetter!)}({value}, index),");
+                    Line($"        SetIndex = (realm, self, index, value) => IdlInterfaces.Run(realm, () => {IndexedAssignment(indexSetter, Identifier(exotic.IndexedSetter!), iface.Name, type)}),");
                     Line("    };");
                 }
             }
@@ -90,10 +83,48 @@ public sealed partial class InterfaceBindingsEmitter
 
     // Web IDL §3.9: an index is supported below the length. A getter whose
     // type is not nullable cannot report a missing index by returning null.
-    private string IndexedResult(IdlOperation op, string member, string length) =>
-        op.ReturnType.Nullable ? Result(op, member, "index")
-        : Wrap(op.ReturnType, $"self.{member}(index)") is { } result ? $"(uint)index < (uint)self.{length} ? {result} : JsValue.Null"
-        : throw new InvalidOperationException($"{op.Name}: the getter must return a supported type.");
+    // A getter whose type has no conversion, such as a union, is an escape hatch
+    // `{Interface}IndexedGetter` that receives a supported index.
+    private string IndexedResult(IdlOperation op, string member, string length, string ifaceName, string type)
+    {
+        if (op.ReturnType.Nullable)
+        {
+            return Result(op, member, "index");
+        }
+
+        if (Wrap(op.ReturnType, $"self.{member}(index)") is { } result)
+        {
+            return $"(uint)index < (uint)self.{length} ? {result} : JsValue.Null";
+        }
+
+        if (!Listed(group.EscapeHatches, $"{ifaceName}.indexedGetter"))
+        {
+            throw new InvalidOperationException($"{ifaceName}: the getter must return a supported type, or list {ifaceName}.indexedGetter under escapeHatches.");
+        }
+
+        Record(ifaceName, "indexedGetter", BindingKind.EscapeHatch);
+        _escapeHatchDeclarations.Add($"private static partial JsValue {ifaceName}IndexedGetter(JsRealm realm, {type} self, int index);");
+        return $"(uint)index < (uint)self.{length} ? {ifaceName}IndexedGetter(realm, self, index) : JsValue.Null";
+    }
+
+    // Web IDL §3.9.3: the setter receives every array index. The implementation
+    // replaces a supported index and decides whether a new index is allowed.
+    private string IndexedAssignment(IdlOperation op, string member, string ifaceName, string type)
+    {
+        if (Convert(op.Arguments[1].Type, "value") is { } converted)
+        {
+            return $"self.{member}({converted}, index)";
+        }
+
+        if (!Listed(group.EscapeHatches, $"{ifaceName}.indexedSetter"))
+        {
+            throw new InvalidOperationException($"{ifaceName}: the setter value has no conversion; list {ifaceName}.indexedSetter under escapeHatches.");
+        }
+
+        Record(ifaceName, "indexedSetter", BindingKind.EscapeHatch);
+        _escapeHatchDeclarations.Add($"private static partial void {ifaceName}IndexedSetter(JsRealm realm, {type} self, JsValue value, int index);");
+        return $"{ifaceName}IndexedSetter(realm, self, value, index)";
+    }
 
     private static string Identifier(string value) => value.Length > 0 && char.IsAsciiLetter(value[0]) && value.All(char.IsAsciiLetterOrDigit)
         ? value : throw new InvalidOperationException($"Expected an implementation identifier: {value}.");
