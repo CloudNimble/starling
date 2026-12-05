@@ -106,17 +106,6 @@ internal static partial class WindowServicesBindings
             IdlMarshal.WrapString(implementation.Search));
     }
 
-    internal static void InstallPerformance(JsRealm realm, JsObject prototype, WindowPerformance implementation)
-    {
-        IdlInterfaces.Getter(realm, prototype, "timeOrigin", thisValue =>
-            JsValue.Number(implementation.TimeOrigin));
-        IdlInterfaces.Operation(realm, prototype, "now", 0, (thisValue, args) =>
-        {
-            var self = implementation;
-            return JsValue.Number(self.Now());
-        });
-    }
-
     internal static void InstallCrypto(JsRealm realm, JsObject prototype, WindowCrypto implementation)
     {
         IdlInterfaces.Operation(realm, prototype, "getRandomValues", 1, (thisValue, args) =>

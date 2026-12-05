@@ -39,7 +39,7 @@ public sealed partial class StarlingEngine
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
 
-    private WindowState OpenDocument(RenderOptions options, string documentUrl)
+    private WindowState OpenDocument(RenderOptions options, string documentUrl, NavigationTiming navigation)
     {
         var history = options.HistoryForDocument?.Invoke(documentUrl) ?? new SessionHistory();
         if (history.Current is null)
@@ -51,7 +51,7 @@ public sealed partial class StarlingEngine
             // Do not expose the previous response's state after a redirect.
             history.Redirect(documentUrl);
         }
-        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history);
+        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, navigation);
     }
 
     // Per-box-tree marker: declarative @keyframes animations are primed
@@ -142,6 +142,8 @@ public sealed partial class StarlingEngine
         // first use), so it is created even for file:// renders.
         using var http = _httpFactory();
         DecodedHtml html;
+        var navigationStart = Stopwatch.GetTimestamp();
+        DocumentFetchTiming fetchTiming;
         try
         {
             if (u.IsFile)
@@ -154,14 +156,15 @@ public sealed partial class StarlingEngine
 
                 using (StarlingTelemetry.Span("engine", "read_file"))
                 {
-                    html = HtmlEncodingSniffer.Decode(contentType: null, File.ReadAllBytes(path));
+                    (var bytes, fetchTiming) = ReadDocumentFile(path);
+                    html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
                     Activity.Current?.SetTag("file.path", path);
                     Activity.Current?.SetTag("html.bytes", html.Text.Length);
                 }
             }
             else if (u.IsHttp || u.IsHttps)
             {
-                Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
+                Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security, DocumentFetchTiming Timing), RenderError> fetched;
                 using (StarlingTelemetry.Span("engine", "fetch_html"))
                 {
                     fetched = await FetchHtmlAsync(u, post: null, http, ct).ConfigureAwait(false);
@@ -172,6 +175,7 @@ public sealed partial class StarlingEngine
                 }
 
                 html = fetched.Value.Html;
+                fetchTiming = fetched.Value.Timing;
                 // Resolve subsequent relative URLs (images, stylesheets, fonts)
                 // against the post-redirect host. Typing `https://google.com`
                 // 301s to `https://www.google.com/`, and the page's
@@ -193,7 +197,8 @@ public sealed partial class StarlingEngine
         // parse. Idempotent, so the progressive-paint path below can repeat it.
         HtmlBackendSelector.EnsureInstalled();
 
-        var windowState = OpenDocument(options, u.ToString());
+        var windowState = OpenDocument(options, u.ToString(),
+            new NavigationTiming(navigationStart, options.NavigationType) { Fetch = fetchTiming });
         Document doc;
         using (StarlingTelemetry.Span("engine", "parse_html"))
         {
@@ -637,6 +642,8 @@ public sealed partial class StarlingEngine
         {
             DecodedHtml html;
             Starling.Net.Http.ConnectionSecurity? security = null;
+            var navigationStart = Stopwatch.GetTimestamp();
+            DocumentFetchTiming fetchTiming;
             try
             {
                 if (post is not null && !u.IsHttp && !u.IsHttps)
@@ -652,11 +659,12 @@ public sealed partial class StarlingEngine
                         return Result<LaidOutPage, RenderError>.Err(new RenderError($"File not found: {path}"));
                     }
 
-                    html = HtmlEncodingSniffer.Decode(contentType: null, File.ReadAllBytes(path));
+                    (var bytes, fetchTiming) = ReadDocumentFile(path);
+                    html = HtmlEncodingSniffer.Decode(contentType: null, bytes);
                 }
                 else if (u.IsHttp || u.IsHttps)
                 {
-                    Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError> fetched;
+                    Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security, DocumentFetchTiming Timing), RenderError> fetched;
                     fetched = await FetchHtmlAsync(u, post, http, ct).ConfigureAwait(false);
                     if (fetched.IsErr)
                     {
@@ -665,6 +673,7 @@ public sealed partial class StarlingEngine
 
                     html = fetched.Value.Html;
                     security = fetched.Value.Security;
+                    fetchTiming = fetched.Value.Timing;
                     // Use the post-redirect URL as the base for relative resource
                     // resolution. See FetchHtmlAsync docstring.
                     u = fetched.Value.FinalUrl;
@@ -683,7 +692,8 @@ public sealed partial class StarlingEngine
             // Scripting flag ENABLED — the engine executes page JS, so <noscript>
             // contents must parse as inert raw text (WHATWG HTML §13.2.6.4.4).
             HtmlBackendSelector.EnsureInstalled();
-            var windowState = OpenDocument(options, u.ToString());
+            var windowState = OpenDocument(options, u.ToString(),
+                new NavigationTiming(navigationStart, options.NavigationType) { Fetch = fetchTiming });
             var doc = Html.HtmlParser.Parse(html.Text, scriptingEnabled: true);
             doc.CharacterSet = html.EncodingName;
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
@@ -2010,17 +2020,21 @@ public sealed partial class StarlingEngine
     /// and the page's `&lt;img src="/images/..."&gt;` must resolve against
     /// the www host; the original (pre-redirect) URL would 404.
     /// </summary>
-    private async Task<Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security), RenderError>> FetchHtmlAsync(
+    private async Task<Result<(DecodedHtml Html, StarlingUrl FinalUrl, Starling.Net.Http.ConnectionSecurity? Security, DocumentFetchTiming Timing), RenderError>> FetchHtmlAsync(
         StarlingUrl url, FormPost? post, StarlingHttpClient http, CancellationToken ct)
     {
         var current = url;
+        var firstFetchStart = Stopwatch.GetTimestamp();
+        var fetchStart = firstFetchStart;
+        long redirectEnd = 0;
+        var sameOriginRedirects = true;
 
         for (var redirects = 0; redirects <= MaxRedirects; redirects++)
         {
             var response = await http.SendAsync(DocumentRequest(current, post), ct).ConfigureAwait(false);
             if (response.IsErr)
             {
-                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
                     $"Network error fetching {current}: {response.Error}"));
             }
 
@@ -2029,17 +2043,21 @@ public sealed partial class StarlingEngine
             {
                 if (redirects == MaxRedirects)
                 {
-                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
                         $"Too many redirects fetching {url}"));
                 }
 
                 var redirected = ResolveRedirect(current, resp);
                 if (redirected.IsErr)
                 {
-                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(redirected.Error);
+                    return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(redirected.Error);
                 }
 
+                var previousOrigin = UrlComponents.Origin(current);
                 current = redirected.Value;
+                sameOriginRedirects &= previousOrigin == UrlComponents.Origin(current);
+                redirectEnd = resp.Timing.ResponseEnd;
+                fetchStart = Stopwatch.GetTimestamp();
 
                 // Fetch §4.4 HTTP-redirect fetch: only 307 and 308 keep a POST and its body.
                 if (resp.StatusCode is not (307 or 308))
@@ -2052,17 +2070,34 @@ public sealed partial class StarlingEngine
 
             if (resp.StatusCode is < 200 or >= 400)
             {
-                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+                return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
                     $"HTTP {resp.StatusCode} {resp.ReasonPhrase} from {current}"));
             }
 
             var contentType = resp.Headers.GetFirst("Content-Type");
-            return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Ok(
-                (HtmlEncodingSniffer.Decode(contentType, resp.Body.Span), current, resp.Security));
+            // Navigation Timing 2 §4: redirects through another origin are hidden.
+            var timing = new DocumentFetchTiming(fetchStart, resp.Timing)
+            {
+                Redirects = redirects > 0 && sameOriginRedirects
+                    ? new RedirectTiming(firstFetchStart, redirectEnd, redirects)
+                    : null,
+            };
+            return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Ok(
+                (HtmlEncodingSniffer.Decode(contentType, resp.Body.Span), current, resp.Security, timing));
         }
 
-        return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?), RenderError>.Err(new RenderError(
+        return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(new RenderError(
             $"Too many redirects fetching {url}"));
+    }
+
+    // A file read has no request phase of its own: the request starts with the
+    // read and the response arrives when it returns.
+    private static (byte[] Bytes, DocumentFetchTiming Timing) ReadDocumentFile(string path)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var bytes = File.ReadAllBytes(path);
+        var end = Stopwatch.GetTimestamp();
+        return (bytes, new DocumentFetchTiming(start, new Starling.Net.Http.ResponseTiming(start, end, end)));
     }
 
     private static Starling.Net.Http.HttpRequest DocumentRequest(StarlingUrl url, FormPost? post)
@@ -2250,6 +2285,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
     public const float DefaultFontSize = 16f;
 
     internal Func<string, SessionHistory>? HistoryForDocument { get; init; }
+
+    /// <summary>How the session reached the document: a new navigation, a reload or a history traversal.</summary>
+    internal NavigationTimingType NavigationType { get; init; }
 
     public static RenderOptions Default { get; } = new(new ViewportSize(800, 600));
 

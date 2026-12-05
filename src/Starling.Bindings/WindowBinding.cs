@@ -222,7 +222,7 @@ public static class WindowBinding
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
-            options.MonotonicTimeMs);
+            options.MonotonicTimeMs, state.Navigation, state.History.Reload());
 
         // 7) B5-4: MutationObserver / IntersectionObserver / ResizeObserver
         // surfaces. JS-side only — records are not yet produced (see each

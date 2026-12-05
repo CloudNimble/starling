@@ -62,7 +62,7 @@ public sealed partial class PageSession : IAsyncDisposable
         => RunAsync(() => TraverseAsync(1, ct), ct);
 
     public Task<Result<PageState, RenderError>> ReloadAsync(CancellationToken ct = default)
-        => RunAsync(() => LoadAsync(_history.Fork(), ct), ct);
+        => RunAsync(() => LoadAsync(_history.Fork(), Js.Hosting.NavigationTimingType.Reload, ct), ct);
 
     public Task<PageState> GetStateAsync(CancellationToken ct = default)
         => ReadAsync(State, ct);
@@ -149,17 +149,17 @@ public sealed partial class PageSession : IAsyncDisposable
         }
         var pending = _history.Fork();
         _ = delta < 0 ? pending.Back() : pending.Forward();
-        return LoadAsync(pending, ct);
+        return LoadAsync(pending, Js.Hosting.NavigationTimingType.BackForward, ct);
     }
 
     private Task<Result<PageState, RenderError>> NavigateToAsync(string url, CancellationToken ct)
     {
         var pending = _history.Fork();
         pending.Navigate(url);
-        return LoadAsync(pending, ct);
+        return LoadAsync(pending, Js.Hosting.NavigationTimingType.Navigate, ct);
     }
 
-    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, CancellationToken ct)
+    private async Task<Result<PageState, RenderError>> LoadAsync(Js.Hosting.SessionHistory pending, Js.Hosting.NavigationTimingType type, CancellationToken ct)
     {
         var url = pending.Reload();
         LaidOutPage? firstPaint = null;
@@ -169,7 +169,7 @@ public sealed partial class PageSession : IAsyncDisposable
         {
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
-            var result = await _engine.LayoutPageAsync(url, _options with { HistoryForDocument = _ => pending }, navigation.Token, _http,
+            var result = await _engine.LayoutPageAsync(url, _options with { HistoryForDocument = _ => pending, NavigationType = type }, navigation.Token, _http,
                 page => firstPaint = page).ConfigureAwait(false);
             if (result.IsErr)
             {
