@@ -579,6 +579,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     public void Run(Action body) => ErrorReporting.RunWithVm(Realm, body);
 
+    // A navigation this document starts from its own links, forms, refresh or navigation API has its origin as initiator.
+    private Url.Origin OwnOrigin => WindowProxies.OriginOf(Realm);
+
     public string? Resolve(string url) =>
         UrlParser.Parse(History.Reload()) is { IsOk: true } current && UrlParser.Parse(url, current.Value) is { IsOk: true } resolved
             ? resolved.Value.ToString()
@@ -620,7 +623,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         var tracker = NavigateReloadTracker(info, serialized);
-        Navigate(target, history, UserInvolvement.None, null, null, serialized, tracker);
+        Navigate(target, OwnOrigin, history, UserInvolvement.None, null, null, serialized, tracker);
         return Result(tracker);
     }
 
@@ -700,7 +703,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
     /// <summary>The navigate algorithm for a navigation that this document starts. A cross-document
     /// navigation fires <c>navigate</c> first and then asks the host to load the document. It returns
     /// <see cref="NavigationOutcome.CrossDocument"/> only when the window has no host that loads documents.</summary>
-    public NavigationOutcome Navigate(string url, NavigationHistoryBehavior history, UserInvolvement involvement,
+    public NavigationOutcome Navigate(string url, Url.Origin initiator, NavigationHistoryBehavior history, UserInvolvement involvement,
         Element? sourceElement, FormPostBody? post, SerializedValue? navigationState,
         NavigationApiMethodTracker? tracker)
     {
@@ -726,7 +729,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
         if (url.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
         {
-            NavigateToJavaScriptUrl(url);
+            NavigateToJavaScriptUrl(url, initiator);
             return NavigationOutcome.Handled;
         }
 
@@ -769,7 +772,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         }
 
         var outcome = NavigationOutcome.Handled;
-        Run(() => outcome = Navigate(url, NavigationHistoryBehavior.Auto, userInvolved ? UserInvolvement.Activation : UserInvolvement.None,
+        Run(() => outcome = Navigate(url, OwnOrigin, NavigationHistoryBehavior.Auto, userInvolved ? UserInvolvement.Activation : UserInvolvement.None,
             anchor, null, null, null));
         return outcome == NavigationOutcome.Handled;
     }
@@ -791,7 +794,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         // HTML "plan to navigate": a submission before the document completely loads replaces its entry.
         var history = CompletelyLoaded ? NavigationHistoryBehavior.Auto : NavigationHistoryBehavior.Replace;
         var outcome = NavigationOutcome.Handled;
-        Run(() => outcome = Navigate(target.Url, history,
+        Run(() => outcome = Navigate(target.Url, OwnOrigin, history,
             userInvolved ? UserInvolvement.Activation : UserInvolvement.None, submitter, target.Post, null, null));
         return outcome == NavigationOutcome.Handled;
     }
@@ -828,7 +831,7 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
         {
             if (Navigation.IsFullyActive)
             {
-                Run(() => Navigate(url, NavigationHistoryBehavior.Replace, UserInvolvement.None, null, null, null, null));
+                Run(() => Navigate(url, OwnOrigin, NavigationHistoryBehavior.Replace, UserInvolvement.None, null, null, null, null));
             }
         }, delayMs);
     }
@@ -841,17 +844,17 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
             return false;
         }
 
-        Run(() => Navigate(parsed.Value.ToString(), NavigationHistoryBehavior.Auto, UserInvolvement.BrowserUI, null, null, null, null));
+        Run(() => Navigate(parsed.Value.ToString(), OwnOrigin, NavigationHistoryBehavior.Auto, UserInvolvement.BrowserUI, null, null, null, null));
         return true;
     }
 
     /// <summary>HTML "Location-object navigate": a navigation before the document completely loads
     /// replaces its entry.</summary>
-    public NavigationOutcome NavigateLocation(string url, bool replace)
+    public NavigationOutcome NavigateLocation(string url, bool replace, Url.Origin initiator)
     {
         var history = replace || !CompletelyLoaded ? NavigationHistoryBehavior.Replace : NavigationHistoryBehavior.Auto;
         var outcome = NavigationOutcome.Handled;
-        Run(() => outcome = Navigate(url, history, UserInvolvement.None, null, null, null, null));
+        Run(() => outcome = Navigate(url, initiator, history, UserInvolvement.None, null, null, null, null));
         return outcome;
     }
 
@@ -1463,10 +1466,9 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
 
     // HTML "navigate to a javascript: URL". The script runs in a later task, and only when the script that
     // started the navigation belongs to this document's origin.
-    private void NavigateToJavaScriptUrl(string url)
+    private void NavigateToJavaScriptUrl(string url, Url.Origin initiator)
     {
-        var initiator = JsVm.RunningRealm ?? Realm;
-        if (!SameOriginAs(initiator))
+        if (initiator != OwnOrigin)
         {
             return;
         }
@@ -1493,16 +1495,6 @@ internal sealed class NavigationContext(JsRealm realm, Document document, Window
                 ErrorReporting.FireError(Realm, Realm.NewSyntaxError(ex.Message), null);
             }
         });
-    }
-
-    private bool SameOriginAs(JsRealm initiator)
-    {
-        if (ReferenceEquals(initiator, Realm))
-        {
-            return true;
-        }
-
-        return WindowProxies.SameOrigin(initiator, Realm);
     }
 
     // HTML "get an element's target" and "the rules for choosing a navigable". An empty target, _self, _top and
