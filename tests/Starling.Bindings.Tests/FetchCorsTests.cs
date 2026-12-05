@@ -128,6 +128,30 @@ public sealed class FetchCorsTests
 
     [SpecFact]
     [Spec(Fetch, CorsCheckUrl, CorsCheckSection)]
+    public async Task A_file_page_reads_an_http_response_only_through_cors()
+    {
+        await using var closed = await LocalServer.Start(ctx => Write(ctx, "secret"));
+        await using var open = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
+            Write(ctx, "origin=" + ctx.Request.Headers["Origin"]);
+        });
+        using var page = new LoopbackPage("file:///tmp/page.html");
+        page.Run($$"""
+            fetch('{{closed.BaseUrl}}/data').then(function (r) { return r.text(); })
+                .then(function (t) { log('read:' + t); }, function (e) { log(e.name); })
+                .then(function () { return fetch('{{open.BaseUrl}}/data'); })
+                .then(function (r) { return r.text(); })
+                .then(function (t) { log(t); }, function (e) { log(e.name); });
+            """);
+
+        await page.PumpUntilLogged(2);
+
+        page.Log.Should().Equal("TypeError", "origin=null");
+    }
+
+    [SpecFact]
+    [Spec(Fetch, CorsCheckUrl, CorsCheckSection)]
     public async Task A_cors_response_exposes_only_safelisted_and_exposed_headers()
     {
         await using var other = await LocalServer.Start(ctx =>
