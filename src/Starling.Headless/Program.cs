@@ -345,14 +345,26 @@ internal static class Program
         // Allow bare paths in addition to file:// URLs — agent ergonomics.
         var url = NormalizeUrlOrPath(input);
 
-        var engine = new StarlingEngine(loggerFactory: s_loggerFactory);
-
-        if (frames > 1)
+        ProgramStatus.Write(ProgramStatus.Working($"Rendering {input}"));
+        try
         {
-            return await RenderFrameSequence(engine, url, new RenderOptions(viewport, fontSize), output, frames, frameStepMs, ct);
+            var engine = new StarlingEngine(loggerFactory: s_loggerFactory);
+            var options = new RenderOptions(viewport, fontSize);
+            return frames > 1
+                ? await RenderFrameSequence(engine, url, options, output, frames, frameStepMs, ct)
+                : await RenderPage(engine, url, options, output, dumpLayout, ct);
         }
+        catch (Exception ex)
+        {
+            ProgramStatus.Write(ProgramStatus.Error(ex.Message));
+            throw;
+        }
+    }
 
-        var result = await engine.LayoutPageAsync(url, new RenderOptions(viewport, fontSize), ct);
+    private static async Task<int> RenderPage(
+        StarlingEngine engine, string url, RenderOptions options, string output, bool dumpLayout, CancellationToken ct)
+    {
+        var result = await engine.LayoutPageAsync(url, options, ct);
         return result.Match(
             page =>
             {
@@ -370,20 +382,23 @@ internal static class Program
                             ? engine.CaptureToPngGpu(page, output, nowMs: 0, fullPage: false)
                             : engine.CaptureToPng(page, output, nowMs: 0, fullPage: false);
                         Console.WriteLine($"rendered {ok.OutputPath} ({ok.Width}x{ok.Height})");
+                        ProgramStatus.Write(ProgramStatus.Done($"Rendered {ok.OutputPath} ({ok.Width}x{ok.Height})"));
                         return 0;
                     }
                     catch (Exception ex)
                     {
-                        Console.Error.WriteLine($"error: {(gpu ? "GPU" : "CPU")} render failed: {ex.Message}");
-                        return 1;
+                        return RenderFailed($"{(gpu ? "GPU" : "CPU")} render failed: {ex.Message}");
                     }
                 }
             },
-            err =>
-            {
-                Console.Error.WriteLine($"error: {err.Message}");
-                return 1;
-            });
+            err => RenderFailed(err.Message));
+    }
+
+    private static int RenderFailed(string message)
+    {
+        Console.Error.WriteLine($"error: {message}");
+        ProgramStatus.Write(ProgramStatus.Error(message));
+        return 1;
     }
 
     private static async Task<int> RenderFrameSequence(
@@ -444,20 +459,16 @@ internal static class Program
                         }
 
                         Console.WriteLine($"wrote {frames} frames ({width}x{height}) step={frameStepMs}ms.");
+                        ProgramStatus.Write(ProgramStatus.Done($"Rendered {frames} frames ({width}x{height})"));
                         return 0;
                     }
                     catch (Exception ex)
                     {
-                        Console.Error.WriteLine($"error: GPU render failed: {ex.Message}");
-                        return 1;
+                        return RenderFailed($"GPU render failed: {ex.Message}");
                     }
                 }
             },
-            err =>
-            {
-                Console.Error.WriteLine($"error: {err.Message}");
-                return 1;
-            });
+            err => RenderFailed(err.Message));
     }
 
     private static bool TryParseFrameStep(string raw, out long ms)

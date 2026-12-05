@@ -49,6 +49,21 @@ public sealed class BrowseLoopTests
     }
 
     [TestMethod]
+    public async Task Reports_working_while_a_page_loads_then_idle_and_clears_on_quit()
+    {
+        using var run = new BrowseRun(Wide);
+        var home = run.Page("home.html", HomePage);
+        run.Keys(Char('q'));
+
+        await run.RunAsync(home, BrowseView.Outline, CancellationToken.None);
+
+        run.Screen.StatusReports.Should().Equal(
+            ProgramStatus.Working($"Loading {home}"),
+            ProgramStatus.Idle,
+            ProgramStatus.Clear);
+    }
+
+    [TestMethod]
     public async Task Enter_on_a_link_opens_its_page_and_back_and_forward_walk_history()
     {
         var followed = await HistoryAsync(Named(NamedKey.Enter));

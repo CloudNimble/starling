@@ -12,6 +12,8 @@ starling render https://example.com -o example.png --viewport 1280x800
 | `starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout]` | Writes a PNG of the page. `--font-size` sets the default font size in CSS px; it is 16 when omitted. |
 | `starling tokenize <file>` | Prints the HTML tokens of a file. |
 
+`render` and `browse` tell the terminal what they are doing with the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), an escape sequence numbered 7501. `render` says working, then done or error, when stderr is a terminal. `browse` says working while a page loads and idle once it is ready.
+
 On Linux, image decoding needs libpng, libturbojpeg and libwebp at runtime.
 
 To embed the engine in a .NET app, use the `Starling.Engine` package. See the [repository](https://github.com/voltern-org/starling) for documentation.

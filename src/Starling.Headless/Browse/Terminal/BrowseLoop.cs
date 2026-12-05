@@ -42,7 +42,7 @@ internal sealed class TerminalScreen(Stream output)
         }
 
         _entered = false;
-        Write((_shown is null ? "" : AnsiFrame.ClearPicturesSequence) + AnsiFrame.LeaveSequence);
+        Write((_shown is null ? "" : AnsiFrame.ClearPicturesSequence) + AnsiFrame.LeaveSequence + ProgramStatus.Clear);
         _shown = null;
     }
 
@@ -59,6 +59,9 @@ internal sealed class TerminalScreen(Stream output)
         Write(clear + AnsiFrame.Compose(frame) + draw + pointerOn);
         _shown = picture;
     }
+
+    /// <summary>Sends a Program Status Protocol report built by <see cref="ProgramStatus"/>.</summary>
+    public void Report(string report) => Write(report);
 
     private void Write(string text)
     {
@@ -288,7 +291,9 @@ internal static class BrowseLoop
     {
         // Keeping the picture up holds mouse reporting on while the button is down.
         screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size), placed);
+        screen.Report(ProgramStatus.Working("Loading page"));
         var result = await driver.ClickAsync(point, ct).WaitAsync(ct);
+        screen.Report(ProgramStatus.Idle);
         var height = OutlineRenderer.ViewportHeight(size);
         return result switch
         {
@@ -332,8 +337,11 @@ internal static class BrowseLoop
     {
         screen.Draw(OutlineRenderer.Render(state.WithStatus(LoadingStatus), size), null);
 
+        screen.Report(ProgramStatus.Working(effect is BrowseEffect.OpenUrl open ? $"Loading {open.Url}" : "Loading page"));
+
         // WaitAsync keeps Ctrl+C responsive even if the driver ignores the token.
         var result = await Drive(driver, effect, ct).WaitAsync(ct);
+        screen.Report(ProgramStatus.Idle);
         return Apply(state, result, toTop: effect is BrowseEffect.OpenUrl, size);
     }
 

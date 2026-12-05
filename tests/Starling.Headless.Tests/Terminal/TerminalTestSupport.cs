@@ -51,6 +51,7 @@ internal sealed class ScreenReplay
 {
     private const char Esc = '\u001B';
     private readonly List<StringBuilder> _lines = [];
+    private readonly List<string> _statusReports = [];
     private int _row;
     private int _column;
 
@@ -77,6 +78,12 @@ internal sealed class ScreenReplay
                 Graphics(output[(i + 3)..end]);
                 i = end + 2;
             }
+            else if (c == Esc && i + 1 < output.Length && output[i + 1] == ']')
+            {
+                var end = output.IndexOf(Esc + "\\", i, StringComparison.Ordinal);
+                _statusReports.Add(output[i..(end + 2)]);
+                i = end + 2;
+            }
             else
             {
                 Print(c);
@@ -84,6 +91,9 @@ internal sealed class ScreenReplay
             }
         }
     }
+
+    /// <summary>The Program Status Protocol reports written, in order.</summary>
+    public IReadOnlyList<string> StatusReports => _statusReports;
 
     public bool InAlternateScreen { get; private set; }
 
