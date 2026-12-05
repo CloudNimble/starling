@@ -541,19 +541,19 @@ public sealed partial class PageSession
         // is 0.5 while a button is held.
         public PointerEvent Pointer(string type, short button, int buttons, EventInit init, EventTarget? related,
             IReadOnlyList<PointerEvent>? coalesced = null) => new(type, init)
-        {
-            ClientX = X,
-            ClientY = Y,
-            Button = button,
-            Buttons = (ushort)buttons,
-            Modifiers = Modifiers,
-            RelatedTarget = related,
-            PointerId = PointerEvent.MousePointerId,
-            PointerType = "mouse",
-            IsPrimary = true,
-            Pressure = buttons == 0 ? 0 : 0.5f,
-            CoalescedEvents = coalesced ?? [],
-        };
+            {
+                ClientX = X,
+                ClientY = Y,
+                Button = button,
+                Buttons = (ushort)buttons,
+                Modifiers = Modifiers,
+                RelatedTarget = related,
+                PointerId = PointerEvent.MousePointerId,
+                PointerType = "mouse",
+                IsPrimary = true,
+                Pressure = buttons == 0 ? 0 : 0.5f,
+                CoalescedEvents = coalesced ?? [],
+            };
     }
 
     // [HTML] Sequential focus navigation: positive tabindex values first in ascending order, then tabindex 0 and
