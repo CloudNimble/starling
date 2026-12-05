@@ -770,4 +770,50 @@ public sealed class DynamicImageLoadTests
 
         return text;
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-createimagebitmap", "8.10")]
+    public async Task Loads_past_a_budget_held_by_bitmaps_force_few_collections()
+    {
+        const int Side = 1024;
+        const long Bytes = (long)Side * Side * 4;
+        var fill = (int)(ImageLoadLimits.Default.MaxDecodedBytes / Bytes);
+        const int Extra = 32;
+        using var server = await ImageRouteServer.StartAsync();
+        for (var i = 0; i < fill + Extra; i++)
+        {
+            server.Svg($"/img{i}.svg", Side, Side, "rgb(255,0,0)");
+        }
+
+        server.Page("/page", $$"""
+            <img id=i style="width:20px;height:20px"><p id=out>pending</p>
+            <script>
+              var img = document.getElementById('i');
+              var bitmaps = [], next = 0, stop = {{fill}}, failed = 0;
+              function step() {
+                if (next === stop) { document.getElementById('out').textContent = 'done' + stop + ':' + failed; return; }
+                img.src = '/img' + (next++) + '.svg';
+              }
+              img.onload = function () { createImageBitmap(img).then(function (b) { bitmaps.push(b); step(); }); };
+              img.onerror = function () { failed++; step(); };
+              document.addEventListener('click', function () {
+                if (next !== 0) { stop = {{fill + Extra}}; }
+                step();
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        await session.ClickAsync("#out");
+        (await AdvanceUntilDoneAsync(session, $"done{fill}:", deadline.Token)).Should().StartWith($"done{fill}:");
+
+        var before = GC.CollectionCount(2);
+        await session.ClickAsync("#out");
+        var done = await AdvanceUntilDoneAsync(session, $"done{fill + Extra}:", deadline.Token);
+        var collections = GC.CollectionCount(2) - before;
+
+        int.Parse(done.Split(':')[1], CultureInfo.InvariantCulture).Should().BeGreaterThanOrEqualTo(Extra);
+        collections.Should().BeLessThan(Extra / 2);
+    }
 }

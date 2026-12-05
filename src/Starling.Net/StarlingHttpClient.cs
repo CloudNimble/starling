@@ -95,8 +95,22 @@ public sealed partial class StarlingHttpClient : IDisposable
     public Task<Result<HttpResponse, NetworkError>> GetAsync(StarlingUrl url, CancellationToken ct = default)
         => SendAsync(HttpRequest.Get(url), ct);
 
-    public async Task<Result<HttpResponse, NetworkError>> SendAsync(
+    /// <summary>GETs <paramref name="url"/> and fails with
+    /// <see cref="NetworkError.ResponseTooLarge"/> when the body is longer than
+    /// <paramref name="maxBodyBytes"/>. The request timeout bounds the body
+    /// read too.</summary>
+    public Task<Result<HttpResponse, NetworkError>> GetAsync(StarlingUrl url, int maxBodyBytes, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
+        return SendLimitedAsync(HttpRequest.Get(url), maxBodyBytes, ct);
+    }
+
+    public Task<Result<HttpResponse, NetworkError>> SendAsync(
         HttpRequest request, CancellationToken ct = default)
+        => SendLimitedAsync(request, Array.MaxLength, ct);
+
+    private async Task<Result<HttpResponse, NetworkError>> SendLimitedAsync(
+        HttpRequest request, int maxBodyBytes, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -157,7 +171,13 @@ public sealed partial class StarlingHttpClient : IDisposable
                 message, HttpCompletionOption.ResponseHeadersRead, requestCts.Token).ConfigureAwait(false);
             var responseStart = Stopwatch.GetTimestamp();
 
-            var body = await response.Content.ReadAsByteArrayAsync(requestCts.Token).ConfigureAwait(false);
+            var body = await ReadBodyAsync(response.Content, maxBodyBytes, requestCts.Token).ConfigureAwait(false);
+            if (body is null)
+            {
+                RecordError(NetworkError.ResponseTooLarge);
+                return Result<HttpResponse, NetworkError>.Err(NetworkError.ResponseTooLarge);
+            }
+
             // The pool may serve this request on a freed connection while the
             // connection it caused is still opening; that one did not carry it.
             if (message.Options.TryGetValue(SecureConnector.TimingKey, out var connection) && connection.ConnectEnd > responseStart)
@@ -194,6 +214,37 @@ public sealed partial class StarlingHttpClient : IDisposable
             RecordError(error);
             return Result<HttpResponse, NetworkError>.Err(error);
         }
+    }
+
+    /// <summary>Reads the whole body, or returns null as soon as it is longer
+    /// than <paramref name="maxBodyBytes"/>.</summary>
+    private static async Task<byte[]?> ReadBodyAsync(HttpContent content, int maxBodyBytes, CancellationToken ct)
+    {
+        if (maxBodyBytes == Array.MaxLength)
+        {
+            return await content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        }
+
+        if (content.Headers.ContentLength > maxBodyBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > maxBodyBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     private HttpRequestMessage BuildRequestMessage(HttpRequest request)
@@ -405,4 +456,7 @@ public enum NetworkError
     ProtocolError,
     /// <summary>A <c>blob:</c> URL with no entry, or a method other than GET.</summary>
     BlobUnavailable,
+
+    /// <summary>The body is longer than the caller's limit.</summary>
+    ResponseTooLarge,
 }
