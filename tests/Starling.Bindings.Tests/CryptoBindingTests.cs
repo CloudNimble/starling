@@ -3,6 +3,7 @@ using Starling.Dom;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Bindings.Tests;
 
@@ -106,7 +107,8 @@ public sealed class CryptoBindingTests
     // getRandomValues — error: Float typed arrays rejected
     // ------------------------------------------------------------------ //
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#Crypto-method-getRandomValues", "10.2.1")]
     public void GetRandomValues_throws_TypeMismatchError_for_Float32Array()
     {
         var runtime = BuildEnv();
@@ -118,7 +120,8 @@ public sealed class CryptoBindingTests
         """).AsBool.Should().BeTrue();
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#Crypto-method-getRandomValues", "10.2.1")]
     public void GetRandomValues_throws_TypeMismatchError_for_Float64Array()
     {
         var runtime = BuildEnv();
@@ -150,7 +153,8 @@ public sealed class CryptoBindingTests
     // getRandomValues — error: byteLength > 65536 throws (QuotaExceeded)
     // ------------------------------------------------------------------ //
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#Crypto-method-getRandomValues", "10.2.1")]
     public void GetRandomValues_throws_QuotaExceededError_for_oversized_buffer()
     {
         var runtime = BuildEnv();
@@ -205,7 +209,8 @@ public sealed class CryptoBindingTests
         """).AsBool.Should().BeTrue();
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#Crypto-method-getRandomValues", "10.2.1")]
     public void GetRandomValues_throws_TypeMismatchError_for_DataView()
     {
         var runtime = BuildEnv();
@@ -217,7 +222,8 @@ public sealed class CryptoBindingTests
         """).AsString.Should().Be("TypeMismatchError");
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#crypto-interface", "10")]
     public void Crypto_is_an_interface_with_prototype_members()
     {
         var runtime = BuildEnv();
@@ -235,7 +241,8 @@ public sealed class CryptoBindingTests
         """).AsString.Should().Be("true,true,true,0,function,function,function,function");
     }
 
-    [TestMethod]
+    [SpecFact]
+    [Spec("webcrypto", "https://w3c.github.io/webcrypto/#crypto-interface", "10")]
     public void Crypto_and_SubtleCrypto_are_not_constructible()
     {
         var runtime = BuildEnv();

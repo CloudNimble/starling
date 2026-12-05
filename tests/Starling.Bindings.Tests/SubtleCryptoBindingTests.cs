@@ -21,7 +21,7 @@ public sealed class SubtleCryptoBindingTests
         }
         """;
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#SubtleCrypto-method-digest", "14.3.5")]
     public void Digest_matches_the_RFC_6234_abc_vector_and_normalizes_names()
     {
@@ -38,7 +38,7 @@ public sealed class SubtleCryptoBindingTests
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#algorithm-normalization-normalize-an-algorithm", "18.4.4")]
     public void Errors_reject_the_promise_instead_of_throwing()
     {
@@ -78,7 +78,7 @@ public sealed class SubtleCryptoBindingTests
             "error:DataError:true");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#hmac-operations", "29.6")]
     public void Hmac_import_signs_the_RFC_4231_case_2_vector_and_exposes_key_slots()
     {
@@ -113,7 +113,7 @@ public sealed class SubtleCryptoBindingTests
             "error:InvalidAccessError:true");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#ecdsa-operations", "23.7")]
     public void Generated_ecdsa_pair_signs_verifies_and_exports_jwk()
     {
@@ -150,7 +150,7 @@ public sealed class SubtleCryptoBindingTests
             "EC,P-384,verify");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#rsa-keygen", "20.5")]
     public void Rsa_algorithm_exposes_public_exponent_as_a_Uint8Array()
     {
@@ -173,7 +173,7 @@ public sealed class SubtleCryptoBindingTests
         log.Should().Equal("name,modulusLength,publicExponent,hash", "true", "SHA-256,2048", "secret");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#SubtleCrypto-method-wrapKey", "14.3.11")]
     public void Wrap_key_with_aes_kw_matches_RFC_3394_4_1_and_unwraps()
     {
@@ -201,7 +201,7 @@ public sealed class SubtleCryptoBindingTests
             "00112233445566778899aabbccddeeff");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#SubtleCrypto-method-digest", "14.3.5")]
     public void Data_is_copied_after_the_algorithm_is_normalized()
     {
@@ -215,7 +215,7 @@ public sealed class SubtleCryptoBindingTests
         log.Should().Equal("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#SubtleCrypto-method-deriveBits", "14.3.8")]
     public void Derive_bits_matches_the_RFC_6070_RFC_5869_and_RFC_5903_vectors()
     {
@@ -252,7 +252,7 @@ public sealed class SubtleCryptoBindingTests
             "d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#SubtleCrypto-method-deriveKey", "14.3.7")]
     public void Derive_key_builds_keys_from_the_derived_key_type()
     {
@@ -277,7 +277,7 @@ public sealed class SubtleCryptoBindingTests
             """{"name":"HMAC","hash":{"name":"SHA-384"},"length":1024}""");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#aes-gcm-operations", "27.4.1")]
     public void Aes_gcm_encrypt_matches_test_case_4_with_a_truncated_tag()
     {
@@ -305,7 +305,7 @@ public sealed class SubtleCryptoBindingTests
             "true");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#SubtleCrypto-method-wrapKey", "14.3.11")]
     public void Wrap_key_falls_back_to_encrypt_and_round_trips_a_jwk()
     {
@@ -335,7 +335,7 @@ public sealed class SubtleCryptoBindingTests
         log.Should().Equal("86", "error:DataError:true", "sign,32", """{"alg":"HS256","ext":true,"k":"SmVmZQ","key_ops":["sign"],"kty":"oct"}""");
     }
 
-    [TestMethod]
+    [SpecFact]
     [Spec("webcrypto", "https://w3c.github.io/webcrypto/#cryptokey-interface-clone", "13.4")]
     public void Structured_clone_copies_a_usable_crypto_key()
     {
