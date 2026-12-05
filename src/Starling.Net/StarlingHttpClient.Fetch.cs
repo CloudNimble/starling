@@ -40,10 +40,57 @@ public sealed partial class StarlingHttpClient
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return new FetchRun(this, request).RunAsync(ct);
+        return new FetchRun(this, request, keepOpaqueBody: false).RunAsync(ct);
     }
 
-    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request)
+    /// <summary>
+    /// Runs <see cref="FetchAsync"/> for a subresource that script never reads,
+    /// such as an image, and buffers the body. An opaque response keeps the
+    /// status and body of its internal response, because the element still
+    /// renders it. <see cref="SubresourceResponse.Type"/> says whether the
+    /// response was opaque.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <param name="maxBodyBytes">The largest body to buffer. A longer body is a network error.</param>
+    /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
+    public async Task<Result<SubresourceResponse, FetchFailure>> FetchSubresourceAsync(
+        NetworkRequest request, int maxBodyBytes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBodyBytes);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var fetched = await new FetchRun(this, request, keepOpaqueBody: true).RunAsync(ct).ConfigureAwait(false);
+        if (fetched.IsErr)
+        {
+            return Result<SubresourceResponse, FetchFailure>.Err(fetched.Error);
+        }
+
+        await using var response = fetched.Value;
+        var body = Array.Empty<byte>();
+        if (response.Body is { } stream)
+        {
+            using var buffer = new MemoryStream();
+            var chunk = new byte[16 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + read > maxBodyBytes)
+                {
+                    return Result<SubresourceResponse, FetchFailure>.Err(
+                        new FetchFailure(FetchFailureKind.Blocked, $"The response body is larger than {maxBodyBytes} bytes."));
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            body = buffer.ToArray();
+        }
+
+        return Result<SubresourceResponse, FetchFailure>.Ok(
+            new SubresourceResponse(response.Type, response.Status, response.Headers.GetFirst("Content-Type"), body));
+    }
+
+    private sealed class FetchRun(StarlingHttpClient client, NetworkRequest request, bool keepOpaqueBody)
     {
         private readonly HttpHeaders _headers = request.Headers.Clone();
         private readonly List<StarlingUrl> _urlList = [request.Url];
@@ -424,7 +471,8 @@ public sealed partial class StarlingHttpClient
                 return Blocked("An opaque response cannot be checked against the request's integrity metadata.");
             }
 
-            var nullBody = opaque || _method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode);
+            var keepsInternalBody = keepOpaqueBody && type == ResponseType.Opaque;
+            var nullBody = (opaque && !keepsInternalBody) || _method == "HEAD" || FetchHeaderRules.IsNullBodyStatus(response.StatusCode);
             Stream? body = nullBody ? null : response.Body;
             IAsyncDisposable? owner = response;
             if (nullBody || request.Integrity.Length > 0)
@@ -448,6 +496,7 @@ public sealed partial class StarlingHttpClient
 
             var result = type switch
             {
+                ResponseType.Opaque when keepsInternalBody => new NetworkResponse(type, response.StatusCode, "", new HttpHeaders(), [], body, owner),
                 ResponseType.Opaque => new NetworkResponse(type, 0, "", new HttpHeaders(), [], null, null),
                 ResponseType.OpaqueRedirect => new NetworkResponse(type, 0, "", new HttpHeaders(), [.. _urlList], null, null),
                 ResponseType.Cors => new NetworkResponse(type, response.StatusCode, response.ReasonPhrase, CorsHeaders(response.Headers),
