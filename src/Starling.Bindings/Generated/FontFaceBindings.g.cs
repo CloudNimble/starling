@@ -20,82 +20,121 @@ internal static partial class FontFaceBindings
             return;
         }
 
+        InstallFontFace(realm);
+        InstallFontFaceSetLoadEvent(realm);
+        InstallFontFaceSet(realm);
+        InstallDocument(realm);
     }
 
-    internal static void InstallFontFace(JsRealm realm, JsObject prototype, FontFace implementation)
+    private static void InstallFontFace(JsRealm realm)
     {
-        IdlInterfaces.Getter(realm, prototype, "family", thisValue =>
-            IdlMarshal.WrapString(implementation.Family));
-        IdlInterfaces.Getter(realm, prototype, "style", thisValue =>
-            IdlMarshal.WrapString(implementation.Style));
-        IdlInterfaces.Getter(realm, prototype, "weight", thisValue =>
-            IdlMarshal.WrapString(implementation.Weight));
-        IdlInterfaces.Getter(realm, prototype, "stretch", thisValue =>
-            IdlMarshal.WrapString(implementation.Stretch));
-        IdlInterfaces.Getter(realm, prototype, "unicodeRange", thisValue =>
-            IdlMarshal.WrapString(implementation.UnicodeRange));
+        var prototype = IdlInterfaces.DefineConstructible<Starling.Css.FontLoading.FontFace>(realm, "FontFace", null, 2, args => ConstructFontFace(realm, args));
+        IdlInterfaces.Accessor(realm, prototype, "family", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "family").Family), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "family").Family = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "style", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "style").Style), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "style").Style = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "weight", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "weight").Weight), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "weight").Weight = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "stretch", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "stretch").Stretch), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "stretch").Stretch = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "unicodeRange", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "unicodeRange").UnicodeRange), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "unicodeRange").UnicodeRange = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "featureSettings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "featureSettings").FeatureSettings), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "featureSettings").FeatureSettings = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "variationSettings", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "variationSettings").VariationSettings), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "variationSettings").VariationSettings = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "display", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "display").Display), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "display").Display = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "ascentOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "ascentOverride").AscentOverride), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "ascentOverride").AscentOverride = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "descentOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "descentOverride").DescentOverride), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "descentOverride").DescentOverride = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "lineGapOverride", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "lineGapOverride").LineGapOverride), (thisValue, value) => IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "lineGapOverride").LineGapOverride = IdlMarshal.ToDomString(realm, value));
         IdlInterfaces.Getter(realm, prototype, "status", thisValue =>
-            JsValue.String(implementation.Status switch { FontFaceLoadStatus.Unloaded => "unloaded", FontFaceLoadStatus.Loading => "loading", FontFaceLoadStatus.Loaded => "loaded", FontFaceLoadStatus.Error => "error", _ => throw new InvalidOperationException("Invalid FontFaceLoadStatus.") }));
+            JsValue.String(IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "status").Status switch { FontFaceLoadStatus.Unloaded => "unloaded", FontFaceLoadStatus.Loading => "loading", FontFaceLoadStatus.Loaded => "loaded", FontFaceLoadStatus.Error => "error", _ => throw new InvalidOperationException("Invalid FontFaceLoadStatus.") }));
         IdlInterfaces.Operation(realm, prototype, "load", 0, (thisValue, args) =>
         {
-            var self = implementation;
-            return FontFaceLoad(realm, self, prototype);
+            var self = IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "load");
+            return FontFaceLoad(realm, self, thisValue.AsObject);
         });
         IdlInterfaces.Getter(realm, prototype, "loaded", thisValue =>
-            FontFaceLoaded(realm, implementation, prototype));
+            FontFaceLoaded(realm, IdlMarshal.Receiver<Starling.Css.FontLoading.FontFace>(realm, thisValue, "FontFace", "loaded"), thisValue.AsObject));
     }
 
-    internal static void InstallFontFaceSet(JsRealm realm, JsObject prototype, FontFaceSet implementation)
+    private static void InstallFontFaceSetLoadEvent(JsRealm realm)
     {
-        IdlInterfaces.Getter(realm, prototype, "status", thisValue =>
-            JsValue.String(implementation.Status switch { FontFaceSetLoadStatus.Loading => "loading", FontFaceSetLoadStatus.Loaded => "loaded", _ => throw new InvalidOperationException("Invalid FontFaceSetLoadStatus.") }));
+        var prototype = IdlInterfaces.DefineConstructible<FontFaceSetLoadEvent>(realm, "FontFaceSetLoadEvent", "Event", 1, args => ConstructFontFaceSetLoadEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "fontfaces", thisValue =>
+            FontFaceSetLoadEventFontfaces(realm, IdlMarshal.Receiver<FontFaceSetLoadEvent>(realm, thisValue, "FontFaceSetLoadEvent", "fontfaces"), thisValue.AsObject));
+    }
+
+    private static void InstallFontFaceSet(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<FontFaceSet>(realm, "FontFaceSet", IdlInterfaces.OptionalParent(realm, "EventTarget"));
+        InstallFontFaceSetSetlike(realm, prototype);
         IdlInterfaces.Operation(realm, prototype, "add", 1, (thisValue, args) =>
         {
-            var self = implementation;
+            var self = IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "add");
             IdlMarshal.RequireArguments(realm, args, 1, "FontFaceSet", "add");
-            return FontFaceSetAdd(realm, self, prototype, args);
+            var arg0 = IdlMarshal.ToInterface<Starling.Css.FontLoading.FontFace>(realm, IdlMarshal.Argument(args, 0), "FontFace");
+            return IdlInterfaces.Wrap(realm, self.Add(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "delete", 1, (thisValue, args) =>
         {
-            var self = implementation;
+            var self = IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "delete");
             IdlMarshal.RequireArguments(realm, args, 1, "FontFaceSet", "delete");
-            return FontFaceSetDelete(realm, self, prototype, args);
+            var arg0 = IdlMarshal.ToInterface<Starling.Css.FontLoading.FontFace>(realm, IdlMarshal.Argument(args, 0), "FontFace");
+            return JsValue.Boolean(self.Delete(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "clear", 0, (thisValue, args) =>
         {
-            var self = implementation;
+            var self = IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "clear");
             self.Clear();
             return JsValue.Undefined;
         });
+        IdlInterfaces.Operation(realm, prototype, "load", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "load");
+            IdlMarshal.RequireArguments(realm, args, 1, "FontFaceSet", "load");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? " " : IdlMarshal.ToDomString(realm, value1);
+            return FontFaceSetLoad(realm, self, thisValue.AsObject, arg0, arg1);
+        });
         IdlInterfaces.Operation(realm, prototype, "check", 1, (thisValue, args) =>
         {
-            var self = implementation;
+            var self = IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "check");
             IdlMarshal.RequireArguments(realm, args, 1, "FontFaceSet", "check");
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             var value1 = IdlMarshal.Argument(args, 1);
             var arg1 = value1.IsUndefined ? " " : IdlMarshal.ToDomString(realm, value1);
             return JsValue.Boolean(self.Check(arg0, arg1));
         });
-        IdlInterfaces.Operation(realm, prototype, "load", 1, (thisValue, args) =>
-        {
-            var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "FontFaceSet", "load");
-            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
-            var value1 = IdlMarshal.Argument(args, 1);
-            var arg1 = value1.IsUndefined ? " " : IdlMarshal.ToDomString(realm, value1);
-            return FontFaceSetLoad(realm, self, prototype, arg0, arg1);
-        });
         IdlInterfaces.Getter(realm, prototype, "ready", thisValue =>
-            FontFaceSetReady(realm, implementation, prototype));
+            FontFaceSetReady(realm, IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "ready"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "status", thisValue =>
+            JsValue.String(IdlMarshal.Receiver<FontFaceSet>(realm, thisValue, "FontFaceSet", "status").Status switch { FontFaceSetLoadStatus.Loading => "loading", FontFaceSetLoadStatus.Loaded => "loaded", _ => throw new InvalidOperationException("Invalid FontFaceSetLoadStatus.") }));
     }
 
-    private static partial JsValue FontFaceLoad(JsRealm realm, FontFace self, JsObject wrapper);
+    private static void InstallDocument(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Document");
+        IdlInterfaces.Getter(realm, prototype, "fonts", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fonts").Fonts));
+    }
 
-    private static partial JsValue FontFaceLoaded(JsRealm realm, FontFace self, JsObject wrapper);
+    private static partial JsValue FontFaceLoad(JsRealm realm, Starling.Css.FontLoading.FontFace self, JsObject wrapper);
 
-    private static partial JsValue FontFaceSetAdd(JsRealm realm, FontFaceSet self, JsObject wrapper, JsValue[] args);
+    private static partial JsValue FontFaceLoaded(JsRealm realm, Starling.Css.FontLoading.FontFace self, JsObject wrapper);
 
-    private static partial JsValue FontFaceSetDelete(JsRealm realm, FontFaceSet self, JsObject wrapper, JsValue[] args);
+    private static partial Func<Starling.Css.FontLoading.FontFace> ConstructFontFace(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue FontFaceSetLoadEventFontfaces(JsRealm realm, FontFaceSetLoadEvent self, JsObject wrapper);
+
+    private static partial Func<FontFaceSetLoadEvent> ConstructFontFaceSetLoadEvent(JsRealm realm, JsValue[] args);
+
+    private static partial void InstallFontFaceSetSetlike(JsRealm realm, JsObject prototype);
 
     private static partial JsValue FontFaceSetLoad(JsRealm realm, FontFaceSet self, JsObject wrapper, string @font, string @text);
 

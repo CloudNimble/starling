@@ -201,6 +201,10 @@ internal sealed class BoxLayoutHost : ILayoutHost
     /// </summary>
     public (BlockBox Root, StyleEngine Style) Materialized => (_root!, _style!);
 
+    /// <summary>Lays the document out when its layout is stale, so text
+    /// measurement records the font families the page uses.</summary>
+    internal void EnsureLaidOut() => EnsureFresh("font-loading");
+
     internal void AdoptLayout(BlockBox root, StyleEngine style,
         Func<string?, (BlockBox Root, StyleEngine Style)> relayout)
     {
