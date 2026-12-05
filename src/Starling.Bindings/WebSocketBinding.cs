@@ -116,9 +116,6 @@ public static class WebSocketBinding
     internal static StarlingUrl? BaseUrl(JsRealm realm, Document document) =>
         UrlParser.Parse(NodeBindings.DocumentBaseUri(realm, document)) is { IsOk: true } parsed ? parsed.Value : null;
 
-    internal static string DocumentOrigin(JsRealm realm, Document document) =>
-        UrlParser.Parse(WindowBinding.UrlFor(realm, document)) is { IsOk: true } parsed ? UrlComponents.Origin(parsed.Value) : "null";
-
     internal static EventTarget Target(JsRealm realm, object implementation) =>
         EventTargetBinding.ResolveHost(IdlInterfaces.Wrap(realm, implementation))
             ?? throw new InvalidOperationException("The wrapper has no event target.");
@@ -167,7 +164,7 @@ internal static partial class WebSocketsBindings
             }
 
             ScriptWebSocket? socket = null;
-            socket = ScriptWebSocket.Open(target.Value, WebSocketBinding.DocumentOrigin(realm, page.Document), page.Host,
+            socket = ScriptWebSocket.Open(target.Value, EnvironmentOrigins.Of(realm, page.Document).Serialize(), page.Host,
                 ev => Dispatch(realm, socket!, ev));
             return socket;
         };
@@ -278,7 +275,7 @@ internal static partial class ServerSentEventsBindings
             }
 
             var source = created.Value;
-            source.Connect(page.Host, WebSocketBinding.DocumentOrigin(realm, page.Document), ev => Dispatch(realm, source, ev));
+            source.Connect(page.Host, EnvironmentOrigins.Of(realm, page.Document), ev => Dispatch(realm, source, ev));
             return source;
         };
     }

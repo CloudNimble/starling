@@ -128,7 +128,7 @@ public static class FetchBinding
             BlobUrlEntry = blobEntry,
             Headers = request.Headers.Clone(),
             Body = requestBody?.Source,
-            Origin = WebSocketBinding.DocumentOrigin(realm, document),
+            Origin = EnvironmentOrigins.Of(realm, document),
             Referrer = request.ReferrerValue switch
             {
                 RequestReferrer.Url url => url.Value,

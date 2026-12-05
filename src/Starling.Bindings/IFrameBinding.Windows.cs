@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
-using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 
 namespace Starling.Bindings;
@@ -135,21 +134,12 @@ public static partial class IFrameBinding
     /// and <paramref name="target"/>. <c>document.domain</c> never relaxes it: the
     /// engine keeps windows origin-keyed.</summary>
     internal static bool IsSameOrigin(JsRealm accessor, Document target) =>
-        SecurityOrigin.Of(WindowBinding.AssociatedDocument(accessor)).IsSameOrigin(SecurityOrigin.Of(target));
+        EnvironmentOrigins.Of(accessor, WindowBinding.AssociatedDocument(accessor)) == EnvironmentOrigins.Of(accessor, target);
 
     /// <summary>What script in <paramref name="accessor"/> gets for <paramref name="target"/>:
     /// the window itself when its document is same origin, else its cross-origin view.</summary>
-    internal static JsValue WindowValue(JsRealm accessor, WindowRef? target)
-    {
-        if (target is null)
-        {
-            return JsValue.Null;
-        }
-
-        return IsSameOrigin(accessor, target.Document)
-            ? JsValue.Object(target.Realm().GlobalObject)
-            : JsValue.Object(CrossOriginWindow.For(accessor, target));
-    }
+    internal static JsValue WindowValue(JsRealm accessor, WindowRef? target) =>
+        target is null ? JsValue.Null : JsValue.Object(WindowProxies.For(accessor, target.Realm()));
 
     /// <summary>The realm of the window whose document contains <paramref name="context"/>'s frame.</summary>
     private static JsRealm? ContainerRealm(BrowsingContext context) =>
@@ -240,7 +230,7 @@ public static partial class IFrameBinding
     /// <summary>HTML "check a navigation response's adherence to <c>X-Frame-Options</c>"
     /// for a document at <paramref name="url"/> loading into <paramref name="frame"/>.
     /// CSP <c>frame-ancestors</c> is not enforced, so it does not override the header.</summary>
-    private static bool AllowsEmbedding(Element frame, string url, IReadOnlyList<string> headerValues)
+    private static bool AllowsEmbedding(JsRealm realm, Element frame, string url, IReadOnlyList<string> headerValues)
     {
         var options = new List<string>();
         foreach (var value in headerValues)
@@ -280,11 +270,11 @@ public static partial class IFrameBinding
             return false;
         }
 
-        var destination = Js.Hosting.SecurityOrigin.ForUrl(parsed.Value);
+        var destination = Url.Origin.Of(parsed.Value);
         var document = frame.OwnerDocument;
         for (var steps = 0; document is not null && steps <= MaxFrameDepth; steps++)
         {
-            if (!Js.Hosting.SecurityOrigin.Of(document).IsSameOrigin(destination))
+            if (EnvironmentOrigins.Of(realm, document) != destination)
             {
                 return false;
             }

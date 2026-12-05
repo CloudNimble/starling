@@ -111,15 +111,16 @@ public static class DocumentStyleSheets
     }
 }
 
-/// <summary>The live list of a document's style sheets (CSSOM §6.2.1 StyleSheetList).</summary>
+/// <summary>The live list of the style sheets of a document or shadow root
+/// (CSSOM §6.2.1 StyleSheetList).</summary>
 public sealed class CssomStyleSheetList
 {
-    private static readonly ConditionalWeakTable<Document, CssomStyleSheetList> Lists = new();
-    private readonly Document _document;
+    private static readonly ConditionalWeakTable<Node, CssomStyleSheetList> Lists = new();
+    private readonly Node _root;
 
-    private CssomStyleSheetList(Document document)
+    private CssomStyleSheetList(Node root)
     {
-        _document = document;
+        _root = root;
     }
 
     /// <summary>The one list of <paramref name="document"/>.</summary>
@@ -129,12 +130,39 @@ public sealed class CssomStyleSheetList
         return Lists.GetValue(document, d => new CssomStyleSheetList(d));
     }
 
-    public int Length => _document.StyleSheets.Count;
+    /// <summary>The one list of <paramref name="shadowRoot"/>: the sheets of the
+    /// <c>&lt;style&gt;</c> and <c>&lt;link&gt;</c> elements in its tree.</summary>
+    public static CssomStyleSheetList For(ShadowRoot shadowRoot)
+    {
+        ArgumentNullException.ThrowIfNull(shadowRoot);
+        return Lists.GetValue(shadowRoot, r => new CssomStyleSheetList(r));
+    }
+
+    public int Length => Sheets().Count;
 
     /// <summary>The sheet at <paramref name="index"/>, or null past the end.</summary>
     public CssomStyleSheet? Item(int index)
     {
-        var sheets = _document.StyleSheets;
+        var sheets = Sheets();
         return (uint)index < (uint)sheets.Count ? sheets[index] : null;
+    }
+
+    private IReadOnlyList<CssomStyleSheet> Sheets()
+    {
+        if (_root is Document document)
+        {
+            return document.StyleSheets;
+        }
+
+        var sheets = new List<CssomStyleSheet>();
+        foreach (var element in _root.DescendantElements())
+        {
+            if (element.Sheet is { } sheet)
+            {
+                sheets.Add(sheet);
+            }
+        }
+
+        return sheets;
     }
 }

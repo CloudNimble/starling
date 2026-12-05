@@ -382,6 +382,30 @@ public sealed class FetchAlgorithmTests
 
     [SpecFact]
     [Spec(Spec, Preflight, PreflightSection)]
+    public async Task One_opaque_origin_does_not_reuse_another_opaque_origin_preflight()
+    {
+        await using var other = FetchServer.Start(ctx =>
+        {
+            ctx.Response.Headers["Access-Control-Allow-Origin"] = "null";
+            if (ctx.Request.HttpMethod == "OPTIONS")
+            {
+                ctx.Response.Headers["Access-Control-Allow-Methods"] = "PUT";
+                ctx.Response.Headers["Access-Control-Max-Age"] = "60";
+            }
+        });
+        using var client = new StarlingHttpClient();
+        var first = Request(other.Origin + "/r") with { Method = "PUT", Origin = Starling.Url.Origin.NewOpaque() };
+        var second = first with { Origin = Starling.Url.Origin.NewOpaque() };
+
+        await (await client.FetchAsync(first, CancellationToken.None)).Value.DisposeAsync();
+        await (await client.FetchAsync(second, CancellationToken.None)).Value.DisposeAsync();
+
+        other.Requests.Select(r => r.Method).Should().Equal("OPTIONS", "PUT", "OPTIONS", "PUT");
+        other.Requests.Select(r => r.Headers["Origin"]).Should().AllBe("null");
+    }
+
+    [SpecFact]
+    [Spec(Spec, Preflight, PreflightSection)]
     [DataRow("PUT", "", "DELETE", "", false)]
     [DataRow("*", "", "DELETE", "", true)]
     [DataRow("", "", "POST", "", true)]
@@ -531,7 +555,7 @@ public sealed class FetchAlgorithmTests
         BlobUrlEntry = null,
         Headers = new HttpHeaders(),
         Body = null,
-        Origin = origin,
+        Origin = Starling.Url.Origin.Of(UrlParser.Parse(origin).Value),
         Referrer = null,
         ReferrerPolicy = ReferrerPolicy.Unset,
         Mode = RequestMode.Cors,

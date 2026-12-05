@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
@@ -7,180 +6,298 @@ using Starling.Js.Runtime;
 namespace Starling.Bindings;
 
 /// <summary>
-/// HTML §7.2.3 cross-origin objects: what script sees of a window whose document is
-/// not same origin with its own. The object lives in the accessing realm and has no
-/// prototype. It exposes only the cross-origin-safe members the engine implements:
-/// <c>window</c>, <c>self</c>, <c>frames</c>, <c>length</c>, <c>top</c>, <c>parent</c>,
-/// <c>opener</c>, <c>closed</c>, <c>postMessage</c> and the child frames by index.
-/// Any other access throws a <c>SecurityError</c>.
+/// What script in one window sees of another window. A same-origin window is
+/// the window itself. Another origin's window is a <see cref="CrossOriginWindow"/>
+/// that exposes only the HTML cross-origin properties.
 /// </summary>
-internal static class CrossOriginWindow
+internal static class WindowProxies
 {
-    private static readonly ConditionalWeakTable<JsRealm, Dictionary<object, JsObject>> Cache = [];
+    private static readonly ConditionalWeakTable<JsRealm, ConditionalWeakTable<JsRealm, CrossOriginWindow>> Wrappers = [];
 
-    private static readonly string[] AttributeNames = ["window", "self", "frames", "length", "top", "parent", "opener", "closed"];
-
-    private static readonly string[] MethodNames = ["postMessage"];
-
-    /// <summary>The cross-origin view of <paramref name="target"/> from
-    /// <paramref name="accessor"/>, the same object on each call.</summary>
-    public static JsObject For(JsRealm accessor, IFrameBinding.WindowRef target)
+    /// <summary>The value that script in <paramref name="accessor"/> sees for the
+    /// window of <paramref name="target"/>.</summary>
+    public static JsObject For(JsRealm accessor, JsRealm target)
     {
-        var views = Cache.GetValue(accessor, static _ => []);
-        if (!views.TryGetValue(target.Identity, out var view))
+        if (ReferenceEquals(accessor, target) || SameOrigin(accessor, target))
         {
-            view = Create(accessor, target);
-            views[target.Identity] = view;
+            return target.GlobalObject;
         }
 
-        return view;
+        var byAccessor = Wrappers.GetValue(target, static _ => []);
+        return byAccessor.GetValue(accessor, a => new CrossOriginWindow(a, target));
     }
 
-    private static JsObject Create(JsRealm realm, IFrameBinding.WindowRef target)
+    /// <summary>HTML "same origin" for the documents of two windows.</summary>
+    public static bool SameOrigin(JsRealm a, JsRealm b) => OriginOf(a) == OriginOf(b);
+
+    public static Url.Origin OriginOf(JsRealm realm) => EnvironmentOrigins.Of(realm, WindowBinding.AssociatedDocument(realm));
+
+    /// <summary>The top-level window above <paramref name="realm"/>, or the realm
+    /// itself when it is not a frame. A loop, as script sets the nesting depth.</summary>
+    public static JsRealm TopOf(JsRealm realm)
     {
-        var shadow = new JsObject(null);
-        var handler = new JsObject(null);
-        JsObject? proxy = null;
-        var functions = new Dictionary<string, JsObject>(StringComparer.Ordinal);
-
-        JsObject Function(string key, int length, Func<JsValue[], JsValue> body)
+        var current = realm;
+        var visited = new HashSet<JsRealm>(ReferenceEqualityComparer.Instance);
+        while (visited.Add(current) && IFrameBinding.ParentWindow(current) is { } parent)
         {
-            if (!functions.TryGetValue(key, out var function))
-            {
-                function = new JsNativeFunction(realm, key, length, (_, args) => body(args), isConstructor: false);
-                functions[key] = function;
-            }
-
-            return function;
+            current = parent;
         }
 
-        JsValue Attribute(string name) => name switch
-        {
-            "window" or "self" or "frames" => JsValue.Object(proxy!),
-            "length" => JsValue.Number(target.ChildCount()),
-            "top" => IFrameBinding.WindowValue(realm, target.Top()),
-            "parent" => IFrameBinding.WindowValue(realm, target.Parent()),
-            "closed" => JsValue.Boolean(target.IsClosed),
-            _ => JsValue.Null,
-        };
-
-        // HTML CrossOriginGetOwnPropertyHelper and CrossOriginPropertyFallback.
-        PropertyDescriptor? Describe(JsValue key)
-        {
-            if (key.IsSymbol)
-            {
-                var symbol = key.AsSymbol;
-                return symbol == SymbolCtor.ToStringTag || symbol == SymbolCtor.HasInstance || symbol == SymbolCtor.IsConcatSpreadable
-                    ? PropertyDescriptor.Data(JsValue.Undefined, writable: false, enumerable: false, configurable: true)
-                    : null;
-            }
-
-            var name = JsValue.ToStringValue(key);
-            if (IsIndex(name, out var index))
-            {
-                return target.Child(index) is { } child
-                    ? PropertyDescriptor.Data(IFrameBinding.WindowValue(realm, child), writable: false, enumerable: false, configurable: true)
-                    : null;
-            }
-
-            if (Array.IndexOf(MethodNames, name) >= 0)
-            {
-                return PropertyDescriptor.Data(
-                    JsValue.Object(Function(name, 1, args => MessagingBinding.PostMessage(realm, target.Realm(), args))),
-                    writable: false, enumerable: false, configurable: true);
-            }
-
-            if (Array.IndexOf(AttributeNames, name) >= 0)
-            {
-                var getter = Function("get " + name, 0, _ => Attribute(name));
-                return PropertyDescriptor.Accessor(getter, null, enumerable: false, configurable: true);
-            }
-
-            return name == "then" ? PropertyDescriptor.Data(JsValue.Undefined, writable: false, enumerable: false, configurable: true) : null;
-        }
-
-        JsThrow Denied(JsValue key) =>
-            DomExceptionBinding.Throw(realm, "SecurityError",
-                $"Blocked a frame from accessing property '{(key.IsSymbol ? key.AsSymbol.ToString() : JsValue.ToStringValue(key))}' of a cross-origin window.");
-
-        void Trap(string name, int length, Func<JsValue[], JsValue> body) =>
-            handler.DefineOwnProperty(name, PropertyDescriptor.Data(
-                JsValue.Object(new JsNativeFunction(realm, name, length, (_, args) => body(args), isConstructor: false)),
-                writable: false, enumerable: false, configurable: false));
-
-        static JsValue Arg(JsValue[] args, int index) => index < args.Length ? args[index] : JsValue.Undefined;
-
-        Trap("getPrototypeOf", 1, _ => JsValue.Null);
-        Trap("setPrototypeOf", 2, args => JsValue.Boolean(Arg(args, 1).IsNull));
-        Trap("isExtensible", 1, _ => JsValue.True);
-        Trap("preventExtensions", 1, _ => JsValue.False);
-        Trap("getOwnPropertyDescriptor", 2, args =>
-        {
-            var key = Arg(args, 1);
-            return Describe(key) is { } descriptor ? DescriptorObject(realm, descriptor) : throw Denied(key);
-        });
-        Trap("defineProperty", 3, args => throw Denied(Arg(args, 1)));
-        Trap("deleteProperty", 2, args => throw Denied(Arg(args, 1)));
-        Trap("has", 2, args => Describe(Arg(args, 1)) is not null ? JsValue.True : throw Denied(Arg(args, 1)));
-        Trap("get", 3, args =>
-        {
-            var key = Arg(args, 1);
-            if (Describe(key) is not { } descriptor)
-            {
-                throw Denied(key);
-            }
-
-            return descriptor.IsAccessor ? Attribute(JsValue.ToStringValue(key)) : descriptor.Value;
-        });
-        Trap("set", 4, args => throw Denied(Arg(args, 1)));
-        Trap("ownKeys", 1, _ =>
-        {
-            var keys = new List<JsValue>();
-            for (var i = 0; i < target.ChildCount(); i++)
-            {
-                keys.Add(JsValue.String(i.ToString(CultureInfo.InvariantCulture)));
-            }
-
-            foreach (var name in AttributeNames)
-            {
-                keys.Add(JsValue.String(name));
-            }
-
-            foreach (var name in MethodNames)
-            {
-                keys.Add(JsValue.String(name));
-            }
-
-            keys.Add(JsValue.String("then"));
-            keys.Add(JsValue.Symbol(SymbolCtor.ToStringTag));
-            keys.Add(JsValue.Symbol(SymbolCtor.HasInstance));
-            keys.Add(JsValue.Symbol(SymbolCtor.IsConcatSpreadable));
-            return JsValue.Object(new JsArray(realm, keys));
-        });
-
-        proxy = new JsProxy(realm, shadow, handler);
-        return proxy;
+        return current;
     }
 
-    private static JsValue DescriptorObject(JsRealm realm, PropertyDescriptor descriptor)
-    {
-        var result = realm.NewOrdinaryObject();
-        if (descriptor.IsAccessor)
-        {
-            result.Set("get", descriptor.Getter is null ? JsValue.Undefined : JsValue.Object(descriptor.Getter));
-            result.Set("set", descriptor.Setter is null ? JsValue.Undefined : JsValue.Object(descriptor.Setter));
-        }
-        else
-        {
-            result.Set("value", descriptor.Value);
-            result.Set("writable", JsValue.Boolean(descriptor.Writable));
-        }
+    public static JsRealm ParentOf(JsRealm realm) => IFrameBinding.ParentWindow(realm) ?? realm;
+}
 
-        result.Set("enumerable", JsValue.Boolean(descriptor.Enumerable));
-        result.Set("configurable", JsValue.Boolean(descriptor.Configurable));
-        return JsValue.Object(result);
+/// <summary>
+/// HTML 7.2.1.3 cross-origin objects: a window of another origin. Script may
+/// read <c>window</c>, <c>self</c>, <c>frames</c>, <c>location</c>, <c>closed</c>,
+/// <c>length</c>, <c>top</c>, <c>opener</c> and <c>parent</c>, call <c>postMessage</c>,
+/// <c>close</c>, <c>focus</c> and <c>blur</c>, and set <c>location</c>. Every other
+/// access throws <c>SecurityError</c>.
+/// </summary>
+internal sealed class CrossOriginWindow : JsObject
+{
+    private static readonly string[] PropertyNames =
+        ["window", "self", "location", "close", "closed", "focus", "blur", "frames", "length", "top", "opener", "parent", "postMessage"];
+
+    private readonly JsRealm _accessor;
+    private readonly JsRealm _target;
+    private readonly Dictionary<string, JsNativeFunction> _methods = new(StringComparer.Ordinal);
+    private CrossOriginLocation? _location;
+
+    public CrossOriginWindow(JsRealm accessor, JsRealm target)
+        : base(null)
+    {
+        DisableInlineCache();
+        _accessor = accessor;
+        _target = target;
     }
 
-    private static bool IsIndex(string name, out int index) =>
-        JsArray.IsArrayIndex(name, out var value) & (index = value <= int.MaxValue ? (int)value : -1) >= 0;
+    public override bool Extensible => true;
+
+    public override JsObject? GetPrototypeOf() => null;
+
+    public override bool SetPrototypeOf(JsObject? proto) => proto is null;
+
+    public override bool PreventExtensions() => false;
+
+    public override JsValue Get(string name) => Value(name) ?? throw Denied(name);
+
+    public override JsValue Get(JsSymbol symbol) => IsFallback(symbol) ? JsValue.Undefined : throw Denied(symbol.ToString());
+
+    public override void Set(string name, JsValue value)
+    {
+        if (name != "location")
+        {
+            throw Denied(name);
+        }
+
+        Location().SetHref(value);
+    }
+
+    public override void Set(JsSymbol symbol, JsValue value) => throw Denied(symbol.ToString());
+
+    public override bool Has(string name) => Value(name) is not null ? true : throw Denied(name);
+
+    public override bool Has(JsSymbol symbol) => IsFallback(symbol) ? true : throw Denied(symbol.ToString());
+
+    public override bool HasOwn(string name) => Has(name);
+
+    public override bool HasOwn(JsSymbol symbol) => Has(symbol);
+
+    // The VM reads and writes properties through these descriptors, so
+    // location's setter must be a real accessor for assignment to navigate.
+    public override PropertyDescriptor? GetOwnPropertyDescriptor(string name) => name switch
+    {
+        "location" => PropertyDescriptor.Accessor(
+            Method("get location", 0, _ => JsValue.Object(Location())),
+            Method("set location", 1, args =>
+            {
+                Location().SetHref(args.Length > 0 ? args[0] : JsValue.Undefined);
+                return JsValue.Undefined;
+            })),
+        _ => Value(name) is { } value
+            ? PropertyDescriptor.Data(value, writable: false, enumerable: false, configurable: true)
+            : throw Denied(name),
+    };
+
+    public override PropertyDescriptor? GetOwnPropertyDescriptor(JsSymbol symbol) =>
+        IsFallback(symbol)
+            ? PropertyDescriptor.Data(JsValue.Undefined, writable: false, enumerable: false, configurable: true)
+            : throw Denied(symbol.ToString());
+
+    public override bool DefineOwnProperty(string name, PropertyDescriptor desc) => throw Denied(name);
+
+    public override bool DefineOwnProperty(JsSymbol symbol, PropertyDescriptor desc) => throw Denied(symbol.ToString());
+
+    protected override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present) =>
+        throw Denied(key.IsString ? key.AsString : key.AsSymbol.ToString());
+
+    public override bool Delete(string name) => throw Denied(name);
+
+    public override bool Delete(JsSymbol symbol) => throw Denied(symbol.ToString());
+
+    public override IEnumerable<string> Keys => PropertyNames.Append("then");
+
+    public override IEnumerable<JsPropertyKey> OwnPropertyKeys =>
+        Keys.Select(JsPropertyKey.String)
+            .Concat([JsPropertyKey.Symbol(SymbolCtor.ToStringTag), JsPropertyKey.Symbol(SymbolCtor.HasInstance), JsPropertyKey.Symbol(SymbolCtor.IsConcatSpreadable)]);
+
+    public override IEnumerable<string> EnumerableKeys() => [];
+
+    // HTML "CrossOriginGetOwnPropertyHelper" and "CrossOriginPropertyFallback".
+    // Null means the property is not cross-origin accessible.
+    private JsValue? Value(string name) => name switch
+    {
+        "window" or "self" or "frames" => JsValue.Object(this),
+        "location" => JsValue.Object(Location()),
+        "closed" => JsValue.Boolean(JsValue.ToBoolean(_target.GlobalObject.Get("closed"))),
+        "length" => JsValue.Number(IFrameBinding.ChildFrames(WindowBinding.AssociatedDocument(_target)).Count),
+        "top" => JsValue.Object(WindowProxies.For(_accessor, WindowProxies.TopOf(_target))),
+        "parent" => JsValue.Object(WindowProxies.For(_accessor, WindowProxies.ParentOf(_target))),
+        "opener" => JsValue.Null,
+        "postMessage" => JsValue.Object(Method(name, 1, args =>
+        {
+            MessagingBinding.PostToWindow(_accessor, _target, args);
+            return JsValue.Undefined;
+        })),
+        "close" or "focus" or "blur" => JsValue.Object(Method(name, 0, _ => JsValue.Undefined)),
+        "then" => JsValue.Undefined,
+        _ => null,
+    };
+
+    private static bool IsFallback(JsSymbol symbol) =>
+        ReferenceEquals(symbol, SymbolCtor.ToStringTag) || ReferenceEquals(symbol, SymbolCtor.HasInstance) || ReferenceEquals(symbol, SymbolCtor.IsConcatSpreadable);
+
+    // Each property returns one function object per accessor, as the standard's
+    // cross-origin function cache requires.
+    private JsNativeFunction Method(string name, int length, Func<JsValue[], JsValue> body)
+    {
+        if (!_methods.TryGetValue(name, out var function))
+        {
+            function = new JsNativeFunction(_accessor, name, length, (_, args) => body(args));
+            _methods[name] = function;
+        }
+
+        return function;
+    }
+
+    private CrossOriginLocation Location() => _location ??= new CrossOriginLocation(_accessor, _target);
+
+    private JsThrow Denied(string name) =>
+        DomExceptionBinding.Throw(_accessor, "SecurityError", $"Blocked a frame from accessing '{name}' on a cross-origin window.");
+}
+
+/// <summary>HTML 7.2.1.3: a <c>Location</c> of another origin's window. Script may
+/// set <c>href</c> and call <c>replace</c>; every other access throws <c>SecurityError</c>.</summary>
+internal sealed class CrossOriginLocation : JsObject
+{
+    private readonly JsRealm _accessor;
+    private readonly JsRealm _target;
+    private JsNativeFunction? _replace;
+    private JsNativeFunction? _getHref;
+    private JsNativeFunction? _setHref;
+
+    public CrossOriginLocation(JsRealm accessor, JsRealm target)
+        : base(null)
+    {
+        DisableInlineCache();
+        _accessor = accessor;
+        _target = target;
+    }
+
+    public override bool Extensible => true;
+
+    public override JsObject? GetPrototypeOf() => null;
+
+    public override bool SetPrototypeOf(JsObject? proto) => proto is null;
+
+    public override bool PreventExtensions() => false;
+
+    public override JsValue Get(string name) => name switch
+    {
+        "replace" => JsValue.Object(_replace ??= new JsNativeFunction(_accessor, "replace", 1, (_, args) =>
+        {
+            Navigate(true, args.Length > 0 ? args[0] : JsValue.Undefined);
+            return JsValue.Undefined;
+        })),
+        "then" => JsValue.Undefined,
+        _ => throw Denied(name),
+    };
+
+    public override JsValue Get(JsSymbol symbol) => throw Denied(symbol.ToString());
+
+    public override void Set(string name, JsValue value)
+    {
+        if (name != "href")
+        {
+            throw Denied(name);
+        }
+
+        SetHref(value);
+    }
+
+    internal void SetHref(JsValue value) => Navigate(false, value);
+
+    public override void Set(JsSymbol symbol, JsValue value) => throw Denied(symbol.ToString());
+
+    public override bool Has(string name) => name is "href" or "replace" or "then" ? true : throw Denied(name);
+
+    public override bool Has(JsSymbol symbol) => throw Denied(symbol.ToString());
+
+    public override bool HasOwn(string name) => Has(name);
+
+    public override bool HasOwn(JsSymbol symbol) => Has(symbol);
+
+    public override PropertyDescriptor? GetOwnPropertyDescriptor(string name) => name switch
+    {
+        "replace" or "then" => PropertyDescriptor.Data(Get(name), writable: false, enumerable: false, configurable: true),
+        "href" => PropertyDescriptor.Accessor(
+            _getHref ??= new JsNativeFunction(_accessor, "get href", 0, (_, _) => throw Denied("href")),
+            _setHref ??= new JsNativeFunction(_accessor, "set href", 1, (_, args) =>
+            {
+                SetHref(args.Length > 0 ? args[0] : JsValue.Undefined);
+                return JsValue.Undefined;
+            })),
+        _ => throw Denied(name),
+    };
+
+    public override PropertyDescriptor? GetOwnPropertyDescriptor(JsSymbol symbol) => throw Denied(symbol.ToString());
+
+    public override bool DefineOwnProperty(string name, PropertyDescriptor desc) => throw Denied(name);
+
+    public override bool DefineOwnProperty(JsSymbol symbol, PropertyDescriptor desc) => throw Denied(symbol.ToString());
+
+    protected override bool DefineOwnPropertyPartial(JsPropertyKey key, PropertyDescriptor desc, DescriptorFields present) =>
+        throw Denied(key.IsString ? key.AsString : key.AsSymbol.ToString());
+
+    public override bool Delete(string name) => throw Denied(name);
+
+    public override bool Delete(JsSymbol symbol) => throw Denied(symbol.ToString());
+
+    public override IEnumerable<string> Keys => ["href", "replace", "then"];
+
+    public override IEnumerable<JsPropertyKey> OwnPropertyKeys => Keys.Select(JsPropertyKey.String);
+
+    public override IEnumerable<string> EnumerableKeys() => [];
+
+    // HTML "Location-object navigate" on the target's navigable. The URL resolves
+    // against the entry document, which is the caller's, and the target's
+    // navigation rules decide the rest, including the same-origin check for a
+    // javascript: URL.
+    private void Navigate(bool replace, JsValue value)
+    {
+        var text = IdlMarshal.ToUsvString(_accessor, value);
+        var entry = WindowBinding.AssociatedDocument(_accessor);
+        if (Url.UrlParser.Parse(text, WebSocketBinding.BaseUrl(_accessor, entry)) is not { IsOk: true } parsed)
+        {
+            throw DomExceptionBinding.Throw(_accessor, "SyntaxError", $"'{text}' is not a valid URL.");
+        }
+
+        WindowBinding.LocationNavigate(_target, WindowBinding.AssociatedDocument(_target), parsed.Value.ToString(), replace);
+    }
+
+    private JsThrow Denied(string name) =>
+        DomExceptionBinding.Throw(_accessor, "SecurityError", $"Blocked a frame from accessing '{name}' on a cross-origin location.");
 }

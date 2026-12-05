@@ -25,7 +25,8 @@ namespace Starling.Bindings;
 /// <para>Scope: just what WPT's iframe-driven tests touch.
 /// <c>contentDocument</c>/<c>contentWindow</c> work; <c>src</c> fetches +
 /// parses + runs scripts in a fresh realm and fires <c>load</c> on the
-/// iframe. No same-origin checks, no postMessage, no frame history. The
+/// iframe. A window of another origin is a <see cref="CrossOriginWindow"/>.
+/// Same-origin frame windows have no <c>postMessage</c>, and frames have no history. The
 /// engine, not this binding, paints a frame's child document.</para>
 /// <para>The loader uses the parent's <see cref="StarlingHttpClient"/> so
 /// loopback test servers (WPT corpus) are reachable from inside frames
@@ -145,7 +146,6 @@ public static partial class IFrameBinding
             owner.FrameElementRemoved ??= FrameRemoved;
             // HTML "create a new child navigable": the initial about:blank document
             // takes the origin of the document that contains the frame.
-            Js.Hosting.SecurityOrigin.Assign(context.Document, Js.Hosting.SecurityOrigin.Of(owner));
         }
 
         return context;
@@ -249,11 +249,6 @@ public static partial class IFrameBinding
         WindowBinding.DeactivateDocument(ctx.Document);
         EndWindows(ctx.Document, ctx);
 
-        if (Url.UrlParser.Parse(url) is { IsOk: true } parsed)
-        {
-            Js.Hosting.SecurityOrigin.Assign(doc, Js.Hosting.SecurityOrigin.ForUrl(parsed.Value));
-        }
-
         ctx.Context.Replace(doc, url);
         ctx.Runtime = null;
     }
@@ -312,6 +307,7 @@ public static partial class IFrameBinding
     // that moves or loads a cross-origin document is seen as it is now.
     private static void WireFrameWindow(BrowsingContext ctx, ParentEnv parent)
     {
+        var childRealm = ctx.Runtime!.Realm;
         var child = ctx.WindowObject!;
         var realm = ctx.Runtime!.Realm;
         var self = new FrameRef(ctx);
@@ -396,7 +392,7 @@ public static partial class IFrameBinding
             try
             {
                 (body, contentType, var xFrameOptions) = await FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).ConfigureAwait(false);
-                if (!AllowsEmbedding(frame, resolved, xFrameOptions))
+                if (!AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
                 {
                     IFrameBindingLog.SubframeRefused(parentEnv.Log, resolved);
                     body = null;
@@ -562,7 +558,7 @@ public static partial class IFrameBinding
         try
         {
             var (body, contentType, xFrameOptions) = FrameResources.FetchDocumentAsync(parentEnv.Http, resolved, CancellationToken.None).GetAwaiter().GetResult();
-            if (AllowsEmbedding(frame, resolved, xFrameOptions))
+            if (AllowsEmbedding(parentRealm, frame, resolved, xFrameOptions))
             {
                 LoadIntoFrame(ctx, parentEnv, resolved, body, contentType);
             }

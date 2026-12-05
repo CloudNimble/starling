@@ -57,18 +57,9 @@ public sealed class IndexedDbStorage(IIndexedDbStore store)
 
     internal IIndexedDbStore Store { get; } = store ?? throw new ArgumentNullException(nameof(store));
 
-    /// <summary>The storage key of a document URL: its origin. Null for an opaque origin.</summary>
-    public static string? StorageKeyFor(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            return null;
-        }
-
-        return uri.Scheme is "http" or "https" or "file"
-            ? uri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)
-            : null;
-    }
+    /// <summary>[Storage] "obtain a storage key" as a string; null when the
+    /// document has no storage key.</summary>
+    public static string? StorageKeyFor(StorageKey? key) => key?.Serialize();
 
     internal void Enqueue(string storageKey, string name, ConnectionQueue.Entry entry)
     {

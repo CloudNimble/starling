@@ -165,9 +165,9 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
-        var shelfOrigin = StorageOrigin(state);
+        EnvironmentOrigins.Set(document, state.Origin);
         var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), state.Clipboard,
-            new Hosting.LockManager(state.Locks, shelfOrigin), new Hosting.StorageManager(shelfOrigin));
+            new Hosting.LockManager(state.Locks, state.StorageKey), new Hosting.StorageManager(state.StorageKey));
         var host = new Hosting.WindowHost(state, navigator);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
         DomStringListBindings.Install(realm);
@@ -236,8 +236,8 @@ public static class WindowBinding
         //    when other bindings read the document URL during their own setup.
         var traverse = HistoryBinding.Install(runtime, document, state.History);
         NavigationBinding.Install(runtime, document, state);
-        StorageBinding.Install(runtime, state.LocalStorage.ForDocument(state.StorageUrl), state.SessionStorage.ForDocument(state.StorageUrl));
-        BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, shelfOrigin);
+        StorageBinding.Install(runtime, state.LocalStorageArea, state.SessionStorageArea);
+        BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, state.Origin);
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
@@ -383,13 +383,7 @@ public static class WindowBinding
 
         var location = new Hosting.WindowLocation(
             () => UrlFor(realm, doc),
-            (url, replace) =>
-            {
-                if (!NavigateLocation(doc, url, replace))
-                {
-                    realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
-                }
-            },
+            (url, replace) => LocationNavigate(realm, doc, url, replace),
             () =>
             {
                 var outcome = NavigationOutcome.CrossDocument;
@@ -466,15 +460,15 @@ public static class WindowBinding
         => (RealmToDocument.TryGetValue(realm, out var main) && ReferenceEquals(main, doc))
             || IFrameBinding.WindowForDocument(realm, doc) is not null;
 
-    // HTML "Location-object navigate". Returns false when the navigation needs another document.
-    private static bool NavigateLocation(Document doc, string target, bool replace)
+    /// <summary>HTML "Location-object navigate" for <paramref name="doc"/>, whose window is
+    /// <paramref name="realm"/>. <paramref name="url"/> is absolute.</summary>
+    internal static void LocationNavigate(JsRealm realm, Document doc, string url, bool replace)
     {
-        if (NavigationBindings.For(doc) is not { } navigation)
+        if (NavigationBindings.For(doc) is not { } navigation
+            || navigation.NavigateLocation(url, replace) != NavigationOutcome.Handled)
         {
-            return false;
+            realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
         }
-
-        return navigation.NavigateLocation(target, replace) == NavigationOutcome.Handled;
     }
 
     internal static bool IsActiveDocument(JsRealm realm, Document doc) =>
@@ -602,12 +596,6 @@ public static class WindowBinding
         }
     }
 
-    // Storage "obtain a storage key": an about:blank frame stores under its
-    // creator's origin, like localStorage and IndexedDB. Null means opaque.
-    private static string? StorageOrigin(Hosting.WindowState state) =>
-        Url.UrlParser.Parse(state.StorageUrl) is { IsOk: true } parsed && Url.UrlComponents.Origin(parsed.Value) is var origin && origin != "null"
-            ? origin
-            : null;
 
     /// <summary>Ends the window's Web Locks client: its held locks are released
     /// and its pending requests dropped.</summary>

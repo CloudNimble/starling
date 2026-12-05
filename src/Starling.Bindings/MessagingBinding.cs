@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Runtime.CompilerServices;
 using Starling.Dom.Events;
-using Starling.Js.Hosting;
 using Starling.Js.Runtime;
 using Value = Starling.Js.Hosting.SerializedValue;
 
@@ -210,19 +209,39 @@ internal static class MessagingBinding
         // HTML §9.4.1 window.postMessage(message, targetOrigin, transfer) and
         // window.postMessage(message, options). The caller may be script of another window.
         EventTargetBinding.DefineMethod(realm, realm.GlobalObject, "postMessage", (_, args) =>
-            PostMessage(JsVm.RunningRealm ?? realm, realm, args), length: 1);
+        {
+            PostToWindow(JsVm.RunningRealm ?? realm, realm, args);
+            return JsValue.Undefined;
+        }, length: 1);
     }
 
-    /// <summary>HTML "window post message steps": script in <paramref name="source"/>
-    /// posts to the window of <paramref name="target"/>. A target whose document is
-    /// not of the requested origin gets nothing.</summary>
-    internal static JsValue PostMessage(JsRealm source, JsRealm target, JsValue[] args)
+    /// <summary>HTML §9.3.3 <c>postMessage</c> called by script in <paramref name="caller"/>
+    /// on the window of <paramref name="target"/>, as through a cross-origin window.</summary>
+    internal static void PostToWindow(JsRealm caller, JsRealm target, JsValue[] args)
     {
-        if (!States.TryGetValue(target, out var state))
+        var sender = WindowProxies.OriginOf(caller);
+        if (Prepare(caller, sender, WindowProxies.OriginOf(target), args) is not { } message
+            || !States.TryGetValue(target, out var state))
         {
-            return JsValue.Undefined;
+            return;
         }
 
+        void Deliver() => DeliverToWindow(target, state, message, sender, JsValue.Object(WindowProxies.For(target, caller)));
+        if (WindowEventLoop.For(target) is { } loop)
+        {
+            loop.Post(Deliver);
+        }
+        else
+        {
+            target.Microtasks.Enqueue(Deliver);
+        }
+    }
+
+    // "window post message steps" 1-6: read the options, serialize the message
+    // in the caller's realm, and drop it when the target window's origin is not
+    // the one the caller asked for. "/" names the caller's own origin.
+    private static SerializedMessage? Prepare(JsRealm caller, Url.Origin sender, Url.Origin targetWindow, JsValue[] args)
+    {
         var second = Arg(args, 1);
         string targetOrigin;
         JsValue transfer;
@@ -234,43 +253,36 @@ internal static class MessagingBinding
         }
         else
         {
-            targetOrigin = IdlMarshal.ToDomString(source, second);
+            targetOrigin = IdlMarshal.ToDomString(caller, second);
             transfer = Arg(args, 2);
         }
 
-        var sourceOrigin = SecurityOrigin.Of(WindowBinding.AssociatedDocument(source));
-        SecurityOrigin? required = null;
+        Url.Origin? required = null;
         if (targetOrigin == "/")
         {
-            required = sourceOrigin;
+            required = sender;
         }
         else if (targetOrigin != "*")
         {
             required = Url.UrlParser.Parse(targetOrigin) is { IsOk: true } parsedTarget
-                ? SecurityOrigin.ForUrl(parsedTarget.Value)
-                : throw DomExceptionBinding.Throw(source, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
+                ? Url.Origin.Of(parsedTarget.Value)
+                : throw DomExceptionBinding.Throw(caller, "SyntaxError", $"Invalid target origin '{targetOrigin}'.");
         }
 
-        var message = Serialize(source, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(source, transfer), source: null);
-        if (required is not null && !required.IsSameOrigin(SecurityOrigin.Of(WindowBinding.AssociatedDocument(target))))
-        {
-            return JsValue.Undefined;
-        }
+        var message = Serialize(caller, Arg(args, 0), transfer.IsUndefined ? [] : Iterate(caller, transfer), source: null);
+        return required is not null && required != targetWindow ? null : message;
+    }
 
-        var sender = IFrameBinding.WindowOf(source);
-        var serializedOrigin = sourceOrigin.Serialize();
-        PostTask(target, source, () =>
-        {
-            var ports = Adopt(target, message.Ports);
-            ErrorReporting.DispatchAtGlobal(target,
-                new MessageEventHost("message", default, FrozenArray(target, ports))
-                {
-                    Data = StructuredClone.Deserialize(target, message.Data, ports),
-                    Origin = serializedOrigin,
-                    Source = sender.IsClosed ? JsValue.Null : IFrameBinding.WindowValue(target, sender),
-                }, state.MessageEventPrototype);
-        });
-        return JsValue.Undefined;
+    private static void DeliverToWindow(JsRealm realm, RealmState state, SerializedMessage message, Url.Origin sender, JsValue source)
+    {
+        var ports = Adopt(realm, message.Ports);
+        ErrorReporting.DispatchAtGlobal(realm,
+            new MessageEventHost("message", default, FrozenArray(realm, ports))
+            {
+                Data = StructuredClone.Deserialize(realm, message.Data, ports),
+                Origin = sender.Serialize(),
+                Source = source,
+            }, state.MessageEventPrototype);
     }
 
     /// <summary>Give the realm a task queue and define <c>MessageChannel</c>.
@@ -623,11 +635,6 @@ internal static class MessagingBinding
         array.PreventExtensions();
         return array;
     }
-
-    /// <summary>The ASCII serialization of a URL's origin: "null" for an
-    /// opaque origin.</summary>
-    private static string OriginOf(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? $"{uri.Scheme}://{uri.Authority}" : "null";
 
     private static void DefineInterface(JsRealm realm, string name, JsObject proto, JsNativeFunction ctor)
     {

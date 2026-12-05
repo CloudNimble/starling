@@ -2146,9 +2146,9 @@ public sealed partial class StarlingEngine
                     return Result<(DecodedHtml, StarlingUrl, Starling.Net.Http.ConnectionSecurity?, DocumentFetchTiming), RenderError>.Err(redirected.Error);
                 }
 
-                var previousOrigin = UrlComponents.Origin(current);
+                var previousOrigin = Origin.Of(current);
                 current = redirected.Value;
-                sameOriginRedirects &= previousOrigin == UrlComponents.Origin(current);
+                sameOriginRedirects &= previousOrigin == Origin.Of(current);
                 redirectEnd = resp.Timing.ResponseEnd;
                 fetchStart = Stopwatch.GetTimestamp();
 

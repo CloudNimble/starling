@@ -615,7 +615,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             BlobUrlEntry = null,
             Headers = headers,
             Body = null,
-            Origin = documentUrl is null ? "null" : UrlComponents.Origin(documentUrl),
+            Origin = documentUrl is null ? Origin.NewOpaque() : Origin.Of(documentUrl),
             Referrer = documentUrl is { IsHttp: true } or { IsHttps: true } ? documentUrl : null,
             ReferrerPolicy = ReferrerPolicy.Unset,
             // HTML §2.5.4 "create a potential-CORS request".
