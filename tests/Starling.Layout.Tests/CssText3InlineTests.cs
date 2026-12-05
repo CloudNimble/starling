@@ -509,4 +509,123 @@ public sealed class CssText3InlineTests
 
         LineTexts(Fragments(root)).Should().Equal("一二三。", "四五六");
     }
+
+    // ---- line breaking across inline boxes -----------------------------------
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#line-break-details", section: "5.1")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB13", section: "LB13")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB28", section: "LB28")]
+    [DataRow(",")]
+    [DataRow(".")]
+    [DataRow(")")]
+    [DataRow("!")]
+    [DataRow("cc")]
+    public void No_break_between_inline_boxes_where_the_text_has_no_break(string next)
+    {
+        // "aa bb" is 37.76px and anything after it overflows the 40px line.
+        // The boundary between the spans is not a wrap opportunity, so "bb"
+        // moves down with the next box.
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:40px\">aa <span>bb</span><span>{next}</span></p></body>",
+            new Size(600, 600));
+
+        var frags = Fragments(root);
+        LineTexts(frags).Should().Equal("aa", "bb" + next);
+        frags.Single(f => f.Text == "bb").X.Should().BeApproximately(0, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#line-break-details", section: "5.1")]
+    public void Inline_box_start_edge_moves_down_with_the_word_held_by_the_next_box()
+    {
+        // "aa bb" with the padding is 41.76px and fits a 44px line; the comma
+        // does not.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:44px\">aa <b style=\"padding-left:4px\">bb</b><span>,</span></p></body>",
+            new Size(600, 600));
+
+        var frags = Fragments(root);
+        LineTexts(frags).Should().Equal("aa", "bb,");
+        frags.Single(f => f.Text == "bb").X.Should().BeApproximately(4, 0.01);
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#line-break-details", section: "5.1")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB13", section: "LB13")]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#LB21", section: "LB21")]
+    [DataRow("。")]
+    [DataRow("、")]
+    [DataRow("」")]
+    [DataRow("）")]
+    [DataRow("！")]
+    public void No_line_starts_with_closing_punctuation_from_its_own_inline_box(string punctuation)
+    {
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:40px\">一二三四五<b>{punctuation}</b>六七</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("一二三四", "五" + punctuation + "六七");
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#ID", section: "ID")]
+    public void Soft_wrap_breaks_between_ideographs_in_adjacent_inline_boxes()
+    {
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">一二三四五<b>六</b></p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("一二三四五", "六");
+    }
+
+    [TestMethod]
+    [Spec("uax-14", "https://www.unicode.org/reports/tr14/#HY")]
+    public void Soft_wrap_breaks_after_a_hyphen_that_ends_an_inline_box()
+    {
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:60px\"><span>well-</span><span>known</span></p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("well-", "known");
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#overflow-wrap-property", section: "5.5")]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#word-break-property", section: "5.2")]
+    [DataRow("overflow-wrap:anywhere")]
+    [DataRow("word-break:break-all")]
+    public void Emergency_break_splits_a_word_across_inline_boxes(string property)
+    {
+        var root = Layout(
+            $"<body style=\"margin:0\"><p style=\"width:40px; {property}\"><span>aaaa</span><span>bbbb</span><span>cccc</span></p></body>",
+            new Size(600, 600));
+
+        var frags = Fragments(root);
+        LineTexts(frags).Should().Equal("aaaa", "bbbb", "cccc");
+        LineExtents(frags).Should().AllSatisfy(w => w.Should().BeLessThanOrEqualTo(40.01));
+    }
+
+    [TestMethod]
+    [Spec("css-text-3", "https://www.w3.org/TR/css-text-3/#white-space-property", section: "3")]
+    public void Word_held_by_the_next_box_does_not_break_a_nowrap_run()
+    {
+        // "xx aa bb" is 58.88px and fits the 60px line; the comma does not.
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:60px\">xx <span style=\"white-space:nowrap\">aa bb</span>,</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("xx", "aa bb,");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-wbr-element", section: "4.5.30")]
+    public void Wbr_element_is_a_line_break_opportunity()
+    {
+        var root = Layout(
+            "<body style=\"margin:0\"><p style=\"width:40px\">aaaa<wbr>bbbb</p></body>",
+            new Size(600, 600));
+
+        LineTexts(Fragments(root)).Should().Equal("aaaa", "bbbb");
+    }
 }

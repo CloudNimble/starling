@@ -6,17 +6,8 @@ namespace Starling.Bindings;
 
 internal static partial class RangeBindings
 {
-    private static partial JsValue RangeGetClientRects(JsRealm realm, DomRange self, JsObject wrapper)
-    {
-        var rects = ClientRects(WindowBinding.LayoutHostForRealm(realm), self);
-        var items = new JsValue[rects.Count];
-        for (var i = 0; i < items.Length; i++)
-        {
-            items[i] = JsValue.Object(NodeBindings.BuildDomRect(realm, rects[i]));
-        }
-
-        return NodeBindings.MakeArray(realm, items);
-    }
+    private static partial JsValue RangeGetClientRects(JsRealm realm, DomRange self, JsObject wrapper) =>
+        GeometryBindings.WrapRectList(realm, ClientRects(WindowBinding.LayoutHostForRealm(realm), self));
 
     // CSSOM View §9: the union skips rects with a zero width or height unless
     // every rect has one, in which case the first rect is the answer.
@@ -37,7 +28,7 @@ internal static partial class RangeBindings
         }
 
         var bounds = union ?? (rects.Count > 0 ? rects[0] : default);
-        return JsValue.Object(NodeBindings.BuildDomRect(realm, bounds));
+        return GeometryBindings.WrapRect(realm, bounds);
     }
 
     private static LayoutRect FromEdges(double left, double top, double right, double bottom) =>

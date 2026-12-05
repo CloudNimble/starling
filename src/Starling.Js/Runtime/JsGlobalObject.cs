@@ -60,7 +60,15 @@ public sealed class JsGlobalObject : JsObject
         // below, so it must never serve a cached slot directly — opt out of the
         // inline-cache fast paths exactly like other exotic objects.
         DisableInlineCache();
+
+        // The VM's global binding cache addresses properties by their
+        // dictionary-mode index, so the global object never uses a shape.
+        UseDictionaryMode();
     }
+
+    /// <summary>True while <paramref name="name"/> still holds its placeholder,
+    /// whose stored value is not the global's value.</summary>
+    internal bool IsDeferred(string name) => _lazy.ContainsKey(name);
 
     /// <summary>Defer an intrinsic's global <paramref name="name"/>: install a
     /// placeholder data property now (so the name is present, ordered, and
@@ -82,6 +90,10 @@ public sealed class JsGlobalObject : JsObject
             PropertyDescriptor.Data(JsValue.Undefined, writable: true, enumerable: false, configurable: true));
         _lazy[name] = installer;
         _installers[name] = installer;
+
+        // A cached read of a name that becomes deferred again would see the
+        // placeholder instead of materializing.
+        InvalidateDictionaryIndices();
     }
 
     /// <summary>Runs the installer reserved for <paramref name="name"/> if it

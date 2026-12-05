@@ -2383,17 +2383,17 @@ public sealed partial class JsCompiler
             // completion register untouched (UpdateEmpty keeps the prior value).
             case EmptyStatement: return;
             case ExpressionStatement es:
-                EmitExpression(es.Expression);
                 // wp:M3-79 — an ExpressionStatement's completion is its expression
                 // value (§14.5). When tracking completion, store it into the
                 // register (consuming it) rather than discarding it.
                 if (TrackCompletion)
                 {
+                    EmitExpression(es.Expression);
                     EmitCompletionStore();
                 }
                 else
                 {
-                    _b.Emit(Opcode.Pop);
+                    EmitDiscardedExpression(es.Expression);
                 }
 
                 return;
@@ -3246,12 +3246,14 @@ public sealed partial class JsCompiler
     /// <remarks>
     /// Per §14.7.4.4 ForBodyEvaluation, <c>for (let|const i = ...; ...; ...)</c>
     /// creates a fresh binding per iteration (CreatePerIterationEnvironment).
-    /// The compiler allocates a Cell-backed local slot for each let/const
-    /// binding declared in the init, emits the init normally, and then
-    /// emits <see cref="Opcode.RefreshLetBinding"/> at the top of every
-    /// iteration (after init, before test) so closures formed inside the
-    /// iteration body capture the iteration's own cell. <c>for (var i = ...)</c>
-    /// is unchanged: a single binding for the whole loop.
+    /// When a closure may capture a binding, the compiler allocates a
+    /// Cell-backed local slot for each let/const binding declared in the init,
+    /// emits the init normally, and then emits
+    /// <see cref="Opcode.RefreshLetBinding"/> at the top of every iteration
+    /// (after init, before test) so closures formed inside the iteration body
+    /// capture the iteration's own cell. Otherwise each binding is one plain
+    /// lexical slot. <c>for (var i = ...)</c> is unchanged: a single binding
+    /// for the whole loop.
     /// </remarks>
     private void EmitFor(ForStatement f, string? label = null)
     {
@@ -3259,10 +3261,17 @@ public sealed partial class JsCompiler
 
         // Per-iteration let/const bindings: route the init through a
         // Cell-backed local slot, then emit RefreshLetBinding at loopStart.
+        // Only a closure, possibly one a direct eval creates, can observe the
+        // per-iteration copies; without one, a plain slot behaves the same.
         List<int>? perIterSlots = null;
         if (f.Init is VariableDeclaration vdLet && (vdLet.Kind == "let" || vdLet.Kind == "const"))
         {
-            perIterSlots = EmitForLetInit(vdLet);
+            var perIterationCells = ForLetBindingsMayBeCaptured(f, vdLet);
+            var slots = EmitForLetInit(vdLet, perIterationCells);
+            if (perIterationCells)
+            {
+                perIterSlots = slots;
+            }
         }
         else
         {
@@ -3271,12 +3280,10 @@ public sealed partial class JsCompiler
                 case null: break;
                 case VariableDeclaration vd: EmitVarDecl(vd); break;
                 case ExpressionStatement es:
-                    EmitExpression(es.Expression);
-                    _b.Emit(Opcode.Pop);
+                    EmitDiscardedExpression(es.Expression);
                     break;
                 case Expression ie:
-                    EmitExpression(ie);
-                    _b.Emit(Opcode.Pop);
+                    EmitDiscardedExpression(ie);
                     break;
                 default:
                     throw new NotSupportedException(
@@ -3334,8 +3341,7 @@ public sealed partial class JsCompiler
         }
         if (f.Update is not null)
         {
-            EmitExpression(f.Update);
-            _b.Emit(Opcode.Pop);
+            EmitDiscardedExpression(f.Update);
         }
         var jBack = _b.EmitJump(Opcode.Jump);
         PatchBackwardJump(jBack, loopStart);
@@ -3353,21 +3359,21 @@ public sealed partial class JsCompiler
         PopScope();
     }
 
-    /// <summary>Allocate Cell-backed local slots for each identifier declared
-    /// in a <c>for (let|const ... ; ... ; ...)</c> init, emit the init
+    /// <summary>Allocate local slots for each identifier declared in a
+    /// <c>for (let|const ... ; ... ; ...)</c> init, emit the init
     /// expressions, and return the slot list so the caller can emit
     /// <see cref="Opcode.RefreshLetBinding"/> at the top of each iteration.
     /// Unlike <see cref="EmitVarDecl"/>, this path bypasses the
     /// script-top-as-global routing: spec requires <c>let</c> in a for-loop
-    /// init to be lexically scoped to the loop, never a global. Each
-    /// binding's slot is unconditionally marked captured (cell-backed) so
-    /// the refresh opcode can swap it per iteration without checking.
-    /// Destructured names get the same per-iteration cells.</summary>
-    private List<int> EmitForLetInit(VariableDeclaration vd)
+    /// init to be lexically scoped to the loop, never a global. With
+    /// <paramref name="perIterationCells"/> every slot, destructured names
+    /// included, is cell-backed so the refresh opcode can swap it per
+    /// iteration without checking.</summary>
+    private List<int> EmitForLetInit(VariableDeclaration vd, bool perIterationCells)
     {
         // §14.7.4.2 step 1-3 — every bound name of the declaration exists, in
         // TDZ, before any initializer runs, so `for (let b = b;;)` throws.
-        var slots = ReserveForOfLetSlots(vd);
+        var slots = ReserveForOfLetSlots(vd, perIterationCells);
         var prev = _inLexicalDeclInit;
         _inLexicalDeclInit = true;
         foreach (var d in vd.Declarations)
@@ -3393,11 +3399,41 @@ public sealed partial class JsCompiler
         return slots;
     }
 
+    /// <summary>Whether a closure may capture a binding of a <c>for (let|const …)</c>
+    /// head: a nested function names it, or the loop or a nested function
+    /// names <c>eval</c>, whose code can create such a closure.</summary>
+    private bool ForLetBindingsMayBeCaptured(ForStatement f, VariableDeclaration vd)
+    {
+        if (_capturedNames.Contains("eval")
+            || CaptureAnalysis.ReferencesFreeName("eval", Array.Empty<Expression>(), [f]))
+        {
+            return true;
+        }
+
+        var names = new List<string>();
+        foreach (var d in vd.Declarations)
+        {
+            CollectBoundNames(d.Id, names);
+        }
+
+        foreach (var name in names)
+        {
+            if (IsNameCaptured(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Per-iteration let/const binding for a loop head: allocate a
-    /// Cell-backed lexical slot for each bound name, including destructured
-    /// names, declare it in the loop's scope and return the slot list. The
-    /// bindings start uninitialized (TDZ) until the head initializes them.</summary>
-    private List<int> ReserveForOfLetSlots(VariableDeclaration vd)
+    /// lexical slot for each bound name, including destructured names, declare
+    /// it in the loop's scope and return the slot list. With
+    /// <paramref name="perIterationCells"/> each slot holds a Cell that
+    /// RefreshLetBinding replaces per iteration. The bindings start
+    /// uninitialized (TDZ) until the head initializes them.</summary>
+    private List<int> ReserveForOfLetSlots(VariableDeclaration vd, bool perIterationCells)
     {
         var slots = new List<int>(vd.Declarations.Count);
         var names = new List<string>();
@@ -3408,7 +3444,7 @@ public sealed partial class JsCompiler
 
         foreach (var name in names)
         {
-            // Always a loop-local cell, even at script top: the binding must
+            // Always a loop-local slot, even at script top: the binding must
             // not reach the global object (§14.7.4.2, §14.7.5.5).
             var slot = _b.ReserveLocal();
             _scopes[^1][name] = slot;
@@ -3418,8 +3454,16 @@ public sealed partial class JsCompiler
                 MarkConst(name);
             }
 
-            _b.MarkCaptured(slot);
-            _b.EmitSlot(Opcode.InitCellLocalTdz, slot);
+            if (perIterationCells)
+            {
+                _b.MarkCaptured(slot);
+                _b.EmitSlot(Opcode.InitCellLocalTdz, slot);
+            }
+            else
+            {
+                _b.EmitSlot(Opcode.DeclareLocalTdz, slot);
+            }
+
             slots.Add(slot);
         }
         return slots;
@@ -3487,7 +3531,7 @@ public sealed partial class JsCompiler
         {
             if (vd0.Kind == "let" || vd0.Kind == "const")
             {
-                perIterSlots = ReserveForOfLetSlots(vd0);
+                perIterSlots = ReserveForOfLetSlots(vd0, perIterationCells: true);
             }
             else
             {
@@ -3757,7 +3801,7 @@ public sealed partial class JsCompiler
         {
             if (vd0.Kind == "let" || vd0.Kind == "const")
             {
-                perIterSlots = ReserveForOfLetSlots(vd0);
+                perIterSlots = ReserveForOfLetSlots(vd0, perIterationCells: true);
             }
             else
             {
@@ -4020,6 +4064,38 @@ public sealed partial class JsCompiler
     // Expressions
     // -----------------------------------------------------------------------
 
+    /// <summary>Evaluate <paramref name="e"/> for its effects only, leaving
+    /// nothing on the stack. Assignments and updates then skip the copy of
+    /// their result that a following Pop would discard.</summary>
+    private void EmitDiscardedExpression(Expression e)
+    {
+        switch (e)
+        {
+            case AssignmentExpression { Target: Identifier id } a when !IsLogicalAssignOp(a.Op):
+                Parse.NestingGuard.Ensure(e);
+                _b.SourcePosition = e.Start;
+                EmitIdentifierAssignment(id, a, keepResult: false);
+                return;
+            case UpdateExpression up:
+                Parse.NestingGuard.Ensure(e);
+                _b.SourcePosition = e.Start;
+                EmitUpdate(up, keepResult: false);
+                return;
+            case SequenceExpression { Expressions.Count: > 0 } seq:
+                Parse.NestingGuard.Ensure(e);
+                foreach (var item in seq.Expressions)
+                {
+                    EmitDiscardedExpression(item);
+                }
+
+                return;
+            default:
+                EmitExpression(e);
+                _b.Emit(Opcode.Pop);
+                return;
+        }
+    }
+
     private void EmitExpression(Expression e)
     {
         // Only unparenthesized member/call links extend the active chain.
@@ -4113,7 +4189,7 @@ public sealed partial class JsCompiler
                 _b.Emit(UnaryOpToOpcode(u.Op));
                 return;
             case UpdateExpression up:
-                EmitUpdate(up);
+                EmitUpdate(up, keepResult: true);
                 return;
             case AssignmentExpression a:
                 EmitAssignment(a);
@@ -4148,8 +4224,7 @@ public sealed partial class JsCompiler
             case SequenceExpression seq:
                 for (var i = 0; i < seq.Expressions.Count - 1; i++)
                 {
-                    EmitExpression(seq.Expressions[i]);
-                    _b.Emit(Opcode.Pop);
+                    EmitDiscardedExpression(seq.Expressions[i]);
                 }
                 EmitExpression(seq.Expressions[^1]);
                 return;
@@ -4859,7 +4934,9 @@ public sealed partial class JsCompiler
         _b.PatchJump(jumpAddr);
     }
 
-    private void EmitUpdate(UpdateExpression up)
+    /// <summary>Emit <c>++</c>/<c>--</c>. With <paramref name="keepResult"/>
+    /// false the expression leaves nothing on the stack.</summary>
+    private void EmitUpdate(UpdateExpression up, bool keepResult)
     {
         if (up.Argument is Identifier id)
         {
@@ -4888,6 +4965,7 @@ public sealed partial class JsCompiler
             if (ShouldRouteWith(id.Name))
             {
                 EmitWithReferenceUpdate(id.Name, EmitStep);
+                EmitDiscardUnlessKept(keepResult);
                 return;
             }
             // §13.4.1 — ++/-- on a const binding is a runtime TypeError
@@ -4900,16 +4978,29 @@ public sealed partial class JsCompiler
                 EmitIdLoad(id.Name);
                 _b.Emit(Opcode.ToNumeric);
                 _b.EmitU16(Opcode.ThrowConstAssignment, _b.AddConstant(id.Name));
+                EmitDiscardUnlessKept(keepResult);
                 return;
             }
 
             // The load checks TDZ (and throws ReferenceError for an
             // unresolvable name), so the store needs no TDZ check.
             EmitIdLoad(id);
-            EmitStep();
+            if (keepResult)
+            {
+                EmitStep();
+            }
+            else
+            {
+                // Inc/Dec run ToNumeric on the old value themselves.
+                _b.Emit(up.Op == JsTokenKind.PlusPlus ? Opcode.Inc : Opcode.Dec);
+            }
+
             EmitIdStore(id.Name, needsTdzCheck: false);
             return;
         }
+        // Only a postfix form needs the old value, so a discarded postfix
+        // update of a member or super target takes the prefix form.
+        var prefix = up.Prefix || !keepResult;
         if (up.Argument is SuperPropertyExpression sup)
         {
             // §13.4 — update of a super property (wp:M3-15). The read resolves
@@ -4922,7 +5013,7 @@ public sealed partial class JsCompiler
             {
                 var supNameIdx = _b.AddConstant(((Identifier)sup.Property).Name);
                 _b.EmitU16(Opcode.LoadSuperProperty, supNameIdx);   // [oldVal]
-                oldSlot = EmitUpdateStep(isInc, up.Prefix);         // [newVal]
+                oldSlot = EmitUpdateStep(isInc, prefix);         // [newVal]
                 _b.EmitU16(Opcode.StoreSuperProperty, supNameIdx);  // [newVal]
             }
             else
@@ -4931,11 +5022,11 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.ToPropertyKey);
                 _b.Emit(Opcode.Dup2);                               // [base, key, base, key]
                 _b.Emit(Opcode.LoadSuperComputed);                  // [base, key, oldVal]
-                oldSlot = EmitUpdateStep(isInc, up.Prefix);         // [base, key, newVal]
+                oldSlot = EmitUpdateStep(isInc, prefix);         // [base, key, newVal]
                 _b.Emit(Opcode.StoreSuperComputed);                 // [newVal]
             }
 
-            EmitUpdateResult(oldSlot);
+            EmitUpdateResult(oldSlot, keepResult);
             return;
         }
         if (up.Argument is MemberExpression me)
@@ -4962,9 +5053,9 @@ public sealed partial class JsCompiler
                 EmitExpression(me.Object);                              // [obj]
                 _b.Emit(Opcode.Dup);                                    // [obj, obj]
                 _b.EmitU16(Opcode.PrivateGet, pneIdx);                  // [obj, oldVal]
-                var oldSlot = EmitUpdateStep(isIncrement, up.Prefix);
+                var oldSlot = EmitUpdateStep(isIncrement, prefix);
                 _b.EmitU16(Opcode.PrivateSet, pneIdx);                  // [newVal]
-                EmitUpdateResult(oldSlot);
+                EmitUpdateResult(oldSlot, keepResult);
                 return;
             }
 
@@ -4975,9 +5066,9 @@ public sealed partial class JsCompiler
                 EmitExpression(me.Object);                              // [obj]
                 _b.Emit(Opcode.Dup);                                    // [obj, obj]
                 _b.EmitProperty(Opcode.LoadProperty, nameIdx);               // [obj, oldVal]
-                var oldSlot = EmitUpdateStep(isIncrement, up.Prefix);
+                var oldSlot = EmitUpdateStep(isIncrement, prefix);
                 _b.EmitProperty(Opcode.StoreProperty, nameIdx);              // [newVal]
-                EmitUpdateResult(oldSlot);
+                EmitUpdateResult(oldSlot, keepResult);
                 return;
             }
             else
@@ -4991,14 +5082,15 @@ public sealed partial class JsCompiler
                 _b.Emit(Opcode.ResolveComputedKey);                     // [obj, key]
                 _b.Emit(Opcode.Dup2);                                   // [obj, key, obj, key]
                 _b.Emit(Opcode.LoadComputed);                           // [obj, key, oldVal]
-                var oldSlot = EmitUpdateStep(isIncrement, up.Prefix);
+                var oldSlot = EmitUpdateStep(isIncrement, prefix);
                 _b.Emit(Opcode.StoreComputed);                          // [newVal]
-                EmitUpdateResult(oldSlot);
+                EmitUpdateResult(oldSlot, keepResult);
                 return;
             }
         }
         if (TryEmitWebCompatCallTarget(up.Argument))
         {
+            EmitDiscardUnlessKept(keepResult);
             return;
         }
 
@@ -5030,13 +5122,29 @@ public sealed partial class JsCompiler
     }
 
     /// <summary>After the store of a member/super update: replace the re-pushed
-    /// new value with the postfix old value.</summary>
-    private void EmitUpdateResult(int? oldSlot)
+    /// new value with the postfix old value, or drop it when the result is
+    /// not kept.</summary>
+    private void EmitUpdateResult(int? oldSlot, bool keepResult)
     {
+        if (!keepResult)
+        {
+            _b.Emit(Opcode.Pop);
+            return;
+        }
+
         if (oldSlot is int slot)
         {
             _b.Emit(Opcode.Pop);
             _b.EmitSlot(Opcode.LoadLocal, slot);
+        }
+    }
+
+    /// <summary>Pop the value an expression left when its result is not kept.</summary>
+    private void EmitDiscardUnlessKept(bool keepResult)
+    {
+        if (!keepResult)
+        {
+            _b.Emit(Opcode.Pop);
         }
     }
 
@@ -5202,77 +5310,7 @@ public sealed partial class JsCompiler
         }
         if (a.Target is Identifier id)
         {
-            // §13.15.2 — a compound assignment whose target routes through a
-            // `with` must resolve the LHS Reference's base EXACTLY ONCE and
-            // reuse it for both the read and the write. A self-deleting getter
-            // can remove the binding from the with-object during the read; the
-            // store must still land on that SAME object (PutValue(lref, v) uses
-            // the initially-created Reference). The plain WithLoad/WithStore
-            // pair re-resolves the name on the store side, which would miss the
-            // (now-deleted) binding and write the outer binding instead. The
-            // WithCompoundLoad/WithCompoundStore pair captures the base once.
-            if (a.Op != JsTokenKind.Eq && ShouldRouteWith(id.Name))
-            {
-                EmitWithCompoundAssignment(id.Name, a);
-                return;
-            }
-            // §13.15.2 step 1.a — a plain `=` also resolves its Reference before
-            // the RHS runs, so an RHS that adds or deletes the with binding does
-            // not move the write.
-            if (ShouldRouteWith(id.Name))
-            {
-                EmitWithReferenceUpdate(id.Name, () =>
-                {
-                    EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
-                    _b.Emit(Opcode.Dup);
-                }, read: false);
-                return;
-            }
-            // §13.15.2 step 1.a — the Reference resolves before the RHS runs,
-            // so an eval var the RHS adds does not move the write.
-            if (_evalVarsMayShadow && !IsFnSelfName(id.Name) && !TryResolveLocal(id.Name, out _)
-                && TryResolveUpvalue(id.Name, out var refUpIdx) && !IsImmutableUpvalue(refUpIdx))
-            {
-                EmitEvalVarOrUpvalueAssignment(id.Name, refUpIdx, a);
-                return;
-            }
-            // §13.15.2 step 1.a / §6.2.5.6 PutValue — a strict write to a global
-            // name resolves its Reference before the right side runs. It throws
-            // if that Reference was unresolvable, and writes the Environment
-            // Record found then, even if the right side created a nearer binding.
-            // Sloppy code does the same where an eval var may own the name, so a
-            // right side that deletes that var recreates it in the same record.
-            if (a.Op == JsTokenKind.Eq && (_b.IsStrict || _evalVarsMayShadow) && !IsFnSelfName(id.Name)
-                && !TryResolveLocal(id.Name, out _) && !TryResolveUpvalue(id.Name, out _)
-                && _callerScopeNames?.Contains(id.Name) != true)
-            {
-                var nameIdx = _b.AddConstant(id.Name);
-                _b.EmitU16(Opcode.ResolveGlobalReference, nameIdx);
-                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
-                _b.EmitU16(Opcode.StoreGlobalReference, nameIdx);
-                return;
-            }
-            if (a.Op != JsTokenKind.Eq)
-            {
-                // Compound: load + apply binary + store.
-                EmitIdLoad(id.Name);
-                EmitExpression(a.Value);
-                _b.Emit(CompoundOpToBinaryOpcode(a.Op));
-            }
-            else
-            {
-                // §named-evaluation — `x = function(){}` names the function "x".
-                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
-            }
-            _b.Emit(Opcode.Dup); // assignment is an expression — leaves value on stack
-            // Assigning to a captured upvalue must
-            // route through the shared cell; assignment to a captured local
-            // routes through StoreCellLocal.
-            // TDZ — a write to a lexical binding before initialization throws.
-            // For a compound assignment the preceding EmitIdLoad already checked
-            // the sentinel, so only the plain `=` form needs the checked store.
-            var needsTdzCheck = a.Op == JsTokenKind.Eq;
-            EmitIdStore(id.Name, needsTdzCheck);
+            EmitIdentifierAssignment(id, a, keepResult: true);
             return;
         }
         if (a.Target is SuperPropertyExpression sptarget)
@@ -5417,6 +5455,93 @@ public sealed partial class JsCompiler
         }
 
         throw new Parse.JsParseException($"invalid assignment target '{a.Target.GetType().Name}'", a.Start);
+    }
+
+    /// <summary>Emit an arithmetic, bitwise or plain assignment to an
+    /// identifier. With <paramref name="keepResult"/> false the expression
+    /// leaves nothing on the stack.</summary>
+    private void EmitIdentifierAssignment(Identifier id, AssignmentExpression a, bool keepResult)
+    {
+        // §13.15.2 — a compound assignment whose target routes through a
+        // `with` must resolve the LHS Reference's base EXACTLY ONCE and
+        // reuse it for both the read and the write. A self-deleting getter
+        // can remove the binding from the with-object during the read; the
+        // store must still land on that SAME object (PutValue(lref, v) uses
+        // the initially-created Reference). The plain WithLoad/WithStore
+        // pair re-resolves the name on the store side, which would miss the
+        // (now-deleted) binding and write the outer binding instead. The
+        // WithCompoundLoad/WithCompoundStore pair captures the base once.
+        if (a.Op != JsTokenKind.Eq && ShouldRouteWith(id.Name))
+        {
+            EmitWithCompoundAssignment(id.Name, a);
+            EmitDiscardUnlessKept(keepResult);
+            return;
+        }
+        // §13.15.2 step 1.a — a plain `=` also resolves its Reference before
+        // the RHS runs, so an RHS that adds or deletes the with binding does
+        // not move the write.
+        if (ShouldRouteWith(id.Name))
+        {
+            EmitWithReferenceUpdate(id.Name, () =>
+            {
+                EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
+                _b.Emit(Opcode.Dup);
+            }, read: false);
+            EmitDiscardUnlessKept(keepResult);
+            return;
+        }
+        // §13.15.2 step 1.a — the Reference resolves before the RHS runs,
+        // so an eval var the RHS adds does not move the write.
+        if (_evalVarsMayShadow && !IsFnSelfName(id.Name) && !TryResolveLocal(id.Name, out _)
+            && TryResolveUpvalue(id.Name, out var refUpIdx) && !IsImmutableUpvalue(refUpIdx))
+        {
+            EmitEvalVarOrUpvalueAssignment(id.Name, refUpIdx, a);
+            EmitDiscardUnlessKept(keepResult);
+            return;
+        }
+        // §13.15.2 step 1.a / §6.2.5.6 PutValue — a strict write to a global
+        // name resolves its Reference before the right side runs. It throws
+        // if that Reference was unresolvable, and writes the Environment
+        // Record found then, even if the right side created a nearer binding.
+        // Sloppy code does the same where an eval var may own the name, so a
+        // right side that deletes that var recreates it in the same record.
+        if (a.Op == JsTokenKind.Eq && (_b.IsStrict || _evalVarsMayShadow) && !IsFnSelfName(id.Name)
+            && !TryResolveLocal(id.Name, out _) && !TryResolveUpvalue(id.Name, out _)
+            && _callerScopeNames?.Contains(id.Name) != true)
+        {
+            var nameIdx = _b.AddConstant(id.Name);
+            _b.EmitU16(Opcode.ResolveGlobalReference, nameIdx);
+            EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
+            _b.EmitU16(Opcode.StoreGlobalReference, nameIdx);
+            EmitDiscardUnlessKept(keepResult);
+            return;
+        }
+        if (a.Op != JsTokenKind.Eq)
+        {
+            // Compound: load + apply binary + store.
+            EmitIdLoad(id.Name);
+            EmitExpression(a.Value);
+            _b.Emit(CompoundOpToBinaryOpcode(a.Op));
+        }
+        else
+        {
+            // §named-evaluation — `x = function(){}` names the function "x".
+            EmitNamedEvaluation(a.Value, id.IsParenthesized ? null : id.Name);
+        }
+        // The store consumes one copy; a kept result needs a second.
+        if (keepResult)
+        {
+            _b.Emit(Opcode.Dup);
+        }
+
+        // Assigning to a captured upvalue must
+        // route through the shared cell; assignment to a captured local
+        // routes through StoreCellLocal.
+        // TDZ — a write to a lexical binding before initialization throws.
+        // For a compound assignment the preceding EmitIdLoad already checked
+        // the sentinel, so only the plain `=` form needs the checked store.
+        var needsTdzCheck = a.Op == JsTokenKind.Eq;
+        EmitIdStore(id.Name, needsTdzCheck);
     }
 
     /// <summary>§B.3.6 — sloppy code evaluates a call used as an assignment

@@ -145,7 +145,7 @@ internal sealed class StarlingModuleHost : IModuleHost
             }
         }
 
-        if (url.IsHttp || url.IsHttps)
+        if (url.IsHttp || url.IsHttps || url.IsBlob)
         {
             var response = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
             return response.IsOk && response.Value.StatusCode is >= 200 and < 400

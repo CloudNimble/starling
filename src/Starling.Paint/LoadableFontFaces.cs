@@ -24,11 +24,15 @@ internal static class LoadableFontFaces
     /// </summary>
     public static bool CanLoad(FontFamily family, FontStyle style)
     {
-        if (!family.TryGetMetrics(style, out var metrics))
-        {
-            return false;
-        }
+        return family.TryGetMetrics(style, out var metrics) && CanLoad(metrics);
+    }
 
+    /// <summary>
+    /// Returns <c>false</c> when the face behind <paramref name="metrics"/>
+    /// cannot be read. Reads the face's tables on the first call for it.
+    /// </summary>
+    public static bool CanLoad(FontMetrics metrics)
+    {
         if (s_unloadable.TryGetValue(metrics, out _))
         {
             return false;

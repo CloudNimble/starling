@@ -41,13 +41,17 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     // continuation) can race.
     private readonly ConcurrentDictionary<string, DecodedImage> _byUrl = new(StringComparer.Ordinal);
 
-    // Advances on each fetched image or frame raster. An inline SVG is cached on
-    // first use, which a later layout from scratch would see the same way.
+    // Advances on each fetched image or frame raster. An inline SVG raster
+    // follows its subtree, which a later layout from scratch would see the same way.
     private int _version;
 
     // Inline-<svg> rasters are decoded on demand (during layout) and aren't
     // keyed by URL, so track them separately for disposal.
     private readonly List<DecodedImage> _inlineSvg = [];
+
+    // The document state and serialization each inline-<svg> raster was drawn
+    // from. A script can change the subtree after the first layout.
+    private readonly Dictionary<Element, InlineSvgSource> _inlineSvgSources = [];
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly Func<StarlingHttpClient> _httpFactory;
@@ -101,13 +105,18 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     /// Rasterize an inline <c>&lt;svg&gt;</c> on demand: serialize the subtree
     /// with its computed painting properties to an SVG document and run the
     /// managed rasterizer, resolving <c>currentColor</c> against the element's
-    /// computed color. Cached per element so repeated layout passes decode
-    /// once. Fail-soft — a malformed or empty SVG returns false and layout
+    /// computed color. Cached per element and redrawn when a document or style
+    /// sheet change alters the serialization. Fail-soft — a malformed or empty SVG returns false and layout
     /// falls back to the accessible name.
     /// </summary>
     public bool TryResolveInlineSvg(Element svg, Func<Element, ComputedStyle> styleOf, out ResolvedImage image)
     {
-        if (_byElement.TryGetValue(svg, out image))
+        var document = svg.OwnerDocument;
+        var mutationVersion = document?.MutationVersion ?? 0;
+        var styleSheetVersion = document?.StyleSheetVersion ?? 0;
+        _inlineSvgSources.TryGetValue(svg, out var source);
+        if (_byElement.TryGetValue(svg, out image)
+            && source is { } cached && cached.MutationVersion == mutationVersion && cached.StyleSheetVersion == styleSheetVersion)
         {
             return true;
         }
@@ -115,9 +124,23 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         try
         {
             var doc = InlineSvgSerializer.Serialize(svg, styleOf);
+            if (source is not null && image.Source is not null && source.Text == doc)
+            {
+                _inlineSvgSources[svg] = source with { MutationVersion = mutationVersion, StyleSheetVersion = styleSheetVersion };
+                return true;
+            }
+
             var decoded = SvgImageDecoder.DecodeText(doc, styleOf(svg).GetColor(PropertyId.Color));
+            // A display list of an earlier layout can still read the replaced
+            // raster, so it is not returned to the pool; the collector frees it.
+            if (image.Source is { } replaced)
+            {
+                _inlineSvg.Remove(replaced);
+            }
+
             image = new ResolvedImage(decoded.Width, decoded.Height, decoded);
             _byElement[svg] = image;
+            _inlineSvgSources[svg] = new InlineSvgSource(mutationVersion, styleSheetVersion, doc);
             _inlineSvg.Add(decoded);
             StarlingTelemetry.Counter("engine.inline_svg", 1);
             return true;
@@ -126,10 +149,14 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         {
             ImageFetcherLog.InlineSvgDecodeFailed(_log, ex.Message);
             StarlingTelemetry.Counter("engine.inline_svg.failed", 1);
+            _byElement.Remove(svg);
+            _inlineSvgSources.Remove(svg);
             image = default;
             return false;
         }
     }
+
+    private sealed record InlineSvgSource(int MutationVersion, int StyleSheetVersion, string Text);
 
     public bool TryResolveUrl(string url, out DecodedImage image)
     {
@@ -146,20 +173,19 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     }
 
     public async Task FetchAllAsync(Document document, StarlingUrl? baseUrl, CancellationToken ct)
-        => await FetchAllAsync(document, baseUrl, viewportWidthCssPx: 0, fontSizeCssPx: 16, ct).ConfigureAwait(false);
+        => await FetchAllAsync(document, baseUrl, viewportWidthCssPx: 0, fontSizeCssPx: 16, deviceScale: 1, ct).ConfigureAwait(false);
 
     /// <summary>
     /// Fetch every <c>&lt;img&gt;</c> and <c>&lt;video poster&gt;</c> in the document. When an element has
     /// <c>srcset</c> (and optionally <c>sizes</c>), pick the best candidate
-    /// for the supplied viewport and record the
+    /// for the supplied viewport and device scale (device pixels per CSS pixel) and record the
     /// <see href="https://html.spec.whatwg.org/multipage/images.html#density-corrected-intrinsic-width-and-height">
-    /// density-corrected intrinsic dimensions</see> so layout sizes the image
-    /// against the sizes-derived CSS width instead of the source bitmap's
-    /// pixel dimensions.
+    /// density-corrected intrinsic dimensions</see>: the bitmap's size divided by the
+    /// candidate's pixel density.
     /// </summary>
     public async Task FetchAllAsync(
         Document document, StarlingUrl? baseUrl,
-        double viewportWidthCssPx, double fontSizeCssPx,
+        double viewportWidthCssPx, double fontSizeCssPx, double deviceScale,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -170,7 +196,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         // selection, URL resolve, cache probe — still runs sequentially here;
         // only the network I/O + decode overlap). Pass 2 awaits them all, then
         // records the resolved intrinsic sizes against each element.
-        var pending = new List<(Element Img, double CorrectedW, double CorrectedH, Task<DecodedImage?> Task)>();
+        var pending = new List<(Element Img, double Density, Task<DecodedImage?> Task)>();
         foreach (var img in document.GetElementsByTagName("img"))
         {
             ct.ThrowIfCancellationRequested();
@@ -179,8 +205,8 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             var srcset = img.GetAttribute("srcset");
             var sizes = img.GetAttribute("sizes");
 
-            var (selectedUrl, correctedW, correctedH) = Srcset.Select(
-                srcset, sizes, src, viewportWidthCssPx, fontSizeCssPx);
+            var (selectedUrl, density) = Srcset.Select(
+                srcset, sizes, src, viewportWidthCssPx, fontSizeCssPx, deviceScale);
 
             if (string.IsNullOrWhiteSpace(selectedUrl))
             {
@@ -194,7 +220,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, correctedW, correctedH, FetchAndDecodeAsync(absolute, ct)));
+            pending.Add((img, density, FetchAndDecodeAsync(absolute, ct)));
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
@@ -215,7 +241,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((video, 0, 0, FetchAndDecodeAsync(absolute, ct)));
+            pending.Add((video, 1, FetchAndDecodeAsync(absolute, ct)));
         }
 
         var frames = FetchFramesAsync(document, baseUrl, ct);
@@ -224,7 +250,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
         // unobserved faulted task behind, matching the old sequential loop.
         await Task.WhenAll(pending.Select(static p => (Task)p.Task).Append(frames)).ConfigureAwait(false);
 
-        foreach (var (img, correctedW, correctedH, task) in pending)
+        foreach (var (img, density, task) in pending)
         {
             var decoded = task.Result; // completed; null = fetch/decode failed
             if (decoded is null)
@@ -232,25 +258,9 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            // density-corrected intrinsic: if sizes gave us a CSS-px width,
-            // scale height proportionally to preserve the source aspect
-            // ratio. Otherwise fall back to source intrinsic dims — the true
-            // image dimensions, even when the decode was resolution-clamped
-            // and the pixel buffer is smaller.
-            double intrinsicW, intrinsicH;
-            if (correctedW > 0 && decoded.IntrinsicWidth > 0 && decoded.IntrinsicHeight > 0)
-            {
-                intrinsicW = correctedW;
-                intrinsicH = correctedH > 0
-                    ? correctedH
-                    : correctedW * decoded.IntrinsicHeight / decoded.IntrinsicWidth;
-            }
-            else
-            {
-                intrinsicW = decoded.IntrinsicWidth;
-                intrinsicH = decoded.IntrinsicHeight;
-            }
-            _byElement[img] = new ResolvedImage(intrinsicW, intrinsicH, decoded);
+            // Intrinsic dims are the true image size even when the decode was
+            // resolution-clamped and the pixel buffer is smaller.
+            _byElement[img] = new ResolvedImage(decoded.IntrinsicWidth / density, decoded.IntrinsicHeight / density, decoded);
             Interlocked.Increment(ref _version);
         }
     }
@@ -509,7 +519,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
                 }
                 bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
             }
-            else if (url.IsHttp || url.IsHttps)
+            else if (url.IsHttp || url.IsHttps || url.IsBlob)
             {
                 _sharedHttp ??= _httpFactory();
                 var response = await _sharedHttp.GetAsync(url, ct).ConfigureAwait(false);

@@ -1,0 +1,2168 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Reflection.Emit;
+using Starling.Js.Bytecode;
+using Starling.Js.Runtime;
+
+namespace Starling.Js.Jit;
+
+internal sealed partial class LoopCompiler
+{
+    private const int AbortCheckMask = 0x3FF;
+
+    // Parameters of the compiled method.
+    private const short ArgClosure = 0;
+    private const short ArgVm = 1;
+    private const short ArgFrame = 2;
+
+    /// <summary>Where an operand-stack value lives within a block.</summary>
+    private enum LocalKind
+    {
+        /// <summary>A <see cref="JsValue"/> in the depth's value local.</summary>
+        Value = 0,
+
+        /// <summary>A Number's payload in the depth's double local.</summary>
+        Number,
+
+        /// <summary>A Boolean in the depth's bool local.</summary>
+        Bool,
+
+        /// <summary>An int32 Number other than -0 in the depth's int local.</summary>
+        Int32,
+    }
+
+    /// <summary>One operand-stack slot during emission. Its depth is its index
+    /// on <see cref="_stack"/>, and a value in a local lives in that depth's local.</summary>
+    private abstract record Entry;
+
+    private sealed record InLocal(LocalKind Kind) : Entry;
+
+    /// <summary>A value known at compile time. It needs no local.</summary>
+    private sealed record Known(JsValue Value) : Entry;
+
+    private static readonly InLocal ValueEntry = new(LocalKind.Value);
+    private static readonly InLocal NumberEntry = new(LocalKind.Number);
+    private static readonly InLocal BoolEntry = new(LocalKind.Bool);
+    private static readonly InLocal IntEntry = new(LocalKind.Int32);
+
+    private readonly List<Entry> _stack = [];
+    private readonly List<JsValue> _closure = [];
+    private readonly Dictionary<string, int> _closureSlots = new(StringComparer.Ordinal);
+    private readonly List<Action> _cold = [];
+    private readonly List<LocalBuilder> _valueLocals = [];
+    private readonly List<LocalBuilder> _numberLocals = [];
+    private readonly List<LocalBuilder> _boolLocals = [];
+    private readonly List<LocalBuilder> _intLocals = [];
+    private readonly Dictionary<int, LocalBuilder> _freshCells = [];
+    private readonly HashSet<int> _rawLoadedSlots = [];
+    private readonly Dictionary<int, LocalBuilder> _slotLocals = [];
+    private readonly HashSet<int> _storedPromotedSlots = [];
+    private readonly Dictionary<int, LocalBuilder> _globalLocals = [];
+    private readonly Dictionary<int, LocalBuilder> _globalDirty = [];
+    private readonly List<int> _writableGlobals = [];
+
+    /// <summary>Writable cached globals whose locals may be out of date at the
+    /// current emission point, because a helper call ran since the code last
+    /// read them. Every cached global is up to date at a label.</summary>
+    private readonly HashSet<int> _stale = [];
+
+    /// <summary>While a cold slow path that rejoins the main code is emitted:
+    /// the writable cached globals the main code holds up to date where it
+    /// rejoins, which the slow path reads again after its helper call.</summary>
+    private List<int>? _rejoinFresh;
+    private ILGenerator _il = null!;
+    private LocalBuilder _locals = null!;
+    private LocalBuilder _upvalues = null!;
+    private LocalBuilder _tdz = null!;
+    private LocalBuilder _backEdgeCount = null!;
+    private LocalBuilder _resume = null!;
+    private LocalBuilder _arrayTemp = null!;
+    private LocalBuilder _cellTemp = null!;
+    private LocalBuilder? _wideTemp;
+    private LocalBuilder? _valueTemp;
+    private LocalBuilder? _doubleTemp;
+
+    /// <summary>The name index of the last cached global the code read and
+    /// has not yet reported to the VM, or -1.</summary>
+    private LocalBuilder? _lastGlobalLoad;
+    private Label _return;
+
+    /// <summary>Where every exit goes after writing the operand stack: it
+    /// writes back the values the loop holds in locals, then returns.</summary>
+    private Label _exitTail;
+
+    private CompiledLoopBody Emit()
+    {
+        var method = new DynamicMethod(
+            "js-loop@" + _header.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            typeof(long),
+            [typeof(JsValue[]), typeof(JsVm), typeof(CallFrame)],
+            typeof(LoopCompiler).Module,
+            skipVisibility: true);
+        _il = method.GetILGenerator();
+        _locals = _il.DeclareLocal(typeof(JsValue[]));
+        _upvalues = _il.DeclareLocal(typeof(IReadOnlyList<JsValue>));
+        _tdz = _il.DeclareLocal(typeof(JsObject));
+        _backEdgeCount = _il.DeclareLocal(typeof(int));
+        _resume = _il.DeclareLocal(typeof(int));
+        _arrayTemp = _il.DeclareLocal(typeof(JsValue[]));
+        _cellTemp = _il.DeclareLocal(typeof(Cell));
+        _return = _il.DefineLabel();
+        _exitTail = _il.DefineLabel();
+
+        var ordered = new List<Insn>(_insns.Values);
+        ordered.Sort((x, y) => x.Ip.CompareTo(y.Ip));
+        var usesUpvalues = false;
+        var usesTdz = false;
+        foreach (var insn in ordered)
+        {
+            if (insn.IsLabel)
+            {
+                insn.Label = _il.DefineLabel();
+            }
+
+            if (insn.IsExit)
+            {
+                continue;
+            }
+
+            usesUpvalues |= insn.Op is Opcode.LoadUpvalue or Opcode.LoadUpvalueChecked or Opcode.LoadUpvalueCell
+                or Opcode.StoreUpvalue or Opcode.StoreUpvalueChecked;
+            usesTdz |= insn.Op is Opcode.DeclareLocalTdz or Opcode.InitCellLocalTdz or Opcode.LoadLocalChecked
+                or Opcode.LoadCellLocalChecked or Opcode.StoreCellLocalChecked or Opcode.LoadUpvalueChecked
+                or Opcode.StoreUpvalueChecked;
+            if (insn.Op == Opcode.LoadLocal)
+            {
+                _rawLoadedSlots.Add(insn.A);
+            }
+
+            if ((insn.Op is Opcode.StoreLocal or Opcode.DeclareLocal) && _promoted.ContainsKey(insn.A))
+            {
+                _storedPromotedSlots.Add(insn.A);
+            }
+        }
+
+        _il.Emit(OpCodes.Ldarga, ArgClosure);
+        _il.Emit(OpCodes.Ldarga, ArgVm);
+        _il.Emit(OpCodes.Ldarga, ArgFrame);
+        _il.Emit(OpCodes.Call, JitMembers.KeepInFrame);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocals);
+        _il.Emit(OpCodes.Stloc, _locals);
+        if (usesUpvalues)
+        {
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldfld, JitMembers.FrameUpvalues);
+            _il.Emit(OpCodes.Stloc, _upvalues);
+        }
+
+        if (usesTdz)
+        {
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Call, JitMembers.TdzSentinel);
+            _il.Emit(OpCodes.Stloc, _tdz);
+        }
+
+        EmitEntryGuards();
+
+        var fallsThrough = true;
+        foreach (var insn in ordered)
+        {
+            if (insn.IsLabel || !fallsThrough)
+            {
+                if (fallsThrough)
+                {
+                    EmitRefreshStaleGlobals(_stack, insn.Ip);
+                    Canonicalize();
+                }
+
+                ResetStack(insn.DepthIn);
+                _stale.Clear();
+                if (insn.IsLabel)
+                {
+                    _il.MarkLabel(insn.Label);
+                }
+            }
+
+            fallsThrough = EmitInstruction(insn);
+        }
+
+        if (fallsThrough)
+        {
+            throw new InvalidOperationException("the region falls through its end");
+        }
+
+        for (var i = 0; i < _cold.Count; i++)
+        {
+            _cold[i]();
+        }
+
+        _il.MarkLabel(_exitTail);
+        EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
+        _il.MarkLabel(_return);
+        _il.Emit(OpCodes.Ldloc, _backEdgeCount);
+        _il.Emit(OpCodes.Conv_I8);
+        _il.Emit(OpCodes.Ldc_I4, 32);
+        _il.Emit(OpCodes.Shl);
+        _il.Emit(OpCodes.Ldloc, _resume);
+        _il.Emit(OpCodes.Conv_U8);
+        _il.Emit(OpCodes.Or);
+        _il.Emit(OpCodes.Ret);
+
+        return (CompiledLoopBody)method.CreateDelegate(typeof(CompiledLoopBody), _closure.ToArray());
+    }
+
+    /// <summary>Emits one instruction. Returns true when control falls through
+    /// to the next instruction of the region.</summary>
+    private bool EmitInstruction(Insn insn)
+    {
+        if (insn.IsExit)
+        {
+            EmitExit(_stack, insn.Ip);
+            return false;
+        }
+
+        var top = _stack.Count - 1;
+        switch (insn.Op)
+        {
+            case Opcode.Nop:
+                break;
+            case Opcode.LoadConst:
+                _stack.Add(new Known(_chunk.Constants[insn.A] switch
+                {
+                    double d => JsValue.Number(d),
+                    string s => JsValue.String(s),
+                    _ => JsValue.Undefined,
+                }));
+                break;
+            case Opcode.LoadTrue:
+                _stack.Add(new Known(JsValue.True));
+                break;
+            case Opcode.LoadFalse:
+                _stack.Add(new Known(JsValue.False));
+                break;
+            case Opcode.LoadNull:
+                _stack.Add(new Known(JsValue.Null));
+                break;
+            case Opcode.LoadUndefined:
+                _stack.Add(new Known(JsValue.Undefined));
+                break;
+            case Opcode.LoadZero:
+                _stack.Add(new Known(JsValue.Zero));
+                break;
+            case Opcode.LoadThis:
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                _il.Emit(OpCodes.Ldfld, JitMembers.FrameThis);
+                PushResult(LocalKind.Value);
+                break;
+            case Opcode.NewObject:
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Call, JitMembers.NewObject);
+                PushResult(LocalKind.Value);
+                break;
+            case Opcode.NewArray:
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Call, JitMembers.NewArray);
+                PushResult(LocalKind.Value);
+                break;
+
+            case Opcode.Pop:
+                _stack.RemoveAt(top);
+                break;
+            case Opcode.Dup:
+                CopyEntry(top, top + 1);
+                break;
+            case Opcode.Dup2:
+                CopyEntry(top - 1, top + 1);
+                CopyEntry(top, top + 2);
+                break;
+            case Opcode.Swap:
+                EmitSwap();
+                break;
+
+            case Opcode.Add:
+                EmitAdd(insn);
+                break;
+            case Opcode.Sub:
+            case Opcode.Mul:
+            case Opcode.Div:
+            case Opcode.Mod:
+            case Opcode.Pow:
+            case Opcode.BitOr:
+            case Opcode.BitAnd:
+            case Opcode.BitXor:
+            case Opcode.Shl:
+            case Opcode.Shr:
+            case Opcode.Ushr:
+                EmitNumericBinary(insn);
+                break;
+            case Opcode.Neg:
+            case Opcode.UnaryPlus:
+            case Opcode.ToNumeric:
+            case Opcode.Inc:
+            case Opcode.Dec:
+            case Opcode.BitNot:
+                EmitNumericUnary(insn);
+                break;
+            case Opcode.ToStringValue:
+                EmitToStringValue(insn);
+                break;
+            case Opcode.Not:
+                EmitNot();
+                break;
+            case Opcode.Lt:
+            case Opcode.LtEq:
+            case Opcode.Gt:
+            case Opcode.GtEq:
+                EmitRelational(insn);
+                break;
+            case Opcode.StrictEq:
+            case Opcode.StrictNEq:
+                EmitStrictEquality(insn.Op == Opcode.StrictNEq);
+                break;
+            case Opcode.Eq:
+            case Opcode.NEq:
+                EmitLooseEquality(insn);
+                break;
+            case Opcode.TypeOf:
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Call, JitMembers.TypeOf);
+                ReplaceTop(1, LocalKind.Value);
+                break;
+            case Opcode.Instanceof:
+            case Opcode.In:
+                StoreIp(insn.Next);
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
+                EmitLoadValue(top - 1);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Call, JitMembers.Compare);
+                ReplaceTop(2, LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+
+            case Opcode.LoadLocal:
+            case Opcode.LoadLocalChecked:
+                var loadedKind = _promoted.GetValueOrDefault(insn.A, LocalKind.Value);
+                if (_promoted.ContainsKey(insn.A))
+                {
+                    _il.Emit(OpCodes.Ldloc, _slotLocals[insn.A]);
+                    PushResult(loadedKind);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldloc, _locals);
+                    _il.Emit(OpCodes.Ldc_I4, insn.A);
+                    _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                    PushResult(LocalKind.Value);
+                }
+
+                // A Number is never the uninitialized-binding sentinel.
+                if (insn.Op == Opcode.LoadLocalChecked && loadedKind == LocalKind.Value)
+                {
+                    EmitTdzCheck(ValueLocal(top + 1), insn);
+                }
+
+                break;
+            case Opcode.StoreLocal when _promoted.TryGetValue(insn.A, out var storedKind):
+                if (!EmitStoreTyped(_slotLocals[insn.A], storedKind, insn))
+                {
+                    return false;
+                }
+
+                break;
+            case Opcode.StoreLocal:
+                EmitStoreTop(() =>
+                {
+                    _il.Emit(OpCodes.Ldloc, _locals);
+                    _il.Emit(OpCodes.Ldc_I4, insn.A);
+                }, () => _il.Emit(OpCodes.Stelem, typeof(JsValue)));
+                break;
+            case Opcode.DeclareLocal when _promoted.ContainsKey(insn.A):
+                EmitConstant(JsValue.Undefined);
+                _il.Emit(OpCodes.Stloc, _slotLocals[insn.A]);
+                break;
+            case Opcode.DeclareLocal:
+                _il.Emit(OpCodes.Ldloc, _locals);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                EmitConstant(JsValue.Undefined);
+                _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                break;
+            case Opcode.DeclareLocalTdz:
+                _il.Emit(OpCodes.Ldloc, _locals);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                _il.Emit(OpCodes.Ldloc, _tdz);
+                _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+                _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                break;
+            case Opcode.InitCellLocal:
+            case Opcode.InitCellLocalTdz:
+                _il.Emit(OpCodes.Ldloc, _locals);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                if (insn.Op == Opcode.InitCellLocal)
+                {
+                    EmitConstant(JsValue.Undefined);
+                }
+                else
+                {
+                    _il.Emit(OpCodes.Ldloc, _tdz);
+                    _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+                }
+
+                _il.Emit(OpCodes.Newobj, JitMembers.NewCell);
+                _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+                _il.Emit(OpCodes.Stelem, typeof(JsValue));
+                break;
+            case Opcode.LoadCellLocal:
+            case Opcode.LoadCellLocalChecked:
+                EmitLocalCell(insn.A);
+                _il.Emit(OpCodes.Ldfld, JitMembers.CellValue);
+                PushResult(LocalKind.Value);
+                if (insn.Op == Opcode.LoadCellLocalChecked)
+                {
+                    EmitTdzCheck(ValueLocal(top + 1), insn);
+                }
+
+                break;
+            case Opcode.StoreCellLocal:
+                EmitStoreTop(() => EmitLocalCell(insn.A), () => _il.Emit(OpCodes.Stfld, JitMembers.CellValue));
+                break;
+            case Opcode.StoreCellLocalChecked:
+                EmitLocalCell(insn.A);
+                EmitCheckedCellStore(insn);
+                break;
+            case Opcode.RefreshLetBinding:
+                EmitRefreshLetBinding(insn.A);
+                break;
+
+            case Opcode.LoadUpvalue:
+            case Opcode.LoadUpvalueChecked:
+                _il.Emit(OpCodes.Ldloc, _upvalues);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                _il.Emit(OpCodes.Call, JitMembers.ReadUpvalue);
+                PushResult(LocalKind.Value);
+                if (insn.Op == Opcode.LoadUpvalueChecked)
+                {
+                    EmitTdzCheck(ValueLocal(top + 1), insn);
+                }
+
+                break;
+            case Opcode.LoadUpvalueCell:
+                _il.Emit(OpCodes.Ldloc, _upvalues);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                _il.Emit(OpCodes.Callvirt, JitMembers.UpvalueAt);
+                PushResult(LocalKind.Value);
+                break;
+            case Opcode.StoreUpvalue:
+                EmitStoreTop(() =>
+                {
+                    _il.Emit(OpCodes.Ldloc, _upvalues);
+                    _il.Emit(OpCodes.Ldc_I4, insn.A);
+                    _il.Emit(OpCodes.Call, JitMembers.UpvalueCell);
+                }, () => _il.Emit(OpCodes.Stfld, JitMembers.CellValue));
+                break;
+            case Opcode.StoreUpvalueChecked:
+                _il.Emit(OpCodes.Ldloc, _upvalues);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                _il.Emit(OpCodes.Call, JitMembers.UpvalueCell);
+                EmitCheckedCellStore(insn);
+                break;
+
+            case Opcode.LoadGlobal:
+            case Opcode.LoadGlobalChecked:
+                if (_globalLocals.TryGetValue(insn.A, out var globalSource))
+                {
+                    EmitEnsureGlobalValid(insn, readValue: true);
+                    _il.Emit(OpCodes.Ldc_I4, insn.A);
+                    _il.Emit(OpCodes.Stloc, _lastGlobalLoad!);
+                    _il.Emit(OpCodes.Ldloc, globalSource);
+                    PushResult(_cachedGlobals[insn.A]);
+                    break;
+                }
+
+                StoreIp(insn.Next);
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                _il.Emit(OpCodes.Call, insn.Op == Opcode.LoadGlobal ? JitMembers.LoadGlobal : JitMembers.LoadGlobalChecked);
+                PushResult(LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+            case Opcode.StoreGlobal when _globalLocals.TryGetValue(insn.A, out var globalTarget):
+                EmitEnsureGlobalValid(insn, readValue: false);
+                if (!EmitStoreTyped(globalTarget, _cachedGlobals[insn.A], insn))
+                {
+                    return false;
+                }
+
+                _il.Emit(OpCodes.Ldc_I4_1);
+                _il.Emit(OpCodes.Stloc, _globalDirty[insn.A]);
+                break;
+            case Opcode.StoreGlobal:
+                StoreIp(insn.Next);
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Call, JitMembers.StoreGlobal);
+                _stack.RemoveAt(top);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+
+            case Opcode.LoadProperty:
+                StoreIp(insn.Next);
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                _il.Emit(OpCodes.Ldc_I4, insn.B);
+                _il.Emit(OpCodes.Call, JitMembers.LoadProperty);
+                ReplaceTop(1, LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+            case Opcode.StoreProperty:
+                StoreIp(insn.Next);
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitLoadValue(top - 1);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Ldc_I4, insn.A);
+                _il.Emit(OpCodes.Ldc_I4, insn.B);
+                _il.Emit(OpCodes.Call, JitMembers.StoreProperty);
+                MoveEntry(top, top - 1);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+            case Opcode.LoadComputed:
+                StoreIp(insn.Next);
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                EmitLoadValue(top - 1);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Call, JitMembers.LoadComputed);
+                ReplaceTop(2, LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+            case Opcode.StoreComputed:
+                StoreIp(insn.Next);
+                _il.Emit(OpCodes.Ldarg, ArgVm);
+                _il.Emit(OpCodes.Ldarg, ArgFrame);
+                EmitLoadValue(top - 2);
+                EmitLoadValue(top - 1);
+                EmitLoadValue(top);
+                _il.Emit(OpCodes.Call, JitMembers.StoreComputed);
+                MoveEntry(top, top - 2);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+
+            case Opcode.DeclareGlobalVar:
+                EmitCold(insn, 0);
+                _il.Emit(OpCodes.Pop);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+            case Opcode.ForInKeyExists:
+            case Opcode.DeleteProperty:
+                EmitCold(insn, 2);
+                PushResult(LocalKind.Value);
+                EmitInvalidateGlobals(_stack, insn.Next);
+                break;
+
+            case Opcode.Jump:
+                EmitGoto(insn, insn.Target);
+                return false;
+            case Opcode.JumpIfTrue:
+            case Opcode.JumpIfFalse:
+            case Opcode.JumpIfNotNullish:
+                return EmitConditionalJump(insn);
+
+            case Opcode.Call:
+            case Opcode.CallMethod:
+                return EmitCall(insn);
+
+            default:
+                throw new InvalidOperationException($"no emitter for {insn.Op}");
+        }
+
+        return FallThrough(insn);
+    }
+
+    /// <summary>True when the next instruction is in the region; otherwise
+    /// emits an exit to it.</summary>
+    private bool FallThrough(Insn insn)
+    {
+        if (_insns.ContainsKey(insn.Next))
+        {
+            return true;
+        }
+
+        EmitExit(_stack, insn.Next);
+        return false;
+    }
+
+    // ----- Operand-stack bookkeeping -----
+
+    private LocalBuilder Local(LocalKind kind, int depth)
+    {
+        var (list, type) = kind switch
+        {
+            LocalKind.Value => (_valueLocals, typeof(JsValue)),
+            LocalKind.Number => (_numberLocals, typeof(double)),
+            LocalKind.Int32 => (_intLocals, typeof(int)),
+            _ => (_boolLocals, typeof(bool)),
+        };
+        while (list.Count <= depth)
+        {
+            list.Add(_il.DeclareLocal(type));
+        }
+
+        return list[depth];
+    }
+
+    private LocalBuilder ValueLocal(int depth) => Local(LocalKind.Value, depth);
+
+    private static InLocal EntryOf(LocalKind kind) => kind switch
+    {
+        LocalKind.Value => ValueEntry,
+        LocalKind.Number => NumberEntry,
+        LocalKind.Int32 => IntEntry,
+        _ => BoolEntry,
+    };
+
+    /// <summary>Stores the value on the IL stack as a new top-of-stack slot.</summary>
+    private void PushResult(LocalKind kind)
+    {
+        _il.Emit(OpCodes.Stloc, Local(kind, _stack.Count));
+        _stack.Add(EntryOf(kind));
+    }
+
+    /// <summary>Replaces the top <paramref name="count"/> slots by the value on the IL stack.</summary>
+    private void ReplaceTop(int count, LocalKind kind)
+    {
+        _stack.RemoveRange(_stack.Count - count, count);
+        PushResult(kind);
+    }
+
+    private void ResetStack(int depth)
+    {
+        _stack.Clear();
+        for (var d = 0; d < depth; d++)
+        {
+            _stack.Add(ValueEntry);
+        }
+    }
+
+    /// <summary>Moves every slot to its depth's value local, the layout every
+    /// branch target expects.</summary>
+    private void Canonicalize()
+    {
+        for (var d = 0; d < _stack.Count; d++)
+        {
+            if (_stack[d] is InLocal { Kind: LocalKind.Value })
+            {
+                continue;
+            }
+
+            EmitLoadValue(_stack[d], d);
+            _il.Emit(OpCodes.Stloc, ValueLocal(d));
+            _stack[d] = ValueEntry;
+        }
+    }
+
+    /// <summary>Copies the slot at <paramref name="from"/> to the new top of
+    /// stack at <paramref name="to"/>.</summary>
+    private void CopyEntry(int from, int to)
+    {
+        var entry = _stack[from];
+        if (entry is InLocal local)
+        {
+            _il.Emit(OpCodes.Ldloc, Local(local.Kind, from));
+            _il.Emit(OpCodes.Stloc, Local(local.Kind, to));
+        }
+
+        _stack.Add(entry);
+    }
+
+    /// <summary>Pops down to <paramref name="to"/> and leaves the slot that was
+    /// at <paramref name="from"/> on top.</summary>
+    private void MoveEntry(int from, int to)
+    {
+        var entry = _stack[from];
+        if (entry is InLocal local)
+        {
+            _il.Emit(OpCodes.Ldloc, Local(local.Kind, from));
+            _il.Emit(OpCodes.Stloc, Local(local.Kind, to));
+        }
+
+        _stack.RemoveRange(to, _stack.Count - to);
+        _stack.Add(entry);
+    }
+
+    private void EmitSwap()
+    {
+        var d = _stack.Count - 2;
+        var below = _stack[d];
+        var above = _stack[d + 1];
+        if (below is InLocal b)
+        {
+            _il.Emit(OpCodes.Ldloc, Local(b.Kind, d));
+        }
+
+        if (above is InLocal a)
+        {
+            _il.Emit(OpCodes.Ldloc, Local(a.Kind, d + 1));
+            _il.Emit(OpCodes.Stloc, Local(a.Kind, d));
+        }
+
+        if (below is InLocal b2)
+        {
+            _il.Emit(OpCodes.Stloc, Local(b2.Kind, d + 1));
+        }
+
+        _stack[d] = above;
+        _stack[d + 1] = below;
+    }
+
+    // ----- Loading slots -----
+
+    private void EmitLoadValue(int depth) => EmitLoadValue(_stack[depth], depth);
+
+    /// <summary>Pushes the slot as a <see cref="JsValue"/>.</summary>
+    private void EmitLoadValue(Entry entry, int depth)
+    {
+        switch (entry)
+        {
+            case InLocal { Kind: LocalKind.Value }:
+                _il.Emit(OpCodes.Ldloc, ValueLocal(depth));
+                break;
+            case InLocal { Kind: LocalKind.Number }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Number, depth));
+                _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+                break;
+            case InLocal { Kind: LocalKind.Int32 }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
+                _il.Emit(OpCodes.Conv_R8);
+                _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+                break;
+            case InLocal:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Bool, depth));
+                _il.Emit(OpCodes.Call, JitMembers.BooleanValue);
+                break;
+            case Known known:
+                EmitConstant(known.Value);
+                break;
+        }
+    }
+
+    private void EmitConstant(JsValue value)
+    {
+        switch (value.Kind)
+        {
+            case JsValueKind.Undefined:
+                _il.Emit(OpCodes.Ldsfld, JitMembers.Undefined);
+                break;
+            case JsValueKind.Null:
+                _il.Emit(OpCodes.Ldsfld, JitMembers.Null);
+                break;
+            case JsValueKind.Boolean:
+                _il.Emit(OpCodes.Ldsfld, value.AsBool ? JitMembers.True : JitMembers.False);
+                break;
+            case JsValueKind.Number:
+                _il.Emit(OpCodes.Ldc_R8, value.AsNumber);
+                _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+                break;
+            case JsValueKind.String:
+                var text = value.AsString;
+                if (!_closureSlots.TryGetValue(text, out var slot))
+                {
+                    slot = _closure.Count;
+                    _closure.Add(value);
+                    _closureSlots.Add(text, slot);
+                }
+
+                _il.Emit(OpCodes.Ldarg, ArgClosure);
+                _il.Emit(OpCodes.Ldc_I4, slot);
+                _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                break;
+            default:
+                throw new InvalidOperationException($"no constant form for {value.Kind}");
+        }
+    }
+
+    private static bool IsNumber(Entry entry)
+        => entry is InLocal { Kind: LocalKind.Number or LocalKind.Int32 } || (entry is Known k && k.Value.IsNumber);
+
+    /// <summary>True when the slot may hold a Number at run time.</summary>
+    private static bool CanBeNumber(Entry entry)
+        => entry is InLocal { Kind: LocalKind.Value or LocalKind.Number or LocalKind.Int32 } || (entry is Known k && k.Value.IsNumber);
+
+    /// <summary>The slot's representation for <see cref="ResultKind"/>: a
+    /// constant counts as an int32 when int32 arithmetic is allowed.</summary>
+    private LocalKind KindOf(Entry entry) => entry switch
+    {
+        InLocal { Kind: LocalKind.Bool } => LocalKind.Value,
+        InLocal local => local.Kind,
+        Known known => KindOf(known.Value, _allowInt32),
+        _ => LocalKind.Value,
+    };
+
+    /// <summary>True when the slot holds an int32 that int arithmetic may use.</summary>
+    private bool IsInt32(Entry entry) => KindOf(entry) == LocalKind.Int32;
+
+    /// <summary>Adds the slow path of an operator as cold code that rejoins at
+    /// <paramref name="done"/>, when some operand needed a run-time Number check.</summary>
+    private void AddSlowPath(Label slow, Label done, bool anyChecked, Action emitSlow)
+    {
+        if (!anyChecked)
+        {
+            return;
+        }
+
+        var rejoinFresh = new List<int>();
+        foreach (var index in _writableGlobals)
+        {
+            if (!_stale.Contains(index))
+            {
+                rejoinFresh.Add(index);
+            }
+        }
+
+        _cold.Add(() =>
+        {
+            _il.MarkLabel(slow);
+            _rejoinFresh = rejoinFresh;
+            emitSlow();
+            _rejoinFresh = null;
+            _il.Emit(OpCodes.Br, done);
+        });
+    }
+
+    private static bool NeedsCheck(Entry entry) => entry is InLocal { Kind: LocalKind.Value };
+
+    /// <summary>Branches to <paramref name="notNumber"/> unless the slot holds a Number.</summary>
+    private void EmitNumberCheck(Entry entry, int depth, Label notNumber)
+    {
+        if (entry is InLocal { Kind: LocalKind.Value })
+        {
+            EmitKind(depth);
+            _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+            _il.Emit(OpCodes.Bne_Un, notNumber);
+        }
+    }
+
+    private void EmitKind(int depth)
+    {
+        _il.Emit(OpCodes.Ldloca, ValueLocal(depth));
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueKind);
+    }
+
+    /// <summary>Pushes the slot's double. The slot must hold a Number.</summary>
+    private void EmitLoadDouble(Entry entry, int depth)
+    {
+        switch (entry)
+        {
+            case InLocal { Kind: LocalKind.Number }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Number, depth));
+                break;
+            case InLocal { Kind: LocalKind.Int32 }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
+                _il.Emit(OpCodes.Conv_R8);
+                break;
+            case InLocal { Kind: LocalKind.Value }:
+                _il.Emit(OpCodes.Ldloca, ValueLocal(depth));
+                _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+                break;
+            case Known known:
+                _il.Emit(OpCodes.Ldc_R8, known.Value.AsNumber);
+                break;
+            default:
+                throw new InvalidOperationException("slot is not a Number");
+        }
+    }
+
+    /// <summary>Pushes ToInt32 of the slot's double.</summary>
+    private void EmitLoadInt32(Entry entry, int depth)
+    {
+        if (entry is Known known)
+        {
+            _il.Emit(OpCodes.Ldc_I4, JitOps.ToInt32(known.Value.AsNumber));
+            return;
+        }
+
+        if (entry is InLocal { Kind: LocalKind.Int32 })
+        {
+            _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
+            return;
+        }
+
+        EmitLoadDouble(entry, depth);
+        _il.Emit(OpCodes.Call, JitMembers.ToInt32);
+    }
+
+    // ----- Control flow -----
+
+    /// <summary>Prepares for a helper call that can throw: the interpreter's
+    /// handler reads the throwing instruction from the frame and the locals
+    /// from the frame's slots. The method has no exception handler, so the
+    /// promoted locals stay in registers between these points.</summary>
+    private void StoreIp(int ip)
+    {
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, ip);
+        _il.Emit(OpCodes.Stfld, JitMembers.FrameIp);
+        EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
+    }
+
+    /// <summary>Writes <paramref name="entries"/> above the entry depth of the
+    /// frame's operand stack and returns <paramref name="resumeIp"/> to the
+    /// interpreter.</summary>
+    private void EmitExit(IReadOnlyList<Entry> entries, int resumeIp)
+    {
+        if (entries.Count > 0)
+        {
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldc_I4, _entrySp + entries.Count);
+            _il.Emit(OpCodes.Call, JitMembers.ExitStack);
+            _il.Emit(OpCodes.Stloc, _arrayTemp);
+            for (var d = 0; d < entries.Count; d++)
+            {
+                _il.Emit(OpCodes.Ldloc, _arrayTemp);
+                _il.Emit(OpCodes.Ldc_I4, _entrySp + d);
+                EmitLoadValue(entries[d], d);
+                _il.Emit(OpCodes.Stelem, typeof(JsValue));
+            }
+        }
+
+        _il.Emit(OpCodes.Ldc_I4, resumeIp);
+        _il.Emit(OpCodes.Stloc, _resume);
+        _il.Emit(OpCodes.Br, _exitTail);
+    }
+
+    /// <summary>Loads the promoted locals and the cached globals. Returns the
+    /// complement of the header, before any work, when the frame's locals
+    /// have escaped, a global binding changed kind, or a value does not fit
+    /// the representation it was compiled for.</summary>
+    private void EmitEntryGuards()
+    {
+        if (_promoted.Count == 0 && _cachedGlobals.Count == 0)
+        {
+            return;
+        }
+
+        var bail = _il.DefineLabel();
+        var start = _il.DefineLabel();
+        if (_promoted.Count > 0)
+        {
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldfld, JitMembers.FrameLocalsEscaped);
+            _il.Emit(OpCodes.Brtrue, bail);
+            foreach (var (slot, kind) in _promoted)
+            {
+                var local = _il.DeclareLocal(ClrType(kind));
+                _slotLocals.Add(slot, local);
+                _il.Emit(OpCodes.Ldloc, _locals);
+                _il.Emit(OpCodes.Ldc_I4, slot);
+                _il.Emit(OpCodes.Ldelem, typeof(JsValue));
+                _il.Emit(OpCodes.Stloc, ValueTemp());
+                EmitUnpack(kind, local, bail);
+            }
+        }
+
+        if (_cachedGlobals.Count > 0)
+        {
+            _lastGlobalLoad = _il.DeclareLocal(typeof(int));
+            _il.Emit(OpCodes.Ldc_I4_M1);
+            _il.Emit(OpCodes.Stloc, _lastGlobalLoad);
+            foreach (var (index, kind) in _cachedGlobals)
+            {
+                var local = _il.DeclareLocal(ClrType(kind));
+                _globalLocals.Add(index, local);
+                var binding = _globalBindings[index];
+                EmitReadGlobalBinding(index);
+                _il.Emit(OpCodes.Ldc_I4, (int)binding);
+                _il.Emit(OpCodes.Bne_Un, bail);
+                EmitUnpack(kind, local, bail);
+                if (binding == CachedGlobalKind.Writable)
+                {
+                    _writableGlobals.Add(index);
+                    if (_storedGlobals.Contains(index))
+                    {
+                        var dirty = _il.DeclareLocal(typeof(bool));
+                        _globalDirty.Add(index, dirty);
+                        _il.Emit(OpCodes.Ldc_I4_0);
+                        _il.Emit(OpCodes.Stloc, dirty);
+                    }
+                }
+            }
+        }
+
+        _il.Emit(OpCodes.Br, start);
+        _il.MarkLabel(bail);
+        _il.Emit(OpCodes.Ldc_I4, ~_header);
+        _il.Emit(OpCodes.Stloc, _resume);
+        _il.Emit(OpCodes.Br, _return);
+        _il.MarkLabel(start);
+    }
+
+    private static Type ClrType(LocalKind kind) => kind switch
+    {
+        LocalKind.Number => typeof(double),
+        LocalKind.Int32 => typeof(int),
+        LocalKind.Bool => typeof(bool),
+        _ => typeof(JsValue),
+    };
+
+    private LocalBuilder ValueTemp() => _valueTemp ??= _il.DeclareLocal(typeof(JsValue));
+
+    /// <summary>Stores the value in <see cref="ValueTemp"/> into
+    /// <paramref name="target"/>, a local of <paramref name="kind"/>, or
+    /// branches to <paramref name="fail"/> when the kind cannot hold it.</summary>
+    private void EmitUnpack(LocalKind kind, LocalBuilder target, Label fail)
+    {
+        var value = ValueTemp();
+        if (kind == LocalKind.Value)
+        {
+            _il.Emit(OpCodes.Ldloc, value);
+            _il.Emit(OpCodes.Stloc, target);
+            return;
+        }
+
+        _il.Emit(OpCodes.Ldloca, value);
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueKind);
+        _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+        _il.Emit(OpCodes.Bne_Un, fail);
+        _il.Emit(OpCodes.Ldloca, value);
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+        if (kind == LocalKind.Number)
+        {
+            _il.Emit(OpCodes.Stloc, target);
+            return;
+        }
+
+        EmitExactInt32(target, fail);
+    }
+
+    /// <summary>Pops a double into <paramref name="target"/>, an int local, or
+    /// branches to <paramref name="fail"/> when the double is not an int32 or is -0.</summary>
+    private void EmitExactInt32(LocalBuilder target, Label fail)
+    {
+        var d = _doubleTemp ??= _il.DeclareLocal(typeof(double));
+        _il.Emit(OpCodes.Stloc, d);
+        _il.Emit(OpCodes.Ldloc, d);
+        _il.Emit(OpCodes.Call, JitMembers.Truncate);
+        _il.Emit(OpCodes.Stloc, target);
+        _il.Emit(OpCodes.Ldloc, d);
+        _il.Emit(OpCodes.Ldloc, target);
+        _il.Emit(OpCodes.Call, JitMembers.IsExactInt32);
+        _il.Emit(OpCodes.Brfalse, fail);
+    }
+
+    /// <summary>Pushes the local, of <paramref name="kind"/>, as a <see cref="JsValue"/>.</summary>
+    private void EmitLoadAsValue(LocalBuilder local, LocalKind kind)
+    {
+        _il.Emit(OpCodes.Ldloc, local);
+        if (kind == LocalKind.Int32)
+        {
+            _il.Emit(OpCodes.Conv_R8);
+        }
+
+        if (kind is LocalKind.Int32 or LocalKind.Number)
+        {
+            _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+        }
+    }
+
+    /// <summary>Stores the promoted locals the region assigns back into the
+    /// frame's slots. The others still hold the values loaded at entry.</summary>
+    private void EmitWriteBackPromotedLocals()
+    {
+        foreach (var (slot, kind) in _promoted)
+        {
+            if (!_storedPromotedSlots.Contains(slot))
+            {
+                continue;
+            }
+
+            _il.Emit(OpCodes.Ldloc, _locals);
+            _il.Emit(OpCodes.Ldc_I4, slot);
+            EmitLoadAsValue(_slotLocals[slot], kind);
+            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+        }
+    }
+
+    /// <summary>Pops the top slot into <paramref name="target"/>, a local of
+    /// <paramref name="kind"/>. A value the local cannot hold leaves to the
+    /// interpreter at the store. Returns false when the store always leaves.</summary>
+    private bool EmitStoreTyped(LocalBuilder target, LocalKind kind, Insn insn)
+    {
+        var top = _stack.Count - 1;
+        if (kind == LocalKind.Value)
+        {
+            EmitLoadValue(top);
+            _il.Emit(OpCodes.Stloc, target);
+            _stack.RemoveAt(top);
+            return true;
+        }
+
+        if (!CanBeNumber(_stack[top]))
+        {
+            EmitExit(_stack, insn.Ip);
+            return false;
+        }
+
+        EmitNumberCheck(_stack[top], top, ColdExit([.. _stack], insn.Ip));
+        if (kind == LocalKind.Number)
+        {
+            EmitLoadDouble(_stack[top], top);
+        }
+        else if (IsInt32(_stack[top]))
+        {
+            EmitLoadInt32(_stack[top], top);
+        }
+        else
+        {
+            EmitLoadDouble(_stack[top], top);
+            EmitExactInt32(Local(LocalKind.Int32, top), ColdExit([.. _stack], ~insn.Ip));
+            _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, top));
+        }
+
+        _il.Emit(OpCodes.Stloc, target);
+        _stack.RemoveAt(top);
+        return true;
+    }
+
+    // ----- Cached globals -----
+
+    /// <summary>Pushes what <see cref="JsVm.JitReadGlobalBinding"/> returns for
+    /// the name at <paramref name="index"/>, with the value in <see cref="ValueTemp"/>.</summary>
+    private void EmitReadGlobalBinding(int index)
+    {
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, index);
+        _il.Emit(OpCodes.Ldloca, ValueTemp());
+        _il.Emit(OpCodes.Call, JitMembers.ReadGlobalBinding);
+    }
+
+    /// <summary>Reads the writable cached global at <paramref name="index"/>
+    /// again, or with <paramref name="readValue"/> false only checks its
+    /// binding. A binding that is no longer a writable data property, or a
+    /// value its local cannot hold, branches to <paramref name="changed"/>.</summary>
+    private void EmitRefreshGlobal(int index, bool readValue, Label changed)
+    {
+        EmitReadGlobalBinding(index);
+        _il.Emit(OpCodes.Ldc_I4, (int)CachedGlobalKind.Writable);
+        _il.Emit(OpCodes.Bne_Un, changed);
+        if (readValue)
+        {
+            EmitUnpack(_cachedGlobals[index], _globalLocals[index], changed);
+        }
+    }
+
+    /// <summary>Before an access to the cached global named by
+    /// <paramref name="insn"/>, reads it again when it is stale. A change the
+    /// local cannot follow leaves to the interpreter, which runs the access
+    /// and recompiles the loop.</summary>
+    private void EmitEnsureGlobalValid(Insn insn, bool readValue)
+    {
+        if (_stale.Remove(insn.A))
+        {
+            EmitRefreshGlobal(insn.A, readValue, ColdExit([.. _stack], ~insn.Ip));
+        }
+    }
+
+    /// <summary>Reads every stale cached global again, so that they are all up
+    /// to date where control reaches a label. <paramref name="stack"/> and
+    /// <paramref name="resumeIp"/> describe the interpreter state there.</summary>
+    private void EmitRefreshStaleGlobals(IReadOnlyList<Entry> stack, int resumeIp)
+    {
+        if (_stale.Count == 0)
+        {
+            return;
+        }
+
+        var changed = ColdExit([.. stack], ~resumeIp);
+        foreach (var index in _writableGlobals)
+        {
+            if (_stale.Contains(index))
+            {
+                EmitRefreshGlobal(index, readValue: true, changed);
+            }
+        }
+
+        _stale.Clear();
+    }
+
+    /// <summary>Follows a helper call, which can run script that changes any
+    /// global. The writable cached globals become stale; in a cold slow path
+    /// they are read again at once, because the main code it rejoins holds
+    /// them up to date. <paramref name="stackAfter"/> and
+    /// <paramref name="resumeIp"/> describe the state after the instruction.</summary>
+    private void EmitInvalidateGlobals(IReadOnlyList<Entry> stackAfter, int resumeIp)
+    {
+        if (_rejoinFresh is null)
+        {
+            _stale.UnionWith(_writableGlobals);
+            return;
+        }
+
+        if (_rejoinFresh.Count == 0)
+        {
+            return;
+        }
+
+        var changed = ColdExit([.. stackAfter], ~resumeIp);
+        foreach (var index in _rejoinFresh)
+        {
+            EmitRefreshGlobal(index, readValue: true, changed);
+        }
+    }
+
+    /// <summary>Writes the cached globals assigned since the last sync back
+    /// to the global object and reports the last cached global read to the
+    /// VM, so code outside the compiled loop sees what the interpreter would
+    /// have left. An assigned global is a writable data property until the
+    /// next helper call, so the write cannot run script or throw.</summary>
+    private void EmitSyncGlobals()
+    {
+        if (_lastGlobalLoad is null)
+        {
+            return;
+        }
+
+        foreach (var (index, dirty) in _globalDirty)
+        {
+            var clean = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, dirty);
+            _il.Emit(OpCodes.Brfalse, clean);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Ldarg, ArgFrame);
+            _il.Emit(OpCodes.Ldc_I4, index);
+            EmitLoadAsValue(_globalLocals[index], _cachedGlobals[index]);
+            _il.Emit(OpCodes.Call, JitMembers.StoreGlobal);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Stloc, dirty);
+            _il.MarkLabel(clean);
+        }
+
+        var noted = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloc, _lastGlobalLoad);
+        _il.Emit(OpCodes.Ldc_I4_0);
+        _il.Emit(OpCodes.Blt, noted);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldloc, _lastGlobalLoad);
+        _il.Emit(OpCodes.Call, JitMembers.NoteGlobalLoad);
+        _il.Emit(OpCodes.Ldc_I4_M1);
+        _il.Emit(OpCodes.Stloc, _lastGlobalLoad);
+        _il.MarkLabel(noted);
+    }
+
+    /// <summary>A label, placed after the main code, that exits with the given slots.</summary>
+    private Label ColdExit(Entry[] entries, int resumeIp)
+    {
+        var label = _il.DefineLabel();
+        _cold.Add(() =>
+        {
+            _il.MarkLabel(label);
+            EmitExit(entries, resumeIp);
+        });
+        return label;
+    }
+
+    /// <summary>Counts a back-edge and polls the abort token every
+    /// <c>AbortCheckMask + 1</c> of them. Before it throws, the frame and the
+    /// global object receive the values the loop holds in locals.</summary>
+    private void EmitBackEdge()
+    {
+        var skip = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloc, _backEdgeCount);
+        _il.Emit(OpCodes.Ldc_I4_1);
+        _il.Emit(OpCodes.Add);
+        _il.Emit(OpCodes.Dup);
+        _il.Emit(OpCodes.Stloc, _backEdgeCount);
+        _il.Emit(OpCodes.Ldc_I4, AbortCheckMask);
+        _il.Emit(OpCodes.And);
+        _il.Emit(OpCodes.Brtrue, skip);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Call, JitMembers.AbortRequested);
+        _il.Emit(OpCodes.Brfalse, skip);
+        EmitWriteBackPromotedLocals();
+        EmitSyncGlobals();
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Call, JitMembers.CheckAbort);
+        _il.MarkLabel(skip);
+    }
+
+    private void EmitGoto(Insn insn, int target)
+    {
+        if (!_insns.TryGetValue(target, out var to))
+        {
+            EmitExit(_stack, target);
+            return;
+        }
+
+        EmitRefreshStaleGlobals(_stack, target);
+        Canonicalize();
+        if (target <= insn.Ip)
+        {
+            EmitBackEdge();
+        }
+
+        _il.Emit(OpCodes.Br, to.Label);
+    }
+
+    private bool EmitConditionalJump(Insn insn)
+    {
+        var depth = _stack.Count - 1;
+        var condition = _stack[depth];
+        _stack.RemoveAt(depth);
+        var nullishTest = insn.Op == Opcode.JumpIfNotNullish;
+        var jumpWhenTrue = insn.Op != Opcode.JumpIfFalse;
+
+        bool? known = condition switch
+        {
+            Known k => nullishTest ? !k.Value.IsNullish : JsValue.ToBoolean(k.Value),
+            InLocal { Kind: not LocalKind.Value } when nullishTest => true,
+            _ => null,
+        };
+        if (known is { } value)
+        {
+            if (value == jumpWhenTrue)
+            {
+                EmitGoto(insn, insn.Target);
+                return false;
+            }
+
+            return FallThrough(insn);
+        }
+
+        if (_insns.TryGetValue(insn.Target, out var target))
+        {
+            // Both successors may be labels; the condition is still on the
+            // interpreter's stack if a refresh leaves here.
+            EmitRefreshStaleGlobals([.. _stack, condition], insn.Ip);
+            Canonicalize();
+            EmitTruth(condition, depth, nullishTest);
+            if (insn.Target <= insn.Ip)
+            {
+                var stay = _il.DefineLabel();
+                _il.Emit(jumpWhenTrue ? OpCodes.Brfalse : OpCodes.Brtrue, stay);
+                EmitBackEdge();
+                _il.Emit(OpCodes.Br, target.Label);
+                _il.MarkLabel(stay);
+            }
+            else
+            {
+                _il.Emit(jumpWhenTrue ? OpCodes.Brtrue : OpCodes.Brfalse, target.Label);
+            }
+        }
+        else
+        {
+            var exit = ColdExit([.. _stack], insn.Target);
+            EmitTruth(condition, depth, nullishTest);
+            _il.Emit(jumpWhenTrue ? OpCodes.Brtrue : OpCodes.Brfalse, exit);
+        }
+
+        return FallThrough(insn);
+    }
+
+    /// <summary>Pushes the condition: ToBoolean of the slot, or whether it is
+    /// neither undefined nor null.</summary>
+    private void EmitTruth(Entry condition, int depth, bool nullishTest)
+    {
+        switch (condition)
+        {
+            case InLocal { Kind: LocalKind.Value } when nullishTest:
+                EmitKind(depth);
+                _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Null);
+                _il.Emit(OpCodes.Cgt_Un);
+                break;
+            case InLocal { Kind: LocalKind.Value }:
+                _il.Emit(OpCodes.Ldloc, ValueLocal(depth));
+                _il.Emit(OpCodes.Call, JitMembers.ToBoolean);
+                break;
+            case InLocal { Kind: LocalKind.Number }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Number, depth));
+                _il.Emit(OpCodes.Call, JitMembers.Truthy);
+                break;
+            case InLocal { Kind: LocalKind.Int32 }:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Int32, depth));
+                _il.Emit(OpCodes.Ldc_I4_0);
+                _il.Emit(OpCodes.Cgt_Un);
+                break;
+            default:
+                _il.Emit(OpCodes.Ldloc, Local(LocalKind.Bool, depth));
+                break;
+        }
+    }
+
+    // ----- Operators -----
+
+    private void EmitAdd(Insn insn)
+    {
+        var d = _stack.Count - 2;
+        var a = _stack[d];
+        var b = _stack[d + 1];
+        if (ResultKind(Opcode.Add, KindOf(a), KindOf(b)) == LocalKind.Int32)
+        {
+            EmitInt32Arithmetic(insn, d);
+            ReplaceTop(2, LocalKind.Int32);
+            return;
+        }
+
+        if (IsNumber(a) && IsNumber(b))
+        {
+            EmitLoadDouble(a, d);
+            EmitLoadDouble(b, d + 1);
+            _il.Emit(OpCodes.Add);
+            ReplaceTop(2, LocalKind.Number);
+            return;
+        }
+
+        var entries = _stack.ToArray();
+        if (CanBeNumber(a) && CanBeNumber(b))
+        {
+            var slow = _il.DefineLabel();
+            var done = _il.DefineLabel();
+            EmitNumberCheck(a, d, slow);
+            EmitNumberCheck(b, d + 1, slow);
+            EmitLoadDouble(a, d);
+            EmitLoadDouble(b, d + 1);
+            _il.Emit(OpCodes.Add);
+            _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+            _il.Emit(OpCodes.Stloc, ValueLocal(d));
+            _il.MarkLabel(done);
+            AddSlowPath(slow, done, anyChecked: true, () => EmitAddSlow(insn, entries, d));
+        }
+        else
+        {
+            EmitAddSlow(insn, entries, d);
+        }
+
+        _stack.RemoveRange(d, 2);
+        _stack.Add(ValueEntry);
+    }
+
+    private void EmitAddSlow(Insn insn, Entry[] entries, int d)
+    {
+        StoreIp(insn.Next);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        EmitLoadValue(entries[d], d);
+        EmitLoadValue(entries[d + 1], d + 1);
+        _il.Emit(OpCodes.Call, JitMembers.Add);
+        _il.Emit(OpCodes.Stloc, ValueLocal(d));
+        EmitInvalidateGlobals([.. entries[..d], ValueEntry], insn.Next);
+    }
+
+    private void EmitNumericBinary(Insn insn)
+    {
+        var d = _stack.Count - 2;
+        var a = _stack[d];
+        var b = _stack[d + 1];
+        var kind = ResultKind(insn.Op, KindOf(a), KindOf(b));
+        if (kind == LocalKind.Int32 && insn.Op is Opcode.Sub or Opcode.Mul or Opcode.Mod)
+        {
+            EmitInt32Arithmetic(insn, d);
+            ReplaceTop(2, LocalKind.Int32);
+            return;
+        }
+
+        var entries = _stack.ToArray();
+        if (CanBeNumber(a) && CanBeNumber(b))
+        {
+            var slow = _il.DefineLabel();
+            var done = _il.DefineLabel();
+            EmitNumberCheck(a, d, slow);
+            EmitNumberCheck(b, d + 1, slow);
+            EmitNumberBinary(insn.Op, a, b, d);
+            _il.Emit(OpCodes.Stloc, Local(kind, d));
+            _il.MarkLabel(done);
+            AddSlowPath(slow, done, NeedsCheck(a) || NeedsCheck(b), () => EmitArithmeticSlow(insn, entries, 2, kind));
+        }
+        else
+        {
+            EmitArithmeticSlow(insn, entries, 2, kind);
+        }
+
+        _stack.RemoveRange(d, 2);
+        _stack.Add(EntryOf(kind));
+    }
+
+    /// <summary>Pushes the int32 result of Add, Sub, Mul, Mod, Inc or Dec on
+    /// the int32 slots from depth <paramref name="d"/>. A result that is not
+    /// an int32, or is -0, leaves through a cold exit that runs the
+    /// instruction in the interpreter and recompiles the loop with doubles.</summary>
+    private void EmitInt32Arithmetic(Insn insn, int d)
+    {
+        var deopt = _il.DefineLabel();
+        Entry[] entries = [.. _stack];
+        _cold.Add(() =>
+        {
+            _il.MarkLabel(deopt);
+            EmitExit(entries, ~insn.Ip);
+        });
+
+        var a = _stack[d];
+        switch (insn.Op)
+        {
+            case Opcode.Inc:
+            case Opcode.Dec:
+                EmitLoadInt32(a, d);
+                _il.Emit(OpCodes.Ldc_I4, insn.Op == Opcode.Inc ? int.MaxValue : int.MinValue);
+                _il.Emit(OpCodes.Beq, deopt);
+                EmitLoadInt32(a, d);
+                _il.Emit(OpCodes.Ldc_I4_1);
+                _il.Emit(insn.Op == Opcode.Inc ? OpCodes.Add : OpCodes.Sub);
+                return;
+            case Opcode.Mod:
+                EmitInt32Remainder(_stack[d + 1], d, deopt);
+                return;
+        }
+
+        var b = _stack[d + 1];
+        var wide = WideTemp();
+        EmitLoadInt32(a, d);
+        _il.Emit(OpCodes.Conv_I8);
+        EmitLoadInt32(b, d + 1);
+        _il.Emit(OpCodes.Conv_I8);
+        _il.Emit(insn.Op switch { Opcode.Add => OpCodes.Add, Opcode.Sub => OpCodes.Sub, _ => OpCodes.Mul });
+        _il.Emit(OpCodes.Stloc, wide);
+        _il.Emit(OpCodes.Ldloc, wide);
+        _il.Emit(OpCodes.Ldloc, wide);
+        _il.Emit(OpCodes.Conv_I4);
+        _il.Emit(OpCodes.Conv_I8);
+        _il.Emit(OpCodes.Bne_Un, deopt);
+        if (insn.Op == Opcode.Mul)
+        {
+            // A zero product of a negative operand is -0.
+            var nonZero = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldloc, wide);
+            _il.Emit(OpCodes.Brtrue, nonZero);
+            EmitLoadInt32(a, d);
+            EmitLoadInt32(b, d + 1);
+            _il.Emit(OpCodes.Or);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Blt, deopt);
+            _il.MarkLabel(nonZero);
+        }
+
+        _il.Emit(OpCodes.Ldloc, wide);
+        _il.Emit(OpCodes.Conv_I4);
+    }
+
+    /// <summary>Pushes the int32 slot at <paramref name="d"/> modulo
+    /// <paramref name="divisor"/>. A divisor that is not positive, and a
+    /// remainder of zero from a negative dividend (-0), deoptimize.</summary>
+    private void EmitInt32Remainder(Entry divisor, int d, Label deopt)
+    {
+        var dividend = _stack[d];
+        var negative = _il.DefineLabel();
+        var done = _il.DefineLabel();
+        if (divisor is not Known known || known.Value.AsNumber <= 0)
+        {
+            EmitLoadInt32(divisor, d + 1);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Ble, deopt);
+        }
+
+        EmitLoadInt32(dividend, d);
+        _il.Emit(OpCodes.Ldc_I4_0);
+        _il.Emit(OpCodes.Blt, negative);
+        EmitLoadInt32(dividend, d);
+        EmitLoadInt32(divisor, d + 1);
+        _il.Emit(OpCodes.Rem_Un);
+        _il.Emit(OpCodes.Br, done);
+        _il.MarkLabel(negative);
+        EmitLoadInt32(dividend, d);
+        EmitLoadInt32(divisor, d + 1);
+        _il.Emit(OpCodes.Rem);
+        _il.Emit(OpCodes.Dup);
+        _il.Emit(OpCodes.Brtrue, done);
+        _il.Emit(OpCodes.Pop);
+        _il.Emit(OpCodes.Br, deopt);
+        _il.MarkLabel(done);
+    }
+
+    private LocalBuilder WideTemp() => _wideTemp ??= _il.DeclareLocal(typeof(long));
+
+    /// <summary>Pushes the double result of a binary operator on two Numbers
+    /// at depths <paramref name="d"/> and <paramref name="d"/> + 1.</summary>
+    private void EmitNumberBinary(Opcode op, Entry a, Entry b, int d)
+    {
+        switch (op)
+        {
+            case Opcode.Sub:
+            case Opcode.Mul:
+            case Opcode.Div:
+                EmitLoadDouble(a, d);
+                EmitLoadDouble(b, d + 1);
+                _il.Emit(op switch { Opcode.Sub => OpCodes.Sub, Opcode.Mul => OpCodes.Mul, _ => OpCodes.Div });
+                break;
+            case Opcode.Mod:
+                EmitLoadDouble(a, d);
+                if (b is Known known && known.Value.AsNumber is var divisor
+                    && divisor > 0 && divisor <= int.MaxValue && divisor == Math.Floor(divisor))
+                {
+                    _il.Emit(OpCodes.Ldc_I4, (int)divisor);
+                    _il.Emit(OpCodes.Call, JitMembers.ModByPositiveInt);
+                }
+                else
+                {
+                    EmitLoadDouble(b, d + 1);
+                    _il.Emit(OpCodes.Call, JitMembers.Mod);
+                }
+
+                break;
+            case Opcode.Pow:
+                EmitLoadDouble(a, d);
+                EmitLoadDouble(b, d + 1);
+                _il.Emit(OpCodes.Call, JitMembers.Pow);
+                break;
+            case Opcode.BitOr:
+            case Opcode.BitAnd:
+            case Opcode.BitXor:
+                EmitLoadInt32(a, d);
+                EmitLoadInt32(b, d + 1);
+                _il.Emit(op switch { Opcode.BitOr => OpCodes.Or, Opcode.BitAnd => OpCodes.And, _ => OpCodes.Xor });
+                break;
+            case Opcode.Shl:
+            case Opcode.Shr:
+            case Opcode.Ushr:
+                EmitLoadInt32(a, d);
+                EmitLoadInt32(b, d + 1);
+                _il.Emit(OpCodes.Ldc_I4, 31);
+                _il.Emit(OpCodes.And);
+                _il.Emit(op switch { Opcode.Shl => OpCodes.Shl, Opcode.Shr => OpCodes.Shr, _ => OpCodes.Shr_Un });
+                if (op == Opcode.Ushr)
+                {
+                    _il.Emit(OpCodes.Conv_R_Un);
+                    _il.Emit(OpCodes.Conv_R8);
+                }
+
+                break;
+            default:
+                throw new InvalidOperationException($"{op} is not a binary numeric operator");
+        }
+    }
+
+    private void EmitNumericUnary(Insn insn)
+    {
+        var d = _stack.Count - 1;
+        var v = _stack[d];
+        if (IsNumber(v) && insn.Op is Opcode.UnaryPlus or Opcode.ToNumeric)
+        {
+            return;
+        }
+
+        var kind = ResultKind(insn.Op, KindOf(v), LocalKind.Value);
+        if (kind == LocalKind.Int32 && insn.Op is Opcode.Inc or Opcode.Dec)
+        {
+            EmitInt32Arithmetic(insn, d);
+            ReplaceTop(1, LocalKind.Int32);
+            return;
+        }
+
+        var entries = _stack.ToArray();
+        if (CanBeNumber(v))
+        {
+            var slow = _il.DefineLabel();
+            var done = _il.DefineLabel();
+            EmitNumberCheck(v, d, slow);
+            switch (insn.Op)
+            {
+                case Opcode.BitNot:
+                    EmitLoadInt32(v, d);
+                    _il.Emit(OpCodes.Not);
+                    break;
+                default:
+                    EmitLoadDouble(v, d);
+                    if (insn.Op == Opcode.Neg)
+                    {
+                        _il.Emit(OpCodes.Neg);
+                    }
+                    else if (insn.Op is Opcode.Inc or Opcode.Dec)
+                    {
+                        _il.Emit(OpCodes.Ldc_R8, 1.0);
+                        _il.Emit(insn.Op == Opcode.Inc ? OpCodes.Add : OpCodes.Sub);
+                    }
+
+                    break;
+            }
+
+            _il.Emit(OpCodes.Stloc, Local(kind, d));
+            _il.MarkLabel(done);
+            AddSlowPath(slow, done, NeedsCheck(v), () => EmitArithmeticSlow(insn, entries, 1, kind));
+        }
+        else
+        {
+            EmitArithmeticSlow(insn, entries, 1, kind);
+        }
+
+        _stack[d] = EntryOf(kind);
+    }
+
+    /// <summary>Runs a numeric operator through the interpreter and leaves its
+    /// result in the result depth's local of <paramref name="kind"/>, Number
+    /// or Int32 (for bitwise results). A BigInt result exits after the
+    /// instruction.</summary>
+    private void EmitArithmeticSlow(Insn insn, Entry[] entries, int arity, LocalKind kind)
+    {
+        var d = entries.Length - arity;
+        StoreIp(insn.Next);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
+        for (var i = 0; i < arity; i++)
+        {
+            EmitLoadValue(entries[d + i], d + i);
+        }
+
+        _il.Emit(OpCodes.Call, arity == 2 ? JitMembers.ArithBinary : JitMembers.ArithUnary);
+        _il.Emit(OpCodes.Stloc, ValueLocal(d));
+        var exitEntries = new Entry[d + 1];
+        Array.Copy(entries, exitEntries, d);
+        exitEntries[d] = ValueEntry;
+        EmitInvalidateGlobals(exitEntries, insn.Next);
+        EmitKind(d);
+        _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+        _il.Emit(OpCodes.Bne_Un, ColdExit(exitEntries, insn.Next));
+        _il.Emit(OpCodes.Ldloca, ValueLocal(d));
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+        if (kind == LocalKind.Int32)
+        {
+            _il.Emit(OpCodes.Conv_I4);
+        }
+
+        _il.Emit(OpCodes.Stloc, Local(kind, d));
+    }
+
+    private void EmitToStringValue(Insn insn)
+    {
+        var d = _stack.Count - 1;
+        var v = _stack[d];
+        if (v is Known { Value.IsString: true })
+        {
+            return;
+        }
+
+        var done = _il.DefineLabel();
+        if (v is InLocal { Kind: LocalKind.Value })
+        {
+            EmitKind(d);
+            _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.String);
+            _il.Emit(OpCodes.Beq, done);
+        }
+
+        StoreIp(insn.Next);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        EmitLoadValue(v, d);
+        _il.Emit(OpCodes.Call, JitMembers.ToStringValue);
+        _il.Emit(OpCodes.Stloc, ValueLocal(d));
+        _stack[d] = ValueEntry;
+        EmitInvalidateGlobals(_stack, insn.Next);
+        _il.MarkLabel(done);
+    }
+
+    private void EmitNot()
+    {
+        var d = _stack.Count - 1;
+        var v = _stack[d];
+        if (v is Known known)
+        {
+            _stack[d] = new Known(JsValue.Boolean(!JsValue.ToBoolean(known.Value)));
+            return;
+        }
+
+        EmitTruth(v, d, nullishTest: false);
+        _il.Emit(OpCodes.Ldc_I4_0);
+        _il.Emit(OpCodes.Ceq);
+        ReplaceTop(1, LocalKind.Bool);
+    }
+
+    private void EmitRelational(Insn insn)
+    {
+        var d = _stack.Count - 2;
+        var a = _stack[d];
+        var b = _stack[d + 1];
+        if (IsInt32(a) && IsInt32(b))
+        {
+            EmitLoadInt32(a, d);
+            EmitLoadInt32(b, d + 1);
+            switch (insn.Op)
+            {
+                case Opcode.Lt:
+                    _il.Emit(OpCodes.Clt);
+                    break;
+                case Opcode.Gt:
+                    _il.Emit(OpCodes.Cgt);
+                    break;
+                case Opcode.LtEq:
+                    _il.Emit(OpCodes.Cgt);
+                    _il.Emit(OpCodes.Ldc_I4_0);
+                    _il.Emit(OpCodes.Ceq);
+                    break;
+                default:
+                    _il.Emit(OpCodes.Clt);
+                    _il.Emit(OpCodes.Ldc_I4_0);
+                    _il.Emit(OpCodes.Ceq);
+                    break;
+            }
+
+            ReplaceTop(2, LocalKind.Bool);
+            return;
+        }
+
+        var entries = _stack.ToArray();
+        if (CanBeNumber(a) && CanBeNumber(b))
+        {
+            var slow = _il.DefineLabel();
+            var done = _il.DefineLabel();
+            EmitNumberCheck(a, d, slow);
+            EmitNumberCheck(b, d + 1, slow);
+            EmitLoadDouble(a, d);
+            EmitLoadDouble(b, d + 1);
+
+            // NaN compares false under clt and cgt, matching IsLessThan's
+            // undefined result; <= and >= negate the unordered forms.
+            switch (insn.Op)
+            {
+                case Opcode.Lt:
+                    _il.Emit(OpCodes.Clt);
+                    break;
+                case Opcode.Gt:
+                    _il.Emit(OpCodes.Cgt);
+                    break;
+                case Opcode.LtEq:
+                    _il.Emit(OpCodes.Cgt_Un);
+                    _il.Emit(OpCodes.Ldc_I4_0);
+                    _il.Emit(OpCodes.Ceq);
+                    break;
+                default:
+                    _il.Emit(OpCodes.Clt_Un);
+                    _il.Emit(OpCodes.Ldc_I4_0);
+                    _il.Emit(OpCodes.Ceq);
+                    break;
+            }
+
+            _il.Emit(OpCodes.Stloc, Local(LocalKind.Bool, d));
+            _il.MarkLabel(done);
+            AddSlowPath(slow, done, NeedsCheck(a) || NeedsCheck(b), () => EmitCompareSlow(insn, entries, d));
+        }
+        else
+        {
+            EmitCompareSlow(insn, entries, d);
+        }
+
+        _stack.RemoveRange(d, 2);
+        _stack.Add(BoolEntry);
+    }
+
+    private void EmitCompareSlow(Insn insn, Entry[] entries, int d)
+    {
+        StoreIp(insn.Next);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
+        EmitLoadValue(entries[d], d);
+        EmitLoadValue(entries[d + 1], d + 1);
+        _il.Emit(OpCodes.Call, JitMembers.CompareBool);
+        _il.Emit(OpCodes.Stloc, Local(LocalKind.Bool, d));
+        EmitInvalidateGlobals([.. entries[..d], BoolEntry], insn.Next);
+    }
+
+    private void EmitStrictEquality(bool negate)
+    {
+        var d = _stack.Count - 2;
+        var a = _stack[d];
+        var b = _stack[d + 1];
+        if (IsInt32(a) && IsInt32(b))
+        {
+            EmitLoadInt32(a, d);
+            EmitLoadInt32(b, d + 1);
+            _il.Emit(OpCodes.Ceq);
+        }
+        else if (IsNumber(a) && IsNumber(b))
+        {
+            EmitLoadDouble(a, d);
+            EmitLoadDouble(b, d + 1);
+            _il.Emit(OpCodes.Ceq);
+        }
+        else if ((IsNumber(a) && b is InLocal { Kind: LocalKind.Value }) || (IsNumber(b) && a is InLocal { Kind: LocalKind.Value }))
+        {
+            var (number, numberDepth, valueDepth) = IsNumber(a) ? (a, d, d + 1) : (b, d + 1, d);
+            var notNumber = _il.DefineLabel();
+            var done = _il.DefineLabel();
+            EmitKind(valueDepth);
+            _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+            _il.Emit(OpCodes.Bne_Un, notNumber);
+            _il.Emit(OpCodes.Ldloca, ValueLocal(valueDepth));
+            _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+            EmitLoadDouble(number, numberDepth);
+            _il.Emit(OpCodes.Ceq);
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(notNumber);
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.MarkLabel(done);
+        }
+        else if (a is InLocal { Kind: LocalKind.Bool } && b is InLocal { Kind: LocalKind.Bool })
+        {
+            _il.Emit(OpCodes.Ldloc, Local(LocalKind.Bool, d));
+            _il.Emit(OpCodes.Ldloc, Local(LocalKind.Bool, d + 1));
+            _il.Emit(OpCodes.Ceq);
+        }
+        else
+        {
+            EmitLoadValue(a, d);
+            EmitLoadValue(b, d + 1);
+            _il.Emit(OpCodes.Call, JitMembers.StrictEquals);
+        }
+
+        if (negate)
+        {
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Ceq);
+        }
+
+        ReplaceTop(2, LocalKind.Bool);
+    }
+
+    private void EmitLooseEquality(Insn insn)
+    {
+        var d = _stack.Count - 2;
+        var a = _stack[d];
+        var b = _stack[d + 1];
+        if (IsNumber(a) && IsNumber(b))
+        {
+            EmitLoadDouble(a, d);
+            EmitLoadDouble(b, d + 1);
+            _il.Emit(OpCodes.Ceq);
+            if (insn.Op == Opcode.NEq)
+            {
+                _il.Emit(OpCodes.Ldc_I4_0);
+                _il.Emit(OpCodes.Ceq);
+            }
+
+            ReplaceTop(2, LocalKind.Bool);
+            return;
+        }
+
+        EmitCompareSlow(insn, _stack.ToArray(), d);
+        _stack.RemoveRange(d, 2);
+        _stack.Add(BoolEntry);
+    }
+
+    /// <summary>Runs the instruction through the interpreter's cold arm,
+    /// popping <paramref name="pops"/> slots and pushing its result on the IL stack.</summary>
+    private void EmitCold(Insn insn, int pops)
+    {
+        var first = _stack.Count - pops;
+        StoreIp(insn.Next);
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldarg, ArgFrame);
+        _il.Emit(OpCodes.Ldc_I4, (int)insn.Op);
+        _il.Emit(OpCodes.Ldc_I4, insn.Ip + 1);
+        _il.Emit(OpCodes.Ldc_I4, pops);
+        for (var i = 0; i < 2; i++)
+        {
+            if (i < pops)
+            {
+                EmitLoadValue(first + i);
+            }
+            else
+            {
+                EmitConstant(JsValue.Undefined);
+            }
+        }
+
+        _il.Emit(OpCodes.Call, JitMembers.Cold);
+        _stack.RemoveRange(first, pops);
+    }
+
+    // ----- Locals, cells and upvalues -----
+
+    /// <summary>Pops the top slot into a location: <paramref name="emitTarget"/>
+    /// pushes the location's address or owner and <paramref name="emitStore"/>
+    /// stores into it. A Number is rebuilt with a constant null reference,
+    /// which the JIT stores without a GC write barrier.</summary>
+    private void EmitStoreTop(Action emitTarget, Action emitStore)
+    {
+        var top = _stack.Count - 1;
+        if (_stack[top] is InLocal { Kind: LocalKind.Value })
+        {
+            var notNumber = _il.DefineLabel();
+            var done = _il.DefineLabel();
+            EmitKind(top);
+            _il.Emit(OpCodes.Ldc_I4, (int)JsValueKind.Number);
+            _il.Emit(OpCodes.Bne_Un, notNumber);
+            emitTarget();
+            _il.Emit(OpCodes.Ldloca, ValueLocal(top));
+            _il.Emit(OpCodes.Ldfld, JitMembers.ValueNumber);
+            _il.Emit(OpCodes.Call, JitMembers.NumberValue);
+            emitStore();
+            _il.Emit(OpCodes.Br, done);
+            _il.MarkLabel(notNumber);
+            emitTarget();
+            _il.Emit(OpCodes.Ldloc, ValueLocal(top));
+            emitStore();
+            _il.MarkLabel(done);
+        }
+        else
+        {
+            emitTarget();
+            EmitLoadValue(top);
+            emitStore();
+        }
+
+        _stack.RemoveAt(top);
+    }
+
+    /// <summary>Pushes the <see cref="Cell"/> stored in a captured local's slot.</summary>
+    private void EmitLocalCell(int slot)
+    {
+        _il.Emit(OpCodes.Ldloc, _locals);
+        _il.Emit(OpCodes.Ldc_I4, slot);
+        _il.Emit(OpCodes.Ldelema, typeof(JsValue));
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueRef);
+        _il.Emit(OpCodes.Castclass, typeof(Cell));
+    }
+
+    /// <summary>Throws the TDZ ReferenceError when <paramref name="value"/>
+    /// holds the realm's uninitialized-binding sentinel.</summary>
+    private void EmitTdzCheck(LocalBuilder value, Insn insn)
+    {
+        var uninitialized = _il.DefineLabel();
+        _il.Emit(OpCodes.Ldloca, value);
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueRef);
+        _il.Emit(OpCodes.Ldloc, _tdz);
+        _il.Emit(OpCodes.Beq, uninitialized);
+        _cold.Add(() =>
+        {
+            _il.MarkLabel(uninitialized);
+            StoreIp(insn.Next);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Call, JitMembers.TdzError);
+            _il.Emit(OpCodes.Throw);
+        });
+    }
+
+    /// <summary>With a cell on the IL stack, stores the top slot into it
+    /// unless the cell is still in its TDZ.</summary>
+    private void EmitCheckedCellStore(Insn insn)
+    {
+        var uninitialized = _il.DefineLabel();
+        _il.Emit(OpCodes.Stloc, _cellTemp);
+        _il.Emit(OpCodes.Ldloc, _cellTemp);
+        _il.Emit(OpCodes.Ldflda, JitMembers.CellValue);
+        _il.Emit(OpCodes.Ldfld, JitMembers.ValueRef);
+        _il.Emit(OpCodes.Ldloc, _tdz);
+        _il.Emit(OpCodes.Beq, uninitialized);
+        _cold.Add(() =>
+        {
+            _il.MarkLabel(uninitialized);
+            StoreIp(insn.Next);
+            _il.Emit(OpCodes.Ldarg, ArgVm);
+            _il.Emit(OpCodes.Call, JitMembers.TdzError);
+            _il.Emit(OpCodes.Throw);
+        });
+        var top = _stack.Count - 1;
+        _il.Emit(OpCodes.Ldloc, _cellTemp);
+        EmitLoadValue(top);
+        _il.Emit(OpCodes.Stfld, JitMembers.CellValue);
+        _stack.RemoveAt(top);
+    }
+
+    /// <summary>§14.7.4.4 CreatePerIterationEnvironment: a fresh cell with the
+    /// binding's value. When nothing in the region can capture the slot's
+    /// cell, a cell this run created has not escaped, so it is reused.</summary>
+    private void EmitRefreshLetBinding(int slot)
+    {
+        if (_rawLoadedSlots.Contains(slot))
+        {
+            _il.Emit(OpCodes.Ldloc, _locals);
+            _il.Emit(OpCodes.Ldc_I4, slot);
+            EmitLocalCell(slot);
+            _il.Emit(OpCodes.Ldfld, JitMembers.CellValue);
+            _il.Emit(OpCodes.Newobj, JitMembers.NewCell);
+            _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+            return;
+        }
+
+        if (!_freshCells.TryGetValue(slot, out var fresh))
+        {
+            fresh = _il.DeclareLocal(typeof(Cell));
+            _freshCells.Add(slot, fresh);
+        }
+
+        var reuse = _il.DefineLabel();
+        EmitLocalCell(slot);
+        _il.Emit(OpCodes.Stloc, _cellTemp);
+        _il.Emit(OpCodes.Ldloc, _cellTemp);
+        _il.Emit(OpCodes.Ldloc, fresh);
+        _il.Emit(OpCodes.Beq, reuse);
+        _il.Emit(OpCodes.Ldloc, _cellTemp);
+        _il.Emit(OpCodes.Ldfld, JitMembers.CellValue);
+        _il.Emit(OpCodes.Newobj, JitMembers.NewCell);
+        _il.Emit(OpCodes.Stloc, fresh);
+        _il.Emit(OpCodes.Ldloc, _locals);
+        _il.Emit(OpCodes.Ldc_I4, slot);
+        _il.Emit(OpCodes.Ldloc, fresh);
+        _il.Emit(OpCodes.Call, JitMembers.ObjectValue);
+        _il.Emit(OpCodes.Stelem, typeof(JsValue));
+        _il.MarkLabel(reuse);
+    }
+
+    // ----- Calls -----
+
+    /// <summary>Calls a native, bound, Proxy or foreign-realm callee directly.
+    /// Any other callee exits before the call, so the interpreter runs it on a
+    /// trampolined frame (or throws the TypeError for a non-callable).</summary>
+    private bool EmitCall(Insn insn)
+    {
+        var argc = insn.A;
+        var isMethod = insn.Op == Opcode.CallMethod;
+        var first = _stack.Count - argc - (isMethod ? 2 : 1);
+        var calleeDepth = isMethod ? first + 1 : first;
+        if (_stack[calleeDepth] is not InLocal { Kind: LocalKind.Value })
+        {
+            EmitExit(_stack, insn.Ip);
+            return false;
+        }
+
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldloc, ValueLocal(calleeDepth));
+        _il.Emit(OpCodes.Call, JitMembers.CanCallDirect);
+        _il.Emit(OpCodes.Brfalse, ColdExit([.. _stack], insn.Ip));
+
+        StoreIp(insn.Next);
+        _il.Emit(OpCodes.Ldc_I4, argc);
+        _il.Emit(OpCodes.Call, JitMembers.RentArgs);
+        _il.Emit(OpCodes.Stloc, _arrayTemp);
+        for (var i = 0; i < argc; i++)
+        {
+            _il.Emit(OpCodes.Ldloc, _arrayTemp);
+            _il.Emit(OpCodes.Ldc_I4, i);
+            EmitLoadValue(calleeDepth + 1 + i);
+            _il.Emit(OpCodes.Stelem, typeof(JsValue));
+        }
+
+        _il.Emit(OpCodes.Ldarg, ArgVm);
+        _il.Emit(OpCodes.Ldloc, ValueLocal(calleeDepth));
+        if (isMethod)
+        {
+            EmitLoadValue(first);
+        }
+        else
+        {
+            EmitConstant(JsValue.Undefined);
+        }
+
+        _il.Emit(OpCodes.Ldloc, _arrayTemp);
+        _il.Emit(OpCodes.Call, JitMembers.CallDirect);
+        ReplaceTop(_stack.Count - first, LocalKind.Value);
+        EmitInvalidateGlobals(_stack, insn.Next);
+        return FallThrough(insn);
+    }
+}

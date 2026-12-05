@@ -475,6 +475,16 @@ public sealed class ScriptLayoutTests
             "<div class=p><div style=\"display:none\"><input id=a type=checkbox></div><div id=k class=k></div></div>",
             d => Get(d, "a").SetAttribute("checked", ""));
         yield return Row(
+            "checkedness write restyles a :checked sibling",
+            Box + "input:checked + .k { width: 50px; }",
+            "<input id=a type=checkbox><div id=k class=k></div>",
+            d => HtmlFormControls.SetChecked(Get(d, "a"), true));
+        yield return Row(
+            "selectedness write restyles a :checked option",
+            "option { display: block; height: 10px; } option:checked { height: 40px; }",
+            "<select id=s multiple><option id=a>x</option><option>y</option></select><div>after</div>",
+            d => HtmlFormControls.SetOptionSelected(Get(d, "a"), true));
+        yield return Row(
             "attribute write inside an element shown in the same batch",
             Box + ".on > .h { display: block; } .h { display: none; } img { display: block; }",
             "<div id=g><div class=h><img id=a width=10 height=10></div></div><div id=k class=k></div>",

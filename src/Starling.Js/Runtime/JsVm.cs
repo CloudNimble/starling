@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -276,6 +275,41 @@ public sealed partial class JsVm
         return unshadowedNames ? AbstractOperations.Get(this, o, name) : JsValue.Undefined;
     }
 
+    /// <summary>A named write that missed the site's cache: runs [[Set]], then
+    /// caches a write to an existing slot or an add transition.
+    /// <paramref name="shape"/> is the receiver's shape before the write.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void StorePropertyOutOfLine(Chunk chunk, int cacheId, JsObject o, Shape shape, string name, JsValue value, bool strict)
+    {
+        if (!AbstractOperations.Set(this, o, name, value))
+        {
+            if (strict)
+            {
+                throw new JsThrow(_runtime.Realm.NewTypeError(
+                    "Cannot assign to read-only property '" + name + "'"));
+            }
+
+            return;
+        }
+
+        var after = o.Shape;
+        if (after is null || !o.SupportsInlineCache || !after.TryGet(name, out var p) || !p.Writable)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(after, shape))
+        {
+            chunk.Caches[cacheId] = InlineCache.StoreSlot(shape, p.Slot);
+        }
+        else if (ChainSupportsInlineCache(o.Prototype))
+        {
+            // An add transition skips [[Set]] on the prototype chain, so it is
+            // cached only when no object on the chain has its own [[Set]].
+            chunk.Caches[cacheId] = InlineCache.StoreAdd(shape, o.Prototype, JsObject.ProtoEpoch, after, p.Slot);
+        }
+    }
+
     /// <summary>The prototype that hosts the methods of a primitive value, or
     /// null if not a primitive with a wrapper prototype. Used to resolve a
     /// property on a primitive without allocating a wrapper object.</summary>
@@ -315,11 +349,6 @@ public sealed partial class JsVm
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         _log = log ?? NullLogger<JsVm>.Instance;
     }
-
-    /// <summary>Per-opcode dispatch counts for this VM. Indexed by
-    /// <see cref="Opcode"/> byte value. Incremented once per dispatched
-    /// instruction inside <see cref="Dispatch"/>.</summary>
-    public readonly long[] OpcodeCounts = new long[256];
 
     /// <summary>The realm this VM dispatches against.</summary>
     public JsRealm Realm => _runtime.Realm;
@@ -1068,18 +1097,13 @@ public sealed partial class JsVm
         // very-rarely-taken branch per opcode. The token lives on the runtime so
         // every frame and barrier observes the same signal; the throw
         // unwinds through the C# stack and out of Run(), where the engine's
-        // navigation catch picks it up. The check sits OUTSIDE the JsThrow
-        // try/catch below so cancellation never masquerades as a script throw.
+        // navigation catch picks it up. The catch clause below takes only
+        // JsThrow, so cancellation never masquerades as a script throw.
         const int AbortCheckMask = 0x3FF;
         var stepCount = 0;
 
         while (true)
         {
-            if ((stepCount++ & AbortCheckMask) == 0)
-            {
-                _runtime.AbortToken.ThrowIfCancellationRequested();
-            }
-
             JsThrow? rethrow = null;
             try
             {
@@ -1117,8 +1141,16 @@ public sealed partial class JsVm
                     }
                 }
 
+                // A resume action is pending only when this barrier frame starts or
+                // resumes, and every caught throw re-enters the try above, so
+                // successive ops loop here without the prelude check.
+            NextOp:
+                if ((stepCount++ & AbortCheckMask) == 0)
+                {
+                    _runtime.AbortToken.ThrowIfCancellationRequested();
+                }
+
                 var op = (Opcode)code[ip++];
-                OpcodeCounts[(byte)op]++;
                 switch (op)
                 {
                     case Opcode.Halt:
@@ -1133,18 +1165,8 @@ public sealed partial class JsVm
 
                     // ----- Constants -----
                     case Opcode.LoadConst:
-                        {
-                            var idx = ReadU16(code, ref ip);
-                            var c = constants[idx];
-                            Push(frame, ref stack, ref sp, ref maxSp, c switch
-                            {
-                                double d => JsValue.Number(d),
-                                string s => JsValue.String(s),
-                                JsBigIntPlaceholder bi => JsValue.BigInt(bi.Value),
-                                _ => JsValue.Undefined,
-                            });
-                            break;
-                        }
+                        Push(frame, ref stack, ref sp, ref maxSp, chunk.LiteralValues[ReadU16(code, ref ip)]);
+                        break;
                     case Opcode.LoadTrue: Push(frame, ref stack, ref sp, ref maxSp, JsValue.True); break;
                     case Opcode.LoadFalse: Push(frame, ref stack, ref sp, ref maxSp, JsValue.False); break;
                     case Opcode.LoadNull: Push(frame, ref stack, ref sp, ref maxSp, JsValue.Null); break;
@@ -1314,120 +1336,36 @@ public sealed partial class JsVm
                         }
 
                     // ----- Globals -----
-                    // gap:opcode-fast-path-bypasses-accessors — route global
-                    // reads/writes through AbstractOperations.Get/Set so accessor
-                    // descriptors on the global object (e.g. `location` defined via
-                    // Object.defineProperty with a getter) invoke their getter/setter
-                    // instead of silently returning undefined / overwriting the slot.
                     case Opcode.LoadGlobal:
                         {
                             var idx = ReadU16(code, ref ip);
-                            var name = (string)constants[idx]!;
-                            _lastLoadName = name;
-                            // wp:M3-73 — a free identifier resolves through this frame's
-                            // eval-introduced var store (a var/function a direct eval
-                            // injected) before the global object (spec order: local ->
-                            // upvalue -> var-env -> global).
-                            if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell0))
-                            {
-                                Push(frame, ref stack, ref sp, ref maxSp, evCell0.Value);
-                                break;
-                            }
-                            // §9.1.1.4.1 — the global [[DeclarativeRecord]] shadows
-                            // the global object. A hit that is still in its TDZ
-                            // throws even for the unchecked load (typeof of an
-                            // uninitialized lexical is a ReferenceError).
-                            var realmL = _runtime.Realm;
-                            if (realmL.GlobalLexicals.Count != 0 && realmL.GlobalLexicals.TryGetValue(name, out var lexL))
-                            {
-                                if (!lexL.Initialized)
-                                {
-                                    throw new JsThrow(realmL.NewReferenceError("Cannot access '" + name + "' before initialization"));
-                                }
-                                Push(frame, ref stack, ref sp, ref maxSp, lexL.Value);
-                                break;
-                            }
-                            var globalObj = realmL.GlobalObject;
-                            Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj)));
+                            Push(frame, ref stack, ref sp, ref maxSp, LoadGlobalUnchecked(frame, idx));
                             break;
                         }
                     case Opcode.LoadGlobalChecked:
                         {
-                            // §6.2.5.5 GetValue — reading a free identifier that resolves
-                            // to no binding is an unresolvable Reference and throws a
-                            // ReferenceError. Emitted for all free-identifier reads
-                            // (except the operand of typeof/delete). An embedder — e.g.
-                            // the browser, for graceful degradation of host globals it
-                            // hasn't implemented yet — can suppress the throw via the
-                            // realm's ThrowOnUnresolvedGlobalRead flag / LenientGlobalNames
-                            // allowlist (then the read yields undefined, the old behavior).
                             var idx = ReadU16(code, ref ip);
-                            var name = (string)constants[idx]!;
-                            _lastLoadName = name;
-                            // wp:M3-73 — resolve through the eval-introduced var store
-                            // before the global object (see LoadGlobal).
-                            if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell1))
-                            {
-                                Push(frame, ref stack, ref sp, ref maxSp, evCell1.Value);
-                                break;
-                            }
-                            var realm = _runtime.Realm;
-                            // §9.1.1.4.1 — the global [[DeclarativeRecord]] shadows
-                            // the global object; an uninitialized hit is a TDZ
-                            // ReferenceError.
-                            if (realm.GlobalLexicals.Count != 0 && realm.GlobalLexicals.TryGetValue(name, out var lexC))
-                            {
-                                if (!lexC.Initialized)
-                                {
-                                    throw new JsThrow(realm.NewReferenceError("Cannot access '" + name + "' before initialization"));
-                                }
-                                Push(frame, ref stack, ref sp, ref maxSp, lexC.Value);
-                                break;
-                            }
-                            var globalObj = realm.GlobalObject;
-                            if (!globalObj.Has(name))
-                            {
-                                if (realm.ThrowOnUnresolvedGlobalRead && !realm.LenientGlobalNames.Contains(name))
-                                {
-                                    throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
-                                }
-
-                                Push(frame, ref stack, ref sp, ref maxSp, JsValue.Undefined);
-                                break;
-                            }
-                            Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, globalObj, name, JsValue.Object(globalObj)));
+                            Push(frame, ref stack, ref sp, ref maxSp, LoadGlobalChecked(frame, idx));
                             break;
                         }
                     case Opcode.StoreGlobal:
                         {
                             var idx = ReadU16(code, ref ip);
-                            var name = (string)constants[idx]!;
-                            var value = Pop(stack, ref sp);
-                            // wp:M3-73 — an assignment to a free identifier writes through
-                            // this frame's eval-introduced var store when it owns the name
-                            // (a var/function a direct eval injected), before the global
-                            // object. This is how the eval body's own `x = 4` and the
-                            // caller's post-eval writes hit the injected binding.
-                            if (frame.FrameVarStore is not null && frame.FrameVarStore.TryGet(name, out var evCell2))
-                            {
-                                evCell2.Value = value;
-                                break;
-                            }
-                            StoreGlobalEnvironment(frame, name, value);
+                            StoreGlobal(frame, idx, Pop(stack, ref sp));
                             break;
                         }
                     case Opcode.ResolveGlobalReference:
                         {
-                            var name = (string)constants[ReadU16(code, ref ip)]!;
+                            var idx = ReadU16(code, ref ip);
                             // An eval var Reference keeps the binding's cell, which
                             // names its owning store even after a delete.
-                            if (frame.FrameVarStore is { } refVars && refVars.TryGet(name, out var refCell))
+                            if (frame.FrameVarStore is { } refVars && refVars.TryGet((string)constants[idx]!, out var refCell))
                             {
                                 Push(frame, ref stack, ref sp, ref maxSp, JsValue.Object(refCell));
                                 break;
                             }
 
-                            var target = _runtime.Realm.GlobalLexicals.ContainsKey(name) || _runtime.Realm.GlobalObject.Has(name)
+                            var target = GlobalEnvironmentHasBinding(frame, idx)
                                 ? GlobalReferenceGlobalEnv
                                 : GlobalReferenceUnresolvable;
                             Push(frame, ref stack, ref sp, ref maxSp, JsValue.Number(target));
@@ -1435,7 +1373,7 @@ public sealed partial class JsVm
                         }
                     case Opcode.StoreGlobalReference:
                         {
-                            var name = (string)constants[ReadU16(code, ref ip)]!;
+                            var idx = ReadU16(code, ref ip);
                             var value = Pop(stack, ref sp);
                             var reference = Pop(stack, ref sp);
                             if (reference.IsObject)
@@ -1467,11 +1405,11 @@ public sealed partial class JsVm
                             }
                             else if ((int)reference.AsNumber == GlobalReferenceUnresolvable && frame.FrameStrict)
                             {
-                                throw new JsThrow(_runtime.Realm.NewReferenceError(name + " is not defined"));
+                                throw new JsThrow(_runtime.Realm.NewReferenceError((string)constants[idx]! + " is not defined"));
                             }
                             else
                             {
-                                StoreGlobalEnvironment(frame, name, value);
+                                StoreGlobalEnvironment(frame, idx, value);
                             }
 
                             Push(frame, ref stack, ref sp, ref maxSp, value);
@@ -1501,28 +1439,56 @@ public sealed partial class JsVm
                         }
 
                     // ----- Arithmetic -----
+                    // Number operands take TryNumberBinary / TryNumberStep;
+                    // other operands go through JsAdd / ExecArith / ExecCompare.
                     case Opcode.Add:
                         {
+                            if (TryNumberBinary(op, stack, sp))
+                            {
+                                sp--;
+                                break;
+                            }
+
                             var b = Pop(stack, ref sp);
                             var a = Pop(stack, ref sp);
                             Push(frame, ref stack, ref sp, ref maxSp, JsAdd(a, b));
                             break;
                         }
+                    case Opcode.Sub:
+                    case Opcode.Mul:
+                    case Opcode.Mod:
+                    case Opcode.BitAnd:
+                    case Opcode.BitOr:
+                        if (TryNumberBinary(op, stack, sp))
+                        {
+                            sp--;
+                            break;
+                        }
+
+                        ExecArith(op, frame, ref stack, ref sp, ref maxSp);
+                        break;
+                    case Opcode.Inc:
+                        if (!TryNumberStep(stack, sp, 1))
+                        {
+                            ExecArith(op, frame, ref stack, ref sp, ref maxSp);
+                        }
+
+                        break;
+                    case Opcode.Dec:
+                        if (!TryNumberStep(stack, sp, -1))
+                        {
+                            ExecArith(op, frame, ref stack, ref sp, ref maxSp);
+                        }
+
+                        break;
                     // Numeric/bitwise operators — executed out-of-line so
                     // their per-arm locals stay off this frame (see ExecArith;
                     // same reasoning as DispatchCold).
-                    case Opcode.Sub:
-                    case Opcode.Mul:
                     case Opcode.Div:
-                    case Opcode.Mod:
                     case Opcode.Pow:
                     case Opcode.Neg:
                     case Opcode.UnaryPlus:
                     case Opcode.ToNumeric:
-                    case Opcode.Inc:
-                    case Opcode.Dec:
-                    case Opcode.BitOr:
-                    case Opcode.BitAnd:
                     case Opcode.BitXor:
                     case Opcode.BitNot:
                     case Opcode.Shl:
@@ -1531,17 +1497,26 @@ public sealed partial class JsVm
                         ExecArith(op, frame, ref stack, ref sp, ref maxSp);
                         break;
 
-                    // Comparison / typeof / instanceof / in — executed
-                    // out-of-line so their per-arm locals stay off this frame
-                    // (see ExecCompare; same reasoning as DispatchCold).
-                    case Opcode.Eq:
-                    case Opcode.NEq:
                     case Opcode.StrictEq:
                     case Opcode.StrictNEq:
                     case Opcode.Lt:
                     case Opcode.LtEq:
                     case Opcode.Gt:
                     case Opcode.GtEq:
+                        if (TryNumberBinary(op, stack, sp))
+                        {
+                            sp--;
+                            break;
+                        }
+
+                        ExecCompare(op, frame, ref stack, ref sp, ref maxSp);
+                        break;
+
+                    // Comparison / typeof / instanceof / in — executed
+                    // out-of-line so their per-arm locals stay off this frame
+                    // (see ExecCompare; same reasoning as DispatchCold).
+                    case Opcode.Eq:
+                    case Opcode.NEq:
                     case Opcode.TypeOf:
                     case Opcode.Instanceof:
                     case Opcode.In:
@@ -1678,36 +1653,7 @@ public sealed partial class JsVm
                                             break;
                                         }
                                     }
-                                    // Miss: run the spec [[Set]], then cache an existing-slot
-                                    // write or an add transition.
-                                    var okIc = AbstractOperations.Set(this, o, name, value);
-                                    if (!okIc)
-                                    {
-                                        if (frame.FrameStrict)
-                                        {
-                                            throw new JsThrow(_runtime.Realm.NewTypeError(
-                                                "Cannot assign to read-only property '" + name + "'"));
-                                        }
-                                    }
-                                    else
-                                    {
-                                        var after = o.Shape;
-                                        if (after is not null && o.SupportsInlineCache
-                                            && after.TryGet(name, out var p) && p.Writable)
-                                        {
-                                            // An add transition skips [[Set]] on the prototype chain,
-                                            // so it is cached only when no object on the chain has its
-                                            // own [[Set]] (a Proxy's set trap must run on every add).
-                                            if (ReferenceEquals(after, sh))
-                                            {
-                                                chunk.Caches[cacheId] = InlineCache.StoreSlot(sh, p.Slot);
-                                            }
-                                            else if (ChainSupportsInlineCache(o.Prototype))
-                                            {
-                                                chunk.Caches[cacheId] = InlineCache.StoreAdd(sh, o.Prototype, JsObject.ProtoEpoch, after, p.Slot);
-                                            }
-                                        }
-                                    }
+                                    StorePropertyOutOfLine(chunk, cacheId, o, sh, name, value, frame.FrameStrict);
                                     Push(frame, ref stack, ref sp, ref maxSp, value);
                                     break;
                                 }
@@ -2111,13 +2057,27 @@ public sealed partial class JsVm
                         }
 
                     // ----- Control flow -----
-                    case Opcode.Jump: { var d = ReadI32(code, ref ip); ip += d; break; }
+                    case Opcode.Jump:
+                        {
+                            var d = ReadI32(code, ref ip);
+                            ip += d;
+                            if (d < 0 && JitMode != Jit.JitMode.Off)
+                            {
+                                OnLoopBackEdge(frame, ip - d, ref ip, ref sp, ref maxSp, ref stack);
+                            }
+
+                            break;
+                        }
                     case Opcode.JumpIfTrue:
                         {
                             var d = ReadI32(code, ref ip);
                             if (JsValue.ToBoolean(Pop(stack, ref sp)))
                             {
                                 ip += d;
+                                if (d < 0 && JitMode != Jit.JitMode.Off)
+                                {
+                                    OnLoopBackEdge(frame, ip - d, ref ip, ref sp, ref maxSp, ref stack);
+                                }
                             }
 
                             break;
@@ -2625,6 +2585,8 @@ public sealed partial class JsVm
                         }
                         break;
                 }
+
+                goto NextOp;
             }
             catch (JsThrow ex)
             {
@@ -4771,6 +4733,86 @@ public sealed partial class JsVm
     }
 
 
+    /// <summary>Applies <paramref name="op"/> to the two Number operands on top
+    /// of <paramref name="stack"/> and writes the result over the left one.
+    /// Returns false, leaving the stack unchanged, when either operand is not a
+    /// Number. Out of line: Dispatch has no inlining capacity left at its
+    /// operator arms, and a call adds nothing to its native frame.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryNumberBinary(Opcode op, JsValue[] stack, int sp)
+    {
+        ref var left = ref stack[sp - 2];
+        ref readonly var right = ref stack[sp - 1];
+        if (left.Kind != JsValueKind.Number || right.Kind != JsValueKind.Number)
+        {
+            return false;
+        }
+
+        var a = left.NumericPayload;
+        var b = right.NumericPayload;
+        switch (op)
+        {
+            case Opcode.Add:
+                left = JsValue.Number(a + b);
+                break;
+            case Opcode.Sub:
+                left = JsValue.Number(a - b);
+                break;
+            case Opcode.Mul:
+                left = JsValue.Number(a * b);
+                break;
+            case Opcode.Mod:
+                left = JsValue.Number(NumberRemainder(a, b));
+                break;
+            case Opcode.BitAnd:
+                left = JsValue.Number(NumberToInt32(a) & NumberToInt32(b));
+                break;
+            case Opcode.BitOr:
+                left = JsValue.Number(NumberToInt32(a) | NumberToInt32(b));
+                break;
+            // A NaN operand makes every C# comparison but != false, as in JS.
+            case Opcode.StrictEq:
+                left = JsValue.Boolean(a == b);
+                break;
+            case Opcode.StrictNEq:
+                left = JsValue.Boolean(a != b);
+                break;
+            case Opcode.Lt:
+                left = JsValue.Boolean(a < b);
+                break;
+            case Opcode.LtEq:
+                left = JsValue.Boolean(a <= b);
+                break;
+            case Opcode.Gt:
+                left = JsValue.Boolean(a > b);
+                break;
+            case Opcode.GtEq:
+                left = JsValue.Boolean(a >= b);
+                break;
+            default:
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Adds <paramref name="step"/> to a Number on top of
+    /// <paramref name="stack"/> in place. Returns false, leaving the stack
+    /// unchanged, for any other operand. Out of line for the same reason as
+    /// <see cref="TryNumberBinary"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryNumberStep(JsValue[] stack, int sp, double step)
+    {
+        ref var top = ref stack[sp - 1];
+        if (top.Kind != JsValueKind.Number)
+        {
+            return false;
+        }
+
+        top = JsValue.Number(top.NumericPayload + step);
+        return true;
+    }
+
     /// <summary>wp:M3-84 Stage A — numeric/bitwise operator arms, out-of-line
     /// for the same reason as <see cref="DispatchCold"/>: every IL local in
     /// the dispatch method costs a permanent native stack slot per barrier, and these
@@ -5181,10 +5223,13 @@ public sealed partial class JsVm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static JsValue Pop(JsValue[] stack, ref int sp) => stack[--sp];
 
+    // Little-endian operand reads composed from bytes: unlike a span read they
+    // need no temporaries, so Dispatch can still inline them after its other
+    // inlines have used up the JIT's local-variable budget.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ReadU16(byte[] code, ref int ip)
     {
-        var v = BinaryPrimitives.ReadUInt16LittleEndian(code.AsSpan(ip, 2));
+        var v = code[ip] | (code[ip + 1] << 8);
         ip += 2;
         return v;
     }
@@ -5192,7 +5237,7 @@ public sealed partial class JsVm
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ReadI32(byte[] code, ref int ip)
     {
-        var v = BinaryPrimitives.ReadInt32LittleEndian(code.AsSpan(ip, 4));
+        var v = code[ip] | (code[ip + 1] << 8) | (code[ip + 2] << 16) | (code[ip + 3] << 24);
         ip += 4;
         return v;
     }
@@ -6411,9 +6456,18 @@ public sealed partial class JsVm
         return ceil <= b;
     }
 
-    private static int ToInt32(JsValue v)
+    private static int ToInt32(JsValue v) => DoubleToInt32(JsValue.ToNumber(v));
+
+    /// <summary>§7.1.6 ToInt32 of a Number, with an inline path for int32 values.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int NumberToInt32(double d)
     {
-        var d = JsValue.ToNumber(v);
+        var i = (int)d;
+        return i == d ? i : DoubleToInt32(d);
+    }
+
+    private static int DoubleToInt32(double d)
+    {
         if (double.IsNaN(d) || double.IsInfinity(d) || d == 0)
         {
             return 0;
@@ -6422,6 +6476,23 @@ public sealed partial class JsVm
         var i = Math.Truncate(d);
         var mod = i - Math.Floor(i / 4294967296.0) * 4294967296.0;
         return unchecked((int)(uint)mod);
+    }
+
+    /// <summary>§6.1.6.1.6 Number::remainder.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double NumberRemainder(double n, double d)
+    {
+        // Integer remainder avoids fmod. It is exact for int32 operands with a
+        // positive divisor and a dividend that is not negative; fmod keeps the
+        // sign of a -0 dividend, so -0 takes the double path.
+        var ni = (int)n;
+        var di = (int)d;
+        if (ni == n && di == d && di > 0 && !double.IsNegative(n))
+        {
+            return ni % di;
+        }
+
+        return n % d;
     }
 
     /// <summary>§13.6 ApplyStringOrNumericBinaryOperator step 1 (and ToNumeric
@@ -6445,45 +6516,6 @@ public sealed partial class JsVm
     // right side creates an eval binding.
     private const int GlobalReferenceUnresolvable = 0;
     private const int GlobalReferenceGlobalEnv = 2;
-
-    /// <summary>§9.1.1.4.5 SetMutableBinding on the global Environment Record:
-    /// the declarative part first, then the global object.</summary>
-    private void StoreGlobalEnvironment(CallFrame frame, string name, JsValue value)
-    {
-        // §9.1.1.4 — a global lexical binding shadows the global object for
-        // writes too: TDZ before initialization, and a const (immutable)
-        // binding always rejects with TypeError (global lexicals are strict).
-        var realm = _runtime.Realm;
-        if (realm.GlobalLexicals.Count != 0 && realm.GlobalLexicals.TryGetValue(name, out var lex))
-        {
-            if (!lex.Initialized)
-            {
-                throw new JsThrow(realm.NewReferenceError("Cannot access '" + name + "' before initialization"));
-            }
-            if (!lex.Mutable)
-            {
-                throw new JsThrow(realm.NewTypeError("Assignment to constant variable."));
-            }
-            lex.Value = value;
-            return;
-        }
-
-        var globalObj = realm.GlobalObject;
-        // §9.1.1.2.5 — in strict code, a binding that no longer exists on the
-        // global object (or its prototype chain) is a ReferenceError; no
-        // implicit global is created.
-        if (frame.FrameStrict && !globalObj.Has(name))
-        {
-            throw new JsThrow(realm.NewReferenceError(name + " is not defined"));
-        }
-        // §10.1.9 — a strict assignment that the [[Set]] rejects
-        // (non-writable prop, accessor without setter) throws TypeError.
-        var ok = AbstractOperations.Set(this, globalObj, name, value, JsValue.Object(globalObj));
-        if (!ok && frame.FrameStrict)
-        {
-            throw new JsThrow(realm.NewTypeError("Cannot assign to read-only property '" + name + "'"));
-        }
-    }
 
     /// <summary>B1b-2a — build a class constructor at <c>BuildClass</c>-opcode
     /// dispatch time. Sets up the prototype chain, installs methods/static

@@ -12,6 +12,7 @@ using Starling.Css;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Net;
 using Starling.Paint;
 using Starling.Url;
@@ -38,6 +39,8 @@ public sealed partial class StarlingEngine
     private readonly Func<StarlingHttpClient> _httpFactory;
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
+    private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
+    private readonly SessionClipboard _clipboard = new();
 
     private WindowState OpenDocument(RenderOptions options, string documentUrl)
     {
@@ -51,7 +54,7 @@ public sealed partial class StarlingEngine
             // Do not expose the previous response's state after a redirect.
             history.Redirect(documentUrl);
         }
-        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history);
+        return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, history, _indexedDb, _clipboard);
     }
 
     // Per-box-tree marker: declarative @keyframes animations are primed
@@ -92,9 +95,11 @@ public sealed partial class StarlingEngine
         // McMaster's tokenauthorization.aspx → ProdPageWebPart.aspx), which 403s
         // without the cookie. Also forward logger so net spans/logs surface.
         var sharedCookies = new Starling.Net.Http.Cookies.CookieJar();
+        var sharedBlobUrls = new BlobUrlStore();
         _httpFactory = httpFactory ?? (() => new StarlingHttpClient(new StarlingHttpClientOptions
         {
             CookieJar = sharedCookies,
+            BlobUrls = sharedBlobUrls,
             LoggerFactory = _loggerFactory,
         }));
     }
@@ -214,7 +219,8 @@ public sealed partial class StarlingEngine
             return Fail(parseDomErr);
         }
 
-        using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, http));
+        // RenderAsync rasters the page at one device pixel per CSS pixel.
+        using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, rasterScale: 1, http));
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
         using var scripts = new ScriptFetcher(_loggerFactory, http);
 
@@ -251,7 +257,7 @@ public sealed partial class StarlingEngine
         using (StarlingTelemetry.Span("engine", "fetch_resources"))
         {
             await Task.WhenAll(
-                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                 FetchSheetsThenFontsAsync()
             ).ConfigureAwait(false);
         }
@@ -385,7 +391,7 @@ public sealed partial class StarlingEngine
                 using (StarlingTelemetry.Span("engine", "fetch_resources_post_js"))
                 {
                     await Task.WhenAll(
-                        images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                        images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                         stylesheets.FetchAllAsync(doc, baseUrl: u, ct)
                     ).ConfigureAwait(false);
                 }
@@ -692,7 +698,7 @@ public sealed partial class StarlingEngine
             // path that doesn't return Ok we dispose here so callers don't have
             // to. Once progressive first paint hands a page to the caller, the
             // displayed page owns these resources — the catch must not free them.
-            var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, http));
+            var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(u, options, (float)options.DeviceScaleFactor, http));
             var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             var webFonts = new FontFaceRegistry();
             // The page's shared scroll store:
@@ -758,7 +764,7 @@ public sealed partial class StarlingEngine
                     {
                         await Task.WhenAll(
                             scriptsFetch,
-                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                             FetchSheetsThenFontsAsync()
                         ).ConfigureAwait(false);
                         StarlingEngineLog.PhaseDone(_log, "subresources", pageSw.ElapsedMilliseconds);
@@ -813,7 +819,7 @@ public sealed partial class StarlingEngine
                     async Task FetchInjectedAndBackgroundsAsync()
                     {
                         await Task.WhenAll(
-                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct),
+                            images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct),
                             stylesheets.FetchAllAsync(doc, baseUrl: u, ct)
                         ).ConfigureAwait(false);
                         await images
@@ -908,7 +914,7 @@ public sealed partial class StarlingEngine
                             var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
                             await Task.WhenAll(
                                 scripts.FetchDeferredAsync(doc, baseUrl: u, ct),
-                                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, ct)
+                                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
                             ).ConfigureAwait(false);
                             await images
                                 .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, ct)

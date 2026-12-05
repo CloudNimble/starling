@@ -8,10 +8,12 @@
     { "name": "DocumentFragment", "implementation": "DocumentFragment" },
     { "name": "ShadowRoot", "implementation": "ShadowRoot" },
     { "name": "Element", "implementation": "Element" },
+    { "name": "SVGElement", "implementation": "Starling.Dom.Svg.SvgElement" },
     { "name": "HTMLElement", "implementation": "Element" },
     { "name": "HTMLButtonElement", "implementation": "Element" },
     { "name": "HTMLHeadElement", "implementation": "Element" },
     { "name": "HTMLFormElement", "implementation": "Element" },
+    { "name": "MathMLElement", "implementation": "Element" },
     { "name": "CharacterData", "implementation": "CharacterData" },
     { "name": "Text", "implementation": "Text" },
     { "name": "CDATASection", "implementation": "CData" },
@@ -21,11 +23,6 @@
     { "name": "Attr", "implementation": "AttrNode" }
   ],
   "externalInterfaces": [
-    { "name": "Event", "implementation": "Event" },
-    { "name": "UIEvent", "implementation": "UiEvent" },
-    { "name": "MouseEvent", "implementation": "MouseEvent" },
-    { "name": "KeyboardEvent", "implementation": "KeyboardEvent" },
-    { "name": "FocusEvent", "implementation": "FocusEvent" },
-    { "name": "InputEvent", "implementation": "InputEvent" }
+    { "name": "Event", "implementation": "Event" }
   ]
 }

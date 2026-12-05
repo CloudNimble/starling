@@ -22,7 +22,7 @@ internal static class LineBreakRules
     /// which keeps the no-break rules before closing punctuation and
     /// combining marks (LB9, LB13).
     /// </summary>
-    public static bool IsBreakAfterHyphen(string text, int index)
+    public static bool IsBreakAfterHyphen(ReadOnlySpan<char> text, int index)
     {
         if (index >= text.Length || text[index - 1] != '-')
         {
@@ -45,7 +45,7 @@ internal static class LineBreakRules
     /// breaks between two letters or ideographs are suppressed, but breaks next
     /// to punctuation remain. Never splits a surrogate pair.
     /// </summary>
-    public static bool IsEastAsianBreak(string text, int index, bool keepAll)
+    public static bool IsEastAsianBreak(ReadOnlySpan<char> text, int index, bool keepAll)
     {
         if (index <= 0 || index >= text.Length)
         {
@@ -81,6 +81,27 @@ internal static class LineBreakRules
     }
 
     /// <summary>
+    /// True when a soft wrap is allowed between two words that meet with no
+    /// space between them, such as the texts of adjacent inline boxes. The
+    /// rules are those of a break inside one run that can wrap. Both words
+    /// must be non-empty.
+    /// </summary>
+    public static bool IsBreakBetweenWords(string before, string after, bool keepAll)
+    {
+        // Two code units on each side hold a surrogate pair, and the character
+        // before a hyphen that the digit rule reads.
+        Span<char> joined = stackalloc char[4];
+        var beforeTail = before.AsSpan(Math.Max(0, before.Length - 2));
+        var afterHead = after.AsSpan(0, Math.Min(2, after.Length));
+        beforeTail.CopyTo(joined);
+        afterHead.CopyTo(joined[beforeTail.Length..]);
+        var text = joined[..(beforeTail.Length + afterHead.Length)];
+
+        return IsBreakAfterHyphen(text, beforeTail.Length)
+            || IsEastAsianBreak(text, beforeTail.Length, keepAll);
+    }
+
+    /// <summary>
     /// The pair rules. A break is never allowed before a character that may
     /// not start a line (LB13, LB21 with CJ resolved to NS per LB1) or
     /// after one that may not end a line (LB14). Otherwise it is allowed when
@@ -106,7 +127,7 @@ internal static class LineBreakRules
     private static bool IsLetterOrDigit(int codePoint)
         => Rune.IsValid(codePoint) && Rune.IsLetterOrDigit(new Rune(codePoint));
 
-    private static int CodePointStartingAt(string text, int index)
+    private static int CodePointStartingAt(ReadOnlySpan<char> text, int index)
     {
         var c = text[index];
         if (char.IsHighSurrogate(c) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1]))
@@ -117,7 +138,7 @@ internal static class LineBreakRules
         return c;
     }
 
-    private static int CodePointEndingAt(string text, int index)
+    private static int CodePointEndingAt(ReadOnlySpan<char> text, int index)
     {
         var c = text[index];
         if (char.IsLowSurrogate(c) && index >= 1 && char.IsHighSurrogate(text[index - 1]))

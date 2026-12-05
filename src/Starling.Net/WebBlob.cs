@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-using System.Text;
+using Starling.Common.Encoding;
 
 namespace Starling.Net;
 
@@ -9,7 +9,8 @@ public class WebBlob(ReadOnlyMemory<byte> bytes, string type)
     public int Size => Bytes.Length;
     public string Type { get; } = type;
 
-    public string Text() => Encoding.UTF8.GetString(Bytes.Span);
+    /// <summary>File API <c>text()</c>: UTF-8 decode, which drops a byte order mark.</summary>
+    public string Text() => WhatwgDecoder.Utf8Decode(Bytes.Span);
 
     public ReadOnlyMemory<byte> ArrayBuffer() => Bytes;
 

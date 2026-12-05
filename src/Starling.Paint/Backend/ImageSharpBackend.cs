@@ -2442,8 +2442,9 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     /// Draws <paramref name="src"/> without letting a layout-sized destination
     /// size an allocation. canvas.DrawImage resizes the source to the whole
     /// destination in local units, then again to device size, before it clips.
-    /// When either buffer would outsize <paramref name="deviceTarget"/>, this
-    /// resamples only the visible device pixels in one affine pass and blits
+    /// When either buffer would outsize <paramref name="deviceTarget"/>, or the
+    /// local-unit buffer would hold fewer pixels than the source and the device,
+    /// this resamples only the visible device pixels in one affine pass and blits
     /// them 1:1 under an identity transform. The active clip still applies.
     /// </summary>
     private void DrawImageWithinTarget(DrawingCanvas canvas, Image<Rgba32> src, Rectangle sourceRect, RectangleF destRect,
@@ -2462,8 +2463,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
             return;
         }
 
+        // The first resize to local units would drop source pixels that the
+        // device scale has room for, as with a 2x frame raster on a 2x canvas.
+        // The half-pixel margin keeps float noise at 1x on the direct path.
+        const float magnifyMargin = 0.5f;
+        var localResizeLosesDetail =
+            (sourceRect.Width > destRect.Width + magnifyMargin && bounds.Width > destRect.Width + magnifyMargin)
+            || (sourceRect.Height > destRect.Height + magnifyMargin && bounds.Height > destRect.Height + magnifyMargin);
         var targetPixels = (double)deviceTarget.Width * deviceTarget.Height;
-        if ((double)destRect.Width * destRect.Height <= targetPixels
+        if (!localResizeLosesDetail
+            && (double)destRect.Width * destRect.Height <= targetPixels
             && (double)bounds.Width * bounds.Height <= targetPixels)
         {
             canvas.DrawImage(src, sourceRect, destRect, _resampler);

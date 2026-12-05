@@ -37,6 +37,19 @@ public readonly struct PropertyDescriptor : IEquatable<PropertyDescriptor>
     public bool IsAccessor => (_flags & Bits.Accessor) != 0;
     public bool IsData => !IsAccessor;
 
+    internal const byte WritableFlag = (byte)Bits.Writable;
+    internal const byte AccessorFlag = (byte)Bits.Accessor;
+    internal const byte AllFlags = (byte)(Bits.Writable | Bits.Enumerable | Bits.Configurable | Bits.Accessor);
+
+    /// <summary>The attribute bits, in the encoding of <see cref="WritableFlag"/>
+    /// and <see cref="AccessorFlag"/>.</summary>
+    internal byte Flags => (byte)_flags;
+
+    /// <summary>Rebuilds a descriptor from fields stored apart. Bits outside
+    /// <see cref="AllFlags"/> are ignored.</summary>
+    internal static PropertyDescriptor FromFlags(JsValue value, JsObject? getter, JsObject? setter, byte flags) =>
+        new(value, getter, setter, (Bits)(flags & AllFlags));
+
     /// <summary>Default data descriptor: writable + enumerable + configurable.</summary>
     public static PropertyDescriptor Data(JsValue value) =>
         new(value, null, null, Bits.Writable | Bits.Enumerable | Bits.Configurable);

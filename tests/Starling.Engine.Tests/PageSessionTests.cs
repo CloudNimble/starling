@@ -346,6 +346,176 @@ public sealed class PageSessionTests
     }
 
     [SpecFact]
+    [Spec("pointerevents", "https://w3c.github.io/pointerevents/#the-pointerdown-event")]
+    [Spec("pointerevents", "https://w3c.github.io/pointerevents/#chorded-button-interactions")]
+    public async Task Mouse_input_fires_pointer_events_before_the_compatibility_mouse_events()
+    {
+        using var files = new Pages();
+        var url = files.Write("pointer.html", """
+            <style>html,body{margin:0}div{width:100px;height:50px}</style>
+            <div id=one></div><div id=two></div><p id=log></p>
+            <script>
+            var log = [];
+            ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove', 'mouseup', 'click', 'auxclick',
+              'contextmenu'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                var entry = type + '@' + e.target.id + ':' + e.button + '/' + e.buttons;
+                if (e instanceof PointerEvent) {
+                  entry += '/' + [e.pointerId, e.pointerType, e.isPrimary, e.pressure, e.isTrusted].join(',');
+                }
+                if (type === 'pointermove') {
+                  entry += '/c' + e.getCoalescedEvents().length;
+                }
+                log.push(entry);
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MoveAsync(10, 10);
+        await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        await session.MouseDownAsync(10, 10, MouseButton.Secondary);
+        await session.MouseUpAsync(10, 10, MouseButton.Secondary);
+        await session.MouseUpAsync(10, 10, MouseButton.Primary);
+        await session.MouseDownAsync(10, 10, MouseButton.Auxiliary);
+        await session.MouseUpAsync(10, 10, MouseButton.Auxiliary);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
+            "pointermove@one:-1/0/1,mouse,true,0,true/c1",
+            "mousemove@one:0/0",
+            "pointerdown@one:0/1/1,mouse,true,0.5,true",
+            "mousedown@one:0/1",
+            "pointermove@one:2/3/1,mouse,true,0.5,true/c1",
+            "mousedown@one:2/3",
+            "contextmenu@one:2/3/1,mouse,true,0.5,true",
+            "pointermove@one:2/1/1,mouse,true,0.5,true/c1",
+            "mouseup@one:2/1",
+            "auxclick@one:2/1/1,mouse,true,0.5,true",
+            "pointerup@one:0/0/1,mouse,true,0,true",
+            "mouseup@one:0/0",
+            "click@one:0/0/1,mouse,true,0,true",
+            "pointerdown@one:1/4/1,mouse,true,0.5,true",
+            "mousedown@one:1/4",
+            "pointerup@one:1/0/1,mouse,true,0,true",
+            "mouseup@one:1/0",
+            "auxclick@one:1/0/1,mouse,true,0,true"));
+    }
+
+    [SpecFact]
+    [Spec("pointerevents", "https://w3c.github.io/pointerevents/#the-pointerover-event")]
+    [Spec("ui-events", "https://w3c.github.io/uievents/#events-mouseevent-event-order")]
+    public async Task Moving_between_elements_fires_boundary_events_in_pointer_then_mouse_order()
+    {
+        using var files = new Pages();
+        var url = files.Write("boundary.html", """
+            <style>html,body{margin:0}div{width:100px;height:50px}</style>
+            <section id=outer><div id=a></div></section><div id=b></div><p id=log></p>
+            <script>
+            var log = [];
+            ['pointerover', 'pointerout', 'pointerenter', 'pointerleave', 'mouseover', 'mouseout', 'mouseenter',
+              'mouseleave'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                if (e.target.id) {
+                  log.push(type + '@' + e.target.id + (e.relatedTarget ? '>' + e.relatedTarget.id : ''));
+                }
+                document.getElementById('log').textContent = log.join(' ');
+              }, true);
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MoveAsync(10, 10);
+        await session.MoveAsync(10, 60);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().EndWith(string.Join(' ',
+            "pointerout@a>b",
+            "pointerleave@a>b",
+            "pointerleave@outer>b",
+            "mouseout@a>b",
+            "mouseleave@a>b",
+            "mouseleave@outer>b",
+            "pointerover@b>a",
+            "pointerenter@b>a",
+            "mouseover@b>a",
+            "mouseenter@b>a"));
+    }
+
+    [SpecFact]
+    [Spec("pointerevents", "https://w3c.github.io/pointerevents/#setting-pointer-capture")]
+    [Spec("pointerevents", "https://w3c.github.io/pointerevents/#implicit-release-of-pointer-capture")]
+    public async Task Pointer_capture_retargets_events_until_the_button_is_released()
+    {
+        using var files = new Pages();
+        var url = files.Write("capture.html", """
+            <style>html,body{margin:0}div{width:100px;height:50px}</style>
+            <div id=one></div><div id=two></div><p id=log></p>
+            <script>
+            var log = [];
+            var one = document.getElementById('one');
+            one.addEventListener('pointerdown', function (e) { one.setPointerCapture(e.pointerId); });
+            ['gotpointercapture', 'lostpointercapture', 'pointermove', 'pointerup', 'mousemove', 'click'].forEach(function (type) {
+              document.addEventListener(type, function (e) {
+                log.push(type + '@' + e.target.id + (type === 'pointerup' ? ':' + one.hasPointerCapture(1) : ''));
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        await session.MoveAsync(10, 60);
+        await session.MouseUpAsync(10, 60, MouseButton.Primary);
+        await session.MoveAsync(10, 61);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be(string.Join(' ',
+            "gotpointercapture@one",
+            "pointermove@one",
+            "mousemove@one",
+            "pointerup@one:true",
+            "lostpointercapture@one",
+            "click@one",
+            "pointermove@two",
+            "mousemove@two"));
+    }
+
+    [SpecFact]
+    [Spec("pointerevents", "https://w3c.github.io/pointerevents/#compatibility-mapping-with-mouse-events")]
+    public async Task Cancelling_pointerdown_suppresses_compatibility_mouse_events_but_not_click()
+    {
+        using var files = new Pages();
+        var url = files.Write("prevent.html", """
+            <style>html,body{margin:0}div{width:100px;height:50px}</style>
+            <div id=one></div><p id=log></p>
+            <script>
+            var log = [];
+            document.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+            ['pointerdown', 'pointerup', 'mousedown', 'mousemove', 'mouseup', 'click'].forEach(function (type) {
+              document.addEventListener(type, function () {
+                log.push(type);
+                document.getElementById('log').textContent = log.join(' ');
+              });
+            });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+
+        await session.MouseDownAsync(10, 10, MouseButton.Primary);
+        await session.MoveAsync(12, 12);
+        await session.MouseUpAsync(12, 12, MouseButton.Primary);
+        await session.MoveAsync(14, 14);
+
+        (await session.QueryAsync("#log")).Single().Text.Should().Be("pointerdown pointerup click mousemove");
+    }
+
+    [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/dom.html#current-document-readiness", "3.1.4")]
     public async Task Navigation_reports_document_readiness_to_scripts_in_order()
     {

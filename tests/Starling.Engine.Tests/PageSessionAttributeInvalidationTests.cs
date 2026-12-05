@@ -311,6 +311,33 @@ public sealed class PageSessionAttributeInvalidationTests
         loaded.Value.Title.Should().Be("0px 50px");
     }
 
+    [TestMethod]
+    [DataRow("r.setAttribute('width', '50')")]
+    [DataRow("r.width.baseVal.value = 50")]
+    public async Task Writing_a_shape_attribute_inside_an_inline_svg_repaints_the_svg(string write)
+    {
+        using var files = new Pages();
+        var url = files.Write("svg-shape.html", $$"""
+            <style>body{margin:0;height:400px}svg{display:block}</style>
+            <svg width="100" height="20"><rect id=r width="10" height="20" fill="rgb(255,0,0)"/></svg>
+            <script>document.addEventListener('click', function(){
+              setTimeout(function(){ var r = document.getElementById('r'); {{write}}; }, 100);
+            });</script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(120, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.ClickAsync(110, 110);
+        using var before = await session.RenderAsync();
+        before.GetPixel(30, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255), "the rect starts 10px wide");
+
+        await session.AdvanceAsync(150);
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        after.GetPixel(30, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+        after.GetPixel(70, 10).Should().NotBe(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
+
     private sealed class Pages : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-page-attributes-" + Guid.NewGuid());

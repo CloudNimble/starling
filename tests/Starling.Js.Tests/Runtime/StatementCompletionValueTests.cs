@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Starling.Js.Bytecode;
 using Starling.Js.Parse;
 using Starling.Js.Runtime;
+using Starling.Spec;
 
 namespace Starling.Js.Tests.Runtime;
 
@@ -114,6 +115,23 @@ public class StatementCompletionValueTests
         EvalNum("test262id: { 5; break test262id; 9; }").Should().Be(5);
         Eval("1; with({}) { }").IsUndefined.Should().BeTrue();
         EvalNum("2; with({}) { 3; }").Should().Be(3);
+    }
+
+    [Spec("ecma262", "https://tc39.es/ecma262/2026/#sec-expression-statement-runtime-semantics-evaluation", "14.5.1 Runtime Semantics: Evaluation")]
+    [TestMethod]
+    public void Assignment_and_update_statements_complete_with_their_value()
+    {
+        EvalNum("var x = 1; x++").Should().Be(1);
+        EvalNum("var x = 1; ++x").Should().Be(2);
+        EvalNum("var x = 1; x--; x = 5").Should().Be(5);
+        EvalNum("var x = 1; x += 2").Should().Be(3);
+        EvalNum("let y = 1; y--;").Should().Be(1);
+        EvalNum("var o = { p: 1 }; o.p++").Should().Be(1);
+        var big = Eval("var b = 1n; b++");
+        big.IsBigInt.Should().BeTrue();
+        big.AsBigInt.Should().Be(System.Numerics.BigInteger.One);
+        EvalNum("var x = 1; var r = eval('x++') * 10; r + eval('x = 5') * 100 + x").Should().Be(515);
+        EvalNum("(function () { var x = 1; return eval('x++') + eval('x = 5') * 10; })()").Should().Be(51);
     }
 
     private static double EvalNum(string src) => Eval(src).AsNumber;

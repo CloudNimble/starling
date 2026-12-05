@@ -861,6 +861,26 @@ public static class PromiseCtor
         return (JsPromise)capability.Promise;
     }
 
+    /// <summary>PerformPromiseThen into a new %Promise% capability, which it
+    /// returns. No <c>then</c> lookup is observable. Non-callable handlers pass
+    /// the outcome through. Marks <paramref name="promise"/> as handled.</summary>
+    public static JsPromise PerformPromiseThen(JsRealm realm, JsPromise promise, JsValue onFulfilled, JsValue onRejected)
+    {
+        ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(promise);
+        var capability = NewPromiseCapability(realm);
+        PerformPromiseThen(realm, promise, onFulfilled, onRejected, capability);
+        return (JsPromise)capability.Promise;
+    }
+
+    /// <summary>Sets [[PromiseIsHandled]] without adding a reaction, so a
+    /// rejection that nothing observes is not reported.</summary>
+    public static void MarkAsHandled(JsPromise promise)
+    {
+        ArgumentNullException.ThrowIfNull(promise);
+        promise.IsHandled = true;
+    }
+
     /// <summary>§27.2.1.5 NewPromiseCapability, specialized for the
     /// built-in Promise constructor.</summary>
     internal static PromiseCapability NewPromiseCapability(JsRealm realm)

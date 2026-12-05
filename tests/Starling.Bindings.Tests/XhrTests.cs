@@ -43,18 +43,18 @@ public sealed class XhrTests
         });
         var env = FetchTests.NewEnv(server.BaseUrl);
         FetchTests.Eval(env.Runtime, $@"
-            globalThis.status = null; globalThis.token = null; globalThis.all = null;
+            globalThis.responseStatus = null; globalThis.token = null; globalThis.all = null;
             var x = new XMLHttpRequest();
             x.open('GET', '{server.BaseUrl}/created');
             x.onload = function() {{
-                globalThis.status = x.status;
+                globalThis.responseStatus = x.status;
                 globalThis.token = x.getResponseHeader('x-token');
                 globalThis.all = x.getAllResponseHeaders();
             }};
             x.send();
         ");
-        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("status").IsNumber);
-        env.Runtime.GetGlobal("status").AsNumber.Should().Be(201);
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("responseStatus").IsNumber);
+        env.Runtime.GetGlobal("responseStatus").AsNumber.Should().Be(201);
         env.Runtime.GetGlobal("token").AsString.Should().Be("abc");
         env.Runtime.GetGlobal("all").AsString.Should().Contain("X-Token: abc");
     }
@@ -129,6 +129,128 @@ public sealed class XhrTests
             globalThis.opened = x.readyState === 1 && x.responseType === 'text';
             """);
         env.Runtime.GetGlobal("opened").AsBool.Should().BeTrue();
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("xhr", "https://xhr.spec.whatwg.org/#handle-response-end-of-body", "3.6.1")]
+    public async Task Xhr_download_fires_progress_events_with_the_received_and_total_lengths()
+    {
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentLength64 = 5;
+            using var w = new StreamWriter(ctx.Response.OutputStream, new UTF8Encoding(false));
+            w.Write("hello");
+        });
+        var env = FetchTests.NewEnv(server.BaseUrl);
+        FetchTests.Eval(env.Runtime, $@"
+            globalThis.log = [];
+            globalThis.done = false;
+            var x = new XMLHttpRequest();
+            x.open('GET', '{server.BaseUrl}/p');
+            function record(e) {{
+                log.push(e.type + ':' + (e instanceof ProgressEvent) + ':' + e.isTrusted + ':' + e.lengthComputable + ':' + e.loaded + ':' + e.total + ':' + x.readyState);
+            }}
+            ['loadstart', 'progress', 'load', 'loadend'].forEach(t => x.addEventListener(t, record));
+            x.onloadend = () => {{ done = true; }};
+            x.send();
+        ");
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("done").AsBool);
+        FetchTests.Eval(env.Runtime, "globalThis.joined = log.join(' ');");
+        env.Runtime.GetGlobal("joined").AsString.Should().Be(
+            "loadstart:true:true:false:0:0:1 progress:true:true:true:5:5:3 load:true:true:true:5:5:4 loadend:true:true:true:5:5:4");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("xhr", "https://xhr.spec.whatwg.org/#the-send()-method", "3.5.6")]
+    public async Task Xhr_upload_listeners_get_upload_progress_before_the_response()
+    {
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            ctx.Response.StatusCode = 200;
+        });
+        var env = FetchTests.NewEnv(server.BaseUrl);
+        FetchTests.Eval(env.Runtime, $@"
+            globalThis.log = [];
+            globalThis.done = false;
+            var x = new XMLHttpRequest();
+            x.open('POST', '{server.BaseUrl}/u');
+            globalThis.same = x.upload === x.upload && x.upload instanceof XMLHttpRequestUpload
+                && Object.getPrototypeOf(XMLHttpRequestUpload.prototype) === XMLHttpRequestEventTarget.prototype
+                && Object.getPrototypeOf(XMLHttpRequest.prototype) === XMLHttpRequestEventTarget.prototype
+                && Object.getPrototypeOf(XMLHttpRequestEventTarget.prototype) === EventTarget.prototype;
+            ['loadstart', 'progress', 'load', 'loadend'].forEach(t =>
+                x.upload.addEventListener(t, e => log.push('upload.' + t + ':' + e.loaded + '/' + e.total)));
+            x.upload.onload = e => log.push('upload.onload:' + (e instanceof ProgressEvent));
+            x.addEventListener('loadstart', () => log.push('loadstart'));
+            x.addEventListener('load', () => log.push('load'));
+            x.onloadend = () => {{ done = true; }};
+            x.send('abcd');
+        ");
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("done").AsBool);
+        FetchTests.Eval(env.Runtime, "globalThis.joined = log.join(' ');");
+        env.Runtime.GetGlobal("same").AsBool.Should().BeTrue();
+        env.Runtime.GetGlobal("joined").AsString.Should().Be(
+            "loadstart upload.loadstart:0/4 upload.progress:4/4 upload.load:4/4 upload.onload:true upload.loadend:4/4 load");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("xhr", "https://xhr.spec.whatwg.org/#the-abort()-method", "3.5.7")]
+    public async Task Xhr_abort_fires_progress_events_and_ends_unsent()
+    {
+        var hold = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            await hold.Task.ConfigureAwait(false);
+            ctx.Response.StatusCode = 200;
+        });
+        var env = FetchTests.NewEnv(server.BaseUrl);
+        FetchTests.Eval(env.Runtime, $@"
+            globalThis.log = [];
+            var x = new XMLHttpRequest();
+            x.open('GET', '{server.BaseUrl}/slow');
+            x.onreadystatechange = () => log.push('rsc' + x.readyState);
+            x.onabort = e => log.push('abort:' + (e instanceof ProgressEvent) + ':' + e.loaded + ':' + e.lengthComputable);
+            x.onloadend = () => log.push('loadend');
+            x.send();
+            x.abort();
+            log.push('after:' + x.readyState);
+            var idle = new XMLHttpRequest();
+            idle.open('GET', '{server.BaseUrl}/never');
+            idle.onabort = () => log.push('idle-abort');
+            idle.abort();
+            globalThis.joined = log.join(' ');
+        ");
+        hold.TrySetResult();
+        env.Runtime.GetGlobal("joined").AsString.Should().Be("rsc4 abort:true:0:false loadend after:0");
+    }
+
+    [Starling.Spec.SpecFact]
+    [Starling.Spec.Spec("xhr", "https://xhr.spec.whatwg.org/#the-timeout-attribute", "3.5.4")]
+    public async Task Xhr_timeout_fires_timeout_and_loadend()
+    {
+        var hold = new TaskCompletionSource();
+        await using var server = await LocalServer.Start(async ctx =>
+        {
+            await hold.Task.ConfigureAwait(false);
+            ctx.Response.StatusCode = 200;
+        });
+        var env = FetchTests.NewEnv(server.BaseUrl);
+        FetchTests.Eval(env.Runtime, $@"
+            globalThis.log = [];
+            globalThis.done = false;
+            var x = new XMLHttpRequest();
+            x.open('GET', '{server.BaseUrl}/slow');
+            x.timeout = 50;
+            log.push('timeout=' + x.timeout);
+            x.ontimeout = e => log.push('timeout:' + (e instanceof ProgressEvent) + ':' + x.readyState + ':' + x.status);
+            x.onloadend = () => {{ done = true; log.push('loadend'); }};
+            x.send();
+        ");
+        await FetchTests.PumpUntil(env.Runtime, () => env.Runtime.GetGlobal("done").AsBool);
+        hold.TrySetResult();
+        FetchTests.Eval(env.Runtime, "globalThis.joined = log.join(' ');");
+        env.Runtime.GetGlobal("joined").AsString.Should().Be("timeout=50 timeout:true:4:0 loadend");
     }
 
     [TestMethod]

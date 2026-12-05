@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Starling.Js.Runtime;
 
@@ -36,6 +37,7 @@ public readonly struct JsValue : IEquatable<JsValue>
     private readonly double _num;
     private readonly object? _ref;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private JsValue(JsValueKind kind, double num = 0, object? @ref = null)
     {
         Kind = kind;
@@ -50,8 +52,12 @@ public readonly struct JsValue : IEquatable<JsValue>
     public static readonly JsValue NaN = new(JsValueKind.Number, double.NaN);
     public static readonly JsValue Zero = new(JsValueKind.Number, 0);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static JsValue Number(double d) => new(JsValueKind.Number, d);
-    public static JsValue Boolean(bool b) => b ? True : False;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static JsValue Boolean(bool b) => new(JsValueKind.Boolean, b ? 1 : 0);
+
     public static JsValue String(string s) => new(JsValueKind.String, 0, s);
     public static JsValue Object(JsObject o) => new(JsValueKind.Object, 0, o);
     /// <summary>Build a BigInt from a <see cref="BigInteger"/>. The integer
@@ -124,6 +130,11 @@ public readonly struct JsValue : IEquatable<JsValue>
     public double AsNumber => Kind == JsValueKind.Number
         ? _num
         : throw new InvalidOperationException($"value is {Kind}, not Number");
+
+    /// <summary>The Number value, or 1/0 for a Boolean, without a kind check.
+    /// Meaningless for other kinds.</summary>
+    internal double NumericPayload => _num;
+
     public bool AsBool => Kind == JsValueKind.Boolean
         ? _num != 0
         : throw new InvalidOperationException($"value is {Kind}, not Boolean");

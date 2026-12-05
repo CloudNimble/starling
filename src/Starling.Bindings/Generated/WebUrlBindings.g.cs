@@ -75,9 +75,24 @@ internal static partial class WebUrlBindings
             var self = IdlMarshal.Receiver<Starling.Url.WebUrl>(realm, thisValue, "URL", "toJSON");
             return IdlMarshal.WrapString(self.ToJSON());
         });
+        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "URL"), "createObjectURL", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "URL", "createObjectURL");
+            return URLStaticCreateObjectURL(realm, args);
+        });
+        IdlInterfaces.Operation(realm, IdlInterfaces.InterfaceObject(realm, "URL"), "revokeObjectURL", 1, (thisValue, args) =>
+        {
+            IdlMarshal.RequireArguments(realm, args, 1, "URL", "revokeObjectURL");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return URLStaticRevokeObjectURL(realm, arg0);
+        });
     }
 
     private static partial JsValue URLStaticParse(JsRealm realm, string @url, string? @base);
 
     private static partial JsValue URLStaticCanParse(JsRealm realm, string @url, string? @base);
+
+    private static partial JsValue URLStaticCreateObjectURL(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue URLStaticRevokeObjectURL(JsRealm realm, string @url);
 }

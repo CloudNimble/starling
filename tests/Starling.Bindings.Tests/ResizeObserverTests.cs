@@ -123,7 +123,7 @@ public sealed class ResizeObserverTests
                 var e = entries[0], r = e.contentRect;
                 log.push([entries.length, e.target === t, obs === ro, this === ro,
                     e instanceof ResizeObserverEntry, e.contentBoxSize[0] instanceof ResizeObserverSize,
-                    Object.isFrozen(e.contentBoxSize),
+                    Object.isFrozen(e.contentBoxSize), r instanceof DOMRectReadOnly && !(r instanceof DOMRect),
                     r.x, r.y, r.width, r.height, r.top, r.left, r.right, r.bottom,
                     e.contentBoxSize[0].inlineSize, e.contentBoxSize[0].blockSize,
                     e.borderBoxSize[0].inlineSize, e.borderBoxSize[0].blockSize,
@@ -136,7 +136,7 @@ public sealed class ResizeObserverTests
         ResizeObserverBinding.Update(runtime, frameTime: 0, settling: false).Should().BeTrue();
 
         Eval(runtime, "result = log.join('|');").AsString.Should().Be(
-            "1,true,true,true,true,true,true,15,12,200.4,50.6,12,15,215.4,62.6,200.4,50.6,230.4,80.6,200,51");
+            "1,true,true,true,true,true,true,true,15,12,200.4,50.6,12,15,215.4,62.6,200.4,50.6,230.4,80.6,200,51");
     }
 
     [SpecFact]
@@ -352,7 +352,7 @@ public sealed class ResizeObserverTests
         public bool TryGetOffsetMetrics(Element element, out OffsetMetrics metrics)
         {
             var found = TryGetBoxSizes(element, out var s);
-            metrics = new OffsetMetrics(s.BorderWidth, s.BorderHeight, 0, 0, s.BorderWidth, s.BorderHeight);
+            metrics = new OffsetMetrics(s.BorderWidth, s.BorderHeight, 0, 0, s.BorderWidth, s.BorderHeight, null);
             return found;
         }
 

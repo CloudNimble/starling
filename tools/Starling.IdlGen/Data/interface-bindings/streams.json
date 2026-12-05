@@ -1,0 +1,48 @@
+{
+  "name": "Streams",
+  "interfaces": [
+    {"name":"ReadableStream","implementation":"Starling.Bindings.Streams.ReadableStream"},
+    {"name":"ReadableStreamDefaultReader","implementation":"Starling.Bindings.Streams.ReadableStreamDefaultReader"},
+    {"name":"ReadableStreamBYOBReader","implementation":"Starling.Bindings.Streams.ReadableStreamBYOBReader"},
+    {"name":"ReadableStreamDefaultController","implementation":"Starling.Bindings.Streams.ReadableStreamDefaultController"},
+    {"name":"ReadableByteStreamController","implementation":"Starling.Bindings.Streams.ReadableByteStreamController"},
+    {"name":"ReadableStreamBYOBRequest","implementation":"Starling.Bindings.Streams.ReadableStreamBYOBRequest"},
+    {"name":"WritableStream","implementation":"Starling.Bindings.Streams.WritableStream"},
+    {"name":"WritableStreamDefaultWriter","implementation":"Starling.Bindings.Streams.WritableStreamDefaultWriter"},
+    {"name":"WritableStreamDefaultController","implementation":"Starling.Bindings.Streams.WritableStreamDefaultController"},
+    {"name":"TransformStream","implementation":"Starling.Bindings.Streams.TransformStream"},
+    {"name":"TransformStreamDefaultController","implementation":"Starling.Bindings.Streams.TransformStreamDefaultController"},
+    {"name":"ByteLengthQueuingStrategy","implementation":"Starling.Bindings.Streams.ByteLengthQueuingStrategy"},
+    {"name":"CountQueuingStrategy","implementation":"Starling.Bindings.Streams.CountQueuingStrategy"},
+    {"name":"TextEncoderStream","implementation":"Starling.Bindings.Streams.TextEncoderStream"},
+    {"name":"TextDecoderStream","implementation":"Starling.Bindings.Streams.TextDecoderStream"}
+  ],
+  "extensions": [],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "ReadableStream.constructor", "ReadableStream.static.from", "ReadableStream.getReader", "ReadableStream.pipeThrough",
+    "ReadableStream.tee", "ReadableStream.iterable",
+    "ReadableStreamDefaultReader.constructor",
+    "ReadableStreamBYOBReader.constructor",
+    "ReadableStreamDefaultController.desiredSize",
+    "ReadableByteStreamController.byobRequest", "ReadableByteStreamController.desiredSize", "ReadableByteStreamController.enqueue",
+    "ReadableStreamBYOBRequest.view", "ReadableStreamBYOBRequest.respond", "ReadableStreamBYOBRequest.respondWithNewView",
+    "WritableStream.constructor",
+    "WritableStreamDefaultWriter.constructor", "WritableStreamDefaultWriter.desiredSize",
+    "WritableStreamDefaultController.signal",
+    "TransformStream.constructor",
+    "TransformStreamDefaultController.desiredSize",
+    "ByteLengthQueuingStrategy.constructor", "ByteLengthQueuingStrategy.highWaterMark", "ByteLengthQueuingStrategy.size",
+    "CountQueuingStrategy.constructor", "CountQueuingStrategy.highWaterMark", "CountQueuingStrategy.size",
+    "TextEncoderStream.constructor",
+    "TextDecoderStream.constructor"
+  ],
+  "notImplemented": [
+    "ReadableStream.cancel", "ReadableStream.pipeTo",
+    "ReadableStreamDefaultReader.closed", "ReadableStreamDefaultReader.cancel", "ReadableStreamDefaultReader.read",
+    "ReadableStreamBYOBReader.closed", "ReadableStreamBYOBReader.cancel", "ReadableStreamBYOBReader.read",
+    "WritableStream.abort", "WritableStream.close",
+    "WritableStreamDefaultWriter.closed", "WritableStreamDefaultWriter.ready", "WritableStreamDefaultWriter.abort",
+    "WritableStreamDefaultWriter.close", "WritableStreamDefaultWriter.write"
+  ]
+}

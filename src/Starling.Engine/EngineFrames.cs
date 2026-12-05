@@ -24,10 +24,12 @@ public sealed partial class StarlingEngine
     /// child is laid out and painted as its own page at the frame size, with its
     /// own stylesheets, fonts, images and nested frames. Child scripts do not run
     /// here; a child document that the parent's script session already loaded is
-    /// painted as it stands.
+    /// painted as it stands. <paramref name="rasterScale"/> is the device pixels per
+    /// CSS pixel at which the parent page is painted. The child rasters at it so
+    /// the frame is not upscaled.
     /// </summary>
     private FrameRasterizer? CreateFrameRasterizer(
-        StarlingUrl documentUrl, RenderOptions options, StarlingHttpClient http, int depth = 0)
+        StarlingUrl documentUrl, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth = 0)
     {
         if (depth >= MaxFrameDepth)
         {
@@ -35,12 +37,12 @@ public sealed partial class StarlingEngine
         }
 
         return (frame, url, width, height, ct) =>
-            RasterizeFrameAsync(documentUrl, frame, url, width, height, options, http, depth, ct);
+            RasterizeFrameAsync(documentUrl, frame, url, width, height, options, rasterScale, http, depth, ct);
     }
 
     private async Task<DecodedImage?> RasterizeFrameAsync(
         StarlingUrl parentUrl, Element frame, StarlingUrl url, int width, int height,
-        RenderOptions options, StarlingHttpClient http, int depth, CancellationToken ct)
+        RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, CancellationToken ct)
     {
         if (!IsSameOrigin(parentUrl, url))
         {
@@ -57,7 +59,7 @@ public sealed partial class StarlingEngine
                 return null;
             }
 
-            using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(baseUrl, options, http, depth + 1));
+            using var images = new ImageFetcher(_loggerFactory, http, CreateFrameRasterizer(baseUrl, options, rasterScale, http, depth + 1));
             using var stylesheets = new StylesheetFetcher(_loggerFactory, http);
             using var webFonts = new FontFaceRegistry();
             using var fontFaceFetcher = new FontFaceFetcher(_loggerFactory, http);
@@ -71,13 +73,13 @@ public sealed partial class StarlingEngine
             }
 
             await Task.WhenAll(
-                images.FetchAllAsync(doc, baseUrl: baseUrl, width, options.FontSize, ct),
+                images.FetchAllAsync(doc, baseUrl: baseUrl, width, options.FontSize, options.DeviceScaleFactor, ct),
                 FetchSheetsThenFontsAsync()).ConfigureAwait(false);
             await images
                 .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, baseUrl, stylesheets), baseUrl, ct)
                 .ConfigureAwait(false);
 
-            var bitmap = _painter.RenderDocument(
+            var root = _painter.LayoutDocument(
                 doc,
                 new LayoutSize(width, height),
                 options.FontSize,
@@ -87,6 +89,8 @@ public sealed partial class StarlingEngine
                 nowMs: null,
                 options.PreferredColorScheme,
                 options.DeviceScaleFactor);
+            var bitmap = _painter.PaintCpuViewport(
+                root, new Starling.Layout.Rect(0, 0, width, height), rasterScale, images, webFonts);
             return DecodedImage.FromBuffer(bitmap.Width, bitmap.Height, bitmap.Rgba);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

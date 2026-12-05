@@ -131,12 +131,40 @@ public sealed class Chunk
     {
         Code = code ?? throw new ArgumentNullException(nameof(code));
         Constants = constants ?? throw new ArgumentNullException(nameof(constants));
+        LiteralValues = ToLiteralValues(constants);
         LocalCount = localCount;
         Name = name;
         CapturedSlots = capturedSlots ?? EmptyCaptured;
         Positions = positions ?? EmptyPositions;
         Caches = inlineCacheCount == 0 ? EmptyCaches : new Runtime.InlineCache[inlineCacheCount];
         RegexLiterals = regexLiteralCount == 0 ? EmptyRegexLiterals : new Runtime.Regex.IRegexMatcher[regexLiteralCount];
+    }
+
+    /// <summary>The Number, String and BigInt literals of <see cref="Constants"/>
+    /// as JS values at the same indices; every other entry is Undefined.
+    /// <see cref="Opcode.LoadConst"/> pushes from here without a type test.</summary>
+    internal Runtime.JsValue[] LiteralValues { get; }
+
+    private static Runtime.JsValue[] ToLiteralValues(IReadOnlyList<object?> constants)
+    {
+        if (constants.Count == 0)
+        {
+            return System.Array.Empty<Runtime.JsValue>();
+        }
+
+        var values = new Runtime.JsValue[constants.Count];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = constants[i] switch
+            {
+                double d => Runtime.JsValue.Number(d),
+                string s => Runtime.JsValue.String(s),
+                JsBigIntPlaceholder bi => Runtime.JsValue.BigInt(bi.Value),
+                _ => Runtime.JsValue.Undefined,
+            };
+        }
+
+        return values;
     }
 
     private static readonly IReadOnlySet<int> EmptyCaptured = new HashSet<int>();
@@ -159,6 +187,15 @@ public sealed class Chunk
     /// <c>0xFFFF</c> means "uncacheable site" (allocated past the per-chunk
     /// limit) and indexes nothing.</summary>
     internal Runtime.InlineCache[] Caches { get; }
+
+    /// <summary>Per-name global binding caches for the global-name opcodes,
+    /// indexed by the name's constant-pool index. Null until the VM first
+    /// resolves a global name of this chunk.</summary>
+    internal Runtime.GlobalBindingCache?[]? GlobalBindingCaches;
+
+    /// <summary>Loop regions and their compiled code. Null until a loop in
+    /// this chunk takes a back-edge with the JIT on.</summary>
+    internal Jit.JitChunkState? JitState;
 
     /// <summary>wp:M3-23 — find the nearest recorded source position at or
     /// before <paramref name="ip"/>. The VM's <c>ip</c> at a throw site has

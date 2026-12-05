@@ -224,4 +224,25 @@ public class LazyGlobalTests
             String(k.indexOf('Map') < 0 && k.indexOf('Intl') < 0)";
         EvalStr(src).Should().Be("true");
     }
+
+    // A name reserved after scripts have read it materializes on the next
+    // read from the same code, not when that code reads the placeholder.
+    [TestMethod]
+    public void name_reserved_after_reads_materializes_on_the_next_read()
+    {
+        var rt = new JsRuntime();
+        rt.SetGlobal("late", JsValue.String("host"));
+        var chunk = JsCompiler.Compile(new JsParser("""
+            var seen = [];
+            for (var i = 0; i < 3; i++) { seen.push(late); }
+            """).ParseProgram());
+        new JsVm(rt).Run(chunk);
+        var global = (JsGlobalObject)rt.Realm.GlobalObject;
+        global.ReserveLazyGlobal("late", () => global.DefineOwnProperty("late",
+            PropertyDescriptor.Data(JsValue.String("installed"), writable: true, enumerable: false, configurable: true)));
+
+        new JsVm(rt).Run(chunk);
+
+        rt.GetGlobal("seen").AsObject.Get("0").AsString.Should().Be("installed");
+    }
 }

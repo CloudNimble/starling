@@ -6,14 +6,14 @@ namespace Starling.Engine;
 /// Minimal HTML <c>srcset</c> + <c>sizes</c> parser and source selector.
 /// Implements the subset of <see href="https://html.spec.whatwg.org/multipage/images.html#image-candidate-string">
 /// "Parse a srcset attribute"</see> and "Parse a sizes attribute" that the
-/// engine needs for picking a candidate URL and computing the
-/// density-corrected intrinsic width/height of the resulting image.
+/// engine needs to pick a candidate URL and its pixel density.
 /// </summary>
 /// <remarks>
 /// <para>Supported:
 /// <list type="bullet">
 ///   <item><c>srcset</c> candidates with bare URLs and <c>Nw</c> width descriptors.</item>
-///   <item><c>x</c> pixel-density descriptors (treated as candidate density).</item>
+///   <item><c>x</c> pixel-density descriptors.</item>
+///   <item>The <c>src</c> attribute as a <c>1x</c> candidate when no candidate is <c>1x</c> or uses a width descriptor.</item>
 ///   <item><c>sizes</c> as a comma-separated list of <c>(media-query) length</c>
 ///     pairs plus an optional bare default length. Only
 ///     <c>(min-width: Nx)</c> and <c>(max-width: Nx)</c> media queries are
@@ -21,50 +21,44 @@ namespace Starling.Engine;
 ///   <item>Length units: px, em, rem, vw (relative to viewport width), pt.</item>
 /// </list>
 /// </para>
-/// <para>The result drives both the URL to fetch and the
-/// <c>density-corrected natural width/height</c> per the HTML spec: when a
-/// <c>w</c>-descriptor candidate is selected via <c>sizes</c>, the displayed
-/// intrinsic width is the source-size length in CSS pixels (not the actual
-/// pixel dimensions of the bitmap). Without this, an image authored with
-/// <c>sizes="400px"</c> but backed by a 1200×800 source paints three times
-/// too big.</para>
+/// <para>A <c>w</c> candidate's density is its width over the source size. The selector
+/// picks the lowest density at or above the device scale, or the highest density when none
+/// reaches it. The image's density-corrected natural size is its bitmap size divided by the
+/// selected density, so a 200×200 bitmap chosen as <c>2x</c> lays out at 100×100 CSS px.
+/// Without <c>sizes</c>, <c>w</c> candidates have no source size: the widest is
+/// picked at density 1.</para>
 /// </remarks>
 internal static class Srcset
 {
     internal readonly record struct Candidate(string Url, double Width, double Density);
 
     /// <summary>
-    /// Pick an image source for the element. Returns the URL to fetch and
-    /// the density-corrected intrinsic (CSS-pixel) width &amp; height to use
-    /// once decoded. <paramref name="fallbackSrc"/> is the verbatim <c>src</c>
-    /// attribute; it is returned with <c>correctedWidth = 0</c> (meaning
-    /// "use the source's pixel dimensions") when no usable srcset is present.
+    /// Pick an image source for the element and return its URL and pixel density.
+    /// <paramref name="fallbackSrc"/> is the verbatim <c>src</c> attribute, returned at density 1
+    /// when no usable srcset is present. <paramref name="deviceScale"/> is device pixels per CSS pixel.
     /// </summary>
-    public static (string Url, double CorrectedWidth, double CorrectedHeight) Select(
-        string? srcset, string? sizes, string? fallbackSrc, double viewportWidthCssPx, double fontSizeCssPx)
+    public static (string Url, double Density) Select(
+        string? srcset, string? sizes, string? fallbackSrc,
+        double viewportWidthCssPx, double fontSizeCssPx, double deviceScale)
     {
         var candidates = Parse(srcset);
         if (candidates.Count == 0)
         {
-            return (fallbackSrc ?? string.Empty, 0, 0);
+            return (fallbackSrc ?? string.Empty, 1);
+        }
+
+        if (!string.IsNullOrEmpty(fallbackSrc) && !candidates.Exists(static c => c.Width > 0 || c.Density == 1))
+        {
+            candidates.Add(new Candidate(fallbackSrc, 0, 1));
         }
 
         var sourceSize = ParseSourceSize(sizes, viewportWidthCssPx, fontSizeCssPx);
-        var (picked, density) = PickCandidate(candidates, sourceSize);
-        if (picked is null)
+        if (PickCandidate(candidates, sourceSize, deviceScale) is not { } picked)
         {
-            return (fallbackSrc ?? string.Empty, 0, 0);
+            return (fallbackSrc ?? string.Empty, 1);
         }
 
-        // Density-corrected width: source-size in CSS px when a w-candidate
-        // was picked, or 0 (= use source pixel dims) for pure x-candidates
-        // with no sizes hint. (`density` is implicit in the corrected width;
-        // callers don't need it separately.)
-        _ = density;
-        var correctedWidth = picked.Value.Width > 0 && sourceSize > 0
-            ? sourceSize
-            : 0;
-        return (picked.Value.Url, correctedWidth, 0);
+        return (picked.Candidate.Url, picked.Density);
     }
 
     /// <summary>
@@ -303,77 +297,46 @@ internal static class Srcset
         };
     }
 
-    private static (Candidate? Picked, double Density) PickCandidate(List<Candidate> candidates, double sourceSize)
+    private static (Candidate Candidate, double Density)? PickCandidate(
+        List<Candidate> candidates, double sourceSize, double deviceScale)
     {
-        // When sizes resolves a source size and we have w-described
-        // candidates, pick the smallest w that satisfies w >= sourceSize.
-        // Falls back to the largest w if none satisfy. This matches the
-        // "fewest pixels at acceptable density" heuristic used by Chromium
-        // and Firefox when dpr=1.
-        if (sourceSize > 0)
-        {
-            Candidate? bestFit = null;
-            Candidate? largest = null;
-            foreach (var c in candidates)
-            {
-                if (c.Width <= 0)
-                {
-                    continue;
-                }
-
-                if (largest is null || c.Width > largest.Value.Width)
-                {
-                    largest = c;
-                }
-
-                if (c.Width >= sourceSize && (bestFit is null || c.Width < bestFit.Value.Width))
-                {
-                    bestFit = c;
-                }
-            }
-            if (bestFit is { } b)
-            {
-                return (b, b.Width / sourceSize);
-            }
-
-            if (largest is { } l)
-            {
-                return (l, l.Width / sourceSize);
-            }
-        }
-
-        // No sizes: prefer the highest density x-candidate; if only
-        // w-candidates exist with no sizes, pick the largest as a sane
-        // default (matches Chromium's behaviour at dpr=1).
-        Candidate? bestX = null;
-        Candidate? bestW = null;
+        // The HTML standard leaves the choice to the user agent. Chromium and Firefox take the
+        // fewest pixels that still cover the device scale.
+        (Candidate Candidate, double Density)? lowestCovering = null;
+        (Candidate Candidate, double Density)? densest = null;
+        Candidate? widest = null;
         foreach (var c in candidates)
         {
             if (c.Width > 0)
             {
-                if (bestW is null || c.Width > bestW.Value.Width)
+                if (widest is null || c.Width > widest.Value.Width)
                 {
-                    bestW = c;
+                    widest = c;
+                }
+
+                if (sourceSize <= 0)
+                {
+                    continue;
                 }
             }
-            else
+
+            var density = c.Width > 0 ? c.Width / sourceSize : c.Density;
+            if (density <= 0)
             {
-                if (bestX is null || c.Density > bestX.Value.Density)
-                {
-                    bestX = c;
-                }
+                continue;
+            }
+
+            if (density >= deviceScale && (lowestCovering is null || density < lowestCovering.Value.Density))
+            {
+                lowestCovering = (c, density);
+            }
+
+            if (densest is null || density > densest.Value.Density)
+            {
+                densest = (c, density);
             }
         }
-        if (bestX is { } x)
-        {
-            return (x, x.Density);
-        }
 
-        if (bestW is { } w)
-        {
-            return (w, 1.0);
-        }
-
-        return (null, 1.0);
+        return lowestCovering ?? densest ?? (widest is { } w ? (w, 1.0) : null);
     }
 }

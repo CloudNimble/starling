@@ -49,6 +49,14 @@ Bytecode is not shared between loads. A `Chunk` holds inline caches that point a
 
 `Starling.RegExp` compiles a pattern to a Pike virtual machine, which defines the JavaScript semantics. By default the engine runs a pattern on `System.Text.RegularExpressions` when it can translate the pattern with the same semantics, and runs it on the Pike virtual machine when it cannot. Set `STARLING_REGEX_ENGINE=starling` to run every pattern on the Pike virtual machine.
 
+## Loop JIT
+
+The virtual machine interprets bytecode. When a loop's back-edge has run 1,000 times, a baseline JIT compiles the loop to .NET IL and the interpreter enters the compiled code at the back-edge. Number arithmetic, comparisons, local, closure and global variables, property access and calls to native functions run in compiled code. Any other instruction returns control to the interpreter, which continues from that instruction. After eight entries in a row that return before the next back-edge, the interpreter stops entering the loop's compiled code. That happens to a loop that calls a script function or creates a closure in every iteration, to a `for…of` loop, and to a loop that contains `try`, `yield` or `await`.
+
+Compiled code keeps a function's plain local variables, and the global variables that are writable data properties of the global object, in registers. A variable that holds an integer when the loop compiles is kept as a 32-bit integer. When a value no longer fits, such as an integer that overflows or a result of `-0`, the code returns to the interpreter and the loop compiles again with wider representations. Compiled code writes global variables back before it calls anything that can run script, and reads them again afterwards.
+
+The JIT needs dynamic code, so NativeAOT builds such as `Starling.Native` only interpret. Set `STARLING_JS_JIT=off` to interpret everywhere, or `STARLING_JS_JIT=eager` to compile each loop at its first back-edge, which tests use to exercise compiled code.
+
 ## Host responsibilities
 
 - Implement `IModuleHost` to resolve and fetch modules. Implement `FetchBytesAsync` to allow bytes modules.

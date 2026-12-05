@@ -139,11 +139,17 @@ internal sealed class InlineLayout
         // with that word when it wraps, as no break opportunity separates them.
         double pendingStartEdge = 0;
 
+        // The words since the last soft wrap opportunity, and the end edges
+        // of inline boxes, which move with those words when they wrap.
+        UnbreakableWords? openWords = null;
+        var endEdges = new List<(InlineBox Box, int FragmentCount)>();
+
         // Line state saved while an out-of-flow box lays out its content.
         var outOfFlowDepth = 0;
         var hasInFlow = false;
-        (double X, double Y, double LineHeight, bool FirstLine, double PendingStartEdge) savedLine = default;
+        (double X, double Y, double LineHeight, bool FirstLine, double PendingStartEdge, UnbreakableWords? OpenWords) savedLine = default;
         var savedLineCount = 0;
+        var savedFragmentCount = 0;
 
         foreach (var run in runs)
         {
@@ -151,8 +157,9 @@ internal sealed class InlineLayout
             {
                 if (oof.Begin && outOfFlowDepth++ == 0)
                 {
-                    savedLine = (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge);
+                    savedLine = (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge, openWords);
                     savedLineCount = lines.Count;
+                    savedFragmentCount = fragments.Count;
                 }
 
                 if (oof.Begin && outOfFlowDepth == 1)
@@ -166,8 +173,15 @@ internal sealed class InlineLayout
                 }
                 else if (!oof.Begin && --outOfFlowDepth == 0)
                 {
-                    (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge) = savedLine;
+                    (cursorX, cursorY, currentLineHeight, firstLine, pendingStartEdge, openWords) = savedLine;
                     lines.RemoveRange(savedLineCount, lines.Count - savedLineCount);
+
+                    // Moving the open words to the next line would drag the
+                    // out-of-flow box's fragments with them.
+                    if (fragments.Count > savedFragmentCount)
+                    {
+                        openWords = null;
+                    }
                 }
 
                 continue;
@@ -190,6 +204,11 @@ internal sealed class InlineLayout
                 // do not change the line box (CSS 2.1 §10.6.1).
                 if (edge.Begin)
                 {
+                    if (IsWordBreakOpportunity(edge.Box))
+                    {
+                        openWords = null;
+                    }
+
                     var metrics = ResolveInlineBoxMetrics(edge.Box, availableWidth);
                     var start = metrics.Padding.Left + metrics.Border.Left;
                     cursorX += start;
@@ -199,6 +218,7 @@ internal sealed class InlineLayout
                 {
                     cursorX += metrics.Padding.Right + metrics.Border.Right;
                     edge.Box.EndEdgeX = cursorX;
+                    endEdges.Add((edge.Box, fragments.Count));
                 }
 
                 continue;
@@ -212,7 +232,7 @@ internal sealed class InlineLayout
             {
                 case TextRun text:
                     LayoutText(text, container.Style, baseline,
-                        fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, indent);
+                        fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, ref openWords, indent);
                     break;
                 case ImageRun image:
                     LayoutImage(image.Box, availableWidth, lineHeight,
@@ -242,6 +262,12 @@ internal sealed class InlineLayout
                     firstLine = false;
                     pendingStartEdge = 0;
                     break;
+            }
+
+            // A line may break on either side of a replaced or atomic inline.
+            if (run is not TextRun)
+            {
+                openWords = null;
             }
         }
 
@@ -289,11 +315,13 @@ internal sealed class InlineLayout
         ComputedStyle? containerStyle,
         double containerBaseline,
         List<(TextBox Owner, int Index)> fragments,
+        List<(InlineBox Box, int FragmentCount)> endEdges,
         ref double cursorX,
         ref double cursorY,
         ref double currentLineHeight,
         ref bool firstLine,
         ref double pendingStartEdge,
+        ref UnbreakableWords? openWords,
         double indent)
     {
         var effectiveStyle = run.Style ?? containerStyle;
@@ -317,6 +345,7 @@ internal sealed class InlineLayout
         var wordSpacing = ResolveSpacing(effectiveStyle, PropertyId.WordSpacing, localFontSize);
         var tabSize = ResolveTabSize(effectiveStyle, localFontSize, localSpec);
         var breakMode = ResolveBreakMode(effectiveStyle);
+        var keepAll = effectiveStyle?.Get(PropertyId.WordBreak) is CssKeyword { Name: "keep-all" };
 
         var segments = SegmentTokens(run, effectiveStyle, ws, tabSize, localFontSize, localSpec);
         for (var s = 0; s < segments.Length; s++)
@@ -328,16 +357,17 @@ internal sealed class InlineLayout
                 cursorX = LineLeft;
                 firstLine = false;
                 pendingStartEdge = 0;
+                openWords = null;
             }
 
             currentLineHeight = Math.Max(currentLineHeight, localLineHeight);
 
             foreach (var token in segments[s])
             {
-                LayoutToken(run.Owner, token, ws, breakMode,
+                LayoutToken(run.Owner, token, ws, breakMode, keepAll,
                     localFontSize, localSpec, localLineHeight, localBaseline,
                     letterSpacing, wordSpacing,
-                    fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, indent);
+                    fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine, ref pendingStartEdge, ref openWords, indent);
             }
         }
     }
@@ -401,6 +431,7 @@ internal sealed class InlineLayout
         Token token,
         WhiteSpaceMode ws,
         BreakMode breakMode,
+        bool keepAll,
         double fontSize,
         FontSpec spec,
         double lineHeight,
@@ -408,11 +439,13 @@ internal sealed class InlineLayout
         double letterSpacing,
         double wordSpacing,
         List<(TextBox Owner, int Index)> fragments,
+        List<(InlineBox Box, int FragmentCount)> endEdges,
         ref double cursorX,
         ref double cursorY,
         ref double currentLineHeight,
         ref bool firstLine,
         ref double pendingStartEdge,
+        ref UnbreakableWords? openWords,
         double indent)
     {
         if (token.Text.Length == 0)
@@ -426,6 +459,11 @@ internal sealed class InlineLayout
 
         if (token.IsSpace)
         {
+            // A space that cannot wrap holds its words together.
+            openWords = !ws.Wrap && openWords is { } spaced
+                ? spaced with { AfterSpace = true }
+                : null;
+
             // In collapsing modes (white-space: normal/nowrap/pre-line) a
             // collapsed space that would lead a line contributes nothing
             // visible, so drop it (CSS Text 3 §4.1.1 trimming).
@@ -457,13 +495,43 @@ internal sealed class InlineLayout
         // final word a hair over and trigger a spurious wrap. Allow a fraction
         // of a pixel of slack so exact-fit content stays on one line.
         const double wrapTolerance = 0.05;
-        if (ws.Wrap && contentX > lineOrigin && cursorX + width > LineRight + wrapTolerance)
+        var overflows = ws.Wrap && cursorX + width > LineRight + wrapTolerance;
+
+        // A word that meets the previous one with no space between them, as
+        // across adjacent inline boxes, starts a line only where a break
+        // between their characters is allowed (CSS Text 3 §5.1). A word that
+        // cannot wrap never starts one.
+        UnbreakableWords? joinedTo = openWords is { } open
+            && (!ws.Wrap || (!open.AfterSpace && !LineBreakRules.IsBreakBetweenWords(open.LastWord, token.Text, keepAll)))
+                ? open
+                : null;
+        if (joinedTo is { } words && overflows)
+        {
+            if (TryMoveWordsToNextLine(words, width, lineHeight, lineOrigin,
+                fragments, endEdges, ref cursorX, ref cursorY, ref currentLineHeight))
+            {
+                firstLine = false;
+            }
+            else if (breakMode != BreakMode.None && contentX > lineOrigin)
+            {
+                // overflow-wrap and word-break allow an emergency break
+                // between any two characters when no other break fits.
+                BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
+                cursorX = LineLeft + pendingStartEdge;
+                firstLine = false;
+                joinedTo = null;
+            }
+        }
+        else if (joinedTo is null && overflows && contentX > lineOrigin)
         {
             // Soft-wrap: move to a new line before this word.
             BreakLine(ref cursorY, ref currentLineHeight, lineHeight);
             cursorX = LineLeft + pendingStartEdge;
             firstLine = false;
         }
+
+        var leadingEdge = pendingStartEdge;
+        var firstFragment = fragments.Count;
 
         // If a single word still overflows the line and breaking inside words is
         // allowed (overflow-wrap: anywhere/break-word or word-break: break-all),
@@ -480,13 +548,79 @@ internal sealed class InlineLayout
             LayoutBrokenWord(owner, token.Text, fontSize, spec,
                 lineHeight, baseline, letterSpacing,
                 fragments, ref cursorX, ref cursorY, ref currentLineHeight, ref firstLine);
+
+            // Only the last slice shares a line with what follows.
+            openWords = new UnbreakableWords(fragments.Count - 1, 0, token.Text, AfterSpace: false, lineHeight);
             return;
         }
 
         AddFragment(owner, fragments,
             new TextFragment(token.Text, cursorX, cursorY, width, currentLineHeight, baseline, token.Shaped));
         cursorX += width;
+        openWords = joinedTo is { } joined
+            ? joined with { LastWord = token.Text, AfterSpace = false, LineHeight = Math.Max(joined.LineHeight, lineHeight) }
+            : new UnbreakableWords(firstFragment, leadingEdge, token.Text, AfterSpace: false, lineHeight);
     }
+
+    /// <summary>
+    /// Breaks the line before <paramref name="words"/> and moves their
+    /// fragments, and the end edges of inline boxes that closed after them,
+    /// onto the new line, so a word <paramref name="nextWidth"/> wide that is
+    /// joined to them can follow. Returns false, changing nothing, when the
+    /// words already start the line; they then overflow it together.
+    /// </summary>
+    private bool TryMoveWordsToNextLine(
+        UnbreakableWords words,
+        double nextWidth,
+        double lineHeight,
+        double lineOrigin,
+        List<(TextBox Owner, int Index)> fragments,
+        List<(InlineBox Box, int FragmentCount)> endEdges,
+        ref double cursorX,
+        ref double cursorY,
+        ref double currentLineHeight)
+    {
+        var (firstOwner, firstIndex) = fragments[words.FirstFragment];
+        var first = firstOwner.Fragments[firstIndex];
+        var start = first.X - words.LeadingEdge;
+        if (first.Y != cursorY || start <= lineOrigin + 0.0001)
+        {
+            return false;
+        }
+
+        var movedWidth = cursorX - start;
+        var oldY = cursorY;
+        BreakLine(ref cursorY, ref currentLineHeight, Math.Max(lineHeight, words.LineHeight));
+        cursorX = LineLeft + movedWidth;
+        FitLine(movedWidth + nextWidth, ref cursorX, ref cursorY);
+
+        var dx = cursorX - movedWidth - start;
+        var dy = cursorY - oldY;
+        for (var i = words.FirstFragment; i < fragments.Count; i++)
+        {
+            var (owner, index) = fragments[i];
+            var fragment = owner.Fragments[index];
+            owner.Fragments[index] = fragment with { X = fragment.X + dx, Y = fragment.Y + dy };
+        }
+
+        for (var i = endEdges.Count - 1; i >= 0 && endEdges[i].FragmentCount > words.FirstFragment; i--)
+        {
+            endEdges[i].Box.EndEdgeX += dx;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The words placed since the last soft wrap opportunity, which move to
+    /// the next line together. <paramref name="FirstFragment"/> indexes the
+    /// first word's fragment in the line's fragment list.
+    /// <paramref name="LeadingEdge"/> is the inline-box start padding and
+    /// border placed just before that word. <paramref name="AfterSpace"/> is
+    /// true when a space that cannot wrap follows <paramref name="LastWord"/>.
+    /// <paramref name="LineHeight"/> is the tallest line height among the words.
+    /// </summary>
+    private readonly record struct UnbreakableWords(int FirstFragment, double LeadingEdge, string LastWord, bool AfterSpace, double LineHeight);
 
     /// <summary>
     /// Break an over-long unbreakable token across lines one character at a time
@@ -2776,6 +2910,10 @@ internal sealed class InlineLayout
     /// <summary>An <c>&lt;br&gt;</c> element: a forced line break in the inline flow.</summary>
     private static bool IsLineBreak(InlineBox box)
         => string.Equals(box.Element?.LocalName, "br", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary><c>&lt;wbr&gt;</c> is a line break opportunity (HTML §4.5.30).</summary>
+    private static bool IsWordBreakOpportunity(InlineBox box)
+        => string.Equals(box.Element?.LocalName, "wbr", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsAtomicInline(InlineBox box)
     {

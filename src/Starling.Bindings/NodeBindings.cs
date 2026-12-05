@@ -42,8 +42,11 @@ public static class NodeBindings
         InstallDocument(realm);
 
         TraversalBindings.Install(realm);
+        XPathBindings.Install(realm);
         DomTreeBindings.Install(realm);
         HtmlDomBindings.Install(realm);
+        PointerCaptureBindings.Install(realm);
+        FormCollectionBindings.Install(realm);
     }
 
     /// <summary>The effects of a write to a reflected attribute other than the
@@ -325,31 +328,9 @@ public static class NodeBindings
         InstallImageFactory(realm, protosByInterface["HTMLImageElement"]);
 
         // SVG 2 SVGElement and MathML Core MathMLElement: the base
-        // interfaces of non-HTML elements. Frameworks test `el instanceof
-        // SVGElement` (Vue picks its SVG renderer that way), so both must exist
-        // even before their per-tag interfaces are modeled.
+        // interfaces of non-HTML elements. Generated/SvgBindings.g.cs adds the
+        // SVGElement members and the SVG element interfaces that inherit from it.
         var svgProto = InstallElementInterface(realm, elProto, "SVGElement", elCtor, htmlConstructor: false);
-
-        // SVG 2 SVGAElement.relList. Starling has no SVGAElement interface yet, so
-        // the member is on SVGElement.prototype and applies to the "a" element only.
-        // The relList of the HTML interfaces is in Generated/DeclarativeMembers.g.cs.
-        EventTargetBinding.DefineAccessor(realm, svgProto, "relList", (thisV, _) =>
-        {
-            if (DomWrappers.UnwrapElement(thisV) is not { LocalName: "a" } e || thisV.AsObject is not { } w)
-            {
-                return JsValue.Undefined;
-            }
-
-            var hit = w.Get("__relList__");
-            if (!hit.IsUndefined)
-            {
-                return hit;
-            }
-
-            var list = IdlInterfaces.Wrap(realm, e.TokenListFor("rel"));
-            w.Set("__relList__", list);
-            return list;
-        });
 
         ElementPrototypesByNamespace.AddOrUpdate(realm, new Dictionary<string, JsObject>(StringComparer.Ordinal)
         {
@@ -519,14 +500,17 @@ public static class NodeBindings
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, JsObject> HtmlCollectionProtos = new();
 
-    private static JsObject HtmlCollectionProto(JsRealm realm)
+    internal static JsObject HtmlCollectionPrototype(JsRealm realm)
     {
         if (HtmlCollectionProtos.TryGetValue(realm, out var proto))
         {
             return proto;
         }
 
-        proto = new JsObject(realm.ObjectPrototype);
+        // The global HTMLCollection.prototype, so instanceof holds and derived collections inherit.
+        proto = IdlInterfaces.OptionalParent(realm, "HTMLCollection") is not null
+            ? IdlInterfaces.ExistingPrototype(realm, "HTMLCollection")
+            : new JsObject(realm.ObjectPrototype);
         proto.DefineOwnProperty(Starling.Js.Intrinsics.SymbolCtor.ToStringTag,
             PropertyDescriptor.Data(JsValue.String("HTMLCollection"), writable: false, enumerable: false, configurable: true));
         // length is a read-only accessor on the prototype (per WebIDL it is an
@@ -564,11 +548,11 @@ public static class NodeBindings
 
     /// <summary>A live HTMLCollection over the elements yielded by <paramref name="source"/>.</summary>
     internal static JsValue BuildHtmlCollection(JsRealm realm, Func<IReadOnlyList<Element>> source)
-        => JsValue.Object(CollectionsBindings.HTMLCollectionProperties.Wrap(realm, HtmlCollectionProto(realm), new(source)));
+        => JsValue.Object(CollectionsBindings.HTMLCollectionProperties.Wrap(realm, HtmlCollectionPrototype(realm), new(source)));
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<JsRealm, JsObject> NodeListProtos = new();
 
-    private static JsObject NodeListProto(JsRealm realm)
+    internal static JsObject NodeListPrototype(JsRealm realm)
     {
         if (NodeListProtos.TryGetValue(realm, out var proto))
         {
@@ -630,7 +614,7 @@ public static class NodeBindings
 
     /// <summary>A live NodeList over the nodes yielded by <paramref name="source"/>.</summary>
     internal static JsValue BuildNodeList(JsRealm realm, Func<IReadOnlyList<Node>> source)
-        => JsValue.Object(CollectionsBindings.NodeListProperties.Wrap(realm, NodeListProto(realm), new(source)));
+        => JsValue.Object(CollectionsBindings.NodeListProperties.Wrap(realm, NodeListPrototype(realm), new(source)));
 
     private static void InstallFormControlAccessors(JsRealm realm, JsObject proto)
     {
@@ -638,23 +622,6 @@ public static class NodeBindings
             DomWrappers.UnwrapElement(thisV) is { LocalName: "form" } form ? JsValue.String(HtmlFormControls.UrlEncodedFormData(form)) : JsValue.String(""), length: 0);
         EventTargetBinding.DefineMethod(realm, proto, "autocompleteSuggestions", (thisV, _) =>
             DomWrappers.UnwrapElement(thisV) is { } e ? IdlMarshal.WrapStringArray(realm, HtmlFormControls.AutocompleteSuggestions(e)) : MakeArray(realm, Array.Empty<JsValue>()), length: 0);
-    }
-
-    internal static JsObject BuildValidityObject(JsRealm realm, FormValidityState validity)
-    {
-        var obj = new JsObject(realm.ObjectPrototype);
-        obj.DefineOwnProperty("valueMissing", PropertyDescriptor.Data(JsValue.Boolean(validity.ValueMissing), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("typeMismatch", PropertyDescriptor.Data(JsValue.Boolean(validity.TypeMismatch), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("patternMismatch", PropertyDescriptor.Data(JsValue.Boolean(validity.PatternMismatch), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("tooLong", PropertyDescriptor.Data(JsValue.Boolean(validity.TooLong), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("tooShort", PropertyDescriptor.Data(JsValue.Boolean(validity.TooShort), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("rangeUnderflow", PropertyDescriptor.Data(JsValue.Boolean(validity.RangeUnderflow), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("rangeOverflow", PropertyDescriptor.Data(JsValue.Boolean(validity.RangeOverflow), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("stepMismatch", PropertyDescriptor.Data(JsValue.Boolean(validity.StepMismatch), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("badInput", PropertyDescriptor.Data(JsValue.Boolean(validity.BadInput), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("customError", PropertyDescriptor.Data(JsValue.Boolean(validity.CustomError), writable: false, enumerable: true, configurable: true));
-        obj.DefineOwnProperty("valid", PropertyDescriptor.Data(JsValue.Boolean(validity.Valid), writable: false, enumerable: true, configurable: true));
-        return obj;
     }
 
     /// <summary>Coerce ChildNode/ParentNode varargs to host nodes: a node arg
@@ -851,38 +818,6 @@ public static class NodeBindings
     {
         var fn = parentProto.Get(name);
         return AbstractOperations.Call(realm.ActiveVm, fn, thisV, args);
-    }
-
-    /// <summary>Build a plain DOMRect-shaped JS object from a snapshot rect.
-    /// Spec calls for a real <c>DOMRect</c> prototype; the bag here is
-    /// duck-compatible for the read-only paths every test we care about
-    /// touches (<c>r.width</c>, <c>r.top</c>, etc.).</summary>
-    internal static JsObject BuildDomRect(JsRealm realm, LayoutRect rect)
-    {
-        var o = new JsObject(realm.ObjectPrototype);
-        o.Set("x", JsValue.Number(rect.X));
-        o.Set("y", JsValue.Number(rect.Y));
-        o.Set("width", JsValue.Number(rect.Width));
-        o.Set("height", JsValue.Number(rect.Height));
-        o.Set("top", JsValue.Number(rect.Top));
-        o.Set("right", JsValue.Number(rect.Right));
-        o.Set("bottom", JsValue.Number(rect.Bottom));
-        o.Set("left", JsValue.Number(rect.Left));
-        // CSSOM View §6 — DOMRectReadOnly.toJSON() serializes the members.
-        EventTargetBinding.DefineMethod(realm, o, "toJSON", (_, _) =>
-        {
-            var j = new JsObject(realm.ObjectPrototype);
-            j.Set("x", JsValue.Number(rect.X));
-            j.Set("y", JsValue.Number(rect.Y));
-            j.Set("width", JsValue.Number(rect.Width));
-            j.Set("height", JsValue.Number(rect.Height));
-            j.Set("top", JsValue.Number(rect.Top));
-            j.Set("right", JsValue.Number(rect.Right));
-            j.Set("bottom", JsValue.Number(rect.Bottom));
-            j.Set("left", JsValue.Number(rect.Left));
-            return JsValue.Object(j);
-        }, length: 0);
-        return o;
     }
 
     /// <summary>A minimal CanvasRenderingContext2D supporting the text-metrics
