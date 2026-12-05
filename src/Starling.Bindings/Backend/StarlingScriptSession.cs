@@ -715,6 +715,7 @@ internal sealed class StarlingScriptSession : IScriptSession
 
         _disposed = true;
         WebSocketBinding.Shutdown(_runtime);
+        FileApiBinding.Shutdown(_runtime);
         ScriptSrcHook.Register(_runtime.Realm, null);
         _indexedDb.Discard();
         _document.CustomElementHost = null;

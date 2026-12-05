@@ -515,21 +515,21 @@ internal static partial class EventsBindings
 
     // Web IDL §3.7: the required type argument converts first, then the
     // optional dictionary.
-    private static (string Type, InitReader Init) Arguments(JsRealm realm, JsValue[] args, string iface, string dictionary)
+    internal static (string Type, InitReader Init) Arguments(JsRealm realm, JsValue[] args, string iface, string dictionary)
     {
         IdlMarshal.RequireArguments(realm, args, 1, iface, "constructor");
         var type = IdlMarshal.ToDomString(realm, args[0]);
         return (type, new InitReader(realm, IdlMarshal.Argument(args, 1), dictionary));
     }
 
-    private readonly record struct UiInit(int Detail, EventTarget? View, int Which);
+    internal readonly record struct UiInit(int Detail, EventTarget? View, int Which);
 
-    private readonly record struct MouseInit(short Button, ushort Buttons, double ClientX, double ClientY,
+    internal readonly record struct MouseInit(short Button, ushort Buttons, double ClientX, double ClientY,
         EventTarget? RelatedTarget, double ScreenX, double ScreenY);
 
     /// <summary>Reads the members of one init dictionary. The caller reads them in
     /// Web IDL order; each read converts the member or throws a TypeError.</summary>
-    private sealed class InitReader
+    internal sealed class InitReader
     {
         private readonly JsRealm _realm;
         private readonly JsObject? _dictionary;
@@ -542,7 +542,7 @@ internal static partial class EventsBindings
             _dictionary = IdlMarshal.ToDictionary(realm, value, typeName);
         }
 
-        private JsValue Get(string member) => IdlMarshal.DictionaryMember(_realm, _dictionary, member);
+        public JsValue Get(string member) => IdlMarshal.DictionaryMember(_realm, _dictionary, member);
 
         public EventInit EventInit()
         {

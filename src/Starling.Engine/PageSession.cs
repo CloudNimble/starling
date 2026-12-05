@@ -42,9 +42,11 @@ public sealed partial class PageSession : IAsyncDisposable
         ValidateFrame(_options.Viewport, _options.DeviceScaleFactor);
         _diagnostics = new PageSessionDiagnostics(loggerFactory);
         var cookies = new CookieJar();
+        var blobUrls = new BlobUrlStore();
         StarlingHttpClient NewClient() => new(new StarlingHttpClientOptions
         {
             CookieJar = cookies,
+            BlobUrls = blobUrls,
             LoggerFactory = _diagnostics,
         });
         _http = NewClient();

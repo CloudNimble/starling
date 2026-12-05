@@ -113,8 +113,9 @@ public sealed class SessionHistory
 }
 
 /// <summary>Each new document receives its own history view and its host's storage sheds.</summary>
-public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, SessionHistory history, IndexedDbStorage indexedDb)
+public sealed class WindowState(WebStorage localStorage, WebStorage sessionStorage, SessionHistory history, IndexedDbStorage indexedDb, SessionClipboard clipboard)
 {
+    public SessionClipboard Clipboard { get; } = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
     public WebStorage LocalStorage { get; } = localStorage ?? throw new ArgumentNullException(nameof(localStorage));
     public WebStorage SessionStorage { get; } = sessionStorage ?? throw new ArgumentNullException(nameof(sessionStorage));
     public SessionHistory History { get; } = history;
@@ -128,13 +129,13 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(LocalStorage, SessionStorage, history, IndexedDb) { StorageUrl = url == "about:blank" ? StorageUrl : url, IsNested = true };
+        return new(LocalStorage, SessionStorage, history, IndexedDb, Clipboard) { StorageUrl = url == "about:blank" ? StorageUrl : url, IsNested = true };
     }
 
     public static WindowState Create(string url)
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()));
+        return new(new(), new(), history, new IndexedDbStorage(new InMemoryIndexedDbStore()), new());
     }
 }

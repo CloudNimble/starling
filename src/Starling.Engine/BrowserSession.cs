@@ -24,9 +24,11 @@ public sealed class BrowserSession : IDisposable
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         Cookies = cookieJar ?? new CookieJar();
+        var blobUrls = new BlobUrlStore();
         StarlingHttpClient NewClient() => new(new StarlingHttpClientOptions
         {
             CookieJar = Cookies,
+            BlobUrls = blobUrls,
             LoggerFactory = _loggerFactory,
         });
         _http = NewClient();

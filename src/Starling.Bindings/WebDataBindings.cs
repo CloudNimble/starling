@@ -43,6 +43,45 @@ internal static partial class WebDataBindings
             end.IsUndefined ? self.Size : (int)JsValue.ToNumber(end), type.IsUndefined ? "" : IdlMarshal.ToDomString(realm, type)));
     }
 
+    // File API "get stream": a byte stream that enqueues the blob in chunks
+    // of at most ChunkSize bytes as the reader pulls, then closes.
+    private const int ChunkSize = 65536;
+
+    private static partial JsValue BlobStream(JsRealm realm, WebBlob self, JsObject wrapper)
+    {
+        var bytes = self.Bytes;
+        int offset = 0;
+        Streams.ReadableStream? stream = null;
+        Streams.StartAlgorithm start = static () => JsValue.Undefined;
+        Js.Runtime.JsPromise Pull()
+        {
+            var controller = (Streams.ReadableByteStreamController)stream!.Controller;
+            if (offset >= bytes.Length)
+            {
+                Streams.ReadableStreamOps.ReadableByteStreamControllerClose(controller);
+            }
+            else
+            {
+                int length = Math.Min(ChunkSize, bytes.Length - offset);
+                var buffer = Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, bytes.Span.Slice(offset, length));
+                offset += length;
+                Streams.ReadableStreamOps.ReadableByteStreamControllerEnqueue(controller, Streams.ByteStreamSupport.CreateUint8Array(realm, buffer, 0, length));
+            }
+
+            return Streams.StreamPromises.ResolvedWithUndefined(realm);
+        }
+
+        Js.Runtime.JsPromise Cancel(JsValue reason) => Streams.StreamPromises.ResolvedWithUndefined(realm);
+        stream = Streams.ReadableStreamOps.CreateReadableByteStream(realm, start, Pull, Cancel);
+        return IdlInterfaces.Wrap(realm, stream);
+    }
+
+    private static partial JsValue BlobBytes(JsRealm realm, WebBlob self, JsObject wrapper)
+    {
+        var buffer = Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.Bytes.Span);
+        return JsValue.Object(Streams.ByteStreamSupport.CreateUint8Array(realm, buffer, 0, self.Size));
+    }
+
     private static partial Func<WebFormData> ConstructFormData(JsRealm realm, JsValue[] args) => static () => new WebFormData();
 
     private static partial JsValue FormDataGet(JsRealm realm, WebFormData self, JsObject wrapper, string name) => Value(realm, self.Get(name));

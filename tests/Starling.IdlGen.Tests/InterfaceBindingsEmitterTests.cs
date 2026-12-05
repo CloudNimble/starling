@@ -280,6 +280,25 @@ public class InterfaceBindingsEmitterTests
         instance.Should().Contain("\"href\"").And.Contain("\"toString\"").And.NotContain("\"note\"");
     }
 
+    [TestMethod]
+    public void An_anonymous_indexed_getter_binds_only_through_a_named_exotic_member()
+    {
+        const string idl = "interface Items { readonly attribute unsigned long length; getter Marker (unsigned long index); }; interface Marker {};";
+        var model = IdlMerger.Merge([IdlParser.Parse(idl)]);
+        var group = Labels with
+        {
+            Interfaces = [new("Items", "ItemsImpl"), new("Marker", "MarkerImpl")],
+            Exotics = [new("Items", "ItemsImpl") { IndexedGetter = "ItemAt" }],
+        };
+        string code = new InterfaceBindingsEmitter(model, new(Shared, [group]), group).Emit(out _);
+        code.Should().Contain("(uint)index < (uint)self.Length ? IdlInterfaces.Wrap(realm, self.ItemAt(index)) : JsValue.Null");
+        code.Should().Contain("IdlInterfaces.ArrayValuesIterator(realm, prototype);");
+
+        var unnamed = group with { Exotics = [new("Items", "ItemsImpl")] };
+        var act = () => new InterfaceBindingsEmitter(model, new(Shared, [unnamed]), unnamed).Emit(out _);
+        act.Should().Throw<InvalidOperationException>();
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

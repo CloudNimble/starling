@@ -36,6 +36,11 @@ internal static partial class WebDataBindings
             var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "slice");
             return BlobSlice(realm, self, args);
         });
+        IdlInterfaces.Operation(realm, prototype, "stream", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "stream");
+            return BlobStream(realm, self, thisValue.AsObject);
+        });
         IdlInterfaces.PromiseOperation(realm, prototype, "text", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "text");
@@ -45,6 +50,11 @@ internal static partial class WebDataBindings
         {
             var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "arrayBuffer");
             return JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, self.ArrayBuffer().Span));
+        });
+        IdlInterfaces.PromiseOperation(realm, prototype, "bytes", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Starling.Net.WebBlob>(realm, thisValue, "Blob", "bytes");
+            return BlobBytes(realm, self, thisValue.AsObject);
         });
     }
 
@@ -137,6 +147,10 @@ internal static partial class WebDataBindings
     }
 
     private static partial JsValue BlobSlice(JsRealm realm, Starling.Net.WebBlob self, JsValue[] args);
+
+    private static partial JsValue BlobStream(JsRealm realm, Starling.Net.WebBlob self, JsObject wrapper);
+
+    private static partial JsValue BlobBytes(JsRealm realm, Starling.Net.WebBlob self, JsObject wrapper);
 
     private static partial Func<Starling.Net.WebBlob> ConstructBlob(JsRealm realm, JsValue[] args);
 

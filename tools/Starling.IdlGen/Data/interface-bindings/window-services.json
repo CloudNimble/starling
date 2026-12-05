@@ -38,7 +38,7 @@
     "MediaQueryList.addListener", "MediaQueryList.removeListener", "MediaQueryListEvent.constructor"
   ],
   "notImplemented": [
-    "Navigator.clipboard", "Navigator.preferences", "Navigator.storage", "Navigator.locks",
+    "Navigator.preferences", "Navigator.storage", "Navigator.locks",
     "Navigator.registerProtocolHandler", "Navigator.unregisterProtocolHandler", "Navigator.oscpu", "Navigator.taintEnabled",
     "VisualViewport.onresize", "VisualViewport.onscroll", "VisualViewport.onscrollend", "MediaQueryList.onchange"
   ]

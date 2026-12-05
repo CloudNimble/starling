@@ -72,6 +72,26 @@ internal sealed class SessionPage : IDisposable
 
     public void Run(string source) => Session.RunClassicScript(source, "https://example.test/app/test.js");
 
+    /// <summary>Pumps, waiting on real time while the session is idle, until
+    /// the log has <paramref name="count"/> entries. Network results arrive
+    /// from the thread pool.</summary>
+    public async Task PumpUntilLogged(int count, int timeoutMs = 10_000)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (Log.Length < count)
+        {
+            if (clock.ElapsedMilliseconds > timeoutMs)
+            {
+                throw new TimeoutException($"Log: {string.Join(" | ", Log)}. Errors: {string.Join(" | ", Errors)}");
+            }
+
+            if (!Session.PumpOnce())
+            {
+                await Task.Delay(5);
+            }
+        }
+    }
+
     /// <summary>Pump until the session reports idle.</summary>
     public void PumpUntilIdle()
     {
