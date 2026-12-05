@@ -139,7 +139,8 @@ internal sealed class StarlingScriptSession : IScriptSession
         // external scripts to it.
         _dynamicRunner = new StarlingDynamicScriptRunner(
             _loggerFactory, _runtime, _baseUrl,
-            (url, cors, token) => _fetcher(url, cors, token));
+            (url, cors, token) => _fetcher(url, cors, token),
+            RunModuleScriptAsync);
         ScriptSrcHook.Register(_runtime.Realm, _dynamicRunner.OnSrcSet);
 
         // HTML §8.1.5.2: a module script's descendants are fetched in cors mode.
@@ -600,7 +601,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     /// runnable classic script. Data blocks (<c>application/ld+json</c> and
     /// friends, which React apps inject for structured data) and module
     /// scripts must NOT be fed to the classic parser.</summary>
-    private static bool IsClassicJavascriptType(Element script)
+    internal static bool IsClassicJavascriptType(Element script)
     {
         var type = script.GetAttribute("type");
         if (string.IsNullOrWhiteSpace(type))
@@ -640,7 +641,13 @@ internal sealed class StarlingScriptSession : IScriptSession
             return;
         }
 
-        // Data blocks (ld+json etc.) and non-classic types never run here.
+        if (IsModuleType(script))
+        {
+            _dynamicRunner.EnqueueInjectedModule(script);
+            return;
+        }
+
+        // Data blocks (ld+json etc.) and other types never run.
         if (!IsClassicJavascriptType(script))
         {
             return;
@@ -681,6 +688,12 @@ internal sealed class StarlingScriptSession : IScriptSession
             StarlingTelemetry.Counter("engine.script.failed", 1);
             StarlingScriptSessionLog.InjectedScriptError(_log, ex, label);
         }
+    }
+
+    internal static bool IsModuleType(Element script)
+    {
+        var type = script.GetAttribute("type");
+        return type is not null && type.AsSpan().Trim().Equals("module", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsImportMapType(Element script)

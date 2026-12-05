@@ -274,7 +274,7 @@ public sealed class LocalFileSubresourceTests
         server.Page("/page", $$"""
             <p id=out>waiting</p>
             <script src="{{other}}/classic.js"></script>
-            <script type=module src="{{other}}/closed.mjs"></script>
+            <script type=module src="{{other}}/closed.mjs" onerror="window.ran = (window.ran || '') + 'closed:error '"></script>
             <script type=module src="{{other}}/open.mjs"></script>
             <script>
               window.onload = function () {
@@ -287,7 +287,7 @@ public sealed class LocalFileSubresourceTests
         await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
         (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
 
-        (await SettleAsync(session)).Should().Be("classic open import:rejected");
+        (await SettleAsync(session)).Should().Be("classic closed:error open import:rejected");
     }
 
     [SpecFact]

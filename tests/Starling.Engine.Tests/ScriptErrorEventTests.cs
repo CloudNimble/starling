@@ -158,4 +158,63 @@ public sealed class ScriptErrorEventTests
 
         text.Should().Be("threw load");
     }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#fetch-a-module-script-tree", "8.1.4.2")]
+    public async Task An_inserted_module_fires_error_when_its_graph_cannot_be_fetched_and_load_when_it_runs()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/ok.mjs", () => ImageRouteServer.Response(200, "text/javascript", "window.okRan = 'ran';"u8.ToArray()));
+        server.Raw("/dep.mjs", () => ImageRouteServer.Response(200, "text/javascript", "import './gone.mjs'; window.depRan = 'ran';"u8.ToArray()));
+        var text = await RunAsync(server, $$"""
+            <script>
+              var results = [];
+              function add(e) {
+                results.push(e);
+                if (results.length === 5) {
+                  document.getElementById('out').textContent = results.sort().join(' ') + ' ' + window.okRan + ' ' + window.depRan;
+                }
+              }
+              function insert(name, src, text) {
+                var s = document.createElement('script');
+                s.type = 'module';
+                if (src) { s.src = src; } else { s.textContent = text; }
+                s.onload = function () { add(name + ':load'); };
+                s.onerror = function () { add(name + ':error'); };
+                document.head.appendChild(s);
+              }
+              window.onload = function () {
+                insert('missing', '/missing.mjs');
+                insert('dep', '/dep.mjs');
+                insert('cors', '{{CrossOrigin(server)}}/ok.mjs');
+                insert('inline', null, "import '/gone.mjs';");
+                insert('ok', '/ok.mjs');
+              };
+            </script>
+            """);
+
+        text.Should().Be("cors:error dep:error inline:error missing:error ok:load ran undefined");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#already-started", "4.12.1.1")]
+    public async Task A_module_inserted_while_parsing_runs_once_and_fires_load_once()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/count.mjs", () => ImageRouteServer.Response(200, "text/javascript", "window.runs = (window.runs || 0) + 1;"u8.ToArray()));
+        var text = await RunAsync(server, """
+            <script>
+              var s = document.createElement('script');
+              s.type = 'module';
+              s.src = '/count.mjs';
+              s.onload = function () { ev('load'); };
+              document.head.appendChild(s);
+              window.onload = function () {
+                setTimeout(function () { document.getElementById('out').textContent = events.join(' ') + ' ' + window.runs; }, 50);
+              };
+            </script>
+            """);
+
+        text.Should().Be("load 1");
+    }
 }

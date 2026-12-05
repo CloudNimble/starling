@@ -140,7 +140,9 @@ internal sealed class ScriptFetcher : IDisposable
         foreach (var script in document.GetElementsByTagName("script"))
         {
             ct.ThrowIfCancellationRequested();
-            if (_loadedElements.Contains(script))
+            // A started script belongs to whoever started it, such as the
+            // session's runner for a script that script inserted.
+            if (_loadedElements.Contains(script) || script.ScriptAlreadyStarted)
             {
                 continue;
             }
