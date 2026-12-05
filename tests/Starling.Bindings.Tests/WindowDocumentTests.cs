@@ -679,7 +679,8 @@ public sealed class WindowDocumentTests
     [DataRow("http://app.localhost/", "http://app.localhost", true)]
     [DataRow("http://127.example.com/", "http://127.example.com", false)]
     [DataRow("about:blank", "null", true)]
-    [DataRow("data:text/html,x", "null", true)]
+    [DataRow("file:///tmp/page.html", "null", true)]
+    [DataRow("data:text/html,x", "null", false)]
     public void Window_origin_serializes_the_document_origin_and_isSecureContext_follows_its_url(string url, string origin, bool secure)
     {
         var (runtime, _) = BuildEnv(url);

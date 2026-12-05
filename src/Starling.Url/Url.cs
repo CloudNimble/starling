@@ -29,6 +29,16 @@ public sealed record Url(
     public bool IsData => Scheme.Equals("data", StringComparison.OrdinalIgnoreCase);
     public bool IsBlob => Scheme.Equals("blob", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>[Secure Contexts §3.2] Whether a document or worker at this URL
+    /// can be a secure context. <c>file:</c> counts as trustworthy here because
+    /// Starling gives file URLs an opaque origin, which §3.1 would reject.</summary>
+    public bool IsPotentiallyTrustworthy => Scheme switch
+    {
+        "about" => Path is "blank" or "srcdoc",
+        "data" or "file" => true,
+        _ => Origin.Of(this).IsPotentiallyTrustworthy,
+    };
+
     /// <summary>True if Scheme is one of <c>http</c>, <c>https</c>,
     /// <c>ws</c>, <c>wss</c>, <c>ftp</c>, <c>file</c> — the "special schemes"
     /// from §3.1 with built-in default port + authority rules.</summary>

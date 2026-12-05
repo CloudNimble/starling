@@ -27,6 +27,9 @@ public sealed class WindowSurfaceTests
 {
     private const string UpdateVariable = "STARLING_UPDATE_SURFACE";
 
+    // The baseline measures a secure context, so it keeps every [SecureContext] entry.
+    private const string SecureUrl = "https://example.test/";
+
     [TestMethod]
     public void Exposed_surface_matches_the_baseline()
     {
@@ -37,7 +40,7 @@ public sealed class WindowSurfaceTests
             .OrderBy(p => p, StringComparer.Ordinal)
             .Select(p => IdlParser.Parse(File.ReadAllText(p))));
 
-        string actual = Describe(surface, Probe(surface));
+        string actual = Describe(surface, Probe(surface, SecureUrl));
 
         if (Environment.GetEnvironmentVariable(UpdateVariable) == "1")
         {
@@ -62,6 +65,34 @@ public sealed class WindowSurfaceTests
             "tests/Starling.BindingSurface.Tests and commit the baseline.");
     }
 
+    // Web IDL §3.3.19 [SecureContext]: a non-secure page has the secure page's
+    // surface less every interface and member the IDL marks secure-only. The
+    // marks come from the IDL, directly or through a partial or a mixin.
+    [TestMethod]
+    [DataRow("http://example.test/", false)]
+    [DataRow("data:text/html,x", false)]
+    [DataRow(SecureUrl, true)]
+    [DataRow("http://localhost:8080/", true)]
+    [DataRow("http://127.0.0.1:8088/", true)]
+    [DataRow("file:///tmp/surface.html", true)]
+    public void Secure_only_surface_exists_only_in_a_secure_context(string url, bool secure)
+    {
+        var surface = WindowSurface.Build(Directory.EnumerateFiles(Path.Combine(FindRepoRoot(), "testdata", "webref", "idl"), "*.idl")
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .Select(p => IdlParser.Parse(File.ReadAllText(p))));
+        var secureOnly = surface.SelectMany(o => o.Members
+                .Where(m => o.SecureContext || m.SecureContext)
+                .Select(m => Entry(o, m))
+                .Concat(o.SecureContext ? new[] { o.Name } : []))
+            .ToHashSet(StringComparer.Ordinal);
+        var securePage = Entries(Describe(surface, Probe(surface, SecureUrl)));
+
+        var page = Entries(Describe(surface, Probe(surface, url)));
+
+        securePage.Intersect(secureOnly).Should().NotBeEmpty("the secure page exposes secure-only surface to remove");
+        page.Should().BeEquivalentTo(secure ? securePage : securePage.Except(secureOnly));
+    }
+
     // Web IDL §3.7.3 places a member on the prototype of the interface that declares
     // it. A member found only through an ancestor prototype is absent from the
     // baseline like any missing member, so this test names it separately.
@@ -73,7 +104,7 @@ public sealed class WindowSurfaceTests
             .OrderBy(p => p, StringComparer.Ordinal)
             .Select(p => IdlParser.Parse(File.ReadAllText(p))));
 
-        string line = RunProbe(surface, InheritedOnlyScript);
+        string line = RunProbe(surface, InheritedOnlyScript, SecureUrl);
 
         line.Should().BeEmpty("each listed member must be an own property of its interface prototype");
     }
@@ -102,22 +133,22 @@ public sealed class WindowSurfaceTests
 
     // One row for each surface object, in order: the first character says whether
     // the object exists, and each later character says whether that member exists.
-    private static string[] Probe(IReadOnlyList<SurfaceObject> surface)
+    private static string[] Probe(IReadOnlyList<SurfaceObject> surface, string url)
     {
-        string[] rows = RunProbe(surface, ProbeScript).Split(',');
+        string[] rows = RunProbe(surface, ProbeScript, url).Split(',');
         rows.Should().HaveCount(surface.Count);
         return rows;
     }
 
-    private static string RunProbe(IReadOnlyList<SurfaceObject> surface, string script)
+    private static string RunProbe(IReadOnlyList<SurfaceObject> surface, string script, string url)
     {
         var doc = HtmlParser.Parse("<!doctype html><html><head><title>surface</title></head><body></body></html>");
         using var http = new StarlingHttpClient();
-        var options = new ScriptSessionOptions(doc, UrlParser.Parse("https://example.test/").Value,
+        var options = new ScriptSessionOptions(doc, UrlParser.Parse(url).Value,
             (_, _, _) => Task.FromResult<string?>(null), http, null, NullLoggerFactory.Instance)
         {
             CanvasHost = null,
-            WindowState = WindowState.Create("https://example.test/"),
+            WindowState = WindowState.Create(url),
             DevicePixelRatio = 1,
             ViewportWidth = 1280,
             ViewportHeight = 720,
@@ -205,12 +236,7 @@ public sealed class WindowSurfaceTests
                 if (rows[i][j + 1] == '1')
                 {
                     members++;
-                    entries.Add(o.Members[j].Placement switch
-                    {
-                        SurfacePlacement.InterfaceObject => $"{o.Name}.{o.Members[j].Name}",
-                        SurfacePlacement.Instance => $"{o.Name}#{o.Members[j].Name}",
-                        _ => $"{o.Name}.prototype.{o.Members[j].Name}",
-                    });
+                    entries.Add(Entry(o, o.Members[j]));
                 }
             }
         }
@@ -230,6 +256,13 @@ public sealed class WindowSurfaceTests
 
         return text.ToString();
     }
+
+    private static string Entry(SurfaceObject o, Starling.IdlGen.Surface.SurfaceMember member) => member.Placement switch
+    {
+        SurfacePlacement.InterfaceObject => $"{o.Name}.{member.Name}",
+        SurfacePlacement.Instance => $"{o.Name}#{member.Name}",
+        _ => $"{o.Name}.prototype.{member.Name}",
+    };
 
     private static HashSet<string> Entries(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries)

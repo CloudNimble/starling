@@ -21,26 +21,38 @@ internal static partial class WebCryptoBindings
         }
 
         InstallCrypto(realm);
-        InstallSubtleCrypto(realm);
-        InstallCryptoKey(realm);
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallSubtleCrypto(realm);
+        }
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            InstallCryptoKey(realm);
+        }
     }
 
     private static void InstallCrypto(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<WindowCrypto>(realm, "Crypto", null);
-        IdlInterfaces.Getter(realm, prototype, "subtle", thisValue =>
-            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowCrypto>(realm, thisValue, "Crypto", "subtle").Subtle));
+        if (IdlInterfaces.IsSecureContext(realm))
+        {
+            IdlInterfaces.Getter(realm, prototype, "subtle", thisValue =>
+                IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowCrypto>(realm, thisValue, "Crypto", "subtle").Subtle));
+        }
         IdlInterfaces.Operation(realm, prototype, "getRandomValues", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<WindowCrypto>(realm, thisValue, "Crypto", "getRandomValues");
             IdlMarshal.RequireArguments(realm, args, 1, "Crypto", "getRandomValues");
             return CryptoGetRandomValues(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "randomUUID", 0, (thisValue, args) =>
+        if (IdlInterfaces.IsSecureContext(realm))
         {
-            var self = IdlMarshal.Receiver<WindowCrypto>(realm, thisValue, "Crypto", "randomUUID");
-            return IdlMarshal.WrapString(self.RandomUUID());
-        });
+            IdlInterfaces.Operation(realm, prototype, "randomUUID", 0, (thisValue, args) =>
+            {
+                var self = IdlMarshal.Receiver<WindowCrypto>(realm, thisValue, "Crypto", "randomUUID");
+                return IdlMarshal.WrapString(self.RandomUUID());
+            });
+        }
     }
 
     private static void InstallSubtleCrypto(JsRealm realm)
