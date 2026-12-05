@@ -52,7 +52,7 @@ Keep `repros/blazor-interactive-server` as the acceptance harness (or run the co
 
 Do not add Playwright. Do not add Chromium.
 
-Issue on upstream (fill in number after create): see `voltern-org/starling` issues titled around Blazor Interactive Server / TypeTextAsync.
+Upstream issue: https://github.com/voltern-org/starling/issues/326
 
 ## Deliverable from this agent
 
