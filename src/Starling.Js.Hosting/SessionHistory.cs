@@ -119,11 +119,14 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     public SessionHistory History { get; } = history;
     public string StorageUrl { get; private init; } = history.Reload();
 
+    /// <summary>True for the window of a child navigable, such as an iframe.</summary>
+    public bool IsNested { get; private init; }
+
     public WindowState ForFrame(string url)
     {
         var history = new SessionHistory();
         history.Navigate(url);
-        return new(LocalStorage, SessionStorage, history) { StorageUrl = url == "about:blank" ? StorageUrl : url };
+        return new(LocalStorage, SessionStorage, history) { StorageUrl = url == "about:blank" ? StorageUrl : url, IsNested = true };
     }
 
     public static WindowState Create(string url)

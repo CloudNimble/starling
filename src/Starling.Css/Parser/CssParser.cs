@@ -58,6 +58,10 @@ public sealed class CssParser
     {
         var declarations = new List<CssDeclaration>();
         var nestedRules = new List<CssRule>();
+
+        // CSS Syntax 3 §5.5.4: declarations that follow a nested rule form a
+        // nested declarations rule in place, so they keep their source order.
+        List<CssDeclaration>? trailing = null;
         while (!IsEnd && Current.Type != CssTokenType.RightBrace)
         {
             SkipWhitespaceAndSemicolons();
@@ -69,14 +73,16 @@ public sealed class CssParser
             if (allowNesting && Current.Type == CssTokenType.AtKeyword)
             {
                 // Nested at-rule inside a style rule.
+                FlushTrailing();
                 nestedRules.Add(ConsumeAtRule(RuleContext.StyleRuleBlock));
+                trailing = [];
                 continue;
             }
 
             if (Current.Type == CssTokenType.Ident && PeekNonWhitespace(1).Type == CssTokenType.Colon &&
                 !LooksLikeNestedRuleStart())
             {
-                declarations.Add(ConsumeDeclaration());
+                (trailing ?? declarations).Add(ConsumeDeclaration());
                 continue;
             }
 
@@ -84,7 +90,9 @@ public sealed class CssParser
             {
                 if (ConsumeQualifiedRule(insideBlock: true) is { } nestedRule)
                 {
+                    FlushTrailing();
                     nestedRules.Add(nestedRule);
+                    trailing = [];
                 }
 
                 continue;
@@ -93,7 +101,17 @@ public sealed class CssParser
             ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
         }
 
+        FlushTrailing();
         return (declarations, nestedRules);
+
+        void FlushTrailing()
+        {
+            if (trailing is { Count: > 0 })
+            {
+                nestedRules.Add(NestedDeclarationsRule(trailing));
+                trailing = [];
+            }
+        }
     }
 
     // A nested style rule's prelude can be a `&`-prefixed selector, a combinator, an ident type selector,
@@ -182,12 +200,12 @@ public sealed class CssParser
         if (Current.Type == CssTokenType.Semicolon)
         {
             _position++;
-            return new AtRule(name, prelude, [], []);
+            return new AtRule(name, prelude, [], []) { HasBlock = false };
         }
 
         if (Current.Type != CssTokenType.LeftBrace)
         {
-            return new AtRule(name, prelude, [], []);
+            return new AtRule(name, prelude, [], []) { HasBlock = false };
         }
 
         _position++;
@@ -203,7 +221,15 @@ public sealed class CssParser
         {
             var declarations = ParseDeclarationList();
             ConsumeIf(CssTokenType.RightBrace);
-            return new AtRule(name, prelude, [], declarations);
+            return new AtRule(name, prelude, [], declarations) { HasBlock = true };
+        }
+
+        // CSS Paged Media 3 §3: an @page body holds descriptors and margin rules.
+        if (name.Equals("page", StringComparison.OrdinalIgnoreCase) && context != RuleContext.StyleRuleBlock)
+        {
+            var (descriptors, marginRules) = ParsePageBody();
+            ConsumeIf(CssTokenType.RightBrace);
+            return new AtRule(name, prelude, marginRules, descriptors) { HasBlock = true };
         }
 
         // CSS Nesting 1: when an at-rule (media/supports/layer) appears inside a style rule,
@@ -216,17 +242,60 @@ public sealed class CssParser
             var combined = new List<CssRule>();
             if (decls.Count > 0)
             {
-                combined.Add(SyntheticAmpersandRule(decls));
+                combined.Add(NestedDeclarationsRule(decls));
             }
 
             combined.AddRange(nested);
             ConsumeIf(CssTokenType.RightBrace);
-            return new AtRule(name, prelude, combined, []);
+            return new AtRule(name, prelude, combined, []) { HasBlock = true };
         }
 
         var rules = ConsumeRuleList(topLevel: false);
         ConsumeIf(CssTokenType.RightBrace);
-        return new AtRule(name, prelude, rules, []);
+        return new AtRule(name, prelude, rules, []) { HasBlock = true };
+    }
+
+    private (IReadOnlyList<CssDeclaration> Descriptors, IReadOnlyList<CssRule> MarginRules) ParsePageBody()
+    {
+        var descriptors = new List<CssDeclaration>();
+        var marginRules = new List<CssRule>();
+        while (!IsEnd && Current.Type != CssTokenType.RightBrace)
+        {
+            SkipWhitespaceAndSemicolons();
+            if (Current.Type is CssTokenType.Eof or CssTokenType.RightBrace)
+            {
+                break;
+            }
+
+            if (Current.Type == CssTokenType.AtKeyword)
+            {
+                var marginName = Current.Value;
+                _position++;
+                var marginPrelude = ConsumeComponentValuesUntil(preserveWhitespace: false, CssTokenType.Semicolon, CssTokenType.LeftBrace, CssTokenType.RightBrace);
+                if (Current.Type != CssTokenType.LeftBrace)
+                {
+                    ConsumeIf(CssTokenType.Semicolon);
+                    marginRules.Add(new AtRule(marginName, marginPrelude, [], []) { HasBlock = false });
+                    continue;
+                }
+
+                _position++;
+                var marginDescriptors = ParseDeclarationList();
+                ConsumeIf(CssTokenType.RightBrace);
+                marginRules.Add(new AtRule(marginName, marginPrelude, [], marginDescriptors) { HasBlock = true });
+                continue;
+            }
+
+            if (Current.Type == CssTokenType.Ident && PeekNonWhitespace(1).Type == CssTokenType.Colon)
+            {
+                descriptors.Add(ConsumeDeclaration());
+                continue;
+            }
+
+            ConsumeUntil(CssTokenType.Semicolon, CssTokenType.RightBrace);
+        }
+
+        return (descriptors, marginRules);
     }
 
     private static bool IsConditionalAtRule(string name)
@@ -234,13 +303,13 @@ public sealed class CssParser
         || name.Equals("supports", StringComparison.OrdinalIgnoreCase)
         || name.Equals("layer", StringComparison.OrdinalIgnoreCase);
 
-    private static StyleRule SyntheticAmpersandRule(IReadOnlyList<CssDeclaration> declarations)
+    private static StyleRule NestedDeclarationsRule(IReadOnlyList<CssDeclaration> declarations)
     {
         var prelude = new List<CssComponentValue>
         {
             new CssTokenValue(new CssToken(CssTokenType.Delim, Delimiter: '&')),
         };
-        return new StyleRule(prelude, declarations, null);
+        return new StyleRule(prelude, declarations, null) { IsNestedDeclarations = true };
     }
 
     /// <summary>Returns null when a rule inside a block has no <c>{}</c> body, which
@@ -254,13 +323,13 @@ public sealed class CssParser
             : ConsumeComponentValuesUntil(preserveWhitespace: true, CssTokenType.LeftBrace, CssTokenType.Eof);
         if (Current.Type != CssTokenType.LeftBrace)
         {
-            return insideBlock ? null : new StyleRule(prelude, [], null);
+            return insideBlock ? null : new StyleRule(prelude, [], null) { IsNestedDeclarations = false };
         }
 
         _position++;
         var (declarations, nested) = ParseDeclarationsAndNested(allowNesting: true);
         ConsumeIf(CssTokenType.RightBrace);
-        return new StyleRule(prelude, declarations, nested.Count == 0 ? null : nested);
+        return new StyleRule(prelude, declarations, nested.Count == 0 ? null : nested) { IsNestedDeclarations = false };
     }
 
     private CssDeclaration ConsumeDeclaration()

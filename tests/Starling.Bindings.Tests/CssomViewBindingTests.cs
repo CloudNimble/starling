@@ -353,6 +353,23 @@ public sealed class CssomViewBindingTests
         function byId(id) { return document.getElementById(id); }
         """;
 
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-getclientrects", section: "6")]
+    [SpecFact]
+    public void Element_and_Range_geometry_returns_DOMRect_and_DOMRectList_objects()
+    {
+        var (rt, _) = NewRangeGeometrySession();
+        Eval(rt, RectText + """
+            var n = byId('n');
+            var box = n.getBoundingClientRect(), list = n.getClientRects();
+            var r = document.createRange();
+            r.selectNode(n);
+            var rangeList = r.getClientRects(), rangeBox = r.getBoundingClientRect();
+            result = [box instanceof DOMRect, rect(box), list instanceof DOMRectList, list.length, list[0] === list.item(0),
+                list[0] instanceof DOMRect, rect(list[0]), list.item(1), rangeList instanceof DOMRectList, rects(rangeList),
+                rangeBox instanceof DOMRect, rect(rangeBox), box !== n.getBoundingClientRect()].join('|');
+            """).AsString.Should().Be("true|50,60,10,10|true|1|true|true|50,60,10,10||true|50,60,10,10|true|50,60,10,10|true");
+    }
+
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-range-getclientrects", section: "9")]
     [SpecFact]
     public void Range_getClientRects_lists_selected_elements_without_selected_parents_and_selected_text_in_order()

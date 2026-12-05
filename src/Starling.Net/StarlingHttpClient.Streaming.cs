@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using Starling.Common;
+using Starling.Net.Http;
+using Starling.Net.Tls;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Net;
+
+public sealed partial class StarlingHttpClient
+{
+    private readonly ConcurrentDictionary<WebSocketConnection, byte> _webSockets = new();
+
+    /// <summary>
+    /// Opens a WebSocket connection with the browser policy of
+    /// <see cref="SendAsync"/>: certificates chain to the bundled roots, the jar
+    /// supplies and stores cookies, and the request carries this client's
+    /// User-Agent and the given <c>Origin</c>. Redirects fail the handshake.
+    /// Disposing this client aborts every connection it opened.
+    /// </summary>
+    /// <remarks><paramref name="url"/> is a <c>ws</c> or <c>wss</c> URL.
+    /// <paramref name="origin"/> is the ASCII serialization of the document's
+    /// origin, which is <c>null</c> for an opaque origin.</remarks>
+    public async Task<Result<WebSocketConnection, NetworkError>> ConnectWebSocketAsync(
+        StarlingUrl url, IReadOnlyList<string> protocols, string origin, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+        ArgumentNullException.ThrowIfNull(protocols);
+        ArgumentNullException.ThrowIfNull(origin);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var secure = url.Scheme == "wss";
+        if (!secure && url.Scheme != "ws")
+        {
+            return Result<WebSocketConnection, NetworkError>.Err(NetworkError.UnsupportedScheme);
+        }
+
+        if (string.IsNullOrEmpty(url.Host))
+        {
+            return Result<WebSocketConnection, NetworkError>.Err(NetworkError.BadUrl);
+        }
+
+        // Cookies and their scope are those of the equivalent HTTP request.
+        var httpUrl = url with { Scheme = secure ? "https" : "http" };
+        var host = url.Host;
+        var socket = new ClientWebSocket();
+        var options = socket.Options;
+        options.CollectHttpResponseDetails = true;
+        options.SetRequestHeader("User-Agent", _options.UserAgent);
+        options.SetRequestHeader("Origin", origin);
+        if (_options.CookieJar is { } jar && jar.BuildCookieHeader(httpUrl) is { Length: > 0 } cookie)
+        {
+            options.SetRequestHeader("Cookie", cookie);
+        }
+
+        foreach (var protocol in protocols)
+        {
+            options.AddSubProtocol(protocol);
+        }
+
+        if (secure)
+        {
+            RootCertificates.PreloadSystemTrust();
+            options.RemoteCertificateValidationCallback = (_, cert, chain, _) => SecureConnector.Verify(host, cert, chain);
+        }
+
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        connectCts.CancelAfter(_options.RequestTimeout);
+        var connection = new WebSocketConnection(socket, this);
+        _webSockets.TryAdd(connection, 0);
+        try
+        {
+            await socket.ConnectAsync(new Uri(url.ToString()), connectCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or HttpRequestException)
+        {
+            StoreHandshakeCookies(socket, httpUrl);
+            connection.Dispose();
+            if (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ct);
+            }
+
+            var error = ex switch
+            {
+                OperationCanceledException => NetworkError.RequestTimeout,
+                { InnerException: HttpRequestException inner } => MapException(inner),
+                HttpRequestException direct => MapException(direct),
+                _ => NetworkError.ProtocolError,
+            };
+            RecordError(error);
+            return Result<WebSocketConnection, NetworkError>.Err(error);
+        }
+
+        StoreHandshakeCookies(socket, httpUrl);
+        if (_disposed)
+        {
+            connection.Dispose();
+            throw new ObjectDisposedException(nameof(StarlingHttpClient));
+        }
+
+        return Result<WebSocketConnection, NetworkError>.Ok(connection);
+    }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> and returns once the response headers
+    /// arrive, with the body left on the wire for the caller to read. The
+    /// request timeout covers only the wait for headers. Redirects are returned,
+    /// not followed. The caller disposes the response.
+    /// </summary>
+    /// <remarks>When <paramref name="includeCredentials"/> is false the jar
+    /// neither supplies cookies nor stores the response's cookies.</remarks>
+    public async Task<Result<HttpStreamResponse, NetworkError>> OpenStreamAsync(HttpRequest request, bool includeCredentials, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var url = request.Url;
+        if (!url.IsHttp && !url.IsHttps)
+        {
+            return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.UnsupportedScheme);
+        }
+
+        if (string.IsNullOrEmpty(url.Host))
+        {
+            return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.BadUrl);
+        }
+
+        if (url.IsHttps)
+        {
+            RootCertificates.PreloadSystemTrust();
+        }
+
+        if (!request.Headers.Contains("User-Agent"))
+        {
+            request.Headers.Set("User-Agent", _options.UserAgent);
+        }
+
+        if (includeCredentials)
+        {
+            ApplyRequestCookies(request, url);
+        }
+
+        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lifetime.CancelAfter(_options.RequestTimeout);
+        var message = BuildRequestMessage(request);
+        HttpResponseMessage? response = null;
+        try
+        {
+            response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, lifetime.Token).ConfigureAwait(false);
+            lifetime.CancelAfter(Timeout.InfiniteTimeSpan);
+            var body = await response.Content.ReadAsStreamAsync(lifetime.Token).ConfigureAwait(false);
+            var port = url.Port ?? url.DefaultPort ?? (url.IsHttps ? 443 : 80);
+            var head = BuildResponse(response, url, port, []);
+            if (includeCredentials)
+            {
+                StoreResponseCookies(head, url);
+            }
+            var result = new HttpStreamResponse(head.StatusCode, head.Headers, body, response, message, lifetime);
+            return Result<HttpStreamResponse, NetworkError>.Ok(result);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Release();
+            RecordError(NetworkError.RequestTimeout);
+            return Result<HttpStreamResponse, NetworkError>.Err(NetworkError.RequestTimeout);
+        }
+        catch (HttpRequestException ex)
+        {
+            Release();
+            var error = MapException(ex);
+            RecordError(error);
+            return Result<HttpStreamResponse, NetworkError>.Err(error);
+        }
+        catch
+        {
+            Release();
+            throw;
+        }
+
+        void Release()
+        {
+            response?.Dispose();
+            message.Dispose();
+            lifetime.Dispose();
+        }
+    }
+
+    internal void Forget(WebSocketConnection connection) => _webSockets.TryRemove(connection, out _);
+
+    private void AbortWebSockets()
+    {
+        foreach (var connection in _webSockets.Keys)
+        {
+            connection.Dispose();
+        }
+    }
+
+    private void StoreHandshakeCookies(ClientWebSocket socket, StarlingUrl httpUrl)
+    {
+        if (_options.CookieJar is not { } jar || socket.HttpResponseHeaders is not { } headers)
+        {
+            return;
+        }
+
+        foreach (var (name, values) in headers)
+        {
+            if (name.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+            {
+                jar.StoreFromHeaders(httpUrl, [.. values]);
+            }
+        }
+    }
+}
+
+/// <summary>An open WebSocket that a <see cref="StarlingHttpClient"/> tracks
+/// until it is disposed.</summary>
+public sealed class WebSocketConnection : IDisposable
+{
+    private readonly StarlingHttpClient _owner;
+    private int _disposed;
+
+    internal WebSocketConnection(ClientWebSocket socket, StarlingHttpClient owner)
+    {
+        Socket = socket;
+        _owner = owner;
+    }
+
+    /// <summary>The connected socket. Only one send and one receive may run at a time.</summary>
+    public ClientWebSocket Socket { get; }
+
+    /// <summary>The subprotocol the server selected, or the empty string.</summary>
+    public string Protocol => Socket.SubProtocol ?? "";
+
+    /// <summary>Aborts the socket if it is still open and stops tracking it.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _owner.Forget(this);
+        Socket.Abort();
+        Socket.Dispose();
+    }
+}
+
+/// <summary>A response whose body is still being received.</summary>
+public sealed class HttpStreamResponse : IAsyncDisposable
+{
+    private readonly HttpResponseMessage _response;
+    private readonly HttpRequestMessage _request;
+    private readonly CancellationTokenSource _lifetime;
+
+    internal HttpStreamResponse(int statusCode, HttpHeaders headers, Stream body, HttpResponseMessage response, HttpRequestMessage request, CancellationTokenSource lifetime)
+    {
+        StatusCode = statusCode;
+        Headers = headers;
+        Body = body;
+        _response = response;
+        _request = request;
+        _lifetime = lifetime;
+    }
+
+    public int StatusCode { get; }
+
+    public HttpHeaders Headers { get; }
+
+    /// <summary>The body as it arrives. Reads end at the end of the response.</summary>
+    public Stream Body { get; }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _lifetime.CancelAsync().ConfigureAwait(false);
+        await Body.DisposeAsync().ConfigureAwait(false);
+        _response.Dispose();
+        _request.Dispose();
+        _lifetime.Dispose();
+    }
+}
