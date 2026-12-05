@@ -239,11 +239,6 @@ public sealed partial class JsVm
         _log = log ?? NullLogger<JsVm>.Instance;
     }
 
-    /// <summary>Per-opcode dispatch counts for this VM. Indexed by
-    /// <see cref="Opcode"/> byte value. Incremented once per dispatched
-    /// instruction inside <see cref="Dispatch"/>.</summary>
-    public readonly long[] OpcodeCounts = new long[256];
-
     /// <summary>The realm this VM dispatches against.</summary>
     public JsRealm Realm => _runtime.Realm;
 
@@ -1041,7 +1036,6 @@ public sealed partial class JsVm
                 }
 
                 var op = (Opcode)code[ip++];
-                OpcodeCounts[(byte)op]++;
                 switch (op)
                 {
                     case Opcode.Halt:
