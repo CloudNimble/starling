@@ -54,6 +54,13 @@ public sealed class FrameOriginTests
             probe(function () { return w.closed + ':' + w.length; }),
             probe(function () { return typeof w.postMessage; }),
             probe(function () { return document.named.document.title; }),
+            probe(function () { return Object.create(w).document; }),
+            probe(function () { return Reflect.get(w, 'document'); }),
+            probe(function () { return Object.getOwnPropertyDescriptor(w, 'document'); }),
+            probe(function () { return w.__proto__; }),
+            probe(function () { return w[0]; }),
+            probe(function () { try { w.location = 'http://['; return 'no-error'; } catch (e) { return e.constructor === DOMException; } }),
+            probe(function () { w.location.replace('javascript:parent.document.title="ran"'); w.location = 'javascript:parent.document.title="ran"'; return document.title; }),
         ].join(','));
         """;
 
@@ -69,7 +76,8 @@ public sealed class FrameOriginTests
         await page.PumpUntilLogged(1);
 
         page.Log.Should().Equal(
-            "null,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,null,SecurityError,true,false:0,function,SecurityError");
+            "null,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,null,SecurityError,true,false:0,function,SecurityError,"
+            + "SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,no-error,parent-title");
         ChildResult(frame).Should().Be("SecurityError,SecurityError,null,SecurityError,SecurityError,SecurityError,null,-1,function");
     }
 

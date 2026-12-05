@@ -142,7 +142,7 @@ internal sealed class CrossOriginWindow : JsObject
         "window" or "self" or "frames" => JsValue.Object(this),
         "location" => JsValue.Object(Location()),
         "closed" => JsValue.Boolean(JsValue.ToBoolean(_target.GlobalObject.Get("closed"))),
-        "length" => _target.GlobalObject.Get("length"),
+        "length" => _target.GlobalObject.Get("length") is { IsNumber: true } length ? length : JsValue.Number(0),
         "top" => JsValue.Object(WindowProxies.For(_accessor, WindowProxies.TopOf(_target))),
         "parent" => JsValue.Object(WindowProxies.For(_accessor, WindowProxies.ParentOf(_target))),
         "opener" => JsValue.Null,
@@ -206,7 +206,7 @@ internal sealed class CrossOriginLocation : JsObject
     {
         "replace" => JsValue.Object(_replace ??= new JsNativeFunction(_accessor, "replace", 1, (_, args) =>
         {
-            Navigate("replace", args);
+            Navigate("replace", args.Length > 0 ? args[0] : JsValue.Undefined);
             return JsValue.Undefined;
         })),
         "then" => JsValue.Undefined,
@@ -222,9 +222,7 @@ internal sealed class CrossOriginLocation : JsObject
             throw Denied(name);
         }
 
-        var location = TargetLocation();
-        var setter = location.GetOwnPropertyDescriptor("href")?.Setter ?? throw Denied(name);
-        AbstractOperations.Call(_accessor.ActiveVm, JsValue.Object(setter), JsValue.Object(location), [value]);
+        Navigate("href", value);
     }
 
     public override void Set(JsSymbol symbol, JsValue value) => throw Denied(symbol.ToString());
@@ -262,13 +260,34 @@ internal sealed class CrossOriginLocation : JsObject
 
     public override IEnumerable<string> EnumerableKeys() => [];
 
-    private void Navigate(string method, JsValue[] args)
+    // Navigates the target window through its own Location. A javascript: URL
+    // would run script in the target, so HTML runs it only for a same-origin
+    // initiator. An error from the target is rethrown from the caller's realm,
+    // as the target's error objects would lead back to the target's global.
+    private void Navigate(string member, JsValue value)
     {
-        var location = TargetLocation();
-        var function = location.Get(method);
-        if (AbstractOperations.IsCallable(function))
+        var text = IdlMarshal.ToUsvString(_accessor, value);
+        if (Url.UrlParser.Parse(text) is { IsOk: true } parsed && parsed.Value.Scheme == "javascript")
         {
-            AbstractOperations.Call(_accessor.ActiveVm, function, JsValue.Object(location), args);
+            return;
+        }
+
+        var location = TargetLocation();
+        var function = member == "href"
+            ? location.GetOwnPropertyDescriptor("href")?.Setter is { } setter ? JsValue.Object(setter) : JsValue.Undefined
+            : location.Get(member);
+        if (!AbstractOperations.IsCallable(function))
+        {
+            return;
+        }
+
+        try
+        {
+            AbstractOperations.Call(_accessor.ActiveVm, function, JsValue.Object(location), [JsValue.String(text)]);
+        }
+        catch (JsThrow)
+        {
+            throw DomExceptionBinding.Throw(_accessor, "SyntaxError", $"'{text}' is not a valid URL.");
         }
     }
 

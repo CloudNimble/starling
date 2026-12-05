@@ -49,6 +49,30 @@ public sealed class PageSessionWindowHostTests
         (await session.SetDeviceScaleAsync(1)).Title.Should().Be("true false");
     }
 
+    // The database stores what localStorage held when it was created, so the
+    // reload reads "null" from it only if the first load's database survived.
+    [SpecFact]
+    [Spec("storage", "https://storage.spec.whatwg.org/#obtain-a-storage-key", "obtain a storage key")]
+    public async Task A_file_page_reads_its_storage_back_after_a_reload()
+    {
+        using var files = new Pages();
+        var url = files.Write("store.html", """
+            <script>
+            var before = localStorage.getItem('k');
+            localStorage.setItem('k', 'kept');
+            var request = indexedDB.open('db', 1);
+            request.onupgradeneeded = () => request.result.createObjectStore('s').put(String(before), 'k');
+            request.onsuccess = () => {
+              request.result.transaction('s').objectStore('s').get('k').onsuccess = e => { document.title = before + ',' + e.target.result; };
+            };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+
+        (await session.NavigateAsync(url)).Value.Title.Should().Be("null,null");
+        (await session.ReloadAsync()).Value.Title.Should().Be("kept,null");
+    }
+
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-location-interface", "ancestor origins list")]
     public async Task A_frame_lists_its_parent_origin_and_cannot_close_itself()
