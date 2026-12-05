@@ -248,6 +248,13 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
             ext.TryAdd(x.Name, x);
         }
 
+        // HTML §6.1: hidden reflects the attribute with a union type and the
+        // Hidden Until Found state.
+        if (iface == "HTMLElement" && attr.Name == "hidden")
+        {
+            return (DeclarativeKind.Reflected, "hidden attribute", "m.Hidden(\"hidden\", \"hidden\");");
+        }
+
         if (!ext.Keys.Any(k => k.StartsWith("Reflect", StringComparison.Ordinal)))
         {
             return (Code, "attribute", null);
@@ -255,6 +262,12 @@ public sealed class DeclarativeMembersEmitter(WebIdlModel model, IReadOnlyList<S
 
         string tags = string.Join(", ", ext.Keys.Where(k => k.StartsWith("Reflect", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         string detail = $"[{tags}] {TypeText(attr.Type)}";
+        // HTML §6.6.3: the tabIndex default depends on the element.
+        if (ext.ContainsKey("ReflectSetter") && isElement && attr.Name == "tabIndex" && attr.Type.Name == "long")
+        {
+            return (DeclarativeKind.Reflected, detail, "m.TabIndex(\"tabIndex\", \"tabindex\");");
+        }
+
         if (ext.ContainsKey("ReflectSetter"))
         {
             return (Code, detail + ": the getter needs code", null);

@@ -138,6 +138,74 @@ public sealed class DeclarativeMembersTests
     }
 
     [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-hidden", "6.1")]
+    public void Hidden_returns_until_found_or_presence_and_removes_the_attribute_for_falsy_values()
+    {
+        Eval("""
+            var div = document.createElement('div');
+            var got = [div.hidden];
+            div.setAttribute('hidden', 'UNTIL-found');
+            got.push(div.hidden);
+            div.setAttribute('hidden', 'yes');
+            got.push(div.hidden);
+            var removed = [false, '', null, 0, -0, NaN, undefined].map(function (v) {
+                div.setAttribute('hidden', '');
+                div.hidden = v;
+                return div.hasAttribute('hidden');
+            });
+            var written = [true, 'Until-Found', 'false', '0', 1, {}, { toString: function () { return 'until-found'; } }].map(function (v) {
+                div.removeAttribute('hidden');
+                div.hidden = v;
+                return '[' + div.getAttribute('hidden') + ']';
+            });
+            var threw = '';
+            try { div.hidden = Symbol('s'); } catch (e) { threw = e.name; }
+            result = [got.join(), removed.join(), written.join(), threw,
+                Object.hasOwn(HTMLElement.prototype, 'hidden'),
+                'hidden' in document.createElementNS('http://www.w3.org/2000/svg', 'g')].join('|');
+        """).AsString.Should().Be(
+            "false,until-found,true|false,false,false,false,false,false,false|"
+            + "[],[until-found],[],[],[],[],[until-found]|TypeError|true|false");
+    }
+
+    [TestMethod]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/interaction.html#dom-tabindex", "6.6.3")]
+    public void TabIndex_parses_the_attribute_and_defaults_by_element()
+    {
+        Eval("""
+            var defaults = ['a', 'area', 'button', 'frame', 'iframe', 'input', 'object', 'select', 'textarea',
+                'summary', 'div', 'span', 'details'].map(function (n) { return document.createElement(n).tabIndex; });
+            var details = document.createElement('details');
+            var first = document.createElement('summary');
+            var second = document.createElement('summary');
+            details.appendChild(document.createElement('p'));
+            details.appendChild(first);
+            details.appendChild(second);
+            var svg = 'http://www.w3.org/2000/svg';
+            var mathml = 'http://www.w3.org/1998/Math/MathML';
+            var foreign = [document.createElementNS(svg, 'a').tabIndex, document.createElementNS(svg, 'g').tabIndex,
+                document.createElementNS(svg, 'button').tabIndex, document.createElementNS(mathml, 'a').tabIndex,
+                document.createElementNS(mathml, 'math').tabIndex];
+            var div = document.createElement('div');
+            var parsed = [' 7x', '-2147483648', '2147483648', 'abc', ''].map(function (v) {
+                div.setAttribute('tabindex', v);
+                return div.tabIndex;
+            });
+            var button = document.createElement('button');
+            button.setAttribute('tabindex', 'abc');
+            var invalidButton = button.tabIndex;
+            div.tabIndex = 3.7;
+            var three = div.getAttribute('tabindex');
+            div.tabIndex = 2147483648;
+            result = [defaults.join(), first.tabIndex + ',' + second.tabIndex, foreign.join(), parsed.join(),
+                invalidButton, three, div.getAttribute('tabindex'),
+                Object.hasOwn(HTMLElement.prototype, 'tabIndex'), Object.hasOwn(SVGElement.prototype, 'tabIndex'),
+                Object.hasOwn(MathMLElement.prototype, 'tabIndex')].join('|');
+        """).AsString.Should().Be(
+            "0,0,0,0,0,0,0,0,0,-1,-1,-1,-1|0,-1|0,-1,-1,0,-1|7,-2147483648,-1,-1,-1|0|3|-2147483648|true|true|true");
+    }
+
+    [TestMethod]
     public void Url_attribute_resolves_against_the_document_base()
     {
         Eval("""

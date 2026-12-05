@@ -627,6 +627,7 @@ internal static class DeclarativeMembersGenerated
             m.Str("title", "title");
             m.Str("lang", "lang");
             m.Enumerated("dir", "dir", ["ltr", "rtl", "auto"], "", "", "");
+            m.Hidden("hidden", "hidden");
             m.Bool("inert", "inert");
             m.Str("accessKey", "accesskey");
             m.UnsignedLong("headingOffset", "headingoffset", 0, 0, 8);
@@ -733,6 +734,7 @@ internal static class DeclarativeMembersGenerated
             m.Enumerated("enterKeyHint", "enterkeyhint", ["enter", "done", "go", "next", "previous", "search", "send"], "", "", "");
             m.Enumerated("inputMode", "inputmode", ["none", "text", "tel", "url", "email", "numeric", "decimal", "search"], "", "", "");
             m.Bool("autofocus", "autofocus");
+            m.TabIndex("tabIndex", "tabindex");
         }
 
         if (m.Interface("HTMLEmbedElement"))
@@ -1378,6 +1380,7 @@ internal static class DeclarativeMembersGenerated
             m.Handler("selectstart", reflectWindow: false);
             m.Handler("selectionchange", reflectWindow: false);
             m.Bool("autofocus", "autofocus");
+            m.TabIndex("tabIndex", "tabindex");
         }
 
         if (m.Interface("MediaError"))
@@ -1589,6 +1592,7 @@ internal static class DeclarativeMembersGenerated
             m.Handler("selectstart", reflectWindow: false);
             m.Handler("selectionchange", reflectWindow: false);
             m.Bool("autofocus", "autofocus");
+            m.TabIndex("tabIndex", "tabindex");
         }
 
         if (m.Interface("SVGGradientElement"))

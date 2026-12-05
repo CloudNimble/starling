@@ -141,6 +141,32 @@ internal sealed class DeclarativeMembers(JsRealm realm, string? onlyInterface)
         Define(name, e => JsValue.Number(ReflectedAttributes.GetLong(e, attr, defaultValue)),
             (e, v) => Changed(e, attr, () => ReflectedAttributes.SetLong(e, attr, ToLong(v))));
 
+    public void TabIndex(string name, string attr) =>
+        Define(name, e => JsValue.Number(ReflectedAttributes.GetTabIndex(e)),
+            (e, v) => Changed(e, attr, () => ReflectedAttributes.SetLong(e, attr, ToLong(v))));
+
+    // (boolean or unrestricted double or DOMString)? hidden: a value that is not
+    // null, a boolean or a number converts to a string. False, 0, NaN, null and
+    // the empty string remove the attribute.
+    public void Hidden(string name, string attr) =>
+        Define(name,
+            e => ReflectedAttributes.IsHiddenUntilFound(e) ? JsValue.String("until-found") : JsValue.Boolean(e.HasAttribute(attr)),
+            (e, v) =>
+            {
+                string? value = v.IsNullish ? null
+                    : v.IsBoolean ? (v.AsBool ? "" : null)
+                    : v.IsNumber ? (v.AsNumber == 0 || double.IsNaN(v.AsNumber) ? null : "")
+                    : ToDomString(v) is { Length: > 0 } s ? (Ascii.EqualsIgnoreCase(s, "until-found") ? "until-found" : "") : null;
+                if (value is null)
+                {
+                    e.RemoveAttribute(attr);
+                }
+                else
+                {
+                    Write(e, attr, value);
+                }
+            });
+
     public void NonNegativeLong(string name, string attr, double defaultValue) =>
         Define(name, e => JsValue.Number(ReflectedAttributes.GetNonNegativeLong(e, attr, defaultValue)),
             (e, v) => Changed(e, attr, () => ReflectedAttributes.SetNonNegativeLong(e, attr, ToLong(v))));

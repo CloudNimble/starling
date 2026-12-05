@@ -68,7 +68,10 @@ how many members of the surface are in each group.
 - A `WindowEventHandlers` accessor on `body` or `frameset` uses the active
   document's Window. The [six Window-reflecting handlers](https://html.spec.whatwg.org/multipage/webappapis.html#window-reflecting-body-element-event-handler-set)
   on `HTMLElement.prototype` use the same rule for those two receivers only.
-- Not generated: attributes with `[ReflectSetter]`, enumerated attributes
+- `HTMLElement.hidden` and `tabIndex` have their own runtime calls. `hidden`
+  has a union type and the Hidden Until Found state. The `tabIndex` default
+  depends on the element.
+- Not generated: other attributes with `[ReflectSetter]`, enumerated attributes
   without data rows, and the four
   legacy touch handlers, which a user agent without touch input does not expose.
 

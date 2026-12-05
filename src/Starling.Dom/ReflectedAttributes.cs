@@ -13,6 +13,8 @@ namespace Starling.Dom;
 public static class ReflectedAttributes
 {
     private const double MaxLong = 2147483647;
+    private const string SvgNamespace = "http://www.w3.org/2000/svg";
+    private const string MathMLNamespace = "http://www.w3.org/1998/Math/MathML";
     private static readonly char[] AsciiWhitespace = [' ', '\t', '\n', '\f', '\r'];
 
     // Explicitly set attr-elements. An entry is a WeakReference<Element> for an
@@ -103,6 +105,43 @@ public static class ReflectedAttributes
 
         element.SetAttribute(attribute, FormatInteger(value >= 1 && value <= MaxLong ? value : defaultValue));
     }
+
+    // ---- tabIndex and hidden ---------------------------------------------------
+
+    /// <summary>HTML §6.6.3: the parsed <c>tabindex</c> attribute, else 0 for
+    /// elements that are focusable by default and -1 for the rest.</summary>
+    public static double GetTabIndex(Element element) =>
+        GetLong(element, "tabindex", IsDefaultFocusable(element) ? 0 : -1);
+
+    private static bool IsDefaultFocusable(Element element) => element.Namespace switch
+    {
+        Element.HtmlNamespace => element.LocalName is "a" or "area" or "button" or "frame" or "iframe" or "input"
+            or "object" or "select" or "textarea" || IsSummaryForParentDetails(element),
+        SvgNamespace or MathMLNamespace => element.LocalName == "a",
+        _ => false,
+    };
+
+    private static bool IsSummaryForParentDetails(Element element)
+    {
+        if (element.LocalName != "summary" || element.ParentElement is not { LocalName: "details", Namespace: Element.HtmlNamespace } details)
+        {
+            return false;
+        }
+
+        for (var child = details.FirstElementChild; child is not null; child = child.NextElementSibling)
+        {
+            if (child is { LocalName: "summary", Namespace: Element.HtmlNamespace })
+            {
+                return ReferenceEquals(child, element);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>HTML §6.1: whether the <c>hidden</c> attribute is in the Hidden Until Found state.</summary>
+    public static bool IsHiddenUntilFound(Element element) =>
+        element.GetAttribute("hidden") is { } value && Ascii.EqualsIgnoreCase(value, "until-found");
 
     // ---- double ---------------------------------------------------------------
 

@@ -3,7 +3,7 @@
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
 # objects: 155 of 492
-# members: 1676 of 4214
+# members: 1680 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -592,6 +592,7 @@ HTMLElement.prototype.dir
 HTMLElement.prototype.enterKeyHint
 HTMLElement.prototype.headingOffset
 HTMLElement.prototype.headingReset
+HTMLElement.prototype.hidden
 HTMLElement.prototype.inert
 HTMLElement.prototype.inputMode
 HTMLElement.prototype.lang
@@ -694,6 +695,7 @@ HTMLElement.prototype.onwebkitanimationiteration
 HTMLElement.prototype.onwebkitanimationstart
 HTMLElement.prototype.onwebkittransitionend
 HTMLElement.prototype.onwheel
+HTMLElement.prototype.tabIndex
 HTMLElement.prototype.title
 HTMLEmbedElement
 HTMLEmbedElement.prototype.align
@@ -1214,6 +1216,7 @@ MathMLElement.prototype.onwebkitanimationiteration
 MathMLElement.prototype.onwebkitanimationstart
 MathMLElement.prototype.onwebkittransitionend
 MathMLElement.prototype.onwheel
+MathMLElement.prototype.tabIndex
 MessageChannel
 MessageChannel.prototype.port1
 MessageChannel.prototype.port2
@@ -1514,6 +1517,7 @@ SVGElement.prototype.onwebkitanimationiteration
 SVGElement.prototype.onwebkitanimationstart
 SVGElement.prototype.onwebkittransitionend
 SVGElement.prototype.onwheel
+SVGElement.prototype.tabIndex
 Selection
 Selection.prototype.addRange
 Selection.prototype.anchorNode

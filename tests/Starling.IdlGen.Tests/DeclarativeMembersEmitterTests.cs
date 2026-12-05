@@ -14,7 +14,11 @@ public class DeclarativeMembersEmitterTests
         [Exposed=Window] interface EventTarget {};
         [Exposed=Window] interface Node : EventTarget { const unsigned short ELEMENT_NODE = 1; };
         [Exposed=Window] interface Element : Node { [Reflect] attribute DOMString id; };
-        [Exposed=Window] interface HTMLElement : Element { [Reflect] attribute DOMString title; };
+        [Exposed=Window] interface HTMLElement : Element {
+          [Reflect] attribute DOMString title;
+          attribute (boolean or unrestricted double or DOMString)? hidden;
+          [ReflectSetter] attribute long tabIndex;
+        };
         [Exposed=Window] interface HTMLMediaElement : HTMLElement {
           const unsigned short HAVE_NOTHING = 0;
           [ReflectURL] attribute USVString src;
@@ -110,6 +114,8 @@ public class DeclarativeMembersEmitterTests
         code.Should().Contain("m.NullableStr(\"ariaLabel\", \"aria-label\");");
         code.Should().Contain("m.ElementRef(\"ariaActiveDescendantElement\", \"aria-activedescendant\");");
         code.Should().Contain("m.ElementArray(\"ariaControlsElements\", \"aria-controls\");");
+        code.Should().Contain("m.Hidden(\"hidden\", \"hidden\");");
+        code.Should().Contain("m.TabIndex(\"tabIndex\", \"tabindex\");");
     }
 
     [TestMethod]
