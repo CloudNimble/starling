@@ -100,7 +100,10 @@ jobs:
       - name: Check the tool runs
         run: |
           dotnet tool install Starling --version $VERSION --tool-path "$RUNNER_TEMP/starling-tool" --add-source artifacts/packages
-          "$RUNNER_TEMP/starling-tool/starling" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/tool.png"
+          tool="$RUNNER_TEMP/starling-tool/starling"
+          # The Windows shim of a native tool is starling.cmd, which bash does not find by the bare name.
+          if [ "$RUNNER_OS" = "Windows" ]; then tool="$tool.cmd"; fi
+          "$tool" render "$RUNNER_TEMP/page.html" -o "$RUNNER_TEMP/tool.png"
           test -s "$RUNNER_TEMP/tool.png"
       - name: Publish the standalone build
         run: dotnet publish src/Starling.Headless -c Release -r ${{ matrix.rid }} -o "artifacts/standalone/$STANDALONE" -p:Version=$VERSION
