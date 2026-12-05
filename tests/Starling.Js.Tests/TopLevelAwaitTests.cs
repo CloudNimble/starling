@@ -27,8 +27,8 @@ public class TopLevelAwaitTests
         public string? Resolve(string specifier, string? referrer) =>
             modules.ContainsKey(specifier) ? specifier : null;
 
-        public string? FetchSource(string resolvedUrl) =>
-            modules.TryGetValue(resolvedUrl, out var src) ? src : null;
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) =>
+            Task.FromResult<string?>(modules.TryGetValue(resolvedUrl, out var src) ? src : null);
     }
 
     /// <summary>Evaluate the module graph and return the single value the entry

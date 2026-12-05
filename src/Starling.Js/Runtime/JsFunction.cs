@@ -29,7 +29,46 @@ namespace Starling.Js.Runtime;
 public sealed class JsFunction : JsObject
 {
     public string Name { get; }
-    public Chunk Body { get; }
+
+    private Chunk? _body;
+
+    /// <summary>The compiled body. The first read of a function that has not
+    /// run compiles it; <see cref="IsStrict"/>, <see cref="IsArrow"/> and
+    /// <see cref="CapturesWith"/> do not. Throws <see cref="JsThrow"/> when
+    /// the body cannot compile now.</summary>
+    public Chunk Body => _body ??= CompileBody();
+
+    private Chunk CompileBody()
+    {
+        try
+        {
+            return Code.Chunk;
+        }
+        catch (Parse.JsParseException ex)
+        {
+            // The enclosing code compiled, so the source is not too deep in
+            // itself: this call came with too little native stack left.
+            var message = ex.IsNestingLimit ? "Maximum call stack size exceeded" : ex.Message;
+            if (Realm is not { } realm)
+            {
+                throw new JsThrow(JsValue.String(message));
+            }
+
+            throw new JsThrow(ex.IsNestingLimit ? realm.NewRangeError(message) : realm.NewSyntaxError(message));
+        }
+    }
+
+    public FunctionCode Code { get; }
+
+    /// <summary>See <see cref="Chunk.IsStrict"/>.</summary>
+    public bool IsStrict => Code.IsStrict;
+
+    /// <summary>See <see cref="Chunk.IsArrow"/>.</summary>
+    public bool IsArrow => Code.IsArrow;
+
+    /// <summary>See <see cref="Chunk.CapturesWith"/>.</summary>
+    public bool CapturesWith => Code.CapturesWith;
+
     public int ArityDeclared { get; }
 
     /// <summary>wp:M3-83 — §9.3.1 [[Realm]]: the realm in which this function was
@@ -161,9 +200,14 @@ public sealed class JsFunction : JsObject
     }
 
     public JsFunction(string name, Chunk body, int arityDeclared, IReadOnlyList<JsValue> upvalues)
+        : this(name, new FunctionCode(body), arityDeclared, upvalues)
+    {
+    }
+
+    public JsFunction(string name, FunctionCode code, int arityDeclared, IReadOnlyList<JsValue> upvalues)
     {
         Name = name ?? throw new ArgumentNullException(nameof(name));
-        Body = body ?? throw new ArgumentNullException(nameof(body));
+        Code = code ?? throw new ArgumentNullException(nameof(code));
         ArityDeclared = arityDeclared;
         Upvalues = upvalues ?? throw new ArgumentNullException(nameof(upvalues));
     }
@@ -187,7 +231,7 @@ public sealed class JsFunction : JsObject
     {
         ArgumentNullException.ThrowIfNull(realm);
         ArgumentNullException.ThrowIfNull(template);
-        var fn = new JsFunction(template.Name, template.Body, template.ArityDeclared, upvalues)
+        var fn = new JsFunction(template.Name, template.Code, template.ArityDeclared, upvalues)
         {
             ConstructorKind = template.ConstructorKind,
             // HomeObject is copied through to the instance so per-call closures
@@ -229,9 +273,9 @@ public sealed class JsFunction : JsObject
         // does not hit %Function.prototype%'s %ThrowTypeError% accessors.
         // Strict functions, arrows, methods, and class constructors keep the
         // poisoned prototype path.
-        if (!template.Body.IsStrict && template.Kind == JsFunctionKind.Normal
+        if (!template.IsStrict && template.Kind == JsFunctionKind.Normal
             && template.ConstructorKind == ClassConstructorKind.None
-            && !template.Body.IsArrow && !template.IsMethodDefinition && template.HomeObject is null)
+            && !template.IsArrow && !template.IsMethodDefinition && template.HomeObject is null)
         {
             fn.DefineOwnProperty("arguments",
                 PropertyDescriptor.Data(JsValue.Null, writable: false, enumerable: false, configurable: false));

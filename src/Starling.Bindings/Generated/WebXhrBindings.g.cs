@@ -59,6 +59,9 @@ internal static partial class WebXhrBindings
         IdlInterfaces.Accessor(realm, prototype, "timeout", thisValue =>
             GetXMLHttpRequestTimeout(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "timeout"), thisValue.AsObject), (thisValue, value) =>
             SetXMLHttpRequestTimeout(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "timeout"), thisValue.AsObject, value));
+        IdlInterfaces.Accessor(realm, prototype, "withCredentials", thisValue =>
+            GetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject), (thisValue, value) =>
+            SetXMLHttpRequestWithCredentials(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "withCredentials"), thisValue.AsObject, value));
         IdlInterfaces.Getter(realm, prototype, "upload", thisValue =>
             IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<Starling.Net.Http.XhrRequest>(realm, thisValue, "XMLHttpRequest", "upload").Upload));
         IdlInterfaces.Operation(realm, prototype, "send", 0, (thisValue, args) =>
@@ -115,6 +118,10 @@ internal static partial class WebXhrBindings
     private static partial JsValue GetXMLHttpRequestTimeout(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
 
     private static partial void SetXMLHttpRequestTimeout(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, JsValue value);
+
+    private static partial JsValue GetXMLHttpRequestWithCredentials(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper);
+
+    private static partial void SetXMLHttpRequestWithCredentials(JsRealm realm, Starling.Net.Http.XhrRequest self, JsObject wrapper, JsValue value);
 
     private static partial JsValue XMLHttpRequestSend(JsRealm realm, Starling.Net.Http.XhrRequest self, JsValue[] args);
 

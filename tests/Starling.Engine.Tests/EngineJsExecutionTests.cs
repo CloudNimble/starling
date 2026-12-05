@@ -1611,6 +1611,9 @@ public sealed class EngineJsExecutionTests
                     {
                         ctx.Response.StatusCode = 200;
                         ctx.Response.ContentType = "application/json";
+
+                        // Test pages load from file: URLs, an opaque origin, so script reads need CORS.
+                        ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
                         var bytes = Encoding.UTF8.GetBytes(json);
                         ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
                     }

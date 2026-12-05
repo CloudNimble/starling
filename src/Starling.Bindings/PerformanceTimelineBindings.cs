@@ -53,7 +53,7 @@ internal static partial class PerformanceTimelineBindings
         NodeBindings.MakeArray(realm, entries.Select(e => IdlInterfaces.Wrap(realm, e)).ToArray());
 
     /// <summary>User Timing 3 §3.1.1 and §4.1: name and options of a mark.</summary>
-    internal static PerformanceMark Mark(JsRealm realm, JsValue[] args, bool queue)
+    private static PerformanceMark Mark(JsRealm realm, PerformanceTimeline timeline, JsValue[] args, bool queue)
     {
         IdlMarshal.RequireArguments(realm, args, 1, "Performance", "mark");
         var name = IdlMarshal.ToDomString(realm, args[0]);
@@ -67,14 +67,13 @@ internal static partial class PerformanceTimelineBindings
             throw new JsThrow(realm.NewTypeError("PerformanceMark: startTime must not be negative."));
         }
 
-        var timeline = TimelineFor(realm);
         return queue
             ? timeline.Mark(name, startTime, CloneDetail(realm, detail))
             : timeline.CreateMark(name, startTime, CloneDetail(realm, detail));
     }
 
     /// <summary>User Timing 3 §3.1.3 steps 1–2 and the argument conversions.</summary>
-    internal static PerformanceMeasure Measure(JsRealm realm, JsValue[] args)
+    private static PerformanceMeasure Measure(JsRealm realm, PerformanceTimeline timeline, JsValue[] args)
     {
         IdlMarshal.RequireArguments(realm, args, 1, "Performance", "measure");
         var name = IdlMarshal.ToDomString(realm, args[0]);
@@ -124,7 +123,7 @@ internal static partial class PerformanceTimelineBindings
             end = PerformanceTimeline.TimePoint.Mark(endMark);
         }
 
-        return TimelineFor(realm).Measure(name, start, end, duration, detail);
+        return timeline.Measure(name, start, end, duration, detail);
     }
 
     // (DOMString or DOMHighResTimeStamp): a number converts to the timestamp.
@@ -139,16 +138,94 @@ internal static partial class PerformanceTimelineBindings
 
     private static JsValue Detail(PerformanceEntry entry) => entry.Detail is JsValue value ? value : JsValue.Null;
 
-    private static partial JsValue PerformanceEntryToJSON(JsRealm realm, PerformanceEntry self, JsObject wrapper)
+    private static partial JsValue PerformanceEntryToJSON(JsRealm realm, PerformanceEntry self, JsObject wrapper) =>
+        JsValue.Object(EntryJson(realm, self));
+
+    // Web IDL default toJSON: the attributes of PerformanceEntry that Starling exposes.
+    private static JsObject EntryJson(JsRealm realm, PerformanceEntry self)
     {
-        // Web IDL default toJSON: the attributes of PerformanceEntry that Starling exposes.
         var json = new JsObject(realm.ObjectPrototype);
         json.Set("name", JsValue.String(self.Name));
         json.Set("entryType", JsValue.String(self.EntryType));
         json.Set("startTime", JsValue.Number(self.StartTime));
         json.Set("duration", JsValue.Number(self.Duration));
+        json.Set("navigationId", JsValue.Number(self.NavigationId));
+        return json;
+    }
+
+    private static JsValue NavigationType(NavigationTimingType type) => JsValue.String(type switch
+    {
+        NavigationTimingType.Reload => "reload",
+        NavigationTimingType.BackForward => "back_forward",
+        _ => "navigate",
+    });
+
+    private static partial JsValue PerformanceNavigationTimingType(JsRealm realm, PerformanceNavigationTiming self, JsObject wrapper) =>
+        NavigationType(self.Type);
+
+    private static partial JsValue PerformanceNavigationTimingToJSON(JsRealm realm, PerformanceNavigationTiming self, JsObject wrapper)
+    {
+        var json = EntryJson(realm, self);
+        json.Set("unloadEventStart", JsValue.Number(self.UnloadEventStart));
+        json.Set("unloadEventEnd", JsValue.Number(self.UnloadEventEnd));
+        json.Set("domInteractive", JsValue.Number(self.DomInteractive));
+        json.Set("domContentLoadedEventStart", JsValue.Number(self.DomContentLoadedEventStart));
+        json.Set("domContentLoadedEventEnd", JsValue.Number(self.DomContentLoadedEventEnd));
+        json.Set("domComplete", JsValue.Number(self.DomComplete));
+        json.Set("loadEventStart", JsValue.Number(self.LoadEventStart));
+        json.Set("loadEventEnd", JsValue.Number(self.LoadEventEnd));
+        json.Set("type", NavigationType(self.Type));
+        json.Set("redirectCount", JsValue.Number(self.RedirectCount));
+        json.Set("criticalCHRestart", JsValue.Number(self.CriticalCHRestart));
         return JsValue.Object(json);
     }
+
+    private static partial JsValue PerformanceTimingToJSON(JsRealm realm, PerformanceTiming self, JsObject wrapper)
+    {
+        var json = new JsObject(realm.ObjectPrototype);
+        foreach (var name in PerformanceTiming.AttributeNames)
+        {
+            json.Set(name, JsValue.Number(self[name]!.Value));
+        }
+
+        return JsValue.Object(json);
+    }
+
+    private static partial JsValue PerformanceNavigationToJSON(JsRealm realm, PerformanceNavigation self, JsObject wrapper)
+    {
+        var json = new JsObject(realm.ObjectPrototype);
+        json.Set("type", JsValue.Number(self.Type));
+        json.Set("redirectCount", JsValue.Number(self.RedirectCount));
+        return JsValue.Object(json);
+    }
+
+    private static partial JsValue PerformanceToJSON(JsRealm realm, WindowPerformance self, JsObject wrapper)
+    {
+        var json = new JsObject(realm.ObjectPrototype);
+        json.Set("timeOrigin", JsValue.Number(self.TimeOrigin));
+        // Web IDL default toJSON: only the attributes exposed in this realm.
+        if (!PerformanceBinding.IsWorker(realm))
+        {
+            json.Set("timing", IdlInterfaces.Wrap(realm, self.Timing));
+            json.Set("navigation", IdlInterfaces.Wrap(realm, self.Navigation));
+        }
+        return JsValue.Object(json);
+    }
+
+    private static partial JsValue PerformanceGetEntries(JsRealm realm, WindowPerformance self, JsObject wrapper) =>
+        Entries(realm, self.Timeline.GetEntries());
+
+    private static partial JsValue PerformanceGetEntriesByType(JsRealm realm, WindowPerformance self, JsObject wrapper, string type) =>
+        Entries(realm, self.Timeline.GetEntriesByType(type));
+
+    private static partial JsValue PerformanceGetEntriesByName(JsRealm realm, WindowPerformance self, JsObject wrapper, string name, string? type) =>
+        Entries(realm, self.Timeline.GetEntriesByName(name, type));
+
+    private static partial JsValue PerformanceMark(JsRealm realm, WindowPerformance self, JsValue[] args) =>
+        IdlInterfaces.Wrap(realm, Mark(realm, self.Timeline, args, queue: true));
+
+    private static partial JsValue PerformanceMeasure(JsRealm realm, WindowPerformance self, JsValue[] args) =>
+        IdlInterfaces.Wrap(realm, Measure(realm, self.Timeline, args));
 
     private static partial JsValue PerformanceMarkDetail(JsRealm realm, PerformanceMark self, JsObject wrapper) => Detail(self);
 
@@ -156,7 +233,7 @@ internal static partial class PerformanceTimelineBindings
 
     private static partial Func<PerformanceMark> ConstructPerformanceMark(JsRealm realm, JsValue[] args)
     {
-        var mark = Mark(realm, args, queue: false);
+        var mark = Mark(realm, TimelineFor(realm), args, queue: false);
         return () => mark;
     }
 

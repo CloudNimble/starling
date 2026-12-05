@@ -106,6 +106,37 @@ public sealed class DocumentWriteBindingTests
 
     [SpecFact]
     [Spec("html", OpenUrl, "8.4.1")]
+    public void Open_destroys_the_frames_it_removes_and_moveBefore_keeps_them()
+    {
+        using var page = new SessionPage();
+        page.Run("""
+            var moved = document.createElement('iframe');
+            var removed = document.createElement('iframe');
+            var holder = document.createElement('div');
+            document.body.append(moved, removed, holder);
+            var movedWindow = moved.contentWindow, removedWindow = removed.contentWindow;
+            var results = [];
+            function probe(name, win) {
+                return LockManager.prototype.request.call(win.navigator.locks, 'L', function () {})
+                    .then(function () { results.push(name + ' alive'); }, function (e) { results.push(name + ' ' + e.name); });
+            }
+            holder.moveBefore(moved, null);
+            probe('moved', movedWindow);
+            """);
+        page.PumpUntilIdle();
+        page.Run("""
+            document.open();
+            document.write('<body>');
+            probe('removed', removedWindow).then(function () { log(results.join()); });
+            """);
+        page.PumpUntilIdle();
+
+        page.Errors.Should().BeEmpty();
+        Log(page).Should().Equal("moved alive,removed InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec("html", OpenUrl, "8.4.1")]
     public void Open_sets_no_quirks_mode_until_the_written_doctype_decides()
     {
         using var page = new SessionPage();

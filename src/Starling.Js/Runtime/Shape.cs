@@ -283,34 +283,112 @@ internal readonly struct ShapeProp
     public bool Configurable => (Flags & Shape.Configurable) != 0;
 }
 
-/// <summary>
-/// Per-call-site monomorphic inline cache for a property read (and, later,
-/// write). Records the <see cref="Shape"/> an object had the last time this
-/// bytecode site ran and the slot the property occupied. A cached read is valid
-/// when <c>ReferenceEquals(obj.Shape, Shape)</c> — any structural change to an
-/// object replaces its shape, so a stale entry simply misses and refills. A
-/// null <see cref="Shape"/> is an empty (never-filled) cache.
-/// </summary>
-/// <remarks>Stored as a value type in <c>Chunk.Caches</c> (no per-entry
-/// allocation). Continuation frames resume on the same thread, so cache reads
-/// and refills from suspendable bodies are ordinary interpreter work.</remarks>
-internal struct InlineCache
+/// <summary>What an <see cref="InlineCache"/> entry describes. Each kind
+/// names the fields it uses; the factory methods set no others.</summary>
+internal enum InlineCacheKind : byte
 {
-    /// <summary>Shape the receiver must have for this cache to hit (the read
-    /// shape, or the write shape BEFORE an add). Null = empty.</summary>
-    public Shape? Shape;
-    /// <summary>Slot the property occupies: in <see cref="Holder"/> for a
-    /// prototype read, in <see cref="NextShape"/> for a write that adds, else in
-    /// <see cref="Shape"/> (own read / write to an existing slot).</summary>
-    public int Slot;
-    /// <summary>For a write that ADDS a new property: the shape to transition the
-    /// object to. Null for a read cache or a write to an already-present slot.</summary>
-    public Shape? NextShape;
-    /// <summary>For a prototype read: the prototype object that holds the data
-    /// property at <see cref="Slot"/>. Null for an own-property cache.</summary>
-    public JsObject? Holder;
-    /// <summary>Snapshot of <see cref="JsObject.ProtoEpoch"/> when this entry was
-    /// filled. Checked on a hit for prototype reads and add transitions: an
-    /// unchanged epoch proves no prototype anywhere gained or lost the name.</summary>
-    public int Epoch;
+    /// <summary>Never filled.</summary>
+    Empty = 0,
+
+    /// <summary>Read of an own data property: <see cref="InlineCache.Shape"/>,
+    /// <see cref="InlineCache.Slot"/>.</summary>
+    OwnSlot,
+
+    /// <summary>Read of a data property that a fast-mode prototype holds:
+    /// <see cref="InlineCache.Target"/> is the holder and
+    /// <see cref="InlineCache.Slot"/> its slot.</summary>
+    ProtoSlot,
+
+    /// <summary>Read of a data property that a dictionary-mode prototype holds:
+    /// <see cref="InlineCache.Target"/> is the holder. The value is looked up
+    /// in the holder on every hit, because a write to an existing dictionary
+    /// data property does not bump the epoch.</summary>
+    ProtoDictionaryData,
+
+    /// <summary>Read of an accessor property that a prototype holds:
+    /// <see cref="InlineCache.Target"/> is the getter function.</summary>
+    ProtoGetter,
+
+    /// <summary>Write to an existing own writable data property:
+    /// <see cref="InlineCache.Shape"/>, <see cref="InlineCache.Slot"/>.</summary>
+    StoreSlot,
+
+    /// <summary>Write that adds an own data property:
+    /// <see cref="InlineCache.NextShape"/> is the shape after the add and
+    /// <see cref="InlineCache.Slot"/> the new slot. It never hits for a
+    /// receiver with <see cref="JsObject.HasUnshadowedNames"/>, which may
+    /// already expose the name outside its storage.</summary>
+    StoreAdd,
+}
+
+/// <summary>
+/// Per-call-site monomorphic inline cache for a named property read or write.
+/// </summary>
+/// <remarks>
+/// <para>Every kind hits only for a receiver whose shape is <see cref="Shape"/>.
+/// A shape fixes the receiver's own string keys, so that check alone proves an
+/// own slot, and proves the absence of an own property for the other kinds.</para>
+/// <para>The prototype kinds and <see cref="InlineCacheKind.StoreAdd"/> also
+/// require the receiver's prototype to be <see cref="Proto"/> and
+/// <see cref="JsObject.ProtoEpoch"/> to equal <see cref="Epoch"/>. Shapes do
+/// not record the prototype, so the first link is compared directly. Every
+/// later object on the chain is some object's prototype, so the unchanged
+/// epoch proves that none of them was relinked and none gained, lost or
+/// redefined a string-keyed property. The chain walked at fill time is
+/// therefore the chain now, and the holder still has what the entry
+/// recorded.</para>
+/// <para>Stored as a value type in <c>Chunk.Caches</c> (no per-entry
+/// allocation). Continuation frames resume on the same thread, so cache reads
+/// and refills from suspendable bodies are ordinary interpreter work.</para>
+/// </remarks>
+internal readonly struct InlineCache
+{
+    public readonly InlineCacheKind Kind;
+
+    /// <summary>Slot index; see <see cref="InlineCacheKind"/> for its owner.</summary>
+    public readonly int Slot;
+
+    /// <summary><see cref="JsObject.ProtoEpoch"/> when the entry was filled.</summary>
+    public readonly int Epoch;
+
+    /// <summary>Shape the receiver must have. Null only when empty.</summary>
+    public readonly Shape? Shape;
+
+    /// <summary>Prototype the receiver must have, for the kinds that check it.</summary>
+    public readonly JsObject? Proto;
+
+    /// <summary>The holder or the getter; see <see cref="InlineCacheKind"/>.</summary>
+    public readonly JsObject? Target;
+
+    public readonly Shape? NextShape;
+
+    private InlineCache(InlineCacheKind kind, Shape shape, int slot, int epoch, JsObject? proto, JsObject? target, Shape? nextShape)
+    {
+        Kind = kind;
+        Shape = shape;
+        Slot = slot;
+        Epoch = epoch;
+        Proto = proto;
+        Target = target;
+        NextShape = nextShape;
+    }
+
+    public static InlineCache OwnSlot(Shape shape, int slot)
+        => new(InlineCacheKind.OwnSlot, shape, slot, 0, null, null, null);
+
+    public static InlineCache ProtoSlot(Shape shape, JsObject proto, int epoch, JsObject holder, int slot)
+        => new(InlineCacheKind.ProtoSlot, shape, slot, epoch, proto, holder, null);
+
+    public static InlineCache ProtoDictionaryData(Shape shape, JsObject proto, int epoch, JsObject holder)
+        => new(InlineCacheKind.ProtoDictionaryData, shape, 0, epoch, proto, holder, null);
+
+    public static InlineCache ProtoGetter(Shape shape, JsObject proto, int epoch, JsObject getter)
+        => new(InlineCacheKind.ProtoGetter, shape, 0, epoch, proto, getter, null);
+
+    public static InlineCache StoreSlot(Shape shape, int slot)
+        => new(InlineCacheKind.StoreSlot, shape, slot, 0, null, null, null);
+
+    /// <summary>The receiver of an add may have no prototype, so <paramref name="proto"/> may be null.</summary>
+    public static InlineCache StoreAdd(Shape shape, JsObject? proto, int epoch, Shape nextShape, int slot)
+        => new(InlineCacheKind.StoreAdd, shape, slot, epoch, proto, null, nextShape);
 }

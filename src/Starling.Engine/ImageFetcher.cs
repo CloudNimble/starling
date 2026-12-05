@@ -36,6 +36,9 @@ namespace Starling.Engine;
 internal sealed class ImageFetcher : IImageResolver, IDisposable
 {
     private readonly Dictionary<Element, ResolvedImage> _byElement = [];
+
+    // The src and srcset of each <img> whose selected source failed to fetch or decode.
+    private readonly Dictionary<Element, (string? Src, string? Srcset)> _failed = [];
     // Concurrent because FetchAllAsync / FetchBackgroundsAsync start multiple
     // decodes in parallel; their cache writes (on the network/decode
     // continuation) can race.
@@ -97,6 +100,11 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
     public int LoadedCount => _byElement.Count + _byUrl.Count;
 
     public int Version => Volatile.Read(ref _version);
+
+    /// <summary>True when the last fetch of <paramref name="img"/> failed and
+    /// its <c>src</c> and <c>srcset</c> have not changed since.</summary>
+    public bool HasFailed(Element img) =>
+        _failed.TryGetValue(img, out var failed) && failed == (img.GetAttribute("src"), img.GetAttribute("srcset"));
 
     public bool TryResolve(Element element, out ResolvedImage image)
         => _byElement.TryGetValue(element, out image);
@@ -217,6 +225,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             if (absolute is null)
             {
                 ImageFetcherLog.CannotResolveImgSrc(_log, selectedUrl);
+                _failed[img] = (src, srcset);
                 continue;
             }
 
@@ -255,9 +264,15 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             var decoded = task.Result; // completed; null = fetch/decode failed
             if (decoded is null)
             {
+                if (img.LocalName == "img")
+                {
+                    _failed[img] = (img.GetAttribute("src"), img.GetAttribute("srcset"));
+                }
+
                 continue;
             }
 
+            _failed.Remove(img);
             // Intrinsic dims are the true image size even when the decode was
             // resolution-clamped and the pixel buffer is smaller.
             _byElement[img] = new ResolvedImage(decoded.IntrinsicWidth / density, decoded.IntrinsicHeight / density, decoded);
@@ -567,9 +582,7 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             // via the OS-native codec. Both return a backend-neutral DecodedImage
             // (straight RGBA8888, top-down, tightly packed) so nothing
             // downstream names a concrete decoder type.
-            DecodedImage decoded = NativeImageDecoder.IsSvg(bytes)
-                ? SvgImageDecoder.Decode(bytes)
-                : NativeImageDecoder.Decode(bytes);
+            DecodedImage decoded = Decode(bytes);
             Activity.Current?.SetTag("image.w", decoded.Width);
             Activity.Current?.SetTag("image.h", decoded.Height);
             // Two identical URLs discovered in the same parallel pass both miss
@@ -594,6 +607,13 @@ internal sealed class ImageFetcher : IImageResolver, IDisposable
             return null;
         }
     }
+
+    /// <summary>Decodes an SVG with the managed rasterizer and any other
+    /// format with the native codecs.</summary>
+    /// <exception cref="ImageDecodeException">The bytes are not a supported raster image.</exception>
+    /// <exception cref="SvgDecodeException">The bytes are not a valid SVG.</exception>
+    internal static DecodedImage Decode(ReadOnlySpan<byte> bytes) =>
+        NativeImageDecoder.IsSvg(bytes) ? SvgImageDecoder.Decode(bytes) : NativeImageDecoder.Decode(bytes);
 
     private static StarlingUrl? ResolveAbsolute(string src, StarlingUrl? baseUrl)
     {

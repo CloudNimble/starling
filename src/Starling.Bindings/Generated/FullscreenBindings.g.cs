@@ -27,7 +27,7 @@ internal static partial class FullscreenBindings
     private static void InstallElement(JsRealm realm)
     {
         var prototype = IdlInterfaces.ExistingPrototype(realm, "Element");
-        IdlInterfaces.Operation(realm, prototype, "requestFullscreen", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "requestFullscreen", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "requestFullscreen");
             return ElementRequestFullscreen(realm, self, args);
@@ -41,7 +41,7 @@ internal static partial class FullscreenBindings
             DocumentFullscreenEnabled(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreenEnabled"), thisValue.AsObject));
         IdlInterfaces.Getter(realm, prototype, "fullscreen", thisValue =>
             DocumentFullscreen(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "fullscreen"), thisValue.AsObject));
-        IdlInterfaces.Operation(realm, prototype, "exitFullscreen", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "exitFullscreen", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "exitFullscreen");
             return DocumentExitFullscreen(realm, self, thisValue.AsObject);

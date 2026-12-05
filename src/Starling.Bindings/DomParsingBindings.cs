@@ -9,7 +9,7 @@ internal static partial class DomParsingBindings
 {
     private static partial JsValue DOMParserParseFromString(JsRealm realm, DomParser self, JsValue[] args)
     {
-        var markup = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+        var markup = IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(args[0])?.Data ?? IdlMarshal.ToDomString(realm, args[0]);
         var keyword = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
         var type = DomParser.ParseType(keyword);
         if (type == DomParserSupportedType.Unknown)
@@ -125,7 +125,7 @@ internal static partial class DomParsingBindings
         IdlInterfaces.Operation(realm, documentInterface, "parseHTMLUnsafe", 1, (_, args) =>
         {
             IdlMarshal.RequireArguments(realm, args, 1, "Document", "parseHTMLUnsafe");
-            var html = IdlMarshal.ToDomString(realm, args[0]);
+            var html = IdlInterfaces.Unwrap<Js.Hosting.TrustedHtml>(args[0])?.Data ?? IdlMarshal.ToDomString(realm, args[0]);
             var document = Document.ParseHTMLUnsafe(html);
 
             // A new Document's URL is about:blank. Its origin is that of the

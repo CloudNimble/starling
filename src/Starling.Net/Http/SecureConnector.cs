@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -26,10 +27,19 @@ internal sealed class SecureConnector
     // pooled connections, which all present the same certificate.
     private readonly ConcurrentDictionary<string, CertificateSummary> _certificates = new(StringComparer.Ordinal);
 
+    /// <summary>The request option that receives the timing of the connection
+    /// that the request caused to open.</summary>
+    internal static readonly HttpRequestOptionsKey<ConnectionTiming> TimingKey = new("Starling.ConnectionTiming");
+
     public SecureConnector(IReadOnlyList<string> alpnProtocols)
     {
         _alpn = alpnProtocols.Select(p => new SslApplicationProtocol(p)).ToList();
     }
+
+    // The pool opens a connection for the request that found none free, so that
+    // request carries the timing.
+    private static void RecordTiming(SocketsHttpConnectionContext context, ConnectionTiming timing) =>
+        context.InitialRequestMessage.Options.Set(TimingKey, timing);
 
     public CertificateSummary? CertificateFor(string host, int port) =>
         _certificates.TryGetValue(Key(host, port), out var summary) ? summary : null;
@@ -44,11 +54,14 @@ internal sealed class SecureConnector
         try
         {
             IPAddress[] addresses;
+            var lookupStart = Stopwatch.GetTimestamp();
             using (StarlingTelemetry.Span("net", "dns"))
             {
                 StarlingTelemetry.Counter("net.dns.resolutions", 1);
                 addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
             }
+
+            var lookupEnd = Stopwatch.GetTimestamp();
 
             using (StarlingTelemetry.Span("net", "tcp_connect"))
             {
@@ -59,6 +72,7 @@ internal sealed class SecureConnector
             var networkStream = new NetworkStream(socket, ownsSocket: true);
             if (!isHttps)
             {
+                RecordTiming(context, new ConnectionTiming(lookupStart, lookupEnd, lookupEnd, Stopwatch.GetTimestamp()));
                 return networkStream;
             }
 
@@ -71,6 +85,7 @@ internal sealed class SecureConnector
                 RemoteCertificateValidationCallback = (_, cert, chain, _) => Verify(host, cert, chain),
             };
 
+            var secureStart = Stopwatch.GetTimestamp();
             try
             {
                 using (StarlingTelemetry.Span("net", "tls_handshake"))
@@ -90,6 +105,11 @@ internal sealed class SecureConnector
             {
                 _certificates[Key(host, port)] = CertificateVerifier.Summarize(AsCertificate2(leaf));
             }
+
+            RecordTiming(context, new ConnectionTiming(lookupStart, lookupEnd, lookupEnd, Stopwatch.GetTimestamp())
+            {
+                SecureConnectionStart = secureStart,
+            });
             return ssl;
         }
         catch

@@ -228,6 +228,9 @@ internal sealed class JsDocumentWrapper : JsObject
     {
         _doc = doc;
         _realm = realm;
+
+        // A named element never hides an expando or a prototype property.
+        ExposeOnlyUnshadowedNames();
     }
 
     private static bool NameAccessible(Element e) =>

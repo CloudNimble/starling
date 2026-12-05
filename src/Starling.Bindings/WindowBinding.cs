@@ -157,11 +157,18 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
         var clock = options.MonotonicTimeMs ?? StopwatchClock();
-        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), state.Clipboard);
+        var shelfOrigin = StorageOrigin(state);
+        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock), state.Clipboard,
+            new Hosting.LockManager(state.Locks, shelfOrigin), new Hosting.StorageManager(shelfOrigin));
         var host = new Hosting.WindowHost(state, navigator);
         RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
         DomStringListBindings.Install(realm);
         WindowServicesBindings.Install(realm);
+        WebLocksBindings.Install(realm);
+        StorageManagerBindings.Install(realm);
+        TrustedTypesBindings.Install(realm);
+        // Trusted Types §4.9: eval runs the code of a TrustedScript.
+        realm.HostGetCodeForEval = static value => IdlInterfaces.Unwrap<Hosting.TrustedScript>(JsValue.Object(value))?.Data;
         InstallNavigatorExtras(realm, navigator);
         InstallEventTargetWrapper<Hosting.MediaQueryList>(realm);
         InstallEventTargetWrapper<Hosting.VisualViewport>(realm);
@@ -222,10 +229,11 @@ public static class WindowBinding
         var traverse = HistoryBinding.Install(runtime, document, state.History);
         NavigationBinding.Install(runtime, document, state);
         StorageBinding.Install(runtime, state.LocalStorage.ForDocument(state.StorageUrl), state.SessionStorage.ForDocument(state.StorageUrl));
+        BroadcastChannelBinding.Install(runtime, state.BroadcastChannels, shelfOrigin);
         CookieBinding.Install(runtime, document, options.CookieJar ?? options.HttpClient?.CookieJar);
         PerformanceBinding.Install(runtime,
             () => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds,
-            options.MonotonicTimeMs);
+            options.MonotonicTimeMs, state.Navigation, state.History.Reload());
 
         // 7) B5-4: MutationObserver / IntersectionObserver / ResizeObserver
         // surfaces. JS-side only — records are not yet produced (see each
@@ -253,6 +261,7 @@ public static class WindowBinding
         DomParsingBindings.Install(realm);
         DomParsingBindings.InstallParseHtmlUnsafe(realm);
         CssomBindings.InstallWithStyleAttributes(realm);
+        CanvasBindings.Install(realm, options.CanvasHost);
 
         // 12) WPT-07: stash parent-realm env so iframes inside this realm
         //    can fetch their src through the same HTTP client + resolve
@@ -431,6 +440,8 @@ public static class WindowBinding
 
     internal static void DeactivateDocument(Document doc) => ActiveRealms.Remove(doc);
 
+    internal static JsRealm? ActiveRealm(Document doc) => ActiveRealms.TryGetValue(doc, out var realm) ? realm : null;
+
     /// <summary>True when the document is the realm's own document or an iframe's
     /// content document — i.e. associated with a browsing context. A document
     /// made by createDocument/createHTMLDocument is not.</summary>
@@ -574,6 +585,24 @@ public static class WindowBinding
         {
             change.IsTrusted = true;
             target.DispatchEvent(change);
+        }
+    }
+
+    // Storage "obtain a storage key": an about:blank frame stores under its
+    // creator's origin, like localStorage and IndexedDB. Null means opaque.
+    private static string? StorageOrigin(Hosting.WindowState state) =>
+        Url.UrlParser.Parse(state.StorageUrl) is { IsOk: true } parsed && Url.UrlComponents.Origin(parsed.Value) is var origin && origin != "null"
+            ? origin
+            : null;
+
+    /// <summary>Ends the window's Web Locks client: its held locks are released
+    /// and its pending requests dropped.</summary>
+    public static void ReleaseLocks(JsRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        if (RealmParts.TryGetValue(runtime.Realm, out var parts))
+        {
+            parts.Host.Navigator.Locks.Close();
         }
     }
 
@@ -768,6 +797,9 @@ public readonly record struct WindowInstallOptions(
 {
     /// <summary>Value of <c>window.devicePixelRatio</c>; null means 1.</summary>
     public double? DevicePixelRatio { get; init; }
+
+    /// <summary>Draws the realm's canvases; null makes <c>getContext('2d')</c> return null.</summary>
+    public CanvasHost? CanvasHost { get; init; }
 }
 
 internal static class ConditionalWeakTableExtensions

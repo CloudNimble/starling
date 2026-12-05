@@ -268,7 +268,7 @@ public class UsingDeclarationTests
         public string? Resolve(string specifier, string? referrer)
             => modules.ContainsKey(specifier.TrimStart('.', '/')) ? specifier.TrimStart('.', '/') : null;
 
-        public string? FetchSource(string resolvedUrl) => modules.GetValueOrDefault(resolvedUrl);
+        public Task<string?> FetchSourceAsync(string resolvedUrl, CancellationToken cancellationToken) => Task.FromResult<string?>(modules.GetValueOrDefault(resolvedUrl));
     }
 
     [Spec("ecma262", "https://tc39.es/proposal-explicit-resource-management/#sec-disposeresources", "DisposeResources")]

@@ -71,6 +71,7 @@ public sealed class WindowSurfaceTests
         var options = new ScriptSessionOptions(doc, UrlParser.Parse("https://example.test/").Value,
             (_, _) => Task.FromResult<string?>(null), http, null, NullLoggerFactory.Instance)
         {
+            CanvasHost = null,
             WindowState = WindowState.Create("https://example.test/"),
             DevicePixelRatio = 1,
             ViewportWidth = 1280,

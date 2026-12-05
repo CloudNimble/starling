@@ -2,7 +2,6 @@
 using System.Runtime.CompilerServices;
 using Starling.Dom;
 using Starling.Dom.Events;
-using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using Starling.Loop;
 
@@ -44,24 +43,15 @@ internal static partial class FullscreenBindings
 
     /// <summary>Fullscreen §3 <c>requestFullscreen()</c> steps. Fullscreen is not
     /// supported, so step 5 sets error. Step 10 then queues a
-    /// <c>fullscreenerror</c> and rejects with a TypeError.</summary>
+    /// <c>fullscreenerror</c> and rejects with a TypeError, which the
+    /// operation turns into a rejected promise.</summary>
     private static partial JsValue ElementRequestFullscreen(JsRealm realm, Element self, JsValue[] args)
     {
-        // Web IDL §3.7.4: an operation that returns a promise reports a
-        // conversion error as a rejection.
-        try
-        {
-            ToFullscreenOptions(realm, IdlMarshal.Argument(args, 0));
-        }
-        catch (JsThrow thrown)
-        {
-            return Rejected(realm, thrown.Value);
-        }
-
+        ToFullscreenOptions(realm, IdlMarshal.Argument(args, 0));
         var pendingDoc = self.OwnerDocument;
         if (pendingDoc is null || !IsFullyActive(realm, pendingDoc))
         {
-            return Rejected(realm, realm.NewTypeError("The document is not fully active."));
+            throw new JsThrow(realm.NewTypeError("The document is not fully active."));
         }
 
         var pending = PendingEvents.GetOrCreateValue(pendingDoc);
@@ -72,20 +62,13 @@ internal static partial class FullscreenBindings
         }
 
         pending.Add(("fullscreenerror", self));
-        return Rejected(realm, realm.NewTypeError("Fullscreen is not supported."));
+        throw new JsThrow(realm.NewTypeError("Fullscreen is not supported."));
     }
 
     /// <summary>Fullscreen §2 "exit fullscreen" step 2: the fullscreen element is
     /// always null, so the promise rejects with a TypeError.</summary>
     private static partial JsValue DocumentExitFullscreen(JsRealm realm, Document self, JsObject wrapper) =>
-        Rejected(realm, realm.NewTypeError("The document is not in fullscreen."));
-
-    private static JsValue Rejected(JsRealm realm, JsValue reason)
-    {
-        var promise = new JsPromise(realm.PromisePrototype);
-        PromiseCtor.Reject(realm, promise, reason);
-        return JsValue.Object(promise);
-    }
+        throw new JsThrow(realm.NewTypeError("The document is not in fullscreen."));
 
     // A document is fully active when a realm in this agent holds it as the
     // document of its window.
