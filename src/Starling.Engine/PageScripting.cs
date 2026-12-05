@@ -47,6 +47,7 @@ public sealed class PageScripting : IDisposable
     // Reused per frame so the steady-state no-scroll tick allocates nothing.
     private readonly List<Element> _scrollEventTargets = [];
     private bool _inScrollSteps;
+    private bool _beforeUnloadFired;
     private bool _disposed;
 
     internal PageScripting(
@@ -65,6 +66,18 @@ public sealed class PageScripting : IDisposable
     internal BoxLayoutHost? LayoutHost { get; }
 
     internal bool TryTraverseHistory(int delta) => _session.TryTraverseHistory(delta);
+
+    internal bool TryNavigateToFragment(string url) => !_disposed && _session.TryNavigateToFragment(url);
+
+    // The page stays after its navigation failed: a later navigation fires beforeunload again.
+    internal void NavigationFailed()
+    {
+        if (!_disposed)
+        {
+            _beforeUnloadFired = false;
+            _session.AbortOngoingNavigation();
+        }
+    }
 
     /// <summary>The document whose realm this drives — equals the owning page's.</summary>
     public Document Document => _document;
@@ -164,6 +177,20 @@ public sealed class PageScripting : IDisposable
         return _session.UpdateIntersectionObservations(viewportX, viewportY, viewportWidth, viewportHeight);
     }
 
+    /// <summary>Fire <c>beforeunload</c> once, when a navigation to another document begins.</summary>
+    internal void FireBeforeUnload()
+    {
+        if (_disposed || _beforeUnloadFired)
+        {
+            return;
+        }
+
+        _beforeUnloadFired = true;
+        _session.FireBeforeUnload();
+    }
+
+    /// <summary>Unload the document: <c>beforeunload</c> if it has not fired, then <c>pagehide</c> and
+    /// <c>unload</c>. Then the realm stops: no timer, frame, socket or fetch callback of this page runs again.</summary>
     public void Dispose()
     {
         if (_disposed)
@@ -171,8 +198,8 @@ public sealed class PageScripting : IDisposable
             return;
         }
 
+        FireBeforeUnload();
         _disposed = true;
-        _session.FireBeforeUnload();
         _session.FireUnload();
         // Make the document inert again and release the JS-owned resources. The
         // session's own Dispose unregisters the realm's src/inject hooks.

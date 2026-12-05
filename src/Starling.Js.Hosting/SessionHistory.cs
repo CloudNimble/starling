@@ -76,6 +76,16 @@ public sealed class SessionHistory
         return url;
     }
 
+    /// <summary>Replace the current entry with one for a new document. The entry keeps its navigation API key.</summary>
+    public string Replace(string url)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        var previous = _entries[Index];
+        Activation = new SessionActivation(NavigationType.Replace, previous);
+        _entries = _entries.SetItem(Index, new SessionHistoryEntry { Url = url, State = new SerializedValue.Null(), Key = previous.Key });
+        return url;
+    }
+
     public void Redirect(string url)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
@@ -195,26 +205,22 @@ public sealed class SessionHistory
         return delta == 0 || target < 0 || target >= Count ? null : _entries[(int)target];
     }
 
-    public string Back()
+    public string Back() => CanGoBack ? Go(-1) : throw new InvalidOperationException("No previous entry.");
+
+    public string Forward() => CanGoForward ? Go(1) : throw new InvalidOperationException("No next entry.");
+
+    /// <summary>Make the entry <paramref name="delta"/> steps away the current one and return its URL.</summary>
+    /// <exception cref="InvalidOperationException">No entry is that many steps away.</exception>
+    public string Go(int delta)
     {
-        if (!CanGoBack)
+        if (EntryAt(delta) is null)
         {
-            throw new InvalidOperationException("No previous entry.");
+            throw new InvalidOperationException("No entry is that many steps away.");
         }
 
         Activation = new SessionActivation(NavigationType.Traverse, _entries[Index]);
-        return _entries[--Index].Url;
-    }
-
-    public string Forward()
-    {
-        if (!CanGoForward)
-        {
-            throw new InvalidOperationException("No next entry.");
-        }
-
-        Activation = new SessionActivation(NavigationType.Traverse, _entries[Index]);
-        return _entries[++Index].Url;
+        Index += delta;
+        return _entries[Index].Url;
     }
 
     public string Reload() => Current ?? throw new InvalidOperationException("No current entry.");
@@ -232,6 +238,10 @@ public sealed class WindowState(WebStorage localStorage, WebStorage sessionStora
     public SessionHistory History { get; } = history;
     public IndexedDbStorage IndexedDb { get; } = indexedDb ?? throw new ArgumentNullException(nameof(indexedDb));
     public string StorageUrl { get; private init; } = history.Reload();
+
+    /// <summary>Receives the navigations to another document that this window's page starts. Null when the
+    /// host cannot load another document for the window. A frame's window never has one.</summary>
+    public Action<DocumentNavigationRequest>? RequestNavigation { get; init; }
 
     /// <summary>The timing of the navigation that created the document.</summary>
     public NavigationTiming Navigation { get; } = navigation ?? throw new ArgumentNullException(nameof(navigation));
