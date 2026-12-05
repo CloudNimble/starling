@@ -419,7 +419,7 @@ internal static partial class WindowServicesBindings
         IdlInterfaces.ReplaceableGetter(realm, prototype, "origin", thisValue =>
             IdlMarshal.WrapString(implementation.Origin));
         IdlInterfaces.Getter(realm, prototype, "isSecureContext", thisValue =>
-            JsValue.Boolean(implementation.IsSecureContext));
+            WindowIsSecureContext(realm, implementation, prototype));
     }
 
     internal static void InstallWindow(JsRealm realm, JsObject prototype, WindowHost implementation)
@@ -521,6 +521,8 @@ internal static partial class WindowServicesBindings
     private static partial JsValue MediaQueryListRemoveListener(JsRealm realm, MediaQueryList self, JsValue[] args);
 
     private static partial Func<MediaQueryListEvent> ConstructMediaQueryListEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue WindowIsSecureContext(JsRealm realm, DocumentAddress self, JsObject wrapper);
 
     private static partial JsValue WindowAlert(JsRealm realm, WindowHost self, JsObject wrapper, JsValue[] args);
 }

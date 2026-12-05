@@ -29,6 +29,10 @@ internal sealed record WorkerStart(StarlingUrl ScriptUrl, StarlingUrl ClientUrl,
     /// <summary>The entry a <c>blob:</c> script URL resolved to when the
     /// constructor parsed it, so revoking the URL afterwards does not stop the worker.</summary>
     public BlobUrlEntry? ScriptBlob { get; init; }
+
+    /// <summary>[HTML] Whether the worker is a secure context: a dedicated
+    /// worker is one exactly when its creator is.</summary>
+    public required bool IsSecureContext { get; init; }
 }
 
 /// <summary>
@@ -147,6 +151,7 @@ internal sealed class DedicatedWorkerScope
     private void Install()
     {
         var realm = Realm;
+        EnvironmentOrigins.SetSecureContext(realm, _start.IsSecureContext);
         WindowBinding.RegisterRuntime(_runtime);
         realm.Microtasks.Enqueued = _thread.Wake;
         var uncaught = realm.Microtasks.UncaughtHandler;
@@ -205,6 +210,12 @@ internal sealed class DedicatedWorkerScope
         {
             RequireGlobal(thisValue, "navigator");
             return navigator;
+        });
+        var isSecureContext = JsValue.Boolean(_start.IsSecureContext);
+        IdlInterfaces.Getter(realm, scopeProto, "isSecureContext", thisValue =>
+        {
+            RequireGlobal(thisValue, "isSecureContext");
+            return isSecureContext;
         });
         IdlInterfaces.Operation(realm, scopeProto, "importScripts", 0, (thisValue, args) =>
         {
