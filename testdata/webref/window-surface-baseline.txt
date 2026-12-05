@@ -2,8 +2,8 @@
 # A line names an interface or namespace object that exists, or a member that
 # exists where Web IDL places it. "Name#member" is a member of each instance.
 # Written by: STARLING_UPDATE_SURFACE=1 dotnet test tests/Starling.BindingSurface.Tests
-# objects: 337 of 492
-# members: 2942 of 4214
+# objects: 345 of 492
+# members: 2997 of 4214
 AbortController
 AbortController.prototype.abort
 AbortController.prototype.signal
@@ -2031,6 +2031,68 @@ NamedNodeMap.prototype.removeNamedItem
 NamedNodeMap.prototype.removeNamedItemNS
 NamedNodeMap.prototype.setNamedItem
 NamedNodeMap.prototype.setNamedItemNS
+NavigateEvent
+NavigateEvent.prototype.canIntercept
+NavigateEvent.prototype.destination
+NavigateEvent.prototype.downloadRequest
+NavigateEvent.prototype.formData
+NavigateEvent.prototype.hasUAVisualTransition
+NavigateEvent.prototype.hashChange
+NavigateEvent.prototype.info
+NavigateEvent.prototype.intercept
+NavigateEvent.prototype.navigationType
+NavigateEvent.prototype.scroll
+NavigateEvent.prototype.signal
+NavigateEvent.prototype.sourceElement
+NavigateEvent.prototype.userInitiated
+Navigation
+Navigation.prototype.activation
+Navigation.prototype.back
+Navigation.prototype.canGoBack
+Navigation.prototype.canGoForward
+Navigation.prototype.currentEntry
+Navigation.prototype.entries
+Navigation.prototype.forward
+Navigation.prototype.navigate
+Navigation.prototype.oncurrententrychange
+Navigation.prototype.onnavigate
+Navigation.prototype.onnavigateerror
+Navigation.prototype.onnavigatesuccess
+Navigation.prototype.reload
+Navigation.prototype.transition
+Navigation.prototype.traverseTo
+Navigation.prototype.updateCurrentEntry
+NavigationActivation
+NavigationActivation.prototype.entry
+NavigationActivation.prototype.from
+NavigationActivation.prototype.navigationType
+NavigationCurrentEntryChangeEvent
+NavigationCurrentEntryChangeEvent.prototype.from
+NavigationCurrentEntryChangeEvent.prototype.navigationType
+NavigationDestination
+NavigationDestination.prototype.getState
+NavigationDestination.prototype.id
+NavigationDestination.prototype.index
+NavigationDestination.prototype.key
+NavigationDestination.prototype.sameDocument
+NavigationDestination.prototype.url
+NavigationHistoryEntry
+NavigationHistoryEntry.prototype.getState
+NavigationHistoryEntry.prototype.id
+NavigationHistoryEntry.prototype.index
+NavigationHistoryEntry.prototype.key
+NavigationHistoryEntry.prototype.ondispose
+NavigationHistoryEntry.prototype.sameDocument
+NavigationHistoryEntry.prototype.url
+NavigationPrecommitController
+NavigationPrecommitController.prototype.addHandler
+NavigationPrecommitController.prototype.redirect
+NavigationTransition
+NavigationTransition.prototype.committed
+NavigationTransition.prototype.finished
+NavigationTransition.prototype.from
+NavigationTransition.prototype.navigationType
+NavigationTransition.prototype.to
 Navigator
 Navigator.prototype.appCodeName
 Navigator.prototype.appName
@@ -3027,6 +3089,7 @@ Window#menubar
 Window#moveBy
 Window#moveTo
 Window#name
+Window#navigation
 Window#navigator
 Window#onabort
 Window#onafterprint
