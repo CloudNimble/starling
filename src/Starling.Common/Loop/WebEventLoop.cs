@@ -14,6 +14,9 @@ public sealed class WebEventLoop
     // snapshotted at the top of RunFrame so callbacks scheduled *during* the
     // drain land in the queue for the *next* frame, not the current one.
     private readonly List<RafCallback> _animationCallbacks = new();
+    // HTML "update the rendering" steps that run once, before the animation
+    // frame callbacks of the next frame.
+    private readonly List<Action> _renderingSteps = new();
     // requestIdleCallback §4: requests wait in the first list and move to the
     // second when an idle period starts, so a request made by an idle callback
     // waits for the next period.
@@ -30,7 +33,9 @@ public sealed class WebEventLoop
     public long NowMilliseconds => _nowMs;
     public int PendingTimerCount => _timers.Count;
     public int PendingMicrotaskCount => _microtasks.Count;
-    public int PendingAnimationFrameCount => _animationCallbacks.Count;
+    /// <summary>Animation frame callbacks and rendering steps that wait for
+    /// the next frame.</summary>
+    public int PendingAnimationFrameCount => _animationCallbacks.Count + _renderingSteps.Count;
     public int PendingIdleCallbackCount => _idleRequests.Count + _runnableIdleCallbacks.Count;
 
     public void QueueMicrotask(Action callback)
@@ -83,6 +88,15 @@ public sealed class WebEventLoop
         var id = _nextRafId++;
         _animationCallbacks.Add(new RafCallback(id, callback, Cancelled: false));
         return id;
+    }
+
+    /// <summary>Run <paramref name="step"/> once in the next
+    /// <see cref="RunFrame(long)"/>, before that frame's animation frame
+    /// callbacks, as a step of HTML "update the rendering".</summary>
+    public void QueueRenderingStep(Action step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        _renderingSteps.Add(step);
     }
 
     /// <summary>Cancel a pending rAF callback by handle. Returns true if a
@@ -150,6 +164,17 @@ public sealed class WebEventLoop
         _nowMs = nowMs;
         RunUntilIdle();
         RunTimedOutIdleCallbacks();
+
+        if (_renderingSteps.Count > 0)
+        {
+            var steps = _renderingSteps.ToArray();
+            _renderingSteps.Clear();
+            foreach (var step in steps)
+            {
+                step();
+                DrainMicrotasks();
+            }
+        }
 
         if (_animationCallbacks.Count > 0)
         {

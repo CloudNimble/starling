@@ -112,6 +112,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         MessagingBinding.Install(_runtime);
         _indexedDb = IndexedDbBinding.Install(_runtime, options.WindowState);
         IdleCallbackBindings.Install(_runtime, _loop);
+        FullscreenBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
         // runner shares the session's fetch delegate; it is registered before
