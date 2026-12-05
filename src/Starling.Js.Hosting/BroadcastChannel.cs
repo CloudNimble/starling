@@ -63,7 +63,7 @@ public sealed class BroadcastChannelHub
 
         foreach (var destination in destinations)
         {
-            destination.Deliver(message, source.Origin);
+            destination.TryDeliver(message, source.Origin);
         }
     }
 }
@@ -71,8 +71,16 @@ public sealed class BroadcastChannelHub
 /// <summary>HTML §9.5: one <c>BroadcastChannel</c> object.</summary>
 public sealed class BroadcastChannel
 {
+    /// <summary>The most messages that may wait for delivery to one channel.
+    /// Later messages to it are dropped until its window runs the waiting ones,
+    /// so a sender cannot keep another window's event loop busy without end.</summary>
+    public const int MaxPendingDeliveries = 1024;
+
     private readonly BroadcastChannelHub _hub;
     private readonly Action<SerializedValue, string> _deliver;
+    private int _pending;
+    private volatile bool _closed;
+    private volatile bool _eligible = true;
 
     internal BroadcastChannel(BroadcastChannelHub hub, object originKey, string origin, string name, Action<SerializedValue, string> deliver)
     {
@@ -91,13 +99,22 @@ public sealed class BroadcastChannel
 
     /// <summary>True after <see cref="Close"/>. A closed channel neither sends
     /// nor receives.</summary>
-    public bool Closed { get; private set; }
+    public bool Closed => _closed;
+
+    /// <summary>False once the channel's document is no longer fully active.
+    /// Such a channel sends nothing and receives nothing, but can still be closed.</summary>
+    public bool Eligible => _eligible;
 
     /// <summary>Sends <paramref name="message"/> to the other open channels of
     /// the same origin and name.</summary>
     /// <exception cref="DomException">InvalidStateError: the channel is closed.</exception>
     public void PostMessage(SerializedValue message)
     {
+        if (!Eligible)
+        {
+            return;
+        }
+
         if (Closed)
         {
             throw DomException.Create("InvalidStateError", "BroadcastChannel.postMessage: the channel is closed.");
@@ -108,9 +125,28 @@ public sealed class BroadcastChannel
 
     public void Close()
     {
-        Closed = true;
+        _closed = true;
         _hub.Remove(this);
     }
 
-    internal void Deliver(SerializedValue message, string origin) => _deliver(message, origin);
+    /// <summary>The channel's document stopped being fully active.</summary>
+    public void Deactivate()
+    {
+        _eligible = false;
+        _hub.Remove(this);
+    }
+
+    /// <summary>Called by the receiving window when it runs one delivery.</summary>
+    public void DeliveryDone() => Interlocked.Decrement(ref _pending);
+
+    internal void TryDeliver(SerializedValue message, string origin)
+    {
+        if (Interlocked.Increment(ref _pending) > MaxPendingDeliveries)
+        {
+            Interlocked.Decrement(ref _pending);
+            return;
+        }
+
+        _deliver(message, origin);
+    }
 }

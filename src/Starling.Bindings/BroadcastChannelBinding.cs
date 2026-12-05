@@ -19,6 +19,9 @@ internal static class BroadcastChannelBinding
         // Each opaque-origin document is its own origin.
         public object OpaqueOrigin { get; set; } = new();
 
+        /// <summary>False once the realm's document stopped being fully active.</summary>
+        public bool Active { get; set; } = true;
+
         public List<BroadcastChannel> Open { get; } = [];
     }
 
@@ -35,6 +38,7 @@ internal static class BroadcastChannelBinding
         {
             existing.Origin = origin ?? "null";
             existing.OpaqueOrigin = new object();
+            existing.Active = true;
             return;
         }
 
@@ -54,7 +58,8 @@ internal static class BroadcastChannelBinding
         EventTargetBinding.DefineEventHandlerAccessor(realm, prototype, "messageerror", reflectWindow: false);
     }
 
-    /// <summary>Closes the realm's channels when its document goes away.</summary>
+    /// <summary>Takes the realm's channels out of the hub when its document
+    /// stops being fully active. Channels it creates later are never eligible.</summary>
     public static void Shutdown(JsRuntime runtime)
     {
         if (!Realms.TryGetValue(runtime.Realm, out var channels))
@@ -62,9 +67,10 @@ internal static class BroadcastChannelBinding
             return;
         }
 
-        foreach (var channel in channels.Open.ToArray())
+        channels.Active = false;
+        foreach (var channel in channels.Open)
         {
-            channel.Close();
+            channel.Deactivate();
         }
 
         channels.Open.Clear();
@@ -79,7 +85,13 @@ internal static class BroadcastChannelBinding
     {
         void Run()
         {
-            if (box.Value is not { Closed: false } channel)
+            if (box.Value is not { } channel)
+            {
+                return;
+            }
+
+            channel.DeliveryDone();
+            if (channel.Closed || !channel.Eligible)
             {
                 return;
             }
@@ -126,13 +138,27 @@ internal static partial class BroadcastChannelBindings
             var loop = WindowEventLoop.For(realm);
             var channel = channels.Hub.Open(key, origin, name, (message, from) => BroadcastChannelBinding.Deliver(realm, loop, box, message, from));
             box.Value = channel;
-            channels.Open.Add(channel);
+            if (channels.Active)
+            {
+                channels.Open.Add(channel);
+            }
+            else
+            {
+                channel.Deactivate();
+            }
+
             return channel;
         };
     }
 
+    // HTML §9.5 postMessage(): an ineligible channel returns before the closed check.
     private static partial JsValue BroadcastChannelPostMessage(JsRealm realm, BroadcastChannel self, JsObject wrapper, JsValue message)
     {
+        if (!self.Eligible)
+        {
+            return JsValue.Undefined;
+        }
+
         if (self.Closed)
         {
             throw DomExceptionBinding.Throw(realm, "InvalidStateError", "BroadcastChannel.postMessage: the channel is closed.");

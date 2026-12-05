@@ -94,6 +94,12 @@ public sealed class LockRegistry
             }
             else if (ifAvailable && !(queue.Count == 0 && Compatible(locks, request)))
             {
+                if (queue.Count == 0)
+                {
+                    locks.Queues.Remove(request.Name);
+                }
+
+                Prune(origin, locks);
                 return LockRequestOutcome.NotAvailable;
             }
             else
@@ -111,10 +117,10 @@ public sealed class LockRegistry
     {
         lock (_gate)
         {
-            var locks = Origin(origin);
-            if (locks.Held.Remove(held))
+            if (_origins.TryGetValue(origin, out var locks) && locks.Held.Remove(held))
             {
                 Process(locks, held.Name);
+                Prune(origin, locks);
             }
         }
     }
@@ -124,13 +130,13 @@ public sealed class LockRegistry
     {
         lock (_gate)
         {
-            var locks = Origin(origin);
-            if (!locks.Queues.TryGetValue(request.Name, out var queue) || !queue.Remove(request))
+            if (!_origins.TryGetValue(origin, out var locks) || !locks.Queues.TryGetValue(request.Name, out var queue) || !queue.Remove(request))
             {
                 return false;
             }
 
             Process(locks, request.Name);
+            Prune(origin, locks);
             return true;
         }
     }
@@ -140,7 +146,11 @@ public sealed class LockRegistry
     {
         lock (_gate)
         {
-            var locks = Origin(origin);
+            if (!_origins.TryGetValue(origin, out var locks))
+            {
+                return;
+            }
+
             var names = new HashSet<string>(StringComparer.Ordinal);
             locks.Held.RemoveAll(held =>
             {
@@ -152,7 +162,7 @@ public sealed class LockRegistry
                 names.Add(held.Name);
                 return true;
             });
-            foreach (var (name, queue) in locks.Queues)
+            foreach (var (name, queue) in locks.Queues.ToArray())
             {
                 for (var node = queue.First; node is not null;)
                 {
@@ -171,6 +181,8 @@ public sealed class LockRegistry
             {
                 Process(locks, name);
             }
+
+            Prune(origin, locks);
         }
     }
 
@@ -178,7 +190,11 @@ public sealed class LockRegistry
     {
         lock (_gate)
         {
-            var locks = Origin(origin);
+            if (!_origins.TryGetValue(origin, out var locks))
+            {
+                return new LockSnapshot([], []);
+            }
+
             var held = locks.Held.Select(static h => new LockInfo(h.Name, h.Mode, h.Request.ClientId)).ToList();
             var pending = locks.Queues.Values.SelectMany(static q => q).Select(static r => new LockInfo(r.Name, r.Mode, r.ClientId)).ToList();
             return new LockSnapshot(held, pending);
@@ -194,6 +210,15 @@ public sealed class LockRegistry
         }
 
         return locks;
+    }
+
+    // A closed client must leave no state behind for its origin.
+    private void Prune(string origin, OriginLocks locks)
+    {
+        if (locks.Held.Count == 0 && locks.Queues.Count == 0)
+        {
+            _origins.Remove(origin);
+        }
     }
 
     private static bool Compatible(OriginLocks locks, LockRequest request) =>
