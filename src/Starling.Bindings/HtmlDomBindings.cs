@@ -106,6 +106,9 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ScrollingElement(LayoutHostFor(realm, self), self));
 
+    private static partial JsValue DocumentElementsFromPoint(JsRealm realm, Document self, JsObject wrapper, double x, double y) =>
+        NodeBindings.MakeArray(realm, [.. CssomViewQueries.ElementsFromPoint(LayoutHostFor(realm, self), self, x, y).Select(e => JsValue.Object(DomWrappers.Wrap(realm, e)))]);
+
     private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double x, double y) =>
         IdlMarshal.Wrap(realm, CssomViewQueries.ElementFromPoint(LayoutHostFor(realm, self), self, x, y));
 

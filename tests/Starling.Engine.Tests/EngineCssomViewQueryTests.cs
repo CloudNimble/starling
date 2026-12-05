@@ -42,6 +42,29 @@ public sealed class EngineCssomViewQueryTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementsfrompoint", "5")]
+    public async Task elementsFromPoint_lists_every_element_at_a_point_topmost_first()
+    {
+        var html = @"<!doctype html><html><body style='margin:0'>
+            <div id='a' style='position:absolute;left:0;top:100px;width:200px;height:100px'>
+              <div id='b' style='margin-left:50px;width:50px;height:50px'></div>
+            </div>
+            <div id='over' style='position:absolute;left:40px;top:120px;width:30px;height:30px;z-index:1'></div>
+            <div id='ghost' style='position:absolute;left:40px;top:120px;width:30px;height:30px;z-index:2;pointer-events:none'></div>
+            <p id='out' style='margin:0;height:20px'>?</p>
+            <script>
+                function all(x, y) { return document.elementsFromPoint(x, y).map(function (e) { return e.id || e.localName; }).join('>'); }
+                document.getElementById('out').textContent = 'stacks=' + [all(60, 130), all(10, 110), all(700, 300), all(-1, 5), all(900, 5)].join('|')
+                    + ' array=' + Array.isArray(document.elementsFromPoint(1, 1));
+            </script>
+          </body></html>";
+
+        var outcome = await RenderHtmlAsync(html);
+
+        outcome.DisplayText.Should().Contain("stacks=over>b>a>html|a>html|html|| array=true");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-element-clienttop", "7")]
     public async Task clientTop_and_clientLeft_report_the_border_widths_of_a_non_inline_box()
     {

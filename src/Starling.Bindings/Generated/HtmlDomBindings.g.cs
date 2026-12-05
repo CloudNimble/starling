@@ -214,6 +214,14 @@ internal static partial class HtmlDomBindings
             var arg1 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 1));
             return DocumentElementFromPoint(realm, self, thisValue.AsObject, arg0, arg1);
         });
+        IdlInterfaces.Operation(realm, prototype, "elementsFromPoint", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "elementsFromPoint");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "elementsFromPoint");
+            var arg0 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 1));
+            return DocumentElementsFromPoint(realm, self, thisValue.AsObject, arg0, arg1);
+        });
     }
 
     private static void InstallElement(JsRealm realm)
@@ -728,6 +736,8 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentScrollingElement(JsRealm realm, Document self, JsObject wrapper);
 
     private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double @x, double @y);
+
+    private static partial JsValue DocumentElementsFromPoint(JsRealm realm, Document self, JsObject wrapper, double @x, double @y);
 
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 
