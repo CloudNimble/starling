@@ -42,6 +42,7 @@ public static class NodeBindings
         InstallDocument(realm);
 
         TraversalBindings.Install(realm);
+        XPathBindings.Install(realm);
         DomTreeBindings.Install(realm);
         HtmlDomBindings.Install(realm);
     }

@@ -1,0 +1,14 @@
+{
+  "name": "XPath",
+  "namespaces": ["Starling.Dom.XPath"],
+  "callbacks": ["XPathNSResolver"],
+  "interfaces": [
+    { "name": "XPathResult", "implementation": "XPathResult" },
+    { "name": "XPathExpression", "implementation": "XPathExpression" },
+    { "name": "XPathEvaluator", "implementation": "XPathEvaluator" }
+  ],
+  "extensions": [{ "interface": "Document", "members": ["createExpression", "createNSResolver", "evaluate"] }],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": ["Document.createExpression", "Document.evaluate", "XPathEvaluator.createExpression", "XPathEvaluator.evaluate"],
+  "notImplemented": []
+}
