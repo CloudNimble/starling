@@ -38,6 +38,25 @@ public sealed record TextChange(Text Text, bool WasEmpty) : StyleChange;
 /// it matches <c>:defined</c>.</summary>
 public sealed record CustomElementStateChange(Element Element) : StyleChange;
 
+/// <summary>A pseudo-class that matches element state outside the tree.</summary>
+public enum ElementStatePseudoClass
+{
+    Unknown = 0,
+
+    /// <summary><c>:state()</c>, which reads the element's custom states.</summary>
+    State,
+
+    /// <summary><c>:popover-open</c>.</summary>
+    PopoverOpen,
+
+    /// <summary><c>:modal</c>.</summary>
+    Modal,
+}
+
+/// <summary>The element may have started or stopped matching
+/// <paramref name="PseudoClass"/>.</summary>
+public sealed record StatePseudoClassChange(Element Element, ElementStatePseudoClass PseudoClass) : StyleChange;
+
 /// <summary>The flat tree under <paramref name="Host"/> changed without a
 /// change to the host's children: it gained a shadow root, or its slots take
 /// other nodes.</summary>

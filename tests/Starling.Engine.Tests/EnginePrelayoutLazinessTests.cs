@@ -2,6 +2,7 @@ using System.Diagnostics;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Starling.Common.Diagnostics;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -80,6 +81,91 @@ public sealed class EnginePrelayoutLazinessTests
         var (outcome, _) = await RenderAsync(html);
 
         outcome.DisplayText.Should().Contain($"w={60 - expected},{expected}");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-custom", "4.16.3")]
+    [DataRow("x-s:state(on) + .k { width: 50px; }", "<x-s id=s></x-s><div id=k class=k></div>", DisplayName = "sibling of the element")]
+    [DataRow(".p:has(x-s:state(on)) .k { width: 50px; }", "<div class=p><div><x-s id=s></x-s></div><div id=k class=k></div></div>", DisplayName = "descendant of a :has() anchor")]
+    [DataRow("x-s:state(on) .k { width: 50px; }", "<x-s id=s><div id=k class=k></div></x-s>", DisplayName = "descendant of the element")]
+    public async Task Geometry_read_after_a_custom_state_change_matches_state_rules(string rule, string body)
+    {
+        var html = $$"""
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } {{rule}}</style></head>
+            <body>{{body}}<p id='out'>?</p>
+            <script>
+                customElements.define('x-s', class extends HTMLElement { constructor() { super(); this.i = this.attachInternals(); } });
+                var s = document.getElementById('s');
+                var k = document.getElementById('k');
+                var widths = [k.getBoundingClientRect().width];
+                s.i.states.add('on');
+                widths.push(k.getBoundingClientRect().width);
+                s.i.states.delete('on');
+                widths.push(k.getBoundingClientRect().width);
+                document.getElementById('out').textContent = 'w=' + widths.join(',');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain("w=10,50,10");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-popover-open", "4.16.3")]
+    public async Task Geometry_read_after_showing_a_popover_matches_popover_open_rules()
+    {
+        var html = """
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } #p:popover-open ~ .k { width: 50px; }</style></head>
+            <body><div id=p popover>p</div><div id=k class=k></div><p id='out'>?</p>
+            <script>
+                var p = document.getElementById('p');
+                var k = document.getElementById('k');
+                var widths = [k.getBoundingClientRect().width, p.getBoundingClientRect().width > 0];
+                p.showPopover();
+                widths.push(k.getBoundingClientRect().width, p.getBoundingClientRect().width > 0);
+                p.hidePopover();
+                widths.push(k.getBoundingClientRect().width);
+                document.getElementById('out').textContent = 'w=' + widths.join(',');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain("w=10,false,50,true,10");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/semantics-other.html#selector-modal", "4.16.3")]
+    public async Task Geometry_read_after_showModal_matches_modal_rules()
+    {
+        var html = """
+            <!doctype html><html>
+            <head><style>.k { display: block; width: 10px; height: 1px; } #d:modal ~ .k { width: 50px; }</style></head>
+            <body><dialog id=d>d</dialog><div id=k class=k></div><p id='out'>?</p>
+            <script>
+                var d = document.getElementById('d');
+                var k = document.getElementById('k');
+                var widths = [k.getBoundingClientRect().width];
+                d.show();
+                widths.push(k.getBoundingClientRect().width);
+                d.close();
+                d.showModal();
+                widths.push(k.getBoundingClientRect().width);
+                d.close();
+                widths.push(k.getBoundingClientRect().width);
+                document.getElementById('out').textContent = 'w=' + widths.join(',');
+            </script>
+            </body></html>
+            """;
+
+        var (outcome, _) = await RenderAsync(html);
+
+        outcome.DisplayText.Should().Contain("w=10,10,50,10");
     }
 
     [TestMethod]

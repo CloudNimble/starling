@@ -35,9 +35,15 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentCreateElement(JsRealm realm, Document self, JsValue[] args)
     {
         var name = IdlMarshal.RequireString(realm, args, 0, "createElement", 1);
+        var isValue = CustomElementsBinding.IsOption(realm, args, 1);
         try
         {
             var element = self.CreateNamedElement(name);
+            if (isValue is not null)
+            {
+                element.SetIsValue(isValue);
+            }
+
             return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)
@@ -50,9 +56,16 @@ internal static partial class HtmlDomBindings
     {
         var ns = IdlMarshal.RequireNullableString(realm, args, 0, "createElementNS", 2);
         var name = IdlMarshal.RequireString(realm, args, 1, "createElementNS", 2);
+        var isValue = CustomElementsBinding.IsOption(realm, args, 2);
         try
         {
             var element = self.CreateQualifiedElement(ns, name);
+            if (isValue is not null)
+            {
+                element.SetIsValue(isValue);
+            }
+
+
             return CustomElementsBinding.CreateDefinedElement(realm, self, element) ?? IdlMarshal.Wrap(realm, element);
         }
         catch (DomException ex)

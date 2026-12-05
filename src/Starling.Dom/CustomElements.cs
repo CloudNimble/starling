@@ -47,6 +47,19 @@ internal interface ICustomElementHost
     /// <summary>A clone was created without running its constructor; queue its
     /// upgrade when a definition exists.</summary>
     void Cloned(Element clone);
+
+    /// <summary>True when the definition that applies to the element disables
+    /// shadow roots.</summary>
+    bool DisablesShadow(Element element);
+
+    /// <summary>Queues formAssociatedCallback with the new form owner.</summary>
+    void FormAssociated(Element element, Element? form);
+
+    /// <summary>Queues formDisabledCallback with the new disabled state.</summary>
+    void FormDisabled(Element element, bool disabled);
+
+    /// <summary>Queues formResetCallback.</summary>
+    void FormReset(Element element);
 }
 
 /// <summary>A [CEReactions] scope on the custom element host of a node's

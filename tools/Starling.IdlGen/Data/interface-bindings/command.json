@@ -1,0 +1,12 @@
+{
+  "name": "Command",
+  "interfaces": [],
+  "extensions": [
+    { "interface": "HTMLButtonElement", "members": ["command"] }
+  ],
+  "associatedDocumentConstructors": [],
+  "escapeHatches": [
+    "HTMLButtonElement.command"
+  ],
+  "notImplemented": []
+}
