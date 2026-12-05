@@ -168,11 +168,11 @@ Focus, mouse button and key input rebuild layout. The first advance after a load
 
 A page obeys the `Content-Security-Policy` and `Content-Security-Policy-Report-Only` headers of its response. A `<meta http-equiv>` policy in `<head>` applies to the content after it. It ignores `frame-ancestors`, `sandbox` and `report-uri`.
 
-- Fetch directives and the `default-src` fallback apply to images, scripts, module imports, style sheets, fonts, preloads, frames, workers, `fetch`, XHR, `EventSource` and WebSockets. Each redirect is checked again.
+- Fetch directives and the `default-src` fallback apply to images, scripts, module imports, style sheets, fonts, preloads, frames, workers, `fetch`, XHR, `EventSource` and WebSockets. Each redirect is checked again. A host-source that names an IPv4 address, such as `http://127.0.0.1:8080`, matches that address only. A violation names the URL the page requested, not a redirect target.
 - Inline scripts, event handler attributes, `javascript:` URLs, `<style>` elements and `style` attributes obey `script-src` and `style-src`. Nonces, hashes, `'strict-dynamic'` and `'unsafe-hashes'` work. A header policy hides `nonce` attributes.
 - `eval`, `new Function`, string timers and WebAssembly compilation need `'unsafe-eval'`. WebAssembly also accepts `'wasm-unsafe-eval'`.
 - `base-uri`, `form-action` and `frame-ancestors` apply. An enforced `frame-ancestors` overrides `X-Frame-Options`.
-- An enforced `sandbox` directive in a frame document's response adds its sandboxing flags to the frame's.
+- A frame's `frame-ancestors` and `sandbox` come from its final response, after redirects. An enforced `sandbox` directive adds its sandboxing flags to the frame's. A frame that CSP blocks shows an error document and fires `load`.
 - Each violation fires `securitypolicyviolation` at the element when it is connected, else at the document. The sample is filled only with `'report-sample'`. A report-only policy reports and blocks nothing.
 - An about:blank frame and data: and blob: workers copy their creator's policies. Every other frame and worker uses the policies of its own response.
 
