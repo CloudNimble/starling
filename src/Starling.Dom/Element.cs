@@ -9,6 +9,7 @@ public class Element : Node
     public const string HtmlNamespace = "http://www.w3.org/1999/xhtml";
     private string? _inputValue;
     private string _customValidationMessage = string.Empty;
+    private FormControlState? _formState;
 
     public Element(string tagName, string? @namespace = null)
     {
@@ -223,6 +224,20 @@ public class Element : Node
         set => _customValidationMessage = value ?? string.Empty;
     }
 
+    /// <summary>Form control state that no content attribute holds. Allocated on first write.</summary>
+    internal FormControlState FormState => _formState ??= new FormControlState();
+
+    internal FormControlState? FormStateIfAny => _formState;
+
+    /// <summary>Invalidates style and layout after a form control state change that is not an
+    /// attribute write, such as checkedness or option selectedness.</summary>
+    internal void NoteFormStateChanged()
+    {
+        OnTreeMutated();
+        OwnerDocument?.NoteFormStateChange(this);
+        OwnerDocument?.RecordLayoutMutation(this, LayoutChangeKind.LayoutRelevantAttr);
+    }
+
     public string? GetAttribute(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -397,6 +412,11 @@ public class Element : Node
         if (attribute.Namespace is null && attribute.LocalName == "nonce")
         {
             ReflectedAttributes.NonceAttributeChanged(this);
+        }
+
+        if (attribute.Namespace is null && Namespace == HtmlNamespace)
+        {
+            HtmlFormControls.AttributeChanged(this, attribute.LocalName, oldValue);
         }
 
         if (OwnerDocument is { } d)

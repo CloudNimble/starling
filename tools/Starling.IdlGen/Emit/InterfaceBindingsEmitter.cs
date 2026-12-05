@@ -40,6 +40,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
     private readonly SortedSet<string> _resultDictionaries = new(StringComparer.Ordinal);
     private readonly HashSet<string> _usedListEntries = new(StringComparer.Ordinal);
     private bool _instanceMembers;
+    private bool _brandChecked;
 
     private string Wrapper => _instanceMembers ? "prototype" : "thisValue.AsObject";
 
@@ -65,7 +66,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         Line("            return;");
         Line("        }");
         Line();
-        foreach (string name in group.Interfaces.Select(i => i.Name).Concat(group.Extensions.Select(e => e.Interface)))
+        foreach (string name in group.Interfaces.Select(i => i.Name).Concat(group.Extensions.Select(ExtensionInstaller)))
         {
             Line($"        Install{name}(realm);");
         }
@@ -285,10 +286,12 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         bool global = Interface(target).ExtendedAttributes.Any(a => a.Name == "Global");
         string? implementation = Implementation(target);
         var body = new List<string>();
+        _brandChecked = extension.Target is null && implementation == "Element" && extension.Interface != "Element" && IsElement(extension.Interface);
         EmitSelectedMembers(body, extension.Interface, implementation, extension.Members, []);
+        _brandChecked = false;
 
         Line();
-        Line($"    private static void Install{extension.Interface}(JsRealm realm)");
+        Line($"    private static void Install{ExtensionInstaller(extension)}(JsRealm realm)");
         Line("    {");
         Line(global
             ? "        var prototype = realm.GlobalObject;"
@@ -841,9 +844,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             return $"IdlInterfaces.Wrap(realm, {expression})";
         }
 
-        if (config.Shared.EventTargets.FirstOrDefault(t => t.Name == type.Name) is { } target)
+        if ((config.Shared.EventTargets.FirstOrDefault(t => t.Name == type.Name)?.Implementation
+            ?? (model.Interfaces.ContainsKey(type.Name) && IsElement(type.Name) ? Implementation(type.Name) : null)) is { } target)
         {
-            return $"IdlMarshal.Wrap<{target.Implementation}>(realm, {expression})";
+            return $"IdlMarshal.Wrap<{target}>(realm, {expression})";
         }
 
         if (type.Nullable)
@@ -962,8 +966,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         return identifier;
     }
 
+    // An element interface without an entry of its own shares the Element implementation type.
     private string? Implementation(string ifaceName) =>
-        GeneratedInterfaces.Concat(config.Shared.EventTargets).Concat(config.Shared.ExternalInterfaces ?? []).FirstOrDefault(i => i.Name == ifaceName)?.Implementation;
+        GeneratedInterfaces.Concat(config.Shared.EventTargets).Concat(config.Shared.ExternalInterfaces ?? []).FirstOrDefault(i => i.Name == ifaceName)?.Implementation
+        ?? (ifaceName != "Element" && model.Interfaces.ContainsKey(ifaceName) && IsElement(ifaceName) ? Implementation("Element") : null);
 
     private IdlInterface Interface(string name) =>
         model.Interfaces.TryGetValue(name, out var iface)
@@ -983,8 +989,18 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
 
     private void Record(string ifaceName, string member, BindingKind kind) => _members.Add(new BoundMember(ifaceName, member, kind));
 
+    // An element interface on its own prototype checks that the receiver implements that interface,
+    // because every element shares the Element implementation type.
     private string Receiver(string implementation, string ifaceName, string member) =>
-        _instanceMembers ? "implementation" : $"IdlMarshal.Receiver<{implementation}>(realm, thisValue, \"{ifaceName}\", \"{member}\")";
+        _instanceMembers ? "implementation"
+            : _brandChecked ? $"IdlMarshal.ElementReceiver(realm, thisValue, \"{ifaceName}\", \"{member}\")"
+            : $"IdlMarshal.Receiver<{implementation}>(realm, thisValue, \"{ifaceName}\", \"{member}\")";
+
+    // Two extensions of one interface, one of them on a broader prototype, need distinct installers.
+    private string ExtensionInstaller(InterfaceExtension extension) =>
+        extension.Target is { } target && group.Extensions.Count(e => e.Interface == extension.Interface) > 1
+            ? $"{extension.Interface}On{target}"
+            : extension.Interface;
 
     private static int Required(IReadOnlyList<IdlArgument> arguments) => arguments.TakeWhile(a => !a.Optional && !a.Variadic).Count();
 
