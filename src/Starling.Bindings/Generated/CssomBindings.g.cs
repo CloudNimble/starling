@@ -135,7 +135,7 @@ internal static partial class CssomBindings
             self.DeleteRule(arg0);
             return JsValue.Undefined;
         });
-        IdlInterfaces.Operation(realm, prototype, "replace", 1, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "replace", 1, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<CssomStyleSheet>(realm, thisValue, "CSSStyleSheet", "replace");
             IdlMarshal.RequireArguments(realm, args, 1, "CSSStyleSheet", "replace");

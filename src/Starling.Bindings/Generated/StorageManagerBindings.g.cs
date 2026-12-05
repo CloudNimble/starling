@@ -25,12 +25,12 @@ internal static partial class StorageManagerBindings
     private static void InstallStorageManager(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<StorageManager>(realm, "StorageManager", null);
-        IdlInterfaces.Operation(realm, prototype, "persisted", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "persisted", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<StorageManager>(realm, thisValue, "StorageManager", "persisted");
             return StorageManagerPersisted(realm, self, thisValue.AsObject);
         });
-        IdlInterfaces.Operation(realm, prototype, "persist", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "persist", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<StorageManager>(realm, thisValue, "StorageManager", "persist");
             return StorageManagerPersist(realm, self, thisValue.AsObject);

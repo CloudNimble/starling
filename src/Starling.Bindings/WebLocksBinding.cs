@@ -7,19 +7,10 @@ namespace Starling.Bindings;
 
 internal static partial class WebLocksBindings
 {
-    // Web Locks §3.3 request(): Web IDL turns every failure into a rejected promise.
     private static partial JsValue LockManagerRequest(JsRealm realm, LockManager self, JsValue[] args)
     {
         var promise = new JsPromise(realm.PromisePrototype);
-        try
-        {
-            Request(realm, self, args, promise);
-        }
-        catch (JsThrow ex)
-        {
-            PromiseCtor.Reject(realm, promise, ex.Value);
-        }
-
+        Request(realm, self, args, promise);
         return JsValue.Object(promise);
     }
 

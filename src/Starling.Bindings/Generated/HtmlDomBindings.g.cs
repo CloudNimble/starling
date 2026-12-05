@@ -371,22 +371,22 @@ internal static partial class HtmlDomBindings
         IdlInterfaces.Accessor(realm, prototype, "scrollLeft", thisValue =>
             GetElementScrollLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollLeft"), thisValue.AsObject), (thisValue, value) =>
             SetElementScrollLeft(realm, IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollLeft"), thisValue.AsObject, value));
-        IdlInterfaces.Operation(realm, prototype, "scroll", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scroll", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scroll");
             return ElementScroll(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollTo", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollTo", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollTo");
             return ElementScrollTo(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollBy", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollBy", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollBy");
             return ElementScrollBy(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "scrollIntoView", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "scrollIntoView", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "scrollIntoView");
             return ElementScrollIntoView(realm, self, args);

@@ -465,7 +465,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         string target = operation.Static ? $"IdlInterfaces.InterfaceObject(realm, \"{ifaceName}\")" : "prototype";
         var promiseValue = operation.ReturnType is { Name: "Promise", Nullable: false, TypeArgs: [var inner] } ? inner : null;
         bool freshPromise = promiseValue is not null && operation.ExtendedAttributes.Any(a => a.Name == "NewObject");
-        string register = freshPromise ? "PromiseOperation" : "Operation";
+        string register = promiseValue is null ? "Operation" : freshPromise ? "PromiseOperation" : "RejectingOperation";
         if (Listed(group.EscapeHatches, key))
         {
             string method = ifaceName + (operation.Static ? "Static" : "") + Pascal(name);

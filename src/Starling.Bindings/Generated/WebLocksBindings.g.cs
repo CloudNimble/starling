@@ -26,13 +26,13 @@ internal static partial class WebLocksBindings
     private static void InstallLockManager(JsRealm realm)
     {
         var prototype = IdlInterfaces.Define<LockManager>(realm, "LockManager", null);
-        IdlInterfaces.Operation(realm, prototype, "request", 2, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "request", 2, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<LockManager>(realm, thisValue, "LockManager", "request");
             IdlMarshal.RequireArguments(realm, args, 2, "LockManager", "request");
             return LockManagerRequest(realm, self, args);
         });
-        IdlInterfaces.Operation(realm, prototype, "query", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "query", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<LockManager>(realm, thisValue, "LockManager", "query");
             return LockManagerQuery(realm, self, thisValue.AsObject);

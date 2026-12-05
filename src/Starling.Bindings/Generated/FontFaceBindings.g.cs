@@ -36,7 +36,7 @@ internal static partial class FontFaceBindings
             IdlMarshal.WrapString(implementation.UnicodeRange));
         IdlInterfaces.Getter(realm, prototype, "status", thisValue =>
             JsValue.String(implementation.Status switch { FontFaceLoadStatus.Unloaded => "unloaded", FontFaceLoadStatus.Loading => "loading", FontFaceLoadStatus.Loaded => "loaded", FontFaceLoadStatus.Error => "error", _ => throw new InvalidOperationException("Invalid FontFaceLoadStatus.") }));
-        IdlInterfaces.Operation(realm, prototype, "load", 0, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "load", 0, (thisValue, args) =>
         {
             var self = implementation;
             return FontFaceLoad(realm, self, prototype);
@@ -76,7 +76,7 @@ internal static partial class FontFaceBindings
             var arg1 = value1.IsUndefined ? " " : IdlMarshal.ToDomString(realm, value1);
             return JsValue.Boolean(self.Check(arg0, arg1));
         });
-        IdlInterfaces.Operation(realm, prototype, "load", 1, (thisValue, args) =>
+        IdlInterfaces.RejectingOperation(realm, prototype, "load", 1, (thisValue, args) =>
         {
             var self = implementation;
             IdlMarshal.RequireArguments(realm, args, 1, "FontFaceSet", "load");
