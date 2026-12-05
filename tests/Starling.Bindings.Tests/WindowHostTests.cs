@@ -391,6 +391,79 @@ public sealed class WindowHostTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", CssomView + "#evaluate-media-queries-and-report-changes", "report changes")]
+    public void Lists_that_script_has_dropped_are_not_evaluated_again()
+    {
+        var host = new MediaHost { Width = 600 };
+        var env = new Env(options: new WindowInstallOptions(LayoutHost: host));
+        env.Eval("for (var i = 0; i < 100000; i++) { matchMedia('(min-width: 500px)').matches; } result = 0;");
+        CollectGarbage();
+
+        host.Evaluations = 0;
+        env.Runtime.WithActiveVm(() => WindowBinding.ViewportResized(env.Runtime, 400, 300));
+
+        host.Evaluations.Should().BeLessThan(100);
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", CssomView + "#evaluate-media-queries-and-report-changes", "report changes")]
+    public void A_list_with_a_change_listener_reports_after_script_drops_it()
+    {
+        var host = new MediaHost { Width = 600 };
+        var env = new Env(options: new WindowInstallOptions(LayoutHost: host));
+        env.Eval("""
+            var log = [];
+            (function () { matchMedia('(min-width: 500px)').addEventListener('change', e => log.push('a:' + e.matches)); })();
+            (function () { matchMedia('(min-width: 500px)').onchange = e => log.push('b:' + e.matches); })();
+            """);
+        CollectGarbage();
+
+        host.Width = 400;
+        env.Runtime.WithActiveVm(() => WindowBinding.ViewportResized(env.Runtime, 400, 300));
+
+        env.Eval("result = log.join();").AsString.Should().Be("a:false,b:false");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view", CssomView + "#evaluate-media-queries-and-report-changes", "report changes")]
+    public void A_listener_added_after_a_flip_fires_only_on_the_next_flip()
+    {
+        var host = new MediaHost { Width = 600 };
+        var env = new Env(options: new WindowInstallOptions(LayoutHost: host));
+        env.Eval("var log = []; var mql = matchMedia('(min-width: 500px)');");
+
+        host.Width = 400;
+        env.Runtime.WithActiveVm(() => WindowBinding.ViewportResized(env.Runtime, 400, 300));
+        env.Eval("mql.addEventListener('change', e => log.push(e.matches));");
+        host.Width = 300;
+        env.Runtime.WithActiveVm(() => WindowBinding.ViewportResized(env.Runtime, 300, 300));
+        host.Width = 700;
+        env.Runtime.WithActiveVm(() => WindowBinding.ViewportResized(env.Runtime, 700, 300));
+
+        env.Eval("result = log.join();").AsString.Should().Be("true");
+    }
+
+    [SpecFact]
+    [Spec("html", Html + "interaction.html#activation-triggering-input-event", "activation triggering input event")]
+    public void Script_dispatched_input_events_do_not_activate_the_window()
+    {
+        var env = new Env("https://example.com/");
+        env.Eval("""
+            document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+            document.body.click();
+            result = [navigator.userActivation.hasBeenActive, navigator.userActivation.isActive].join();
+            """).AsString.Should().Be("false,false");
+    }
+
+    private static void CollectGarbage()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
+    [SpecFact]
     [Spec("cssom-view", CssomView + "#dom-mediaquerylist-addlistener", "addListener")]
     public void AddListener_ignores_null_and_rejects_a_non_object()
     {
@@ -456,6 +529,12 @@ public sealed class WindowHostTests
 
         public string GetComputedProperty(Element element, string propertyName) => string.Empty;
 
-        public bool MatchMedia(string query) => query == "(min-width: 500px)" && Width >= 500;
+        public int Evaluations { get; set; }
+
+        public bool MatchMedia(string query)
+        {
+            Evaluations++;
+            return query == "(min-width: 500px)" && Width >= 500;
+        }
     }
 }

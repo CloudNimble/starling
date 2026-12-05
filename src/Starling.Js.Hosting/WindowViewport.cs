@@ -11,9 +11,15 @@ public sealed class WindowViewport
 {
     private readonly Func<ILayoutHost?> _layoutHost;
 
-    // CSSOM View: the document's MediaQueryList objects, in creation order. Each stays
-    // alive with its window, because a listener can observe it without a script reference.
-    private readonly List<MediaQueryList> _queries = [];
+    // CSSOM View: the document's MediaQueryList objects, in creation order. A list only
+    // needs to outlive script's references while it has a change listener, which
+    // _listened holds; the rest are weak so per-frame matchMedia(q).matches calls
+    // do not accumulate.
+    private readonly List<WeakReference<MediaQueryList>> _queries = [];
+    private readonly HashSet<MediaQueryList> _listened = new(ReferenceEqualityComparer.Instance);
+    private int _pruneAt = MinPruneAt;
+
+    private const int MinPruneAt = 64;
 
     public WindowViewport(double width, double height, Func<ILayoutHost?> layoutHost)
     {
@@ -62,8 +68,14 @@ public sealed class WindowViewport
 
     public MediaQueryList MatchMedia(string query)
     {
-        var list = new MediaQueryList(query, () => _layoutHost()?.MatchMedia(query) ?? false);
-        _queries.Add(list);
+        var list = new MediaQueryList(query, () => _layoutHost()?.MatchMedia(query) ?? false, UpdateRetention);
+        if (_queries.Count >= _pruneAt)
+        {
+            _queries.RemoveAll(r => !r.TryGetTarget(out _));
+            _pruneAt = Math.Max(MinPruneAt, _queries.Count * 2);
+        }
+
+        _queries.Add(new WeakReference<MediaQueryList>(list));
         return list;
     }
 
@@ -72,8 +84,17 @@ public sealed class WindowViewport
     public IReadOnlyList<(MediaQueryList Target, MediaQueryListEvent Change)> ReportMediaQueryChanges()
     {
         var changes = new List<(MediaQueryList, MediaQueryListEvent)>();
-        foreach (var list in _queries)
+        _queries.RemoveAll(r => !r.TryGetTarget(out _));
+        _pruneAt = Math.Max(MinPruneAt, _queries.Count * 2);
+        foreach (var reference in _queries)
         {
+            if (!reference.TryGetTarget(out var list))
+            {
+                continue;
+            }
+
+            // A once listener removed by an earlier dispatch does not report its removal.
+            UpdateRetention(list);
             if (list.Reevaluate() is { } change)
             {
                 changes.Add((list, change));
@@ -81,6 +102,18 @@ public sealed class WindowViewport
         }
 
         return changes;
+    }
+
+    private void UpdateRetention(MediaQueryList list)
+    {
+        if (list.HasEventListener("change"))
+        {
+            _listened.Add(list);
+        }
+        else
+        {
+            _listened.Remove(list);
+        }
     }
 
     /// <summary>Records a new viewport size. Returns true when the size changed, which

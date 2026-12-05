@@ -8,12 +8,15 @@ namespace Starling.Js.Hosting;
 public sealed class MediaQueryList : EventTarget
 {
     private readonly Func<bool> _evaluate;
+    private readonly Action<MediaQueryList> _listenersChanged;
     private bool _reportedMatches;
 
-    public MediaQueryList(string media, Func<bool> evaluate)
+    // listenersChanged runs when a change listener is added or removed.
+    public MediaQueryList(string media, Func<bool> evaluate, Action<MediaQueryList> listenersChanged)
     {
         Media = media;
         _evaluate = evaluate;
+        _listenersChanged = listenersChanged;
         _reportedMatches = evaluate();
     }
 
@@ -35,6 +38,14 @@ public sealed class MediaQueryList : EventTarget
 
         _reportedMatches = matches;
         return new MediaQueryListEvent("change", default) { Media = Media, Matches = matches };
+    }
+
+    protected override void ListenersChanged(string type)
+    {
+        if (type == "change")
+        {
+            _listenersChanged(this);
+        }
     }
 }
 
