@@ -45,6 +45,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly StarlingModuleHost _moduleHost;
     private readonly ModuleLoader _moduleLoader;
     private readonly Func<int, bool> _traverseHistory;
+    private readonly Js.Hosting.IndexedDb.IdbFactory _indexedDb;
     private bool _disposed;
 
     // Live-phase (post-load) clock tracking. The shell drives PumpFrame with a
@@ -116,6 +117,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         AnimationFrameBinding.Install(_runtime, _loop);
         MessagingBinding.Install(_runtime);
         BroadcastChannelBinding.Install(_runtime, options.WindowState.BroadcastChannels);
+        _indexedDb = IndexedDbBinding.Install(_runtime, options.WindowState);
         IdleCallbackBindings.Install(_runtime, _loop);
 
         // Dynamic <script src=…> path (HTML §4.12.1 "prepare a script"). The
@@ -611,7 +613,11 @@ internal sealed class StarlingScriptSession : IScriptSession
         }
 
         var before = _document.MutationVersion;
-        _runtime.WithActiveVm(() => target.DispatchEvent(evt));
+        _runtime.WithActiveVm(() =>
+        {
+            WindowBinding.NotifyUserActivation(_runtime, evt);
+            target.DispatchEvent(evt);
+        });
         return _document.MutationVersion != before;
     }
 
@@ -623,11 +629,16 @@ internal sealed class StarlingScriptSession : IScriptSession
             global.Set("innerWidth", JsValue.Number(width));
             global.Set("innerHeight", JsValue.Number(height));
             EventTargetBinding.ResolveHost(JsValue.Object(global))?.DispatchEvent(new Event("resize"));
+            WindowBinding.ViewportResized(_runtime, width, height);
         });
     }
 
     public void SetDevicePixelRatio(double ratio)
-        => _runtime.WithActiveVm(() => _runtime.Realm.GlobalObject.Set("devicePixelRatio", JsValue.Number(ratio)));
+        => _runtime.WithActiveVm(() =>
+        {
+            _runtime.Realm.GlobalObject.Set("devicePixelRatio", JsValue.Number(ratio));
+            WindowBinding.ReportMediaQueryChanges(_runtime);
+        });
 
     public bool DispatchScrollEvents(IReadOnlyList<Element> scrolledElements, bool documentScrolled)
     {
@@ -735,6 +746,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         WebSocketBinding.Shutdown(_runtime);
         BroadcastChannelBinding.Shutdown(_runtime);
         ScriptSrcHook.Register(_runtime.Realm, null);
+        _indexedDb.Discard();
         _document.CustomElementHost = null;
     }
 

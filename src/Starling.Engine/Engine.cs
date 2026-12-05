@@ -12,6 +12,7 @@ using Starling.Css;
 using Starling.Css.Parser;
 using Starling.Dom;
 using Starling.Js.Hosting;
+using Starling.Js.Hosting.IndexedDb;
 using Starling.Net;
 using Starling.Paint;
 using Starling.Url;
@@ -39,6 +40,7 @@ public sealed partial class StarlingEngine
     private readonly WebStorage _localStorage = new();
     private readonly WebStorage _sessionStorage = new();
     private readonly BroadcastChannelHub _broadcastChannels = new();
+    private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
 
     private WindowState OpenDocument(RenderOptions options, string documentUrl, NavigationTiming navigation)
     {
@@ -53,7 +55,7 @@ public sealed partial class StarlingEngine
             history.Redirect(documentUrl);
         }
         return new WindowState(_localStorage, options.HistoryForDocument is null ? new WebStorage() : _sessionStorage, _broadcastChannels,
-            history, navigation);
+            history, _indexedDb, navigation);
     }
 
     // Per-box-tree marker: declarative @keyframes animations are primed

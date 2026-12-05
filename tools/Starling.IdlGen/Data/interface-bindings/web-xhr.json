@@ -1,8 +1,16 @@
 {
   "name": "WebXhr",
-  "interfaces": [{ "name": "XMLHttpRequest", "implementation": "Starling.Net.Http.XhrRequest", "parent": "EventTarget", "allowMissingParent": true }],
+  "interfaces": [
+    { "name": "XMLHttpRequestEventTarget", "implementation": "Starling.Net.Http.XhrEventTarget", "allowMissingParent": true },
+    { "name": "XMLHttpRequestUpload", "implementation": "Starling.Net.Http.XhrUpload" },
+    { "name": "XMLHttpRequest", "implementation": "Starling.Net.Http.XhrRequest" }
+  ],
   "extensions": [],
   "associatedDocumentConstructors": [],
-  "escapeHatches": ["XMLHttpRequest.open", "XMLHttpRequest.send", "XMLHttpRequest.abort", "XMLHttpRequest.setRequestHeader", "XMLHttpRequest.response", "XMLHttpRequest.responseType", "XMLHttpRequest.responseXML"],
-  "notImplemented": ["XMLHttpRequest.onreadystatechange", "XMLHttpRequest.upload", "XMLHttpRequest.timeout", "XMLHttpRequest.withCredentials"]
+  "escapeHatches": ["XMLHttpRequest.open", "XMLHttpRequest.send", "XMLHttpRequest.abort", "XMLHttpRequest.setRequestHeader", "XMLHttpRequest.response", "XMLHttpRequest.responseType", "XMLHttpRequest.responseXML", "XMLHttpRequest.timeout"],
+  "notImplemented": [
+    "XMLHttpRequestEventTarget.onloadstart", "XMLHttpRequestEventTarget.onprogress", "XMLHttpRequestEventTarget.onabort", "XMLHttpRequestEventTarget.onerror",
+    "XMLHttpRequestEventTarget.onload", "XMLHttpRequestEventTarget.ontimeout", "XMLHttpRequestEventTarget.onloadend",
+    "XMLHttpRequest.onreadystatechange", "XMLHttpRequest.withCredentials"
+  ]
 }

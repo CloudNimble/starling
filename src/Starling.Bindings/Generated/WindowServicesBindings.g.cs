@@ -19,7 +19,315 @@ internal static partial class WindowServicesBindings
             return;
         }
 
+        InstallNavigator(realm);
+        InstallPluginArray(realm);
+        InstallMimeTypeArray(realm);
+        InstallPlugin(realm);
+        InstallMimeType(realm);
+        InstallUserActivation(realm);
+        InstallLocation(realm);
+        InstallScreen(realm);
+        InstallBarProp(realm);
+        InstallExternal(realm);
+        InstallVisualViewport(realm);
+        InstallMediaQueryList(realm);
+        InstallMediaQueryListEvent(realm);
         InstallDocument(realm);
+        IdlInterfaces.RegisterWrapper<PluginArray>(realm, (proto, self) => PluginArrayProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<MimeTypeArray>(realm, (proto, self) => MimeTypeArrayProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<Plugin>(realm, (proto, self) => PluginProperties.Wrap(realm, proto, self));
+    }
+
+    private static void InstallNavigator(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<WindowNavigator>(realm, "Navigator", null);
+        IdlInterfaces.Getter(realm, prototype, "userActivation", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userActivation").UserActivation));
+        IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "maxTouchPoints").MaxTouchPoints));
+        IdlInterfaces.Getter(realm, prototype, "appCodeName", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "appCodeName").AppCodeName));
+        IdlInterfaces.Getter(realm, prototype, "appName", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "appName").AppName));
+        IdlInterfaces.Getter(realm, prototype, "appVersion", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "appVersion").AppVersion));
+        IdlInterfaces.Getter(realm, prototype, "platform", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "platform").Platform));
+        IdlInterfaces.Getter(realm, prototype, "product", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "product").Product));
+        IdlInterfaces.Getter(realm, prototype, "productSub", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "productSub").ProductSub));
+        IdlInterfaces.Getter(realm, prototype, "userAgent", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "userAgent").UserAgent));
+        IdlInterfaces.Getter(realm, prototype, "vendor", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "vendor").Vendor));
+        IdlInterfaces.Getter(realm, prototype, "vendorSub", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "vendorSub").VendorSub));
+        IdlInterfaces.Getter(realm, prototype, "language", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "language").Language));
+        IdlInterfaces.Getter(realm, prototype, "languages", thisValue =>
+            NavigatorLanguages(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "languages"), thisValue.AsObject));
+        IdlInterfaces.Getter(realm, prototype, "onLine", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "onLine").OnLine));
+        IdlInterfaces.Getter(realm, prototype, "cookieEnabled", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "cookieEnabled").CookieEnabled));
+        IdlInterfaces.Getter(realm, prototype, "plugins", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "plugins").Plugins));
+        IdlInterfaces.Getter(realm, prototype, "mimeTypes", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "mimeTypes").MimeTypes));
+        IdlInterfaces.Operation(realm, prototype, "javaEnabled", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "javaEnabled");
+            return JsValue.Boolean(self.JavaEnabled());
+        });
+        IdlInterfaces.Getter(realm, prototype, "pdfViewerEnabled", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "pdfViewerEnabled").PdfViewerEnabled));
+        IdlInterfaces.Getter(realm, prototype, "hardwareConcurrency", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<WindowNavigator>(realm, thisValue, "Navigator", "hardwareConcurrency").HardwareConcurrency));
+    }
+
+    private static void InstallPluginArray(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<PluginArray>(realm, "PluginArray", null);
+        IdlInterfaces.Operation(realm, prototype, "refresh", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PluginArray>(realm, thisValue, "PluginArray", "refresh");
+            self.Refresh();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<PluginArray>(realm, thisValue, "PluginArray", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PluginArray>(realm, thisValue, "PluginArray", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "PluginArray", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.Item(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "namedItem", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<PluginArray>(realm, thisValue, "PluginArray", "namedItem");
+            IdlMarshal.RequireArguments(realm, args, 1, "PluginArray", "namedItem");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.NamedItem(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallMimeTypeArray(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<MimeTypeArray>(realm, "MimeTypeArray", null);
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<MimeTypeArray>(realm, thisValue, "MimeTypeArray", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MimeTypeArray>(realm, thisValue, "MimeTypeArray", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "MimeTypeArray", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.Item(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "namedItem", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MimeTypeArray>(realm, thisValue, "MimeTypeArray", "namedItem");
+            IdlMarshal.RequireArguments(realm, args, 1, "MimeTypeArray", "namedItem");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.NamedItem(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallPlugin(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<Plugin>(realm, "Plugin", null);
+        IdlInterfaces.Getter(realm, prototype, "name", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Plugin>(realm, thisValue, "Plugin", "name").Name));
+        IdlInterfaces.Getter(realm, prototype, "description", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Plugin>(realm, thisValue, "Plugin", "description").Description));
+        IdlInterfaces.Getter(realm, prototype, "filename", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<Plugin>(realm, thisValue, "Plugin", "filename").Filename));
+        IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<Plugin>(realm, thisValue, "Plugin", "length").Length)));
+        IdlInterfaces.Operation(realm, prototype, "item", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Plugin>(realm, thisValue, "Plugin", "item");
+            IdlMarshal.RequireArguments(realm, args, 1, "Plugin", "item");
+            var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.Item(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "namedItem", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Plugin>(realm, thisValue, "Plugin", "namedItem");
+            IdlMarshal.RequireArguments(realm, args, 1, "Plugin", "namedItem");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.NamedItem(arg0));
+        });
+        IdlInterfaces.ArrayValuesIterator(realm, prototype);
+    }
+
+    private static void InstallMimeType(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<MimeType>(realm, "MimeType", null);
+        IdlInterfaces.Getter(realm, prototype, "type", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MimeType>(realm, thisValue, "MimeType", "type").Type));
+        IdlInterfaces.Getter(realm, prototype, "description", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MimeType>(realm, thisValue, "MimeType", "description").Description));
+        IdlInterfaces.Getter(realm, prototype, "suffixes", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MimeType>(realm, thisValue, "MimeType", "suffixes").Suffixes));
+        IdlInterfaces.Getter(realm, prototype, "enabledPlugin", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<MimeType>(realm, thisValue, "MimeType", "enabledPlugin").EnabledPlugin));
+    }
+
+    private static void InstallUserActivation(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<UserActivation>(realm, "UserActivation", null);
+        IdlInterfaces.Getter(realm, prototype, "hasBeenActive", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<UserActivation>(realm, thisValue, "UserActivation", "hasBeenActive").HasBeenActive));
+        IdlInterfaces.Getter(realm, prototype, "isActive", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<UserActivation>(realm, thisValue, "UserActivation", "isActive").IsActive));
+    }
+
+    private static void InstallLocation(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<WindowLocation>(realm, "Location", null);
+        IdlInterfaces.RegisterUnforgeable<WindowLocation>(realm, instance => InstallLocationUnforgeable(realm, instance));
+    }
+
+    private static void InstallLocationUnforgeable(JsRealm realm, JsObject prototype)
+    {
+        IdlInterfaces.Accessor(realm, prototype, "href", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "href").Href), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "href").Href = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Operation(realm, prototype, "toString", 0, (thisValue, args) =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "toString").Href));
+        IdlInterfaces.Getter(realm, prototype, "origin", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "origin").Origin));
+        IdlInterfaces.Accessor(realm, prototype, "protocol", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "protocol").Protocol), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "protocol").Protocol = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "host", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "host").Host), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "host").Host = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "hostname", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "hostname").Hostname), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "hostname").Hostname = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "port", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "port").Port), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "port").Port = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "pathname", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "pathname").Pathname), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "pathname").Pathname = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "search", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "search").Search), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "search").Search = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Accessor(realm, prototype, "hash", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "hash").Hash), (thisValue, value) => IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "hash").Hash = IdlMarshal.ToUsvString(realm, value));
+        IdlInterfaces.Operation(realm, prototype, "assign", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "assign");
+            IdlMarshal.RequireArguments(realm, args, 1, "Location", "assign");
+            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+            self.Assign(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "replace", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "replace");
+            IdlMarshal.RequireArguments(realm, args, 1, "Location", "replace");
+            var arg0 = IdlMarshal.ToUsvString(realm, IdlMarshal.Argument(args, 0));
+            self.Replace(arg0);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "reload", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "reload");
+            self.Reload();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Getter(realm, prototype, "ancestorOrigins", thisValue =>
+            IdlInterfaces.Wrap(realm, IdlMarshal.Receiver<WindowLocation>(realm, thisValue, "Location", "ancestorOrigins").AncestorOrigins));
+    }
+
+    private static void InstallScreen(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<Screen>(realm, "Screen", null);
+        IdlInterfaces.Getter(realm, prototype, "availWidth", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Screen>(realm, thisValue, "Screen", "availWidth").AvailWidth));
+        IdlInterfaces.Getter(realm, prototype, "availHeight", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Screen>(realm, thisValue, "Screen", "availHeight").AvailHeight));
+        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Screen>(realm, thisValue, "Screen", "width").Width));
+        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<Screen>(realm, thisValue, "Screen", "height").Height));
+        IdlInterfaces.Getter(realm, prototype, "colorDepth", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<Screen>(realm, thisValue, "Screen", "colorDepth").ColorDepth)));
+        IdlInterfaces.Getter(realm, prototype, "pixelDepth", thisValue =>
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<Screen>(realm, thisValue, "Screen", "pixelDepth").PixelDepth)));
+    }
+
+    private static void InstallBarProp(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<BarProp>(realm, "BarProp", null);
+        IdlInterfaces.Getter(realm, prototype, "visible", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<BarProp>(realm, thisValue, "BarProp", "visible").Visible));
+    }
+
+    private static void InstallExternal(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<External>(realm, "External", null);
+        IdlInterfaces.Operation(realm, prototype, "AddSearchProvider", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<External>(realm, thisValue, "External", "AddSearchProvider");
+            self.AddSearchProvider();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "IsSearchProviderInstalled", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<External>(realm, thisValue, "External", "IsSearchProviderInstalled");
+            self.IsSearchProviderInstalled();
+            return JsValue.Undefined;
+        });
+    }
+
+    private static void InstallVisualViewport(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<VisualViewport>(realm, "VisualViewport", "EventTarget");
+        IdlInterfaces.Getter(realm, prototype, "offsetLeft", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VisualViewport>(realm, thisValue, "VisualViewport", "offsetLeft").OffsetLeft));
+        IdlInterfaces.Getter(realm, prototype, "offsetTop", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VisualViewport>(realm, thisValue, "VisualViewport", "offsetTop").OffsetTop));
+        IdlInterfaces.Getter(realm, prototype, "pageLeft", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VisualViewport>(realm, thisValue, "VisualViewport", "pageLeft").PageLeft));
+        IdlInterfaces.Getter(realm, prototype, "pageTop", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VisualViewport>(realm, thisValue, "VisualViewport", "pageTop").PageTop));
+        IdlInterfaces.Getter(realm, prototype, "width", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VisualViewport>(realm, thisValue, "VisualViewport", "width").Width));
+        IdlInterfaces.Getter(realm, prototype, "height", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VisualViewport>(realm, thisValue, "VisualViewport", "height").Height));
+        IdlInterfaces.Getter(realm, prototype, "scale", thisValue =>
+            JsValue.Number(IdlMarshal.Receiver<VisualViewport>(realm, thisValue, "VisualViewport", "scale").Scale));
+    }
+
+    private static void InstallMediaQueryList(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.Define<MediaQueryList>(realm, "MediaQueryList", "EventTarget");
+        IdlInterfaces.Getter(realm, prototype, "media", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MediaQueryList>(realm, thisValue, "MediaQueryList", "media").Media));
+        IdlInterfaces.Getter(realm, prototype, "matches", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<MediaQueryList>(realm, thisValue, "MediaQueryList", "matches").Matches));
+        IdlInterfaces.Operation(realm, prototype, "addListener", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MediaQueryList>(realm, thisValue, "MediaQueryList", "addListener");
+            IdlMarshal.RequireArguments(realm, args, 1, "MediaQueryList", "addListener");
+            return MediaQueryListAddListener(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "removeListener", 1, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<MediaQueryList>(realm, thisValue, "MediaQueryList", "removeListener");
+            IdlMarshal.RequireArguments(realm, args, 1, "MediaQueryList", "removeListener");
+            return MediaQueryListRemoveListener(realm, self, args);
+        });
+    }
+
+    private static void InstallMediaQueryListEvent(JsRealm realm)
+    {
+        var prototype = IdlInterfaces.DefineConstructible<MediaQueryListEvent>(realm, "MediaQueryListEvent", "Event", 1, args => ConstructMediaQueryListEvent(realm, args));
+        IdlInterfaces.Getter(realm, prototype, "media", thisValue =>
+            IdlMarshal.WrapString(IdlMarshal.Receiver<MediaQueryListEvent>(realm, thisValue, "MediaQueryListEvent", "media").Media));
+        IdlInterfaces.Getter(realm, prototype, "matches", thisValue =>
+            JsValue.Boolean(IdlMarshal.Receiver<MediaQueryListEvent>(realm, thisValue, "MediaQueryListEvent", "matches").Matches));
     }
 
     private static void InstallDocument(JsRealm realm)
@@ -39,6 +347,65 @@ internal static partial class WindowServicesBindings
             JsValue.Number(implementation.ScrollX));
         IdlInterfaces.ReplaceableGetter(realm, prototype, "pageYOffset", thisValue =>
             JsValue.Number(implementation.ScrollY));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "screen", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Screen));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "visualViewport", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.VisualViewport));
+        IdlInterfaces.Operation(realm, prototype, "matchMedia", 1, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 1, "Window", "matchMedia");
+            var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
+            return IdlInterfaces.Wrap(realm, self.MatchMedia(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "moveTo", 2, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 2, "Window", "moveTo");
+            var arg0 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
+            self.MoveTo(arg0, arg1);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "moveBy", 2, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 2, "Window", "moveBy");
+            var arg0 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
+            self.MoveBy(arg0, arg1);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "resizeTo", 2, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 2, "Window", "resizeTo");
+            var arg0 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
+            self.ResizeTo(arg0, arg1);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "resizeBy", 2, (thisValue, args) =>
+        {
+            var self = implementation;
+            IdlMarshal.RequireArguments(realm, args, 2, "Window", "resizeBy");
+            var arg0 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 0));
+            var arg1 = AbstractOperations.ToInt32(realm, IdlMarshal.Argument(args, 1));
+            self.ResizeBy(arg0, arg1);
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "screenX", thisValue =>
+            JsValue.Number(implementation.ScreenX));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "screenLeft", thisValue =>
+            JsValue.Number(implementation.ScreenX));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "screenY", thisValue =>
+            JsValue.Number(implementation.ScreenY));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "screenTop", thisValue =>
+            JsValue.Number(implementation.ScreenY));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "outerWidth", thisValue =>
+            JsValue.Number(implementation.OuterWidth));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "outerHeight", thisValue =>
+            JsValue.Number(implementation.OuterHeight));
     }
 
     internal static void InstallWindow(JsRealm realm, JsObject prototype, DocumentAddress implementation)
@@ -49,79 +416,103 @@ internal static partial class WindowServicesBindings
             JsValue.Boolean(implementation.IsSecureContext));
     }
 
-    internal static void InstallMediaQueryList(JsRealm realm, JsObject prototype, MediaQueryResult implementation)
+    internal static void InstallWindow(JsRealm realm, JsObject prototype, WindowHost implementation)
     {
-        IdlInterfaces.Getter(realm, prototype, "matches", thisValue =>
-            JsValue.Boolean(implementation.Matches));
-        IdlInterfaces.Getter(realm, prototype, "media", thisValue =>
-            IdlMarshal.WrapString(implementation.Media));
-    }
-
-    internal static void InstallNavigator(JsRealm realm, JsObject prototype, WindowNavigator implementation)
-    {
-        IdlInterfaces.Getter(realm, prototype, "userAgent", thisValue =>
-            IdlMarshal.WrapString(implementation.UserAgent));
-        IdlInterfaces.Getter(realm, prototype, "appName", thisValue =>
-            IdlMarshal.WrapString(implementation.AppName));
-        IdlInterfaces.Getter(realm, prototype, "appVersion", thisValue =>
-            IdlMarshal.WrapString(implementation.AppVersion));
-        IdlInterfaces.Getter(realm, prototype, "platform", thisValue =>
-            IdlMarshal.WrapString(implementation.Platform));
-        IdlInterfaces.Getter(realm, prototype, "vendor", thisValue =>
-            IdlMarshal.WrapString(implementation.Vendor));
-        IdlInterfaces.Getter(realm, prototype, "language", thisValue =>
-            IdlMarshal.WrapString(implementation.Language));
-        IdlInterfaces.Getter(realm, prototype, "languages", thisValue =>
-            NavigatorLanguages(realm, implementation, prototype));
-        IdlInterfaces.Getter(realm, prototype, "onLine", thisValue =>
-            JsValue.Boolean(implementation.OnLine));
-        IdlInterfaces.Getter(realm, prototype, "cookieEnabled", thisValue =>
-            JsValue.Boolean(implementation.CookieEnabled));
-        IdlInterfaces.Operation(realm, prototype, "javaEnabled", 0, (thisValue, args) =>
+        IdlInterfaces.Getter(realm, prototype, "navigator", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Navigator));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "clientInformation", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.ClientInformation));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "locationbar", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Locationbar));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "menubar", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Menubar));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "personalbar", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Personalbar));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "scrollbars", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Scrollbars));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "statusbar", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Statusbar));
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "toolbar", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.Toolbar));
+        IdlInterfaces.Accessor(realm, prototype, "status", thisValue =>
+            IdlMarshal.WrapString(implementation.Status), (thisValue, value) => implementation.Status = IdlMarshal.ToDomString(realm, value));
+        IdlInterfaces.Operation(realm, prototype, "close", 0, (thisValue, args) =>
         {
             var self = implementation;
-            return JsValue.Boolean(self.JavaEnabled());
+            self.Close();
+            return JsValue.Undefined;
         });
-        IdlInterfaces.Getter(realm, prototype, "pdfViewerEnabled", thisValue =>
-            JsValue.Boolean(implementation.PdfViewerEnabled));
-        IdlInterfaces.Getter(realm, prototype, "hardwareConcurrency", thisValue =>
-            JsValue.Number(implementation.HardwareConcurrency));
-        IdlInterfaces.Getter(realm, prototype, "maxTouchPoints", thisValue =>
-            JsValue.Number(implementation.MaxTouchPoints));
-    }
-
-    internal static void InstallLocation(JsRealm realm, JsObject prototype, WindowLocation implementation)
-    {
-        IdlInterfaces.Getter(realm, prototype, "protocol", thisValue =>
-            IdlMarshal.WrapString(implementation.Protocol));
-        IdlInterfaces.Getter(realm, prototype, "host", thisValue =>
-            IdlMarshal.WrapString(implementation.Host));
-        IdlInterfaces.Getter(realm, prototype, "hostname", thisValue =>
-            IdlMarshal.WrapString(implementation.Hostname));
-        IdlInterfaces.Getter(realm, prototype, "port", thisValue =>
-            IdlMarshal.WrapString(implementation.Port));
-        IdlInterfaces.Getter(realm, prototype, "pathname", thisValue =>
-            IdlMarshal.WrapString(implementation.Pathname));
-        IdlInterfaces.Getter(realm, prototype, "search", thisValue =>
-            IdlMarshal.WrapString(implementation.Search));
-    }
-
-    internal static void InstallCrypto(JsRealm realm, JsObject prototype, WindowCrypto implementation)
-    {
-        IdlInterfaces.Operation(realm, prototype, "getRandomValues", 1, (thisValue, args) =>
+        IdlInterfaces.Getter(realm, prototype, "closed", thisValue =>
+            JsValue.Boolean(implementation.Closed));
+        IdlInterfaces.Operation(realm, prototype, "blur", 0, (thisValue, args) =>
         {
             var self = implementation;
-            IdlMarshal.RequireArguments(realm, args, 1, "Crypto", "getRandomValues");
-            return CryptoGetRandomValues(realm, self, prototype, args);
+            self.Blur();
+            return JsValue.Undefined;
         });
-        IdlInterfaces.Operation(realm, prototype, "randomUUID", 0, (thisValue, args) =>
+        IdlInterfaces.Getter(realm, prototype, "originAgentCluster", thisValue =>
+            JsValue.Boolean(implementation.OriginAgentCluster));
+        IdlInterfaces.Getter(realm, prototype, "crossOriginIsolated", thisValue =>
+            JsValue.Boolean(implementation.CrossOriginIsolated));
+        IdlInterfaces.Operation(realm, prototype, "captureEvents", 0, (thisValue, args) =>
         {
             var self = implementation;
-            return IdlMarshal.WrapString(self.RandomUUID());
+            self.CaptureEvents();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.Operation(realm, prototype, "releaseEvents", 0, (thisValue, args) =>
+        {
+            var self = implementation;
+            self.ReleaseEvents();
+            return JsValue.Undefined;
+        });
+        IdlInterfaces.ReplaceableGetter(realm, prototype, "external", thisValue =>
+            IdlInterfaces.Wrap(realm, implementation.External));
+        IdlInterfaces.Operation(realm, prototype, "alert", 0, (thisValue, args) =>
+        {
+            var self = implementation;
+            return WindowAlert(realm, self, prototype, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "confirm", 0, (thisValue, args) =>
+        {
+            var self = implementation;
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? "" : IdlMarshal.ToDomString(realm, value0);
+            return JsValue.Boolean(self.Confirm(arg0));
+        });
+        IdlInterfaces.Operation(realm, prototype, "prompt", 0, (thisValue, args) =>
+        {
+            var self = implementation;
+            var value0 = IdlMarshal.Argument(args, 0);
+            var arg0 = value0.IsUndefined ? "" : IdlMarshal.ToDomString(realm, value0);
+            var value1 = IdlMarshal.Argument(args, 1);
+            var arg1 = value1.IsUndefined ? "" : IdlMarshal.ToDomString(realm, value1);
+            return IdlMarshal.WrapString(self.Prompt(arg0, arg1));
+        });
+        IdlInterfaces.Operation(realm, prototype, "print", 0, (thisValue, args) =>
+        {
+            var self = implementation;
+            self.Print();
+            return JsValue.Undefined;
         });
     }
+
+    internal static readonly IdlLegacyObject<PluginArray>.Indexed PluginArrayProperties = new(
+        self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), new(self => self.SupportedNames, (realm, self, key) => IdlInterfaces.Wrap(realm, self.NamedItem(key)), Enumerable: false));
+
+    internal static readonly IdlLegacyObject<MimeTypeArray>.Indexed MimeTypeArrayProperties = new(
+        self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), new(self => self.SupportedNames, (realm, self, key) => IdlInterfaces.Wrap(realm, self.NamedItem(key)), Enumerable: false));
+
+    internal static readonly IdlLegacyObject<Plugin>.Indexed PluginProperties = new(
+        self => self.Length, (realm, self, index) => IdlInterfaces.Wrap(realm, self.Item(index)), new(self => self.SupportedNames, (realm, self, key) => IdlInterfaces.Wrap(realm, self.NamedItem(key)), Enumerable: false));
 
     private static partial JsValue NavigatorLanguages(JsRealm realm, WindowNavigator self, JsObject wrapper);
 
-    private static partial JsValue CryptoGetRandomValues(JsRealm realm, WindowCrypto self, JsObject wrapper, JsValue[] args);
+    private static partial JsValue MediaQueryListAddListener(JsRealm realm, MediaQueryList self, JsValue[] args);
+
+    private static partial JsValue MediaQueryListRemoveListener(JsRealm realm, MediaQueryList self, JsValue[] args);
+
+    private static partial Func<MediaQueryListEvent> ConstructMediaQueryListEvent(JsRealm realm, JsValue[] args);
+
+    private static partial JsValue WindowAlert(JsRealm realm, WindowHost self, JsObject wrapper, JsValue[] args);
 }

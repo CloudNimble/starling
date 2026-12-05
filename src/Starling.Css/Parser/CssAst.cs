@@ -22,13 +22,23 @@ public sealed record StyleRule(
     IReadOnlyList<CssRule>? NestedRules = null) : CssRule
 {
     public IReadOnlyList<CssRule> NestedRulesOrEmpty => NestedRules ?? [];
+
+    /// <summary>CSS Nesting 1 §3.2: declarations of a style rule's block that
+    /// follow a nested rule, or that sit directly in a nested group rule. The
+    /// prelude is <c>&amp;</c>, so they match like their parent rule.</summary>
+    public required bool IsNestedDeclarations { get; init; }
 }
 
 public sealed record AtRule(
     string Name,
     IReadOnlyList<CssComponentValue> Prelude,
     IReadOnlyList<CssRule> Rules,
-    IReadOnlyList<CssDeclaration> Declarations) : CssRule;
+    IReadOnlyList<CssDeclaration> Declarations) : CssRule
+{
+    /// <summary>True when the rule ended with a <c>{}</c> block rather than a
+    /// semicolon, so <c>@layer a {}</c> differs from <c>@layer a;</c>.</summary>
+    public required bool HasBlock { get; init; }
+}
 
 public sealed record CssDeclaration(
     string Name,

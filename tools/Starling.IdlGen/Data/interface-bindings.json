@@ -21,11 +21,6 @@
     { "name": "Attr", "implementation": "AttrNode" }
   ],
   "externalInterfaces": [
-    { "name": "Event", "implementation": "Event" },
-    { "name": "UIEvent", "implementation": "UiEvent" },
-    { "name": "MouseEvent", "implementation": "MouseEvent" },
-    { "name": "KeyboardEvent", "implementation": "KeyboardEvent" },
-    { "name": "FocusEvent", "implementation": "FocusEvent" },
-    { "name": "InputEvent", "implementation": "InputEvent" }
+    { "name": "Event", "implementation": "Event" }
   ]
 }

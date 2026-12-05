@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Parser;
+using Starling.Dom;
+
+namespace Starling.Css.Cssom;
+
+/// <summary>A live CSSOM style sheet (CSSOM §6.1.2 CSSStyleSheet): the sheet of
+/// a <c>&lt;style&gt;</c> or <c>&lt;link&gt;</c> element or a constructed sheet.
+/// The cascade reads <see cref="CascadeSheet"/>, so a CSSOM edit changes
+/// computed style.</summary>
+public sealed class CssomStyleSheet : IStyleSheet
+{
+    private readonly HashSet<Node> _adopters = [];
+    private string _text;
+    private bool _disabled;
+    private StyleSheet? _cascade;
+    private string? _ownerMedia;
+
+    public CssomStyleSheet(StyleSheet parsed)
+        : this(parsed, ownerNode: null)
+    {
+    }
+
+    internal CssomStyleSheet(StyleSheet parsed, Element? ownerNode, string? href = null)
+    {
+        ArgumentNullException.ThrowIfNull(parsed);
+        _text = parsed.Source;
+        OwnerNode = ownerNode;
+        Href = href;
+        _ownerMedia = ownerNode?.GetAttribute("media");
+        Media = new CssomMediaList(_ownerMedia ?? parsed.Media ?? string.Empty, MarkChanged);
+        CssRules = new CssomRuleList(this, MarkChanged);
+        foreach (var rule in parsed.Rules)
+        {
+            CssRules.Add(rule, CssomRuleContext.StyleSheet);
+        }
+
+        // The parsed sheet keeps its identity until the first edit, so the
+        // cascade can reuse its index.
+        _cascade = Media.Length == 0 ? parsed with { Media = null } : parsed with { Media = Media.MediaText };
+        if (_cascade.Media == parsed.Media)
+        {
+            _cascade = parsed;
+        }
+    }
+
+    private CssomStyleSheet(Document constructorDocument, string media, bool disabled)
+    {
+        _text = string.Empty;
+        ConstructorDocument = constructorDocument;
+        _disabled = disabled;
+        Media = new CssomMediaList(media, MarkChanged);
+        CssRules = new CssomRuleList(this, MarkChanged);
+    }
+
+    /// <summary>CSSOM §6.1.2 <c>new CSSStyleSheet()</c>: an empty constructed
+    /// sheet that only roots whose node document is
+    /// <paramref name="constructorDocument"/> can adopt.</summary>
+    public static CssomStyleSheet Construct(Document constructorDocument, bool disabled) =>
+        Construct(constructorDocument, string.Empty, disabled);
+
+    /// <summary>A constructed sheet whose media list is <paramref name="media"/>.</summary>
+    public static CssomStyleSheet Construct(Document constructorDocument, string media, bool disabled)
+    {
+        ArgumentNullException.ThrowIfNull(constructorDocument);
+        return new(constructorDocument, media ?? string.Empty, disabled);
+    }
+
+    /// <summary>The <c>&lt;style&gt;</c> or <c>&lt;link&gt;</c> element of the
+    /// sheet, or null for a constructed sheet.</summary>
+    public Element? OwnerNode { get; }
+
+    /// <summary>The document a constructed sheet was made for, or null when
+    /// the sheet was not constructed.</summary>
+    public Document? ConstructorDocument { get; }
+
+    public string Type => "text/css";
+
+    /// <summary>The absolute URL a <c>&lt;link&gt;</c> sheet was fetched from;
+    /// null for other sheets.</summary>
+    public string? Href { get; }
+
+    public string? Title => null;
+
+    /// <summary>The media the sheet applies to. It starts as the owner
+    /// element's <c>media</c> attribute or the constructor's media option.</summary>
+    public CssomMediaList Media { get; }
+
+    /// <summary>Always null: Starling does not load <c>@import</c> sheets.</summary>
+    public CssomStyleSheet? ParentStyleSheet => null;
+
+    /// <summary>Always null: Starling does not load <c>@import</c> sheets.</summary>
+    public CssomRule? OwnerRule => null;
+
+    /// <summary>A disabled sheet contributes no rules to the cascade.</summary>
+    public bool Disabled
+    {
+        get => _disabled;
+        set
+        {
+            if (_disabled != value)
+            {
+                _disabled = value;
+                MarkChanged();
+            }
+        }
+    }
+
+    public CssomRuleList CssRules { get; }
+
+    /// <summary>The rules as the cascade reads them. Each CSSOM edit replaces
+    /// this object.</summary>
+    public StyleSheet CascadeSheet => _cascade ??= new StyleSheet(
+        _text,
+        _disabled ? [] : [.. CssRules.CascadeRules],
+        StyleOrigin.Author)
+    {
+        Media = Media.Length == 0 ? null : Media.MediaText,
+    };
+
+    /// <summary>CSSOM §6.1.2 <c>insertRule</c>. Throws SyntaxError when
+    /// <paramref name="rule"/> is not exactly one valid rule or is an
+    /// <c>@import</c> in a constructed sheet, IndexSizeError when
+    /// <paramref name="index"/> is past the end, and HierarchyRequestError or
+    /// InvalidStateError when the rule cannot sit there. Returns the index.</summary>
+    public int InsertRule(string rule, int index)
+    {
+        var parsed = CssomRule.Parse(rule, CssomRuleContext.StyleSheet);
+        if (parsed is CssomImportRule && ConstructorDocument is not null)
+        {
+            throw DomException.Create("SyntaxError", $"'{rule}' is not a valid rule for this sheet.");
+        }
+
+        return CssRules.Insert(parsed, index, CssomRuleContext.StyleSheet);
+    }
+
+    /// <summary>CSSOM §6.1.2 <c>deleteRule</c>. Throws IndexSizeError when no
+    /// rule has <paramref name="index"/>.</summary>
+    public void DeleteRule(int index) => CssRules.RemoveAt(index);
+
+    /// <summary>The legacy <c>removeRule</c>: <see cref="DeleteRule"/>.</summary>
+    public void RemoveRule(int index) => DeleteRule(index);
+
+    /// <summary>CSSOM §6.1.2 <c>replaceSync</c>: replaces every rule with the
+    /// rules of <paramref name="text"/>, without <c>@import</c> rules. Throws
+    /// NotAllowedError on a sheet that was not constructed.</summary>
+    public void ReplaceSync(string text)
+    {
+        if (ConstructorDocument is null)
+        {
+            throw DomException.Create("NotAllowedError", "Only a constructed style sheet can be replaced.");
+        }
+
+        var parsed = CssParser.ParseStyleSheet(text ?? string.Empty);
+        CssRules.Clear();
+        foreach (var rule in parsed.Rules)
+        {
+            if (rule is not AtRule at || !at.Name.Equals("import", StringComparison.OrdinalIgnoreCase))
+            {
+                CssRules.Add(rule, CssomRuleContext.StyleSheet);
+            }
+        }
+
+        _text = parsed.Source;
+        MarkChanged();
+    }
+
+    /// <summary>HTML §4.2.4, §4.2.6: a new <c>media</c> attribute value on the
+    /// owner element replaces the sheet's media list.</summary>
+    internal void SyncOwnerMedia()
+    {
+        var media = OwnerNode?.GetAttribute("media");
+        if (OwnerNode is null || media == _ownerMedia)
+        {
+            return;
+        }
+
+        _ownerMedia = media;
+        Media.MediaText = media ?? string.Empty;
+    }
+
+    internal void AddAdopter(Node root) => _adopters.Add(root);
+
+    internal void RemoveAdopter(Node root) => _adopters.Remove(root);
+
+    private void MarkChanged()
+    {
+        _cascade = null;
+        OwnerNode?.OwnerDocument?.NotifyStyleSheetsChanged();
+        foreach (var root in _adopters)
+        {
+            root.OwnerDocument?.NotifyStyleSheetsChanged();
+        }
+    }
+}

@@ -39,7 +39,7 @@ public sealed class SelectorSerializerTests
     {
         var rule = new CssomStyleRule("foo", new CssomDeclarationBlock());
         rule.TrySetSelectorText(":nth-child(odd)").Should().BeTrue();
-        rule.SelectorTextRaw.Should().Be(":nth-child(2n+1)");
+        rule.SelectorText.Should().Be(":nth-child(2n+1)");
     }
 
     [TestMethod]
@@ -48,6 +48,6 @@ public sealed class SelectorSerializerTests
         var rule = new CssomStyleRule("foo", new CssomDeclarationBlock());
         rule.TrySetSelectorText("foo").Should().BeTrue();
         rule.TrySetSelectorText(":nth-child(+ n)").Should().BeFalse();
-        rule.SelectorTextRaw.Should().Be("foo");
+        rule.SelectorText.Should().Be("foo");
     }
 }

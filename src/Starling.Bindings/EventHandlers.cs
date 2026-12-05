@@ -293,5 +293,19 @@ internal static class EventHandlers
         {
             ev.PreventDefault();
         }
+
+        // [HTML] "process an event handler": a beforeunload result also becomes
+        // the event's returnValue unless a listener already set one.
+        if (cancel && ev is BeforeUnloadEvent { ReturnValue.Length: 0 } beforeUnload && handler.OnWindow)
+        {
+            try
+            {
+                beforeUnload.ReturnValue = IdlMarshal.ToDomString(handler.Realm, returned);
+            }
+            catch (JsThrow ex)
+            {
+                ErrorReporting.Report(handler.Realm, ex.Value, ex, "Uncaught");
+            }
+        }
     }
 }

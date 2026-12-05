@@ -5,6 +5,7 @@ using Starling.Css.Selectors;
 using Starling.Dom;
 using Starling.Dom.Events;
 using Hosting = Starling.Js.Hosting;
+using Starling.Js.Intrinsics;
 using Starling.Js.Runtime;
 using Starling.Net;
 using Starling.Net.Http.Cookies;
@@ -53,6 +54,10 @@ public static class WindowBinding
     // element.animate() registers script animations with.
     private static readonly ConditionalWeakTable<JsRealm, IAnimationHost> RealmToAnimationHost = new();
 
+    private sealed record WindowParts(Hosting.WindowHost Host, Hosting.WindowViewport Viewport);
+
+    private static readonly ConditionalWeakTable<JsRealm, WindowParts> RealmParts = new();
+
     /// <summary>Install the full Window / EventTarget / Node / Element /
     /// Document surface on <paramref name="runtime"/>'s realm and bind it to
     /// <paramref name="document"/>. Idempotent per realm.</summary>
@@ -89,9 +94,10 @@ public static class WindowBinding
         CoreWebApiBinding.Install(runtime);
         CustomElementsBinding.Install(runtime, document);
 
-        // 2) Window prototype: inherits from EventTarget so `addEventListener`
-        //    resolves both as `window.addEventListener(...)` and unqualified.
-        var windowProto = new JsObject(realm.EventTargetPrototype);
+        // 2) Window interface: Web IDL §3.7.4 puts the named properties object between
+        //    Window.prototype and EventTarget.prototype, so an unqualified
+        //    `addEventListener('load', fn)` still walks the chain to EventTarget.
+        var windowProto = InstallWindowInterface(realm);
         realm.WindowPrototype = windowProto;
 
         var global = realm.GlobalObject;
@@ -103,6 +109,7 @@ public static class WindowBinding
         // Mark this as the Window object so touch/wheel listeners on it pick up
         // the DOM default-passive value.
         EventTargetBinding.MarkWindowTarget(hostWindowTarget);
+        document.WindowTarget = hostWindowTarget;
 
         // 3) Window-shaped own properties on the global.
         var docWrapper = DomWrappers.Wrap(realm, document);
@@ -144,34 +151,34 @@ public static class WindowBinding
             (_, _) => JsValue.Object(LocationObjectFor(realm, document)),
             (_, args) =>
             {
-                var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                if (!NavigateLocation(realm, document, target, replace: false))
-                {
-                    realm.ConsoleSink(ConsoleLevel.Warn,
-                        $"location assignment ignored (cross-document navigation not yet wired): {target}");
-                }
-
+                // [PutForwards=href]: assignment sets the href of the Location object.
+                var location = LocationObjectFor(realm, document);
+                var href = location.GetOwnPropertyDescriptor("href")?.Setter
+                    ?? throw new InvalidOperationException("Location has no href setter.");
+                AbstractOperations.Call(realm.ActiveVm, JsValue.Object(href), JsValue.Object(location), [IdlMarshal.Argument(args, 0)]);
                 return JsValue.Undefined;
             });
         global.DefineOwnProperty("name",
             PropertyDescriptor.Data(JsValue.String(""), writable: true, enumerable: true, configurable: true));
-        global.DefineOwnProperty("navigator",
-            PropertyDescriptor.Data(JsValue.Object(BuildNavigator(realm, options.UserAgent)),
-                writable: true, enumerable: true, configurable: true));
         var viewport = new Hosting.WindowViewport(options.InnerWidth, options.InnerHeight, () => LayoutHostForRealm(realm));
+        var clock = options.MonotonicTimeMs ?? StopwatchClock();
+        var navigator = new Hosting.WindowNavigator(options.UserAgent, new Hosting.UserActivation(clock));
+        var host = new Hosting.WindowHost(state, navigator);
+        RealmParts.AddOrUpdate(realm, new WindowParts(host, viewport));
+        DomStringListBindings.Install(realm);
+        WindowServicesBindings.Install(realm);
+        InstallNavigatorExtras(realm, navigator);
+        InstallEventTargetWrapper<Hosting.MediaQueryList>(realm);
+        InstallEventTargetWrapper<Hosting.VisualViewport>(realm);
+        WindowServicesBindings.CaptureListenerMethods(realm);
+        WindowServicesBindings.InstallWindow(realm, global, host);
         global.DefineOwnProperty("innerWidth",
             PropertyDescriptor.Data(JsValue.Number(options.InnerWidth), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("innerHeight",
             PropertyDescriptor.Data(JsValue.Number(options.InnerHeight), writable: true, enumerable: true, configurable: true));
         global.DefineOwnProperty("devicePixelRatio",
             PropertyDescriptor.Data(JsValue.Number(options.DevicePixelRatio ?? 1), writable: true, enumerable: true, configurable: true));
-        // CSSOM-View §4 window.screen. The headless/embedded "screen" is the
-        // viewport: real pages only use it for sizing heuristics (React Native
-        // Web's Dimensions reads screen.height at boot and throws when the
-        // object is absent).
-        global.DefineOwnProperty("screen",
-            PropertyDescriptor.Data(JsValue.Object(BuildScreen(realm, viewport)),
-                writable: true, enumerable: true, configurable: true));
+        InstallScreenExtras(realm, viewport);
         // CSSOM View §4 window.scrollX / scrollY: the viewport's scroll
         // offset, read live from the scroll store's root entry through the
         // layout host. No host → 0, matching
@@ -236,12 +243,6 @@ public static class WindowBinding
         // by host.GetComputedProperty; with no host installed, every
         // property reads as the empty string (matches an un-styled doc).
         InstallGetComputedStyle(realm, global);
-
-        // 8b) matchMedia(query) — CSSOM View §4.2. Resolves `matches` once
-        //     against the layout host's media context; with no host it is
-        //     false. There is no resize signal behind the seam, so the list
-        //     never changes and the listener methods are accepted but inert.
-        InstallMatchMedia(realm, global, viewport);
 
         // 9) M3-31: Web Crypto minimal surface — crypto.getRandomValues +
         //    crypto.randomUUID. crypto.subtle is intentionally left undefined.
@@ -357,29 +358,6 @@ public static class WindowBinding
         return new ComputedStyleDeclaration(property => host?.GetComputedPseudoProperty(element, cssName, property) ?? string.Empty);
     }
 
-    /// <summary>Install <c>window.matchMedia(query)</c> returning a
-    /// MediaQueryList whose <c>matches</c> is resolved once against the layout
-    /// host (false with no host). <c>media</c> echoes the query; listener
-    /// registration methods are accepted but inert (no media-change source).</summary>
-    private static void InstallMatchMedia(JsRealm realm, JsObject global, Hosting.WindowViewport viewport)
-    {
-        EventTargetBinding.DefineMethod(realm, global, "matchMedia", (_, args) =>
-        {
-            var query = args.Length > 0 && !args[0].IsNullish ? IdlMarshal.ToDomString(realm, args[0]) : "";
-            var mql = new JsObject(realm.ObjectPrototype);
-            WindowServicesBindings.InstallMediaQueryList(realm, mql, viewport.MatchMedia(query));
-            mql.DefineOwnProperty("onchange",
-                PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
-            foreach (var m in new[] { "addListener", "removeListener", "addEventListener", "removeEventListener" })
-            {
-                EventTargetBinding.DefineMethod(realm, mql, m, (_, _) => JsValue.Undefined, length: 1);
-            }
-
-            EventTargetBinding.DefineMethod(realm, mql, "dispatchEvent", (_, _) => JsValue.False, length: 1);
-            return JsValue.Object(mql);
-        }, length: 1);
-    }
-
     /// <summary>Build (or return cached) Location object for a document. The
     /// object is identity-stable per document so
     /// <c>location === location</c> holds.</summary>
@@ -390,55 +368,25 @@ public static class WindowBinding
             return existing;
         }
 
-        var loc = new JsObject(realm.ObjectPrototype);
-        var location = new Hosting.WindowLocation(() => UrlFor(realm, doc), target => NavigateLocation(realm, doc, target, replace: false));
-        EventTargetBinding.DefineAccessor(realm, loc, "href",
-            (_, _) => JsValue.String(location.Href),
-            (_, args) =>
+        var location = new Hosting.WindowLocation(
+            () => UrlFor(realm, doc),
+            (url, replace) =>
             {
-                var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-                if (!NavigateLocation(realm, doc, target, replace: false))
+                if (!NavigateLocation(realm, doc, url, replace))
                 {
-                    realm.ConsoleSink(ConsoleLevel.Warn,
-                        $"location.href assignment ignored (cross-document navigation not yet wired): {target}");
+                    realm.ConsoleSink(ConsoleLevel.Warn, $"Navigation to {url} ignored: cross-document navigation is not wired.");
                 }
+            },
+            () => realm.ConsoleSink(ConsoleLevel.Warn, "location.reload() ignored: reloading is not wired."),
+            new DomStringList(Hosting.FrameContext.AncestorOrigins(doc)));
+        var loc = IdlInterfaces.Wrap(realm, location).AsObject;
 
-                return JsValue.Undefined;
-            });
-        WindowServicesBindings.InstallLocation(realm, loc, location);
-        EventTargetBinding.DefineAccessor(realm, loc, "hash", (_, _) => JsValue.String(location.Hash), (_, args) =>
-        {
-            // The setter distinguishes a missing argument from an explicit undefined fragment.
-            location.Hash = args.Length == 0 ? "" : IdlMarshal.ToDomString(realm, args[0]);
-            return JsValue.Undefined;
-        });
-        // Keep origin after hash in Location's observable own-key order.
-        EventTargetBinding.DefineAccessor(realm, loc, "origin", (_, _) => JsValue.String(location.Origin));
-        EventTargetBinding.DefineMethod(realm, loc, "toString",
-            (_, _) => JsValue.String(location.Href), length: 0);
-        EventTargetBinding.DefineMethod(realm, loc, "assign", (_, args) =>
-        {
-            var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-            if (!NavigateLocation(realm, doc, target, replace: false))
-            {
-                realm.ConsoleSink(ConsoleLevel.Warn, $"location.assign ignored (cross-document navigation not yet wired): {target}");
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, loc, "replace", (_, args) =>
-        {
-            var target = args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : "";
-            if (!NavigateLocation(realm, doc, target, replace: true))
-            {
-                realm.ConsoleSink(ConsoleLevel.Warn, $"location.replace ignored (cross-document navigation not yet wired): {target}");
-            }
-
-            return JsValue.Undefined;
-        }, length: 1);
-        EventTargetBinding.DefineMethod(realm, loc, "reload",
-            (_, _) => { realm.ConsoleSink(ConsoleLevel.Warn, "location.reload ignored (navigation not yet wired)"); return JsValue.Undefined; },
-            length: 0);
+        // HTML Location object creation steps: an own valueOf and an undefined
+        // @@toPrimitive, both non-writable, non-enumerable and non-configurable.
+        loc.DefineOwnProperty("valueOf",
+            PropertyDescriptor.Data(realm.ObjectPrototype.Get("valueOf"), writable: false, enumerable: false, configurable: false));
+        loc.DefineOwnProperty(SymbolCtor.ToPrimitive,
+            PropertyDescriptor.Data(JsValue.Undefined, writable: false, enumerable: false, configurable: false));
         LocationCache.Add(doc, loc);
         return loc;
     }
@@ -494,10 +442,15 @@ public static class WindowBinding
         {
             return false;
         }
-        var change = address.Navigate(UrlFor(realm, doc), target, replace);
+        var oldUrl = UrlFor(realm, doc);
+        var change = address.Navigate(oldUrl, target, replace);
         if (change == Hosting.LocationChange.FragmentChanged)
         {
-            FireWindowEvent(realm, "hashchange", cancelable: false);
+            FireWindowEvent(realm, new HashChangeEvent("hashchange")
+            {
+                OldURL = oldUrl,
+                NewURL = UrlFor(realm, doc),
+            });
         }
 
         return change != Hosting.LocationChange.Rejected;
@@ -509,29 +462,73 @@ public static class WindowBinding
     public static string? UrlForDocumentOrNull(Document doc)
         => Hosting.DocumentAddress.For(doc)?.InitialUrl;
 
-    /// <summary>CSSOM-View §4 Screen. Width/height mirror the viewport (the
-    /// embedded engine has no physical screen); colorDepth/pixelDepth are the
-    /// universal 24; orientation is a minimal ScreenOrientation-shaped object
-    /// (landscape/portrait derived from the aspect ratio, listener methods are
-    /// accepted and never fire).</summary>
-    private static JsObject BuildScreen(JsRealm realm, Hosting.WindowViewport viewport)
+    // Web IDL §3.7.3 and §3.7.4: Window.prototype inherits from the named properties
+    // object, which inherits from EventTarget.prototype and has no interface object.
+    private static JsObject InstallWindowInterface(JsRealm realm)
     {
-        var screen = new JsObject(realm.ObjectPrototype);
-        void Num(string name, double v) => screen.DefineOwnProperty(name,
-            PropertyDescriptor.Data(JsValue.Number(v), writable: false, enumerable: true, configurable: true));
-        Num("width", viewport.Width);
-        Num("height", viewport.Height);
-        Num("availWidth", viewport.Width);
-        Num("availHeight", viewport.Height);
-        Num("availLeft", 0);
-        Num("availTop", 0);
-        Num("colorDepth", 24);
-        Num("pixelDepth", 24);
+        if (realm.WindowPrototype is { } installed)
+        {
+            return installed;
+        }
 
+        var prototype = IdlInterfaces.Define<Hosting.WindowHost>(realm, "Window", "EventTarget");
+        var namedProperties = new JsObject(realm.EventTargetPrototype);
+        namedProperties.DefineOwnProperty(SymbolCtor.ToStringTag,
+            PropertyDescriptor.Data(JsValue.String("WindowProperties"), writable: false, enumerable: false, configurable: true));
+        prototype.SetPrototypeOf(namedProperties);
+        return prototype;
+    }
+
+    private static Func<double> StopwatchClock()
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        return () => stopwatch.Elapsed.TotalMilliseconds;
+    }
+
+    private static void InstallNavigatorExtras(JsRealm realm, Hosting.WindowNavigator navigator)
+    {
+        var prototype = IdlInterfaces.ExistingPrototype(realm, "Navigator");
+        if (prototype.HasOwn("webdriver"))
+        {
+            return;
+        }
+
+        // The pinned IDL has no WebDriver or Beacon fragment for the generator to read.
+        EventTargetBinding.DefineAccessor(realm, prototype, "webdriver", (thisValue, _) =>
+            JsValue.Boolean(IdlMarshal.Receiver<Hosting.WindowNavigator>(realm, thisValue, "Navigator", "webdriver").Webdriver));
+        // sendBeacon has no background send: it reports that nothing was queued.
+        EventTargetBinding.DefineMethod(realm, prototype, "sendBeacon", (_, _) => JsValue.False, length: 2);
+
+        // HTML "navigator compatibility mode": taintEnabled() and oscpu exist only in Gecko
+        // mode, a condition the generator cannot express.
+        if (navigator.Compatibility == Hosting.NavigatorCompatibility.Gecko)
+        {
+            EventTargetBinding.DefineMethod(realm, prototype, "taintEnabled", (thisValue, _) =>
+                JsValue.Boolean(IdlMarshal.Receiver<Hosting.WindowNavigator>(realm, thisValue, "Navigator", "taintEnabled").TaintEnabled()), length: 0);
+            EventTargetBinding.DefineAccessor(realm, prototype, "oscpu", (thisValue, _) =>
+                JsValue.String(IdlMarshal.Receiver<Hosting.WindowNavigator>(realm, thisValue, "Navigator", "oscpu").Oscpu));
+        }
+    }
+
+    // Script listeners on a generated EventTarget interface reach its implementation.
+    private static void InstallEventTargetWrapper<T>(JsRealm realm) where T : EventTarget =>
+        IdlInterfaces.RegisterWrapper<T>(realm, (prototype, target) =>
+        {
+            var wrapper = new IdlInterfaces.PlatformObject(realm, prototype, target);
+            EventTargetBinding.BindWrapper(wrapper, target);
+            return wrapper;
+        });
+
+    // availLeft, availTop and orientation predate the Screen interface binding. Pages read
+    // them for sizing heuristics, so they stay as own properties of the screen object.
+    private static void InstallScreenExtras(JsRealm realm, Hosting.WindowViewport viewport)
+    {
+        var screen = IdlInterfaces.Wrap(realm, viewport.Screen).AsObject;
+        screen.DefineOwnProperty("availLeft", PropertyDescriptor.Data(JsValue.Number(0), writable: false, enumerable: true, configurable: true));
+        screen.DefineOwnProperty("availTop", PropertyDescriptor.Data(JsValue.Number(0), writable: false, enumerable: true, configurable: true));
         var orientation = new JsObject(realm.ObjectPrototype);
         orientation.DefineOwnProperty("type",
-            PropertyDescriptor.Data(JsValue.String(viewport.Orientation),
-                writable: false, enumerable: true, configurable: true));
+            PropertyDescriptor.Data(JsValue.String(viewport.Orientation), writable: false, enumerable: true, configurable: true));
         orientation.DefineOwnProperty("angle",
             PropertyDescriptor.Data(JsValue.Number(0), writable: false, enumerable: true, configurable: true));
         foreach (var m in new[] { "addEventListener", "removeEventListener" })
@@ -543,19 +540,53 @@ public static class WindowBinding
 
         screen.DefineOwnProperty("orientation",
             PropertyDescriptor.Data(JsValue.Object(orientation), writable: false, enumerable: true, configurable: true));
-        return screen;
     }
 
-    private static JsObject BuildNavigator(JsRealm realm, string? userAgent)
+    /// <summary>The host changed the viewport size. Runs the CSSOM View resize steps for
+    /// the visual viewport, then reports media query changes. The caller has already
+    /// updated <c>innerWidth</c> and <c>innerHeight</c> and fired the window's resize.</summary>
+    public static void ViewportResized(JsRuntime runtime, int width, int height)
     {
-        var nav = new JsObject(realm.ObjectPrototype);
-        var navigator = new Hosting.WindowNavigator(userAgent);
-        WindowServicesBindings.InstallNavigator(realm, nav, navigator);
-        // The pinned IDL has no WebDriver fragment for the generator to read.
-        EventTargetBinding.DefineAccessor(realm, nav, "webdriver", (_, _) => JsValue.Boolean(navigator.Webdriver));
-        // navigator.sendBeacon — stub that returns false (no background send).
-        EventTargetBinding.DefineMethod(realm, nav, "sendBeacon", (_, _) => JsValue.False, length: 2);
-        return nav;
+        ArgumentNullException.ThrowIfNull(runtime);
+        if (!RealmParts.TryGetValue(runtime.Realm, out var parts))
+        {
+            return;
+        }
+
+        if (parts.Viewport.Resize(width, height))
+        {
+            parts.Viewport.VisualViewport.DispatchEvent(new Event("resize") { IsTrusted = true });
+        }
+
+        ReportMediaQueryChanges(runtime);
+    }
+
+    /// <summary>CSSOM View "evaluate media queries and report changes": fires
+    /// <c>change</c> at each MediaQueryList whose result flipped since the last report.</summary>
+    public static void ReportMediaQueryChanges(JsRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        if (!RealmParts.TryGetValue(runtime.Realm, out var parts))
+        {
+            return;
+        }
+
+        foreach (var (target, change) in parts.Viewport.ReportMediaQueryChanges())
+        {
+            change.IsTrusted = true;
+            target.DispatchEvent(change);
+        }
+    }
+
+    /// <summary>HTML activation notification for an input event the host is about to
+    /// dispatch. Only activation triggering input events change the state.</summary>
+    public static void NotifyUserActivation(JsRuntime runtime, Event inputEvent)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        if (RealmParts.TryGetValue(runtime.Realm, out var parts))
+        {
+            parts.Host.Navigator.UserActivation.Notify(inputEvent);
+        }
     }
 
     /// <summary>Dispatches <c>DOMContentLoaded</c> on the document and mirrors
@@ -599,34 +630,42 @@ public static class WindowBinding
     }
 
     /// <summary>Dispatches <c>load</c> on the window target after host-driven
-    /// document loading completes.</summary>
+    /// document loading completes, then <c>pageshow</c>.</summary>
     public static void FireLoad(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, "load", cancelable: false);
+        FireWindowEvent(runtime.Realm, new Event("load"));
+        FirePageTransition(runtime.Realm, "pageshow");
     }
 
     public static void FireBeforeUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, "beforeunload", cancelable: true);
+        FireWindowEvent(runtime.Realm, new BeforeUnloadEvent("beforeunload", new EventInit(Cancelable: true)));
     }
 
+    /// <summary>Dispatches <c>pagehide</c>, then <c>unload</c>.</summary>
     public static void FireUnload(JsRuntime runtime)
     {
         ArgumentNullException.ThrowIfNull(runtime);
-        FireWindowEvent(runtime.Realm, "unload", cancelable: false);
+        FirePageTransition(runtime.Realm, "pagehide");
+        FireWindowEvent(runtime.Realm, new Event("unload"));
     }
 
-    private static void FireWindowEvent(JsRealm realm, string type, bool cancelable)
+    // [HTML] "fire a page transition event". Starling keeps no back/forward
+    // cache, so a page is never persisted.
+    private static void FirePageTransition(JsRealm realm, string type) =>
+        FireWindowEvent(realm, new PageTransitionEvent(type, new EventInit(Bubbles: true, Cancelable: true)) { Persisted = false });
+
+    private static void FireWindowEvent(JsRealm realm, Event ev)
     {
-        var hostTarget = EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject));
-        if (hostTarget is null)
+        if (EventTargetBinding.ResolveHost(JsValue.Object(realm.GlobalObject)) is not { } hostTarget)
         {
             return;
         }
 
-        hostTarget.DispatchEvent(new Event(type, new EventInit(Bubbles: false, Cancelable: cancelable)));
+        ev.IsTrusted = true;
+        hostTarget.DispatchEvent(ev);
     }
 
 }
@@ -634,6 +673,77 @@ public static class WindowBinding
 internal static partial class WindowServicesBindings
 {
     private static readonly ConditionalWeakTable<JsObject, JsArray> Languages = [];
+
+    // HTML "cannot show simple dialogs" step 3 optionally returns true. Starling has no dialog
+    // surface, so alert() returns after converting its argument.
+    private static partial JsValue WindowAlert(JsRealm realm, Hosting.WindowHost self, JsObject wrapper, JsValue[] args)
+    {
+        if (args.Length > 0)
+        {
+            IdlMarshal.ToDomString(realm, args[0]);
+        }
+
+        return JsValue.Undefined;
+    }
+
+    // CSSOM View: addListener and removeListener append or remove a change listener with
+    // capture false, the same as the EventTarget methods.
+    private static partial JsValue MediaQueryListAddListener(JsRealm realm, Hosting.MediaQueryList self, JsValue[] args) =>
+        ChangeListener(realm, self, args, "addEventListener");
+
+    private static partial JsValue MediaQueryListRemoveListener(JsRealm realm, Hosting.MediaQueryList self, JsValue[] args) =>
+        ChangeListener(realm, self, args, "removeEventListener");
+
+    private static readonly ConditionalWeakTable<JsRealm, Dictionary<string, JsValue>> ListenerMethods = [];
+
+    /// <summary>Keeps the EventTarget methods before page script can replace them.</summary>
+    internal static void CaptureListenerMethods(JsRealm realm) =>
+        ListenerMethods.AddOrUpdate(realm, new Dictionary<string, JsValue>(StringComparer.Ordinal)
+        {
+            ["addEventListener"] = realm.EventTargetPrototype!.Get("addEventListener"),
+            ["removeEventListener"] = realm.EventTargetPrototype!.Get("removeEventListener"),
+        });
+
+    private static JsValue ChangeListener(JsRealm realm, Hosting.MediaQueryList self, JsValue[] args, string method)
+    {
+        var callback = IdlMarshal.Argument(args, 0);
+        if (callback.IsNullish)
+        {
+            return JsValue.Undefined;
+        }
+
+        if (!callback.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError($"Failed to execute '{method}' on 'MediaQueryList': the callback is not an object."));
+        }
+
+        var methods = ListenerMethods.GetValue(realm, static _ => throw new InvalidOperationException("WindowBinding.Install has not run for this realm."));
+        AbstractOperations.Call(realm.ActiveVm, methods[method], IdlInterfaces.Wrap(realm, self), [JsValue.String("change"), callback]);
+        return JsValue.Undefined;
+    }
+
+    private static partial Func<Hosting.MediaQueryListEvent> ConstructMediaQueryListEvent(JsRealm realm, JsValue[] args)
+    {
+        var type = IdlMarshal.Argument(args, 0);
+        if (type.IsUndefined)
+        {
+            throw new JsThrow(realm.NewTypeError("Failed to construct 'MediaQueryListEvent': 1 argument required, but only 0 present."));
+        }
+
+        var typeName = IdlMarshal.ToDomString(realm, type);
+        var init = IdlMarshal.Argument(args, 1);
+        if (!init.IsNullish && !init.IsObject)
+        {
+            throw new JsThrow(realm.NewTypeError("Failed to construct 'MediaQueryListEvent': the init argument is not an object."));
+        }
+
+        // Web IDL dictionary conversion: inherited EventInit members first, then this
+        // dictionary's members in lexicographic order.
+        var eventInit = EventTargetBinding.ReadInit(init);
+        var matches = init.IsObject && JsValue.ToBoolean(init.AsObject.Get("matches"));
+        var media = init.IsObject && init.AsObject.Get("media") is { IsUndefined: false } value ? IdlMarshal.ToDomString(realm, value) : "";
+        return () => new Hosting.MediaQueryListEvent(typeName, eventInit) { Media = media, Matches = matches };
+    }
 
     private static partial JsValue NavigatorLanguages(JsRealm realm, Hosting.WindowNavigator self, JsObject wrapper) =>
         JsValue.Object(Languages.GetValue(wrapper, _ => new JsArray(realm, [JsValue.String(self.Language), JsValue.String("en")])));

@@ -154,7 +154,7 @@ public sealed class BroadcastChannelTests
                 LayoutHost: null,
                 LoggerFactory: NullLoggerFactory.Instance)
             {
-                WindowState = new WindowState(new WebStorage(), new WebStorage(), hub, history,
+                WindowState = new WindowState(new WebStorage(), new WebStorage(), hub, history, new Js.Hosting.IndexedDb.IndexedDbStorage(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()),
                     NavigationTiming.StartNow(NavigationTimingType.Navigate)),
                 DevicePixelRatio = 1,
             });

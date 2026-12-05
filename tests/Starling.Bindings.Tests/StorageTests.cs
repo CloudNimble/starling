@@ -257,7 +257,8 @@ public sealed class StorageTests
         var runtime = new JsRuntime();
         var history = new Js.Hosting.SessionHistory();
         history.Navigate(url);
-        WindowBinding.Install(runtime, doc, new Js.Hosting.WindowState(_localStorage, new(), new(), history, Js.Hosting.NavigationTiming.StartNow(Js.Hosting.NavigationTimingType.Navigate)));
+        WindowBinding.Install(runtime, doc, new Js.Hosting.WindowState(_localStorage, new(), new(), history,
+            new(new Js.Hosting.IndexedDb.InMemoryIndexedDbStore()), Js.Hosting.NavigationTiming.StartNow(Js.Hosting.NavigationTimingType.Navigate)));
         return runtime;
     }
 

@@ -49,6 +49,9 @@ public static class EventTargetBinding
     /// <summary>Mark a host <see cref="EventTarget"/> as the realm's Window object,
     /// so the default-passive-value computation can recognize it.</summary>
     public static void MarkWindowTarget(EventTarget host) => WindowTargets.AddOrUpdate(host, BoxedTrue);
+
+    /// <summary>True for the host target of a realm's Window object.</summary>
+    internal static bool IsWindowTarget(EventTarget host) => WindowTargets.TryGetValue(host, out _);
     private static readonly object BoxedTrue = new();
 
     /// <summary>The legacy <c>window.event</c> value for this realm — the event
@@ -95,14 +98,6 @@ public static class EventTargetBinding
 
         DefineAccessor(realm, evProto, "eventPhase", (thisV, _) => HostEventOr(thisV, e => JsValue.Number((int)e.EventPhase), JsValue.Number(0)));
         DefineAccessor(realm, evProto, "timeStamp", (thisV, _) => HostEventOr(thisV, e => JsValue.Number(e.TimeStamp), JsValue.Number(0)));
-        // PopStateEvent.state surfaces on the shared Event prototype: any
-        // non-popstate event returns undefined here, which matches the
-        // observable behavior of real browsers where only PopStateEvent has
-        // the slot.
-        DefineAccessor(realm, evProto, "state",
-            (thisV, _) => TryGetHostEvent(thisV, out var e) && e is PopStateEvent p && p.State is JsValue jv
-                ? jv
-                : JsValue.Undefined);
 
         DefineMethod(realm, evProto, "composedPath", (thisV, _) =>
         {
@@ -261,113 +256,25 @@ public static class EventTargetBinding
         realm.GlobalObject.DefineOwnProperty("CustomEvent",
             PropertyDescriptor.Data(JsValue.Object(customEvCtor), writable: true, enumerable: false, configurable: true));
 
-        // ----- UIEvent / MouseEvent / KeyboardEvent / FocusEvent (UIEvents).
-        // Prototypes chain through Event.prototype; constructors read the init
-        // dictionary into the host subtype. Stored on the realm so createEvent()
-        // can return the correct prototype too.
-        var uiEvProto = new JsObject(evProto);
-        realm.UiEventPrototype = uiEvProto;
-        DefineAccessor(realm, uiEvProto, "view", (t, _) => InitMember(t, "view", JsValue.Null));
-        DefineSubtypeCtor(realm, uiEvProto, "UIEvent", (type, init) =>
-            new UiEvent(type, ReadInit(init)) { Detail = (int)NumOf(init, "detail") });
+        ErrorReporting.Install(realm, evProto);
+        MessagingBinding.InstallMessageEvent(realm, evProto);
 
-        var mouseEvProto = new JsObject(uiEvProto);
-        realm.MouseEventPrototype = mouseEvProto;
-        // Script-built events keep their init value; engine-dispatched input has no init dictionary.
-        DefineAccessor(realm, mouseEvProto, "buttons", (t, _) =>
-            InitMember(t, "buttons", JsValue.Undefined) is { IsUndefined: false } init
-                ? JsValue.Number(JsValue.ToNumber(init))
-                : JsValue.Number(t.IsObject && t.AsObject is JsEventWrapper { HostEvent: MouseEvent mouse } ? mouse.Buttons : 0));
-        DefineSubtypeCtor(realm, mouseEvProto, "MouseEvent", (type, init) => new MouseEvent(type, ReadInit(init))
-        {
-            ClientX = NumOf(init, "clientX"),
-            ClientY = NumOf(init, "clientY"),
-            ScreenX = NumOf(init, "screenX"),
-            ScreenY = NumOf(init, "screenY"),
-            Button = (short)NumOf(init, "button"),
-            Detail = (int)NumOf(init, "detail"),
-            CtrlKey = BoolOf(init, "ctrlKey"),
-            ShiftKey = BoolOf(init, "shiftKey"),
-            AltKey = BoolOf(init, "altKey"),
-            MetaKey = BoolOf(init, "metaKey"),
-            RelatedTarget = init.IsObject ? ResolveHost(init.AsObject.Get("relatedTarget")) : null,
-        });
+        EventsBindings.Install(realm);
+        realm.AnimationEventPrototype = IdlInterfaces.ExistingPrototype(realm, "AnimationEvent");
+        realm.TransitionEventPrototype = IdlInterfaces.ExistingPrototype(realm, "TransitionEvent");
+        realm.UiEventPrototype = IdlInterfaces.ExistingPrototype(realm, "UIEvent");
+        realm.MouseEventPrototype = IdlInterfaces.ExistingPrototype(realm, "MouseEvent");
+        realm.KeyboardEventPrototype = IdlInterfaces.ExistingPrototype(realm, "KeyboardEvent");
+        realm.FocusEventPrototype = IdlInterfaces.ExistingPrototype(realm, "FocusEvent");
+        realm.InputEventPrototype = IdlInterfaces.ExistingPrototype(realm, "InputEvent");
 
-        var kbdEvProto = new JsObject(uiEvProto);
-        realm.KeyboardEventPrototype = kbdEvProto;
-        DefineAccessor(realm, kbdEvProto, "location", (t, _) => InitNum(t, "location"));
-        DefineAccessor(realm, kbdEvProto, "isComposing", (t, _) => InitBool(t, "isComposing"));
-        DefineAccessor(realm, kbdEvProto, "charCode", (t, _) => InitNum(t, "charCode"));
-        DefineAccessor(realm, kbdEvProto, "keyCode", (t, _) => InitNum(t, "keyCode"));
-        DefineAccessor(realm, kbdEvProto, "which", (t, _) => InitNum(t, "which"));
-        DefineSubtypeCtor(realm, kbdEvProto, "KeyboardEvent", (type, init) => new KeyboardEvent(type, ReadInit(init))
-        {
-            Key = StrOf(init, "key"),
-            Code = StrOf(init, "code"),
-            Repeat = BoolOf(init, "repeat"),
-            CtrlKey = BoolOf(init, "ctrlKey"),
-            ShiftKey = BoolOf(init, "shiftKey"),
-            AltKey = BoolOf(init, "altKey"),
-            MetaKey = BoolOf(init, "metaKey"),
-            Detail = (int)NumOf(init, "detail"),
-        });
-
-        var focusEvProto = new JsObject(uiEvProto);
-        realm.FocusEventPrototype = focusEvProto;
-        DefineSubtypeCtor(realm, focusEvProto, "FocusEvent", (type, init) => new FocusEvent(type, ReadInit(init))
-        {
-            Detail = (int)NumOf(init, "detail"),
-            RelatedTarget = init.IsObject ? ResolveHost(init.AsObject.Get("relatedTarget")) : null,
-        });
-
-        // WheelEvent / InputEvent / CompositionEvent — minimal stubs that inherit
-        // from UIEvent. No extra properties for now; these just need to be
-        // constructable so `new WheelEvent('wheel')` doesn't throw.
-        var wheelEvProto = new JsObject(mouseEvProto);
-        DefineAccessor(realm, wheelEvProto, "deltaX", (t, _) => InitNum(t, "deltaX"));
-        DefineAccessor(realm, wheelEvProto, "deltaY", (t, _) => InitNum(t, "deltaY"));
-        DefineAccessor(realm, wheelEvProto, "deltaZ", (t, _) => InitNum(t, "deltaZ"));
-        DefineAccessor(realm, wheelEvProto, "deltaMode", (t, _) => InitNum(t, "deltaMode"));
-        DefineSubtypeCtor(realm, wheelEvProto, "WheelEvent", (type, init) => new MouseEvent(type, ReadInit(init))
-        {
-            ClientX = NumOf(init, "clientX"),
-            ClientY = NumOf(init, "clientY"),
-            ScreenX = NumOf(init, "screenX"),
-            ScreenY = NumOf(init, "screenY"),
-            Button = (short)NumOf(init, "button"),
-            Detail = (int)NumOf(init, "detail"),
-            CtrlKey = BoolOf(init, "ctrlKey"),
-            ShiftKey = BoolOf(init, "shiftKey"),
-            AltKey = BoolOf(init, "altKey"),
-            MetaKey = BoolOf(init, "metaKey"),
-            RelatedTarget = init.IsObject ? ResolveHost(init.AsObject.Get("relatedTarget")) : null,
-        });
-
-        var inputEvProto = new JsObject(uiEvProto);
-        realm.InputEventPrototype = inputEvProto;
-        DefineSubtypeCtor(realm, inputEvProto, "InputEvent", (type, init) => new InputEvent(type, ReadInit(init))
-        {
-            Data = init.IsObject && init.AsObject.Get("data") is { IsNull: false, IsUndefined: false } data
-                ? JsValue.ToStringValue(data) : null,
-            InputType = StrOf(init, "inputType"),
-        });
-
-        var compositionEvProto = new JsObject(uiEvProto);
-        DefineAccessor(realm, compositionEvProto, "data", (t, _) => JsValue.String(JsValue.ToStringValue(InitMember(t, "data", JsValue.String("")))));
-        DefineSubtypeCtor(realm, compositionEvProto, "CompositionEvent", (type, init) => new UiEvent(type, ReadInit(init))
-        {
-            Detail = (int)NumOf(init, "detail"),
-        });
-
-        // HashChangeEvent / PopStateEvent / StorageEvent — stubs
-        // for tests that reference these constructors.
+        // StorageEvent / TextEvent / DragEvent — constructible stubs without
+        // their own members.
         foreach (var (name, proto) in new[]
         {
-            ("HashChangeEvent", new JsObject(evProto)),
             ("StorageEvent", new JsObject(evProto)),
-            ("BeforeUnloadEvent", new JsObject(evProto)),
-            ("TextEvent", new JsObject(uiEvProto)),
-            ("DragEvent", new JsObject(mouseEvProto)),
+            ("TextEvent", new JsObject(realm.UiEventPrototype)),
+            ("DragEvent", new JsObject(realm.MouseEventPrototype)),
         })
         {
             var captured = proto;
@@ -380,13 +287,6 @@ public static class EventTargetBinding
                     _ => new Event(type, ReadInit(init))
                 });
         }
-
-        ErrorReporting.Install(realm, evProto);
-        MessagingBinding.InstallMessageEvent(realm, evProto);
-
-        EventsBindings.Install(realm);
-        realm.AnimationEventPrototype = IdlInterfaces.ExistingPrototype(realm, "AnimationEvent");
-        realm.TransitionEventPrototype = IdlInterfaces.ExistingPrototype(realm, "TransitionEvent");
 
         // NodeList, HTMLCollection, DOMTokenList — expose interface constructor
         // objects on window so `instanceof NodeList` etc. can be checked.
@@ -415,26 +315,6 @@ public static class EventTargetBinding
                         JsValue.ToBoolean(v.AsObject.Get("cancelable")),
                         JsValue.ToBoolean(v.AsObject.Get("composed")))
         : default;
-    internal static double NumOf(JsValue v, string k) => v.IsObject && !v.AsObject.Get(k).IsUndefined ? JsValue.ToNumber(v.AsObject.Get(k)) : 0;
-    private static bool BoolOf(JsValue v, string k) => v.IsObject && JsValue.ToBoolean(v.AsObject.Get(k));
-    internal static string StrOf(JsValue v, string k) => v.IsObject && v.AsObject.Get(k).IsString ? v.AsObject.Get(k).AsString : "";
-    /// <summary>Read a member of the init dictionary the event was constructed
-    /// with. Returns <paramref name="fallback"/> when the wrapper carries no init
-    /// dict or the member is undefined.</summary>
-    private static JsValue InitMember(JsValue thisV, string key, JsValue fallback)
-    {
-        if (thisV.IsObject && thisV.AsObject is JsEventWrapper w && w.InitDict.IsObject)
-        {
-            var v = w.InitDict.AsObject.Get(key);
-            if (!v.IsUndefined)
-            {
-                return v;
-            }
-        }
-        return fallback;
-    }
-    private static JsValue InitNum(JsValue thisV, string key) => JsValue.Number(JsValue.ToNumber(InitMember(thisV, key, JsValue.Number(0))));
-    private static JsValue InitBool(JsValue thisV, string key) => JsValue.Boolean(JsValue.ToBoolean(InitMember(thisV, key, JsValue.False)));
 
     internal static void DefineSubtypeCtor(JsRealm realm, JsObject proto, string name, Func<string, JsValue, Event> build)
     {
@@ -465,80 +345,54 @@ public static class EventTargetBinding
         realm.GlobalObject.DefineOwnProperty(name, PropertyDescriptor.Data(JsValue.Object(ctor), writable: true, enumerable: false, configurable: true));
     }
 
-    /// <summary>Legacy <c>document.createEvent(interface)</c> (DOM §2.9). Returns
-    /// an uninitialized event of the requested legacy interface; the caller must
-    /// call <c>initEvent</c>/<c>initCustomEvent</c> before dispatch. Throws a
-    /// TypeError for an unrecognized interface (DOMException NotSupportedError is
-    /// not yet modeled). Subtype-specific accessors aren't surfaced here; the
-    /// legacy path is dominated by Event/CustomEvent + init + dispatch.</summary>
+    /// <summary>Legacy <c>document.createEvent(interface)</c> (DOM §4.5). Returns
+    /// an uninitialized event of the interface that the DOM Standard's table maps
+    /// the ASCII case-insensitive name to; dispatching it before an init method
+    /// throws InvalidStateError. Other names throw NotSupportedError.</summary>
     public static JsValue CreateLegacyEvent(JsRealm realm, string interfaceName)
     {
         ArgumentNullException.ThrowIfNull(realm);
-        switch ((interfaceName ?? "").ToLowerInvariant())
+        ArgumentNullException.ThrowIfNull(interfaceName);
+        Event? host = AsciiLower(interfaceName) switch
         {
-            case "customevent":
-                {
-                    var ce = new CustomEvent("");
-                    ce.MarkAsUninitialized();
-                    return JsValue.Object(Track(new JsCustomEventWrapper(realm.CustomEventPrototype!, ce, JsValue.Null)));
-                }
-            case "event":
-            case "events":
-            case "htmlevents":
-            case "svgevents":
-            // Interfaces in the legacy createEvent table that Starling has no
-            // dedicated subtype for yet map to a base Event. They are returned
-            // uninitialized, so dispatching one before initEvent() throws
-            // InvalidStateError per DOM §2.7.
-            case "beforeunloadevent":
-            case "compositionevent":
-            case "textevent":
-            case "hashchangeevent":
-            case "messageevent":
-            case "storageevent":
-            case "dragevent":
-            case "devicemotionevent":
-            case "deviceorientationevent":
-            case "touchevent":
-            case "wheelevent":
-            case "popstateevent":
-                return WrapUninitEvent(realm, new Event(""));
-            case "uievent":
-            case "uievents":
-                return WrapUninitEvent(realm, new UiEvent(""));
-            case "mouseevent":
-            case "mouseevents":
-                return WrapUninitEvent(realm, new MouseEvent(""));
-            case "keyboardevent":
-            case "keyevents":
-                return WrapUninitEvent(realm, new KeyboardEvent(""));
-            case "focusevent":
-                return WrapUninitEvent(realm, new FocusEvent(""));
-            default:
-                // DOM §4.5.1 — createEvent throws "NotSupportedError" (not a
-                // TypeError) for an interface outside the legacy event table, so
-                // assert_throws_dom("NOT_SUPPORTED_ERR") matches (code 9).
-                throw DomExceptionBinding.Throw(realm, "NotSupportedError",
-                    $"createEvent: unsupported interface '{interfaceName}'");
+            "beforeunloadevent" => new BeforeUnloadEvent(""),
+            "compositionevent" => new CompositionEvent(""),
+            "customevent" => new CustomEvent(""),
+            "event" or "events" or "htmlevents" or "svgevents" => new Event(""),
+            "focusevent" => new FocusEvent(""),
+            "hashchangeevent" => new HashChangeEvent(""),
+            "keyboardevent" => new KeyboardEvent(""),
+            "mouseevent" or "mouseevents" => new MouseEvent(""),
+            "uievent" or "uievents" => new UiEvent(""),
+            // Interfaces in the table that Starling has no dedicated subtype for.
+            "devicemotionevent" or "deviceorientationevent" or "dragevent" or "messageevent"
+                or "storageevent" or "textevent" => new Event(""),
+            // "touchevent" is in the table only when the legacy touch APIs are
+            // exposed, which Starling does not do.
+            _ => null,
+        };
+        if (host is null)
+        {
+            throw DomExceptionBinding.Throw(realm, "NotSupportedError",
+                $"createEvent: unsupported interface '{interfaceName}'");
         }
+
+        host.MarkAsUninitialized();
+        if (host is CustomEvent custom)
+        {
+            return JsValue.Object(Track(new JsCustomEventWrapper(realm.CustomEventPrototype!, custom, JsValue.Null)));
+        }
+
+        return JsValue.Object(WrapHostEvent(realm, host));
     }
 
-    private static JsValue WrapUninitEvent(JsRealm realm, Event host)
+    private static string AsciiLower(string value) => string.Create(value.Length, value, static (span, source) =>
     {
-        // DOM §2.9: events created via createEvent() are uninitialized until
-        // initEvent() is called. Mark them so dispatchEvent can throw
-        // InvalidStateError if dispatch is attempted before initialization.
-        host.MarkAsUninitialized();
-        var proto = host switch
+        for (var i = 0; i < source.Length; i++)
         {
-            MouseEvent => realm.MouseEventPrototype,
-            KeyboardEvent => realm.KeyboardEventPrototype,
-            FocusEvent => realm.FocusEventPrototype,
-            UiEvent => realm.UiEventPrototype,
-            _ => realm.EventPrototype,
-        } ?? realm.EventPrototype!;
-        return JsValue.Object(Track(new JsEventWrapper(proto, host)));
-    }
+            span[i] = char.IsAsciiLetterUpper(source[i]) ? (char)(source[i] + 32) : source[i];
+        }
+    });
 
     /// <summary>Associate an existing host <see cref="EventTarget"/> with a JS
     /// wrapper object so JS-side listener registrations route to the same
@@ -749,10 +603,12 @@ public static class EventTargetBinding
         }
         catch (JsThrow jt)
         {
+            ev.ListenerThrew = true;
             ErrorReporting.Report(realm, jt.Value, jt, "Uncaught (in event listener)");
         }
         catch (Exception ex)
         {
+            ev.ListenerThrew = true;
             realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in event listener) {ex.Message}");
         }
         finally
@@ -776,16 +632,17 @@ public static class EventTargetBinding
 
     internal static JsObject WrapHostEvent(JsRealm realm, Event ev)
     {
-        if (ev is AnimationEvent or TransitionEvent or CloseEvent)
-        {
-            return IdlInterfaces.Wrap(realm, ev).AsObject;
-        }
         // Return the canonical wrapper if this host event already has one (e.g.
         // a JS-constructed event passed to dispatchEvent) so listeners and
         // window.event observe the same object identity.
         if (EventWrappers.TryGetValue(ev, out var existing))
         {
             return existing;
+        }
+
+        if (IdlInterfaces.IsBound(realm, ev))
+        {
+            return IdlInterfaces.Wrap(realm, ev).AsObject;
         }
 
         // When the host event is a CustomEvent that originated from JS (and
@@ -803,7 +660,7 @@ public static class EventTargetBinding
             var detail = CustomEventDetailCache.TryGetValue(ce, out var box) ? box.Value : JsValue.Null;
             return Track(new JsCustomEventWrapper(ceProto ?? realm.EventPrototype ?? realm.ObjectPrototype, ce, detail));
         }
-        return Track(new JsEventWrapper(GetEventPrototypeForHost(realm, ev), ev));
+        return Track(new JsEventWrapper(realm.EventPrototype ?? realm.ObjectPrototype, ev));
     }
 
     // Cache: CustomEvent → JsValue detail. Populated when JS constructs new CustomEvent(...).
@@ -831,17 +688,6 @@ public static class EventTargetBinding
         }
         return null;
     }
-
-    private static JsObject GetEventPrototypeForHost(JsRealm realm, Event ev) =>
-        ev switch
-        {
-            MouseEvent => realm.MouseEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
-            KeyboardEvent => realm.KeyboardEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
-            FocusEvent => realm.FocusEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
-            InputEvent => realm.InputEventPrototype ?? realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
-            UiEvent => realm.UiEventPrototype ?? realm.EventPrototype ?? realm.ObjectPrototype,
-            _ => realm.EventPrototype ?? realm.ObjectPrototype,
-        };
 
     internal static bool TryGetHostEvent(JsValue v, out Event ev)
     {
