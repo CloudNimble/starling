@@ -38,6 +38,7 @@ public sealed class PageScripting : IDisposable
     private readonly StarlingHttpClient _http;
     private readonly ScriptFetcher _fetcher;
     private readonly LinkResourceLoader _links;
+    private readonly ImageFetcher.LiveImages _images;
     private readonly Document _document;
     // The page's shared scroll store. Offset
     // writes only flag it; this host drains the flagged set once per
@@ -50,13 +51,14 @@ public sealed class PageScripting : IDisposable
     private bool _disposed;
 
     internal PageScripting(
-        IScriptSession session, StarlingHttpClient http, ScriptFetcher fetcher, LinkResourceLoader links, Document document,
-        Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null)
+        IScriptSession session, StarlingHttpClient http, ScriptFetcher fetcher, LinkResourceLoader links, ImageFetcher.LiveImages images,
+        Document document, Starling.Layout.Scroll.ScrollStateStore? scrollState = null, BoxLayoutHost? layoutHost = null)
     {
         _session = session;
         _http = http;
         _fetcher = fetcher;
         _links = links;
+        _images = images;
         _document = document;
         _scrollState = scrollState;
         LayoutHost = layoutHost;
@@ -110,6 +112,8 @@ public sealed class PageScripting : IDisposable
         // pump below). A rAF scheduled by a scroll listener still lands in
         // this same frame's rAF phase, matching the spec.
         var mutated = RunScrollSteps();
+        // Image events are tasks; the frame pump then drains their microtasks.
+        mutated |= _images.Pump(FireImageEvent, nearViewport: null);
         mutated |= _session.PumpFrame(elapsedMs);
         mutated |= _links.CompleteFinished();
         return mutated;
@@ -161,8 +165,18 @@ public sealed class PageScripting : IDisposable
             return false;
         }
 
-        return _session.UpdateIntersectionObservations(viewportX, viewportY, viewportWidth, viewportHeight);
+        var mutated = false;
+        if (_images.HasDeferred && LayoutHost is { } layout)
+        {
+            // HTML §2.5.7: a lazy image loads once it nears the viewport.
+            mutated = _images.Pump(FireImageEvent, image => layout.TryGetBoundingClientRect(image, out var rect)
+                && ImageFetcher.LiveImages.IsNear(rect.Y, rect.Y + rect.Height, viewportY, viewportHeight));
+        }
+
+        return _session.UpdateIntersectionObservations(viewportX, viewportY, viewportWidth, viewportHeight) | mutated;
     }
+
+    private void FireImageEvent(Element image, string type) => _session.DispatchEvent(image, new Event(type));
 
     public void Dispose()
     {
@@ -178,6 +192,7 @@ public sealed class PageScripting : IDisposable
         // session's own Dispose unregisters the realm's src/inject hooks.
         _document.NodeConnected = null;
         _document.ResourceAttributeChanged = null;
+        _images.Detach();
         _session.Dispose();
         _http.Dispose();
         _fetcher.Dispose();

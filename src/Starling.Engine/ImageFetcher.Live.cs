@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: Apache-2.0
+using Starling.Common.Image;
+using Starling.Css.Media;
+using Starling.Css.Parser;
+using Starling.Dom;
+using Starling.Url;
+using StarlingUrl = global::Starling.Url.Url;
+
+namespace Starling.Engine;
+
+/// <summary>Bounds on the image loads of one page.</summary>
+/// <param name="MaxConcurrentFetches">Image fetches in flight at once. Later ones wait.</param>
+/// <param name="MaxResponseBytes">The largest image response body.</param>
+/// <param name="MaxDecodedBytes">The decoded pixels the page may hold. Loads past it fail.</param>
+internal sealed record ImageLoadLimits(int MaxConcurrentFetches, int MaxResponseBytes, long MaxDecodedBytes)
+{
+    public static ImageLoadLimits Default { get; } = new(6, 64 * 1024 * 1024, 512L * 1024 * 1024);
+}
+
+/// <summary>A decoded image in the fetch cache, and whether its response was CORS-same-origin.</summary>
+internal sealed record FetchedImage(DecodedImage Image, bool CorsSameOrigin);
+
+/// <summary>The viewport and device a page selects image sources for.</summary>
+/// <param name="ViewportWidth">The viewport width in CSS pixels.</param>
+/// <param name="FontSize">The initial font size in CSS pixels.</param>
+/// <param name="DeviceScale">Device pixels per CSS pixel.</param>
+/// <param name="Media">The media features <c>&lt;source media&gt;</c> matches.</param>
+internal sealed record ImageSourceContext(double ViewportWidth, double FontSize, double DeviceScale, MediaContext? Media);
+
+internal sealed partial class ImageFetcher
+{
+    private LiveImages? _live;
+
+    /// <summary>The image requests of the scripted document, or null before
+    /// <see cref="AttachLive"/>.</summary>
+    public LiveImages? Live => _live;
+
+    /// <summary>
+    /// Runs HTML "update the image data" for every <c>&lt;img&gt;</c> of
+    /// <paramref name="document"/> from now on, including the ones already
+    /// parsed. <paramref name="honorLazy"/> defers <c>loading=lazy</c> images
+    /// until they near the viewport; a one-shot render loads them at once.
+    /// </summary>
+    public LiveImages AttachLive(Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context, bool honorLazy)
+    {
+        _live = new LiveImages(this, document, documentUrl, context, honorLazy);
+        HtmlImageElements.Attach(document, _live.Schedule);
+        foreach (var image in document.GetElementsByTagName("img"))
+        {
+            HtmlImageElements.RequestUpdate(image);
+        }
+
+        return _live;
+    }
+
+    /// <summary>
+    /// The image loads of one document: schedules updates from relevant
+    /// mutations, starts fetches, and completes them on the thread that runs
+    /// script. DOM hooks only queue work; <see cref="Pump"/> does it.
+    /// </summary>
+    internal sealed class LiveImages
+    {
+        private const double LazyMarginPx = 1250;
+
+        private readonly ImageFetcher _owner;
+        private readonly Document _document;
+        private readonly StarlingUrl _documentUrl;
+        private readonly Func<ImageSourceContext> _context;
+        private readonly bool _honorLazy;
+        private readonly ImageEnvironment _environment;
+        private readonly List<Element> _scheduled = [];
+        private readonly HashSet<Element> _scheduledSet = new(ReferenceEqualityComparer.Instance);
+        private readonly List<(ImageRequest Request, Task<FetchedImage?> Fetch, double Density)> _inFlight = [];
+        private readonly List<ImageUpdate.Fetch> _lazy = [];
+        private bool _detached;
+
+        public LiveImages(ImageFetcher owner, Document document, StarlingUrl documentUrl, Func<ImageSourceContext> context, bool honorLazy)
+        {
+            _owner = owner;
+            _document = document;
+            _documentUrl = documentUrl;
+            _context = context;
+            _honorLazy = honorLazy;
+            _environment = new ImageEnvironment(SelectSource, ResolveUrl);
+        }
+
+        /// <summary>True while an update waits to run or a fetch that holds the
+        /// load event is in flight. Deferred lazy images do not count.</summary>
+        public bool HasPendingWork => !_detached && (_scheduled.Count > 0 || _inFlight.Count > 0);
+
+        public void Schedule(Element image)
+        {
+            if (!_detached && _scheduledSet.Add(image))
+            {
+                _scheduled.Add(image);
+            }
+        }
+
+        /// <summary>
+        /// Runs the scheduled updates and completes the finished fetches, firing
+        /// each <c>load</c> and <c>error</c> through <paramref name="fire"/>.
+        /// <paramref name="nearViewport"/> says whether a deferred lazy image may
+        /// load now; null loads none. Returns true when an image changed.
+        /// </summary>
+        public bool Pump(Action<Element, string> fire, Func<Element, bool>? nearViewport)
+        {
+            if (_detached)
+            {
+                return false;
+            }
+
+            var changed = RunScheduled(fire);
+            changed |= ResumeLazy(nearViewport);
+            for (var i = 0; i < _inFlight.Count;)
+            {
+                var (request, fetch, density) = _inFlight[i];
+                if (!fetch.IsCompleted)
+                {
+                    i++;
+                    continue;
+                }
+
+                _inFlight.RemoveAt(i);
+                var fetched = fetch.IsCompletedSuccessfully ? fetch.Result : null;
+                var loaded = fetched is null ? null : new LoadedImage(fetched.Image, density, fetched.CorsSameOrigin);
+                if (HtmlImageElements.Finish(request, loaded) is { } type)
+                {
+                    Interlocked.Increment(ref _owner._version);
+                    changed = true;
+                    fire(request.Element, type);
+                }
+
+                // Listeners may have changed images again.
+                changed |= RunScheduled(fire);
+            }
+
+            return changed;
+        }
+
+        /// <summary>Stops scheduling and completing loads for the document.</summary>
+        public void Detach()
+        {
+            _detached = true;
+            HtmlImageElements.Attach(_document, null);
+            _scheduled.Clear();
+            _scheduledSet.Clear();
+            _inFlight.Clear();
+            _lazy.Clear();
+        }
+
+        private bool RunScheduled(Action<Element, string> fire)
+        {
+            var changed = false;
+            while (_scheduled.Count > 0)
+            {
+                var image = _scheduled[0];
+                _scheduled.RemoveAt(0);
+                _scheduledSet.Remove(image);
+                switch (HtmlImageElements.RunUpdate(image, _environment))
+                {
+                    case ImageUpdate.FireError:
+                        Interlocked.Increment(ref _owner._version);
+                        changed = true;
+                        fire(image, "error");
+                        break;
+                    case ImageUpdate.Fetch fetch when _honorLazy && IsLazy(image):
+                        _lazy.Add(fetch);
+                        changed = true;
+                        break;
+                    case ImageUpdate.Fetch fetch:
+                        Start(fetch);
+                        changed = true;
+                        break;
+                }
+            }
+
+            return changed;
+        }
+
+        private bool ResumeLazy(Func<Element, bool>? nearViewport)
+        {
+            var resumed = false;
+            for (var i = 0; i < _lazy.Count;)
+            {
+                var fetch = _lazy[i];
+                if (!HtmlImageElements.IsActive(fetch.Request))
+                {
+                    _lazy.RemoveAt(i);
+                    continue;
+                }
+
+                var image = fetch.Request.Element;
+                if (IsLazy(image) && (nearViewport is null || !nearViewport(image)))
+                {
+                    i++;
+                    continue;
+                }
+
+                _lazy.RemoveAt(i);
+                Start(fetch);
+                resumed = true;
+            }
+
+            return resumed;
+        }
+
+        private void Start(ImageUpdate.Fetch fetch) =>
+            _inFlight.Add((fetch.Request, _owner.FetchAndDecodeAsync(fetch.Url, _documentUrl, fetch.Cors, _owner._lifetime.Token), fetch.Density));
+
+        /// <summary>True when a lazy image waits to near the viewport.</summary>
+        public bool HasDeferred => _lazy.Count > 0;
+
+        // HTML §2.5.7 "will lazy load element steps": scripting is enabled here.
+        private static bool IsLazy(Element image) =>
+            image.GetAttribute("loading") is { } loading && loading.Equals("lazy", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Whether a box at <paramref name="top"/>..<paramref name="bottom"/>
+        /// (document CSS pixels) is within the lazy-load margin of a viewport.</summary>
+        public static bool IsNear(double top, double bottom, double viewportTop, double viewportHeight) =>
+            bottom >= viewportTop - LazyMarginPx && top <= viewportTop + viewportHeight + LazyMarginPx;
+
+        private StarlingUrl? ResolveUrl(string value)
+        {
+            var baseUrl = _documentUrl;
+            foreach (var element in _document.GetElementsByTagName("base"))
+            {
+                if (element.GetAttribute("href") is { } href && !string.IsNullOrWhiteSpace(href))
+                {
+                    if (UrlParser.Parse(href, _documentUrl) is { IsOk: true } parsed)
+                    {
+                        baseUrl = parsed.Value;
+                    }
+
+                    break;
+                }
+            }
+
+            return UrlParser.Parse(value.Trim(), baseUrl) is { IsOk: true } url ? url.Value : null;
+        }
+
+        // HTML §4.8.4.3.5 "select an image source".
+        private ImageSourceSelection? SelectSource(Element image)
+        {
+            var context = _context();
+            if (image.ParentNode is Element { LocalName: "picture", Namespace: Element.HtmlNamespace } picture)
+            {
+                for (var child = picture.FirstChild; child is not null && child != image; child = child.NextSibling)
+                {
+                    if (child is not Element { LocalName: "source", Namespace: Element.HtmlNamespace } source
+                        || source.GetAttribute("srcset") is not { } sourceSet
+                        || (source.GetAttribute("media") is { } media && !MatchesMedia(media, context.Media))
+                        || (source.GetAttribute("type") is { } type && !IsSupportedType(type)))
+                    {
+                        continue;
+                    }
+
+                    var (url, density) = Srcset.Select(sourceSet, source.GetAttribute("sizes"), null,
+                        context.ViewportWidth, context.FontSize, context.DeviceScale);
+                    if (url.Length > 0)
+                    {
+                        return new ImageSourceSelection(url, density);
+                    }
+                }
+            }
+
+            var src = image.GetAttribute("src");
+            var srcset = image.GetAttribute("srcset");
+            if (srcset is null && string.IsNullOrEmpty(src))
+            {
+                return null;
+            }
+
+            var (selected, selectedDensity) = Srcset.Select(srcset, image.GetAttribute("sizes"), src,
+                context.ViewportWidth, context.FontSize, context.DeviceScale);
+            return selected.Length == 0 ? null : new ImageSourceSelection(selected, selectedDensity);
+        }
+
+        private static bool MatchesMedia(string query, MediaContext? media)
+        {
+            if (media is null)
+            {
+                return true;
+            }
+
+            var sheet = CssParser.ParseStyleSheet($"@media {query} {{ }}");
+            return sheet.Rules.Count > 0 && sheet.Rules[0] is AtRule at
+                && MediaQueryEvaluator.Evaluate(MediaQueryParser.ParseList(at.Prelude), media);
+        }
+
+        // The image MIME types the decoders read.
+        private static bool IsSupportedType(string type)
+        {
+            var essence = type.Split(';')[0].Trim();
+            return essence.ToLowerInvariant() is "image/png" or "image/jpeg" or "image/jpg" or "image/gif" or "image/webp"
+                or "image/bmp" or "image/svg+xml" or "image/x-icon" or "image/vnd.microsoft.icon";
+        }
+    }
+}

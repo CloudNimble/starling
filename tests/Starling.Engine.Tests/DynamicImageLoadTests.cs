@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Common.Image;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>HTML "update the image data" in a live page session: images that
+/// script creates or changes at any time load, fire events and paint.</summary>
+[TestClass]
+public sealed class DynamicImageLoadTests
+{
+    private const string UpdateImageData = "https://html.spec.whatwg.org/multipage/images.html#update-the-image-data";
+    private const string ImgElement = "https://html.spec.whatwg.org/multipage/embedded-content.html#the-img-element";
+
+    private static string Pixel(RenderedBitmap frame, int x, int y)
+    {
+        var i = (y * frame.Width + x) * 4;
+        return $"{frame.Rgba[i]},{frame.Rgba[i + 1]},{frame.Rgba[i + 2]}";
+    }
+
+    private static async Task<string> TextAsync(PageSession session, string selector) =>
+        (await session.QueryAsync(selector)).Single().Text;
+
+    // Pumps the live page until the element's text satisfies the predicate.
+    private static async Task<string> AdvanceUntilAsync(PageSession session, string selector, Func<string, bool> done)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            await session.AdvanceAsync(ct: deadline.Token);
+            var text = await TextAsync(session, selector);
+            if (done(text))
+            {
+                return text;
+            }
+
+            await Task.Delay(5, deadline.Token);
+        }
+    }
+
+    [SpecFact]
+    [Spec("html", UpdateImageData, "4.8.4.3.4")]
+    public async Task Script_created_image_loads_fires_load_and_draws_into_a_canvas()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/red.svg", 20, 10, "rgb(255,0,0)");
+        server.Page("/page", """
+            <p id=out>pending</p><canvas id=c width=20 height=10></canvas>
+            <script>
+              var img = new Image();
+              var before = [img.complete, img.naturalWidth];
+              img.onload = function () {
+                var ctx = document.getElementById('c').getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                var d = ctx.getImageData(5, 5, 1, 1).data;
+                document.getElementById('out').textContent = before.concat([img.complete, img.naturalWidth, img.naturalHeight,
+                  img.width, img.currentSrc.endsWith('/red.svg'), d[0], d[3]]).join('|');
+              };
+              img.onerror = function () { document.getElementById('out').textContent = 'error'; };
+              img.src = '/red.svg';
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("true|0|true|20|10|20|true|255|255");
+    }
+
+    [SpecFact]
+    [Spec("html", UpdateImageData, "4.8.4.3.4")]
+    public async Task Window_load_waits_for_parser_and_script_images()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/a.svg", 4, 4, "red");
+        server.Svg("/b.svg", 6, 6, "blue");
+        server.Page("/page", """
+            <img id=a src="/a.svg"><p id=out>pending</p>
+            <script>
+              var events = [];
+              var b = document.createElement('img');
+              b.onload = function () { events.push('b'); };
+              b.src = '/b.svg';
+              document.getElementById('a').onload = function () { events.push('a'); };
+              window.onload = function () {
+                document.getElementById('out').textContent = [events.sort().join(','),
+                  document.getElementById('a').complete, b.complete, b.naturalWidth].join('|');
+              };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("a,b|true|true|6");
+    }
+
+    [SpecFact]
+    [Spec("html", UpdateImageData, "4.8.4.3.4")]
+    public async Task An_image_inserted_after_load_paints_when_it_arrives()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/late.svg", 30, 20, "rgb(0,0,255)");
+        server.Hold("/late.svg");
+        server.Page("/page", """
+            <style>body{margin:0;background:#fff} img{display:block}</style>
+            <p id=out style="margin:0;position:absolute;top:40px">waiting</p>
+            <script>
+              document.addEventListener('click', function () {
+                var img = document.createElement('img');
+                img.onload = function () { document.getElementById('out').textContent = 'loaded'; };
+                img.src = '/late.svg';
+                document.body.insertBefore(img, document.body.firstChild);
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        using (var before = await session.RenderAsync())
+        {
+            Pixel(before, 10, 10).Should().Be("255,255,255", "the image has not arrived");
+        }
+
+        server.Release("/late.svg");
+        await AdvanceUntilAsync(session, "#out", text => text == "loaded");
+
+        (await session.NeedsRenderAsync()).Should().BeTrue();
+        using var after = await session.RenderAsync();
+        Pixel(after, 10, 10).Should().Be("0,0,255");
+        Pixel(after, 40, 10).Should().Be("255,255,255", "the image is 30px wide");
+    }
+
+    [SpecFact]
+    [Spec("html", UpdateImageData, "4.8.4.3.4")]
+    public async Task A_src_change_keeps_the_old_image_until_the_new_one_arrives()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/red.svg", 20, 20, "rgb(255,0,0)");
+        server.Svg("/green.svg", 20, 20, "rgb(0,128,0)");
+        server.Hold("/green.svg");
+        server.Page("/page", """
+            <style>body{margin:0;background:#fff} img{display:block}</style>
+            <img id=i src="/red.svg"><p id=out>-</p>
+            <script>
+              var img = document.getElementById('i');
+              document.addEventListener('click', function () {
+                img.onload = function () { document.getElementById('out').textContent = 'swapped|' + img.complete + '|' + img.currentSrc.endsWith('green.svg'); };
+                img.src = '/green.svg';
+                Promise.resolve().then(function () {
+                  document.getElementById('out').textContent = 'pending|' + img.complete + '|' + img.currentSrc.endsWith('red.svg');
+                });
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(60, 60), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        await session.AdvanceAsync();
+        (await TextAsync(session, "#out")).Should().Be("pending|false|true");
+        using (var during = await session.RenderAsync())
+        {
+            Pixel(during, 10, 10).Should().Be("255,0,0", "the current request keeps its image while the pending one loads");
+        }
+
+        server.Release("/green.svg");
+        (await AdvanceUntilAsync(session, "#out", text => text.StartsWith("swapped", StringComparison.Ordinal)))
+            .Should().Be("swapped|true|true");
+        using var after = await session.RenderAsync();
+        Pixel(after, 10, 10).Should().Be("0,128,0");
+    }
+
+    [SpecFact]
+    [Spec("html", ImgElement, "4.8.4.3")]
+    public async Task A_failed_image_fires_error_and_is_broken()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/bad.png", () => ImageRouteServer.Response(200, "image/png", "not an image"u8.ToArray()));
+        server.Page("/page", """
+            <p id=out>pending</p>
+            <script>
+              var results = [];
+              function done() {
+                if (results.length < 3) { return; }
+                document.getElementById('out').textContent = results.sort().join(' ');
+              }
+              function name(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+              [['missing', '/missing.png'], ['corrupt', '/bad.png'], ['empty', '']].forEach(function (pair) {
+                var img = new Image();
+                img.onerror = function () {
+                  var ctx = document.createElement('canvas').getContext('2d');
+                  results.push(pair[0] + ':' + img.complete + ':' + img.naturalWidth + ':' + name(function () { ctx.drawImage(img, 0, 0); }));
+                  done();
+                };
+                img.src = pair[1];
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be(
+            "corrupt:true:0:InvalidStateError empty:true:0:InvalidStateError missing:true:0:InvalidStateError");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-decode", "4.8.4.3")]
+    public async Task Decode_fulfills_for_a_loaded_image_and_rejects_for_a_broken_one()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/ok.svg", 8, 8, "red");
+        server.Page("/page", """
+            <p id=out>pending</p>
+            <script>
+              var out = [];
+              var good = new Image();
+              good.src = '/ok.svg';
+              good.decode().then(function () {
+                out.push('good:' + good.naturalWidth);
+                var bad = new Image();
+                bad.src = '/missing.png';
+                return bad.decode();
+              }).catch(function (e) {
+                out.push('bad:' + e.name);
+                return new Image().decode();
+              }).catch(function (e) {
+                out.push('none:' + e.name);
+                document.getElementById('out').textContent = out.join('|');
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("good:8|bad:EncodingError|none:EncodingError");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/canvas.html#the-image-argument-is-not-origin-clean", "4.12.5.1.15")]
+    public async Task Cross_origin_images_taint_a_canvas_unless_cors_allows_them()
+    {
+        using var other = await ImageRouteServer.StartAsync();
+        other.Svg("/open.svg", 4, 4, "red", "Access-Control-Allow-Origin: *\r\n");
+        other.Svg("/closed.svg", 4, 4, "red");
+        using var server = await ImageRouteServer.StartAsync();
+        server.Page("/page", $$"""
+            <p id=out>pending</p>
+            <script>
+              var results = {};
+              function read(img) {
+                var ctx = document.createElement('canvas').getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                try { return 'clean:' + ctx.getImageData(0, 0, 1, 1).data[0]; } catch (e) { return e.name; }
+              }
+              function add(key, value) {
+                results[key] = value;
+                if (Object.keys(results).length === 4) {
+                  document.getElementById('out').textContent = ['nocors', 'cors', 'corsDenied', 'nocorsOpen'].map(function (k) { return k + '=' + results[k]; }).join(' ');
+                }
+              }
+              function load(key, url, cors) {
+                var img = new Image();
+                if (cors) { img.crossOrigin = 'anonymous'; }
+                img.onload = function () { add(key, read(img)); };
+                img.onerror = function () { add(key, 'error'); };
+                img.src = url;
+              }
+              load('nocors', '{{other.Origin}}/closed.svg', false);
+              load('nocorsOpen', '{{other.Origin}}/open.svg', false);
+              load('cors', '{{other.Origin}}/open.svg', true);
+              load('corsDenied', '{{other.Origin}}/closed.svg', true);
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("nocors=SecurityError cors=clean:255 corsDenied=error nocorsOpen=SecurityError");
+    }
+
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#scheme-fetch", "4.3")]
+    public async Task A_page_from_the_network_cannot_load_a_file_image()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "starling-local-" + Guid.NewGuid() + ".svg");
+        await File.WriteAllTextAsync(path, ImageRouteServer.SvgText(5, 5, "red"));
+        try
+        {
+            using var server = await ImageRouteServer.StartAsync();
+            server.Page("/page", $$"""
+                <img id=i src="{{new Uri(path).AbsoluteUri}}"><p id=out>pending</p>
+                <script>
+                  var img = document.getElementById('i');
+                  img.onload = function () { document.getElementById('out').textContent = 'loaded'; };
+                  img.onerror = function () { document.getElementById('out').textContent = 'error:' + img.naturalWidth; };
+                </script>
+                """);
+            await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+            (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+            (await TextAsync(session, "#out")).Should().Be("error:0");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#http-redirect-fetch", "4.4")]
+    public async Task An_image_follows_redirects()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/final.svg", 7, 3, "red");
+        server.Raw("/moved.svg", () => ImageRouteServer.Response(302, "text/plain", [], "Location: /final.svg\r\n"));
+        server.Page("/page", """
+            <p id=out>pending</p>
+            <script>
+              var img = new Image();
+              img.onload = function () { document.getElementById('out').textContent = img.naturalWidth + 'x' + img.naturalHeight; };
+              img.onerror = function () { document.getElementById('out').textContent = 'error'; };
+              img.src = '/moved.svg';
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("7x3");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-loading-attributes", "2.5.7")]
+    public async Task A_lazy_image_loads_when_it_nears_the_viewport()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/near.svg", 10, 10, "red");
+        server.Svg("/far.svg", 10, 10, "blue");
+        server.Page("/page", """
+            <style>body{margin:0}</style>
+            <img id=near loading=lazy src="/near.svg">
+            <div style="height:5000px"></div>
+            <img id=far loading=lazy src="/far.svg"><p id=out>-</p>
+            <script>
+              var far = document.getElementById('far');
+              far.onload = function () { document.getElementById('out').textContent = 'far loaded'; };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 100), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+        await session.AdvanceAsync();
+
+        server.Hits("/near.svg").Should().Be(1);
+        server.Hits("/far.svg").Should().Be(0, "the image is far below the viewport");
+
+        await session.ScrollToAsync(0, 4500);
+        await AdvanceUntilAsync(session, "#out", text => text == "far loaded");
+        server.Hits("/far.svg").Should().Be(1);
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/images.html#select-an-image-source", "4.8.4.3.5")]
+    public async Task Picture_sources_are_selected_by_media_and_type_and_reselected_on_change()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Svg("/wide.svg", 3, 3, "red");
+        server.Svg("/narrow.svg", 4, 4, "red");
+        server.Svg("/fallback.svg", 5, 5, "red");
+        server.Page("/page", """
+            <picture>
+              <source srcset="/unknown.xyz" type="image/x-unknown">
+              <source id=wide srcset="/wide.svg" media="(min-width: 2000px)">
+              <source srcset="/narrow.svg" media="(max-width: 1999px)">
+              <img id=i src="/fallback.svg">
+            </picture>
+            <p id=out>-</p>
+            <script>
+              var img = document.getElementById('i');
+              var seen = [];
+              img.onload = function () {
+                seen.push(img.currentSrc.split('/').pop() + ':' + img.naturalWidth);
+                if (seen.length === 1) {
+                  document.getElementById('wide').media = '(min-width: 1px)';
+                } else {
+                  document.getElementById('out').textContent = seen.join('|');
+                }
+              };
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 100), 16));
+
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("narrow.svg:4|wide.svg:3");
+        server.Hits("/unknown.xyz").Should().Be(0);
+    }
+
+    [TestMethod]
+    public async Task Images_created_in_a_loop_share_a_bounded_number_of_connections()
+    {
+        var routes = new Dictionary<string, Route>();
+        for (var i = 0; i < 24; i++)
+        {
+            routes[$"/i{i}.svg"] = new Route("image/svg+xml", ImageRouteServer.SvgText(2, 2, "red"), 50);
+        }
+
+        routes["/page"] = new Route("text/html", """
+            <!doctype html><body><p id=out>pending</p><script>
+              var loaded = 0;
+              for (var i = 0; i < 24; i++) {
+                var img = new Image();
+                img.onload = function () { if (++loaded === 24) { document.getElementById('out').textContent = 'all'; } };
+                img.src = '/i' + i + '.svg';
+              }
+            </script></body>
+            """, 0);
+        using var server = new ConcurrencyTrackingServer(routes);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(100, 60), 16));
+
+        (await session.NavigateAsync($"http://127.0.0.1:{server.Port}/page")).IsOk.Should().BeTrue();
+
+        (await TextAsync(session, "#out")).Should().Be("all");
+        server.MaxConcurrency.Should().BeLessThanOrEqualTo(ImageLoadLimits.Default.MaxConcurrentFetches + 1,
+            "the page request may overlap the first image fetches");
+    }
+}
