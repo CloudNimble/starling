@@ -143,6 +143,9 @@ public sealed class TrustedTypesTests
             log('setAttribute ' + div.getAttribute('data-x'));
             div.setAttributeNS(null, 'data-y', policy.createScriptURL('real url'));
             log('setAttributeNS ' + div.getAttribute('data-y'));
+            var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+            use.href.baseVal = policy.createScriptURL('#real');
+            log('SVG baseVal ' + use.href.baseVal);
             div.innerHTML = script;
             log('wrong type ' + div.innerHTML);
             """);
@@ -155,6 +158,7 @@ public sealed class TrustedTypesTests
             "srcdoc <b>real</b>",
             "setAttribute real script",
             "setAttributeNS real url",
+            "SVG baseVal #real",
             "wrong type forged script");
     }
 }
