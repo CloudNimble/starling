@@ -29,6 +29,7 @@ internal sealed class SessionPage : IDisposable
     public SessionPage(WindowState windowState)
     {
         var document = new Document();
+        Document = document;
         _html = document.CreateElement("html");
         document.AppendChild(_html);
         _html.AppendChild(document.CreateElement("head"));
@@ -61,6 +62,8 @@ internal sealed class SessionPage : IDisposable
     }
 
     public IScriptSession Session { get; }
+
+    public Document Document { get; }
 
     public List<string> Errors { get; } = [];
 

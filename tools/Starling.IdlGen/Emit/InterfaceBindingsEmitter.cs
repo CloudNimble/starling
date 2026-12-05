@@ -147,6 +147,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         var prototypeBody = new List<string>();
         var unforgeableBody = new List<string>();
         var operations = new HashSet<(string Name, bool Static)>();
+        var attributes = new HashSet<(string Name, bool Static)>();
         foreach (var member in iface.Members)
         {
             // Web IDL §3.7.6: a [LegacyUnforgeable] member is an own property of each instance.
@@ -154,6 +155,10 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             switch (member)
             {
                 case IdlConstant or IdlConstructor:
+                    break;
+                // Two fragments can define the same attribute, such as a CSSOM View
+                // partial restating MouseEvent.clientX. The first definition wins.
+                case IdlAttribute attribute when !attributes.Add((attribute.Name, attribute.Static)):
                     break;
                 case IdlAttribute attribute:
                     EmitAttribute(body, bound, attribute);
@@ -208,7 +213,11 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
         Line($"    private static void Install{bound.Name}(JsRealm realm)");
         Line("    {");
         string assign = prototypeBody.Count > 0 ? "var prototype = " : "";
-        var constructors = iface.Members.OfType<IdlConstructor>().ToList();
+        // A level 2 fragment can restate the level 1 constructor; identical
+        // signatures are one constructor.
+        var constructors = iface.Members.OfType<IdlConstructor>()
+            .DistinctBy(c => string.Join(",", c.Arguments.Select(a => $"{a.Type.Name}{(a.Optional ? "?" : "")}")))
+            .ToList();
         if (constructors.Count == 0)
         {
             Line($"        {assign}IdlInterfaces.Define<{bound.Implementation}>(realm, \"{bound.Name}\", {parent});");
@@ -873,7 +882,7 @@ public sealed partial class InterfaceBindingsEmitter(WebIdlModel model, Interfac
             "Uint8Array" => $"JsValue.Object(Starling.Js.Intrinsics.TypedArrayCtors.CreateUint8Array(realm, {expression}))",
             "ArrayBuffer" => $"JsValue.Object(Starling.Js.Intrinsics.ArrayBufferCtor.FromBytes(realm, {expression}.Span))",
             "boolean" => $"JsValue.Boolean({expression})",
-            "short" or "unsigned short" or "long" or "long long" or "unsigned long long" or "double" or "unrestricted double" => $"JsValue.Number({expression})",
+            "short" or "unsigned short" or "long" or "long long" or "unsigned long long" or "float" or "unrestricted float" or "double" or "unrestricted double" => $"JsValue.Number({expression})",
             "HTMLCollection" => $"IdlMarshal.WrapHtmlCollection(realm, () => {expression})",
             "NodeList" => $"IdlMarshal.WrapNodeArray(realm, {expression})",
             // The implementation holds the 32 bits of an unsigned long in an int.

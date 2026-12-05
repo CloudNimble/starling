@@ -395,6 +395,12 @@ public sealed class Document : Node
     /// </summary>
     public Element? FocusedElement { get; set; }
 
+    public Events.PointerCaptureState PointerCapture { get; } = new();
+
+    /// <summary>The host event target of the document's Window, or null for a
+    /// document without a browsing context. UI events use it as their <c>view</c>.</summary>
+    public Events.EventTarget? WindowTarget { get; set; }
+
     /// <summary>HTML <c>document.currentScript</c>: the classic script element
     /// that is running, or null for module scripts and outside script
     /// execution. The script host sets and restores it around each run.</summary>
