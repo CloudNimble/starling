@@ -14,6 +14,8 @@ public enum DocumentVisibilityState
 
 public static class HtmlDocumentMembers
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Document, HtmlAllCollection> AllCollections = new();
+
     extension(Document document)
     {
         public Element? ActiveElement => document.FocusedElement ?? document.Body;
@@ -92,6 +94,12 @@ public static class HtmlDocumentMembers
         public IEnumerable<Element> Embeds => document.HtmlElements().Where(e => e.LocalName == "embed");
         public IEnumerable<Element> Links => document.HtmlElements().Where(e => e.LocalName is "a" or "area" && e.HasAttribute("href"));
         public IEnumerable<Element> Anchors => document.HtmlElements().Where(e => e.LocalName == "a" && e.HasAttribute("name"));
+
+        /// <summary>HTML §16.3.4 <c>applets</c>: a collection whose filter matches nothing.</summary>
+        public IEnumerable<Element> Applets => [];
+
+        /// <summary>HTML §16.3.4 <c>all</c>. Every read returns the same collection.</summary>
+        public HtmlAllCollection All => AllCollections.GetValue(document, static d => new HtmlAllCollection(d));
         public IEnumerable<Element> GetElementsByName(string name) => document.DescendantElements().Where(e => e.GetAttribute("name") == name);
 
         private IEnumerable<Element> HtmlElements() => document.DescendantElements().Where(e => e.Namespace == Element.HtmlNamespace);

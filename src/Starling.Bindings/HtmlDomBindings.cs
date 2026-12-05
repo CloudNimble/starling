@@ -288,4 +288,11 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementScrollTo(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, false);
     private static partial JsValue ElementScrollBy(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollElementTo(realm, self, args, true);
     private static partial JsValue ElementScrollIntoView(JsRealm realm, Element self, JsValue[] args) => NodeBindings.ScrollIntoView(realm, self, args);
+
+    private static partial JsValue DocumentAll(JsRealm realm, Document self, JsObject wrapper) => IdlInterfaces.Wrap(realm, self.All);
+
+    // HTML §16.3.4: clear(), captureEvents() and releaseEvents() must do nothing.
+    private static partial JsValue DocumentClear(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+    private static partial JsValue DocumentCaptureEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
+    private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper) => JsValue.Undefined;
 }

@@ -45,6 +45,7 @@ public static class NodeBindings
         XPathBindings.Install(realm);
         DomTreeBindings.Install(realm);
         DomTreeBindings.InstallPart(realm);
+        HtmlAllCollectionBinding.Install(realm);
         HtmlDomBindings.Install(realm);
         PointerCaptureBindings.Install(realm);
         FormCollectionBindings.Install(realm);

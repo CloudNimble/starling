@@ -271,6 +271,28 @@ internal static partial class HtmlDomBindings
             var arg1 = IdlMarshal.ToDouble(realm, IdlMarshal.Argument(args, 1));
             return DocumentElementsFromPoint(realm, self, thisValue.AsObject, arg0, arg1);
         });
+        IdlInterfaces.Getter(realm, prototype, "applets", thisValue =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "applets");
+            return IdlMarshal.WrapHtmlCollection(realm, () => self.Applets);
+        });
+        IdlInterfaces.Getter(realm, prototype, "all", thisValue =>
+            DocumentAll(realm, IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "all"), thisValue.AsObject));
+        IdlInterfaces.Operation(realm, prototype, "clear", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "clear");
+            return DocumentClear(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "captureEvents", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "captureEvents");
+            return DocumentCaptureEvents(realm, self, thisValue.AsObject);
+        });
+        IdlInterfaces.Operation(realm, prototype, "releaseEvents", 0, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Document>(realm, thisValue, "Document", "releaseEvents");
+            return DocumentReleaseEvents(realm, self, thisValue.AsObject);
+        });
     }
 
     private static void InstallElement(JsRealm realm)
@@ -1239,6 +1261,14 @@ internal static partial class HtmlDomBindings
     private static partial JsValue DocumentElementFromPoint(JsRealm realm, Document self, JsObject wrapper, double @x, double @y);
 
     private static partial JsValue DocumentElementsFromPoint(JsRealm realm, Document self, JsObject wrapper, double @x, double @y);
+
+    private static partial JsValue DocumentAll(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentClear(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentCaptureEvents(JsRealm realm, Document self, JsObject wrapper);
+
+    private static partial JsValue DocumentReleaseEvents(JsRealm realm, Document self, JsObject wrapper);
 
     private static partial JsValue ElementGetBoundingClientRect(JsRealm realm, Element self, JsObject wrapper);
 
