@@ -99,7 +99,7 @@ internal sealed class SecureConnector
         }
     }
 
-    private static bool Verify(string host, X509Certificate? cert, X509Chain? chain)
+    internal static bool Verify(string host, X509Certificate? cert, X509Chain? chain)
     {
         if (cert is null)
         {
