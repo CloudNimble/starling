@@ -211,12 +211,14 @@ public sealed partial class JsVm
     /// answer: a hit on a data property of a dictionary-mode prototype, or a
     /// miss, which resolves the property and refills the site's cache.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private JsValue LoadPropertyOutOfLine(Chunk chunk, int cacheId, JsObject o, string name)
+    private JsValue LoadPropertyOutOfLine(Chunk chunk, int cacheId, int nameIndex, JsObject o, string name)
     {
         var shape = o.Shape;
         if (shape is null || !o.SupportsInlineCache)
         {
-            return AbstractOperations.Get(this, o, name);
+            return ReferenceEquals(o, _runtime.Realm.GlobalObject)
+                ? LoadGlobalObjectProperty(chunk, nameIndex, name)
+                : AbstractOperations.Get(this, o, name);
         }
 
         ref readonly var ic = ref chunk.Caches[cacheId];
@@ -1591,7 +1593,7 @@ public sealed partial class JsVm
                                         }
                                     }
 
-                                    Push(frame, ref stack, ref sp, ref maxSp, LoadPropertyOutOfLine(chunk, cacheId, o, name));
+                                    Push(frame, ref stack, ref sp, ref maxSp, LoadPropertyOutOfLine(chunk, cacheId, idx, o, name));
                                     break;
                                 }
                                 Push(frame, ref stack, ref sp, ref maxSp, AbstractOperations.Get(this, o, name));

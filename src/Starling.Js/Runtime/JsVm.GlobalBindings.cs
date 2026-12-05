@@ -92,12 +92,23 @@ public sealed partial class JsVm
                     }
                 }
             }
-            else if (cache is GlobalLexicalCache lexical
-                && ReferenceEquals(lexical.Realm, realm)
-                && lexical.Binding.Initialized)
+            else if (cache is GlobalLexicalCache lexical)
             {
-                _lastLoadName = lexical.Name;
-                value = lexical.Binding.Value;
+                if (ReferenceEquals(lexical.Realm, realm) && lexical.Binding.Initialized)
+                {
+                    _lastLoadName = lexical.Name;
+                    value = lexical.Binding.Value;
+                    return true;
+                }
+            }
+            else if (cache is GlobalHeldCache held && ReferenceEquals(held.Realm, realm))
+            {
+                _lastLoadName = held.Name;
+                if (!held.Held.TryGet(out value))
+                {
+                    value = CallGlobalGetter(realm, held.Getter);
+                }
+
                 return true;
             }
         }
@@ -141,12 +152,17 @@ public sealed partial class JsVm
                     }
                 }
             }
-            else if (cache is GlobalLexicalCache lexical
-                && ReferenceEquals(lexical.Realm, realm)
-                && lexical.Binding.Initialized
-                && lexical.Binding.Mutable)
+            else if (cache is GlobalLexicalCache lexical)
             {
-                lexical.Binding.Value = value;
+                if (ReferenceEquals(lexical.Realm, realm) && lexical.Binding.Initialized && lexical.Binding.Mutable)
+                {
+                    lexical.Binding.Value = value;
+                    return true;
+                }
+            }
+            else if (cache is GlobalHeldCache held && ReferenceEquals(held.Realm, realm) && held.Setter is { } setter)
+            {
+                CallGlobalSetter(realm, setter, value);
                 return true;
             }
         }
@@ -185,8 +201,46 @@ public sealed partial class JsVm
                 && property.LexicalCount == realm.GlobalLexicals.Count
                 && (property.Properties.EntryAt(property.Index).Flags & PropertyMap.Live) != 0 => property,
             GlobalLexicalCache lexical when ReferenceEquals(lexical.Realm, realm) => lexical,
+            GlobalHeldCache held when ReferenceEquals(held.Realm, realm) => held,
             _ => null,
         };
+    }
+
+    /// <summary>A named read of a property of the realm's global object, such
+    /// as <c>window.document</c>. An own property answers through the same cache
+    /// entry as a free identifier of that name. A global lexical binding does
+    /// not take part, so a name that has one is read without the cache.</summary>
+    private JsValue LoadGlobalObjectProperty(Chunk chunk, int nameIndex, string name)
+    {
+        var realm = _runtime.Realm;
+        var cache = chunk.GlobalBindingCaches?[nameIndex];
+        if (cache is GlobalHeldCache held && ReferenceEquals(held.Realm, realm))
+        {
+            return held.Held.TryGet(out var heldValue) ? heldValue : CallGlobalGetter(realm, held.Getter);
+        }
+
+        if (cache is GlobalPropertyCache property
+            && ReferenceEquals(property.Realm, realm)
+            && property.Layout == property.Properties.Layout
+            && property.LexicalCount == realm.GlobalLexicals.Count)
+        {
+            ref var entry = ref property.Properties.EntryAt(property.Index);
+            if ((entry.Flags & PropertyMap.Live) != 0)
+            {
+                return (entry.Flags & PropertyDescriptor.AccessorFlag) == 0
+                    ? entry.Value
+                    : CallGlobalGetter(realm, entry.Getter);
+            }
+        }
+
+        var global = realm.GlobalObject;
+        var value = AbstractOperations.Get(this, global, name);
+        if (realm.GlobalLexicals.Count == 0 || !realm.GlobalLexicals.ContainsKey(name))
+        {
+            CacheGlobalProperty(chunk, nameIndex, realm, name);
+        }
+
+        return value;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -432,6 +486,11 @@ public sealed partial class JsVm
         }
 
         var caches = GlobalBindingCachesOf(chunk);
+        if (caches[nameIndex] is GlobalHeldCache cached && ReferenceEquals(cached.Realm, realm))
+        {
+            return;
+        }
+
         var layout = properties.Layout;
         var lexicalCount = realm.GlobalLexicals.Count;
         // A write the property rejects takes the slow path every time; keep
@@ -442,6 +501,12 @@ public sealed partial class JsVm
             && current.Layout == layout
             && current.LexicalCount == lexicalCount)
         {
+            return;
+        }
+
+        if (global.GetOwnPropertyDescriptor(name) is { IsAccessor: true, Configurable: false, Getter: JsNativeFunction { Result: { } held } getter } descriptor)
+        {
+            caches[nameIndex] = new GlobalHeldCache(realm, name, getter, descriptor.Setter, held);
             return;
         }
 

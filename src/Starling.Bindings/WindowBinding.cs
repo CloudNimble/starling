@@ -124,7 +124,7 @@ public static class WindowBinding
         // accessors, so a page cannot shadow them to defeat frame-busting. They read the
         // realm's current document, because a second install rebinds the realm.
         var held = HeldValues.GetValue(realm, _ => new WindowHeldValues());
-        held.Window.Hold(JsValue.Object(global));
+        held.Window.Hold(global);
         held.Document.Clear();
         held.Location.Clear();
         DefineUnforgeable(realm, global, "window", held.Window, () => JsValue.Object(global));
@@ -144,7 +144,7 @@ public static class WindowBinding
                 return top();
             }
 
-            held.Top.Hold(JsValue.Object(global));
+            held.Top.Hold(global);
             return JsValue.Object(global);
         });
         global.DefineOwnProperty("frames",
@@ -164,9 +164,9 @@ public static class WindowBinding
             PropertyDescriptor.Data(JsValue.Null, writable: true, enumerable: true, configurable: true));
         DefineUnforgeable(realm, global, "document", held.Document, () =>
         {
-            var value = JsValue.Object(DomWrappers.Wrap(realm, AssociatedDocument(realm)));
-            held.Document.Hold(value);
-            return value;
+            var wrapper = DomWrappers.Wrap(realm, AssociatedDocument(realm));
+            held.Document.Hold(wrapper);
+            return JsValue.Object(wrapper);
         });
         // `location` is exposed as an accessor on the global so reads always
         // resolve through LocationObjectFor (which caches per document). The
@@ -182,9 +182,9 @@ public static class WindowBinding
         DefineUnforgeable(realm, global, "location", held.Location,
             () =>
             {
-                var value = JsValue.Object(LocationObjectFor(realm, AssociatedDocument(realm)));
-                held.Location.Hold(value);
-                return value;
+                var location = LocationObjectFor(realm, AssociatedDocument(realm));
+                held.Location.Hold(location);
+                return JsValue.Object(location);
             },
             (_, args) =>
             {

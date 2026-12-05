@@ -41,6 +41,22 @@ internal sealed class GlobalPropertyCache(JsRealm realm, string name, PropertyMa
     public int LexicalCount { get; } = lexicalCount;
 }
 
+/// <summary>The name resolved to an own non-configurable accessor of the realm's
+/// global object whose native getter can hold its result in <see cref="Held"/>.
+/// No script can redefine or delete such a property, and no global lexical
+/// binding can take its name (§9.1.1.4.15 CanDeclareGlobalLexical), so the
+/// entry stays the resolution for the realm's life. A hit reads the held
+/// result, and calls <see cref="Getter"/> only when the host has cleared it.</summary>
+internal sealed class GlobalHeldCache(JsRealm realm, string name, JsNativeFunction getter, JsObject? setter, JsGetterValue held)
+    : GlobalBindingCache(realm, name)
+{
+    public JsNativeFunction Getter { get; } = getter;
+
+    public JsObject? Setter { get; } = setter;
+
+    public JsGetterValue Held { get; } = held;
+}
+
 /// <summary>The name is not an own property of the realm's global object and
 /// resolved on its prototype chain to <see cref="Holder"/>, or to nothing when
 /// it is null. A hit requires that the global gained no property
