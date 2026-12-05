@@ -262,6 +262,11 @@ public static class UrlParser
             if (c == '#')
             {
                 _pathSegments = SplitPath(_base.Path);
+                if (UrlComponents.HasOpaquePath(_base))
+                {
+                    _opaquePath = _base.Path;
+                }
+
                 _host = _base.Host;
                 _port = _base.Port;
                 _username = _base.Username;
@@ -270,6 +275,11 @@ public static class UrlParser
                 _fragment = "";
                 _state = State.Fragment;
                 return null;
+            }
+            // §4.4 no scheme state: only a fragment resolves against an opaque path.
+            if (UrlComponents.HasOpaquePath(_base))
+            {
+                return Result<Url, ParseError>.Err(ParseError.MissingScheme);
             }
             if (_base.IsSpecial)
             {

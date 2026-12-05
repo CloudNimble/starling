@@ -75,7 +75,7 @@ public sealed class SharedHostThreadTests
 
     private string[] Run(Barrier ready, string last, string setup, string start)
     {
-        using var window = new SharedHostWindow("https://a.test/", _hub, _locks);
+        using var window = new SharedHostWindow("https://a.test/", _hub, _locks, new WebStorage());
         window.Run(setup);
         if (!ready.SignalAndWait(Deadline))
         {
@@ -101,7 +101,7 @@ public sealed class SharedHostThreadTests
     [Spec("web-locks", "https://w3c.github.io/web-locks/#lock-lifetime", "2.2 Lock lifetime")]
     public void A_disposed_page_leaves_no_channels_or_lock_requests_behind()
     {
-        var window = new SharedHostWindow("https://a.test/", _hub, _locks);
+        var window = new SharedHostWindow("https://a.test/", _hub, _locks, new WebStorage());
         window.Run("""
             var keep = [];
             for (var i = 0; i < 2000; i++) {
@@ -125,8 +125,8 @@ public sealed class SharedHostThreadTests
     [Spec("html", "https://html.spec.whatwg.org/multipage/web-messaging.html#dom-broadcastchannel-postmessage", "9.5 postMessage()")]
     public void A_flooding_sender_cannot_keep_another_window_busy()
     {
-        using var receiver = new SharedHostWindow("https://a.test/", _hub, _locks);
-        using var sender = new SharedHostWindow("https://a.test/", _hub, _locks);
+        using var receiver = new SharedHostWindow("https://a.test/", _hub, _locks, new WebStorage());
+        using var sender = new SharedHostWindow("https://a.test/", _hub, _locks, new WebStorage());
         receiver.Run("var count = 0; new BroadcastChannel('c').onmessage = function () { count++; };");
         sender.Run("var c = new BroadcastChannel('c'); for (var i = 0; i < 100000; i++) { c.postMessage(i); }");
 

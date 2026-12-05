@@ -290,4 +290,25 @@ public class UrlParserTests
         UrlParser.Parse(" ", baseUrl).Value.ToString().Should().Be("http://127.0.0.1:8000/dir/page.html?q");
         UrlParser.Parse("").IsOk.Should().BeFalse();
     }
+
+    [TestMethod]
+    [Spec("url", "https://url.spec.whatwg.org/#host-parsing", "3.5")]
+    [DataRow("http://ho%01st/")]
+    [DataRow("http://a%7Fb/")]
+    [DataRow("http://0..0x300/")]
+    [DataRow("http://1.2.3.4.5/")]
+    [DataRow("https://%C2%AD/")]
+    [DataRow("https://example.com%80/")]
+    [DataRow("sc://a|b/")]
+    public void Hosts_with_forbidden_code_points_or_bad_numbers_fail(string input)
+        => UrlParser.Parse(input).IsOk.Should().BeFalse();
+
+    [TestMethod]
+    [Spec("url", "https://url.spec.whatwg.org/#no-scheme-state", "4.4")]
+    public void Only_a_fragment_resolves_against_an_opaque_path()
+    {
+        var baseUrl = UrlParser.Parse("mailto:a@b.test").Value;
+        UrlParser.Parse("x", baseUrl).IsOk.Should().BeFalse();
+        UrlParser.Parse("#f", baseUrl).Value.ToString().Should().Be("mailto:a@b.test#f");
+    }
 }

@@ -20,31 +20,31 @@ internal static partial class StorageBindings
         }
 
         InstallStorage(realm);
-        IdlInterfaces.RegisterWrapper<StorageArea>(realm, (proto, self) => StorageProperties.Wrap(realm, proto, self));
+        IdlInterfaces.RegisterWrapper<WindowStorage>(realm, (proto, self) => StorageProperties.Wrap(realm, proto, self));
     }
 
     private static void InstallStorage(JsRealm realm)
     {
-        var prototype = IdlInterfaces.Define<StorageArea>(realm, "Storage", null);
+        var prototype = IdlInterfaces.Define<WindowStorage>(realm, "Storage", null);
         IdlInterfaces.Getter(realm, prototype, "length", thisValue =>
-            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<StorageArea>(realm, thisValue, "Storage", "length").Count)));
+            JsValue.Number(unchecked((uint)IdlMarshal.Receiver<WindowStorage>(realm, thisValue, "Storage", "length").Count)));
         IdlInterfaces.Operation(realm, prototype, "key", 1, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<StorageArea>(realm, thisValue, "Storage", "key");
+            var self = IdlMarshal.Receiver<WindowStorage>(realm, thisValue, "Storage", "key");
             IdlMarshal.RequireArguments(realm, args, 1, "Storage", "key");
             var arg0 = IdlMarshal.ToUnsignedLong(realm, IdlMarshal.Argument(args, 0));
             return IdlMarshal.WrapString(self.KeyAt(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "getItem", 1, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<StorageArea>(realm, thisValue, "Storage", "getItem");
+            var self = IdlMarshal.Receiver<WindowStorage>(realm, thisValue, "Storage", "getItem");
             IdlMarshal.RequireArguments(realm, args, 1, "Storage", "getItem");
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             return IdlMarshal.WrapString(self.GetItem(arg0));
         });
         IdlInterfaces.Operation(realm, prototype, "setItem", 2, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<StorageArea>(realm, thisValue, "Storage", "setItem");
+            var self = IdlMarshal.Receiver<WindowStorage>(realm, thisValue, "Storage", "setItem");
             IdlMarshal.RequireArguments(realm, args, 2, "Storage", "setItem");
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             var arg1 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 1));
@@ -53,7 +53,7 @@ internal static partial class StorageBindings
         });
         IdlInterfaces.Operation(realm, prototype, "removeItem", 1, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<StorageArea>(realm, thisValue, "Storage", "removeItem");
+            var self = IdlMarshal.Receiver<WindowStorage>(realm, thisValue, "Storage", "removeItem");
             IdlMarshal.RequireArguments(realm, args, 1, "Storage", "removeItem");
             var arg0 = IdlMarshal.ToDomString(realm, IdlMarshal.Argument(args, 0));
             self.Remove(arg0);
@@ -61,13 +61,13 @@ internal static partial class StorageBindings
         });
         IdlInterfaces.Operation(realm, prototype, "clear", 0, (thisValue, args) =>
         {
-            var self = IdlMarshal.Receiver<StorageArea>(realm, thisValue, "Storage", "clear");
+            var self = IdlMarshal.Receiver<WindowStorage>(realm, thisValue, "Storage", "clear");
             self.Clear();
             return JsValue.Undefined;
         });
     }
 
-    internal static readonly IdlLegacyObject<StorageArea>.Mutable StorageProperties = new(
+    internal static readonly IdlLegacyObject<WindowStorage>.Mutable StorageProperties = new(
         new(self => self.Keys, (realm, self, key) => IdlMarshal.WrapString(self.GetItem(key)), Enumerable: true),
         (realm, self, key, value) => self.Set(key, IdlMarshal.ToDomString(realm, value)),
         (self, key) => self.Remove(key));

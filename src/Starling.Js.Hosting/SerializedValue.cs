@@ -64,6 +64,15 @@ public abstract class SerializedValue
         public string Name { get; } = name;
         public long LastModified { get; } = lastModified;
     }
+    /// <summary>Web IDL §2.8.1: a <c>DOMException</c>. The sizes are set only for a <c>QuotaExceededError</c>.</summary>
+    public sealed class DomException(string name, string message, double? quota, double? requested) : SerializedValue
+    {
+        public string Name { get; } = name;
+        public string Message { get; } = message;
+        public double? Quota { get; } = quota;
+        public double? Requested { get; } = requested;
+    }
+
     /// <summary>Geometry § 7: a <c>DOMPoint</c>, or a <c>DOMPointReadOnly</c> when <paramref name="mutable"/> is false.</summary>
     public sealed class Point(bool mutable, double x, double y, double z, double w) : SerializedValue
     {
