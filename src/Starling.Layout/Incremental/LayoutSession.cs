@@ -70,7 +70,6 @@ public sealed class LayoutSession
     private ScriptBuild? _scriptBuild;
 
     // The cascade cache of the last full build's final pass.
-    private CascadeCache? _builtStyles;
 
     // Elements whose subtrees the next script layout restyles because the
     // session switched to an engine with other sheets.
@@ -304,7 +303,7 @@ public sealed class LayoutSession
                 ResetScrollQueue();
             }
 
-            FullBuild(document, viewport, measurer, nowMs: null, abort);
+            var builtStyles = FullBuild(document, viewport, measurer, nowMs: null, abort);
             MeasureScroll(scroll, viewport);
             _scrollCachesCoherent = scroll is not null;
             if (QueryContainers.ConvergedSizes(document) is { } sizes)
@@ -312,7 +311,7 @@ public sealed class LayoutSession
                 _scriptBuild = new ScriptBuild(_style.CaptureRuleInputs(), sizes, _style.ContainerSizeLookup, measurer, _images.Version)
                 {
                     Drains = document.StyleChangeDrains,
-                    Styles = _builtStyles!,
+                    Styles = builtStyles,
                     Interaction = _style.InteractionContext,
                 };
             }
@@ -387,7 +386,6 @@ public sealed class LayoutSession
                 var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
                 _root = builder.Build(document, pass.Cache);
                 _countersInUse = builder.CountersRead;
-                _builtStyles = pass.Cache;
                 pass.Cache.TakeRestyled();
                 RunLayout(measurer, viewport, abort, incremental: true);
                 return _root;
@@ -1142,10 +1140,13 @@ public sealed class LayoutSession
         }
     }
 
-    private void FullBuild(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort)
+    // Returns the styles the build computed. The session keeps them only for script layout reuse,
+    // so a render's build does not hold the elements of its tree after they leave the document.
+    private CascadeCache FullBuild(Document document, Size viewport, ITextMeasurer measurer, double? nowMs, CancellationToken abort)
     {
         _viewport = viewport;
         _frameStyles = null;
+        CascadeCache? builtStyles = null;
         QueryContainers.Layout(document, _style, retainStyles: false, pass =>
         {
             var cache = pass.Cache;
@@ -1154,10 +1155,11 @@ public sealed class LayoutSession
             var builder = new BoxTreeBuilder(_style, _images, nowMs, _elementMap, _textMap);
             _root = builder.Build(document, cache);
             _countersInUse = builder.CountersRead;
-            _builtStyles = cache;
+            builtStyles = cache;
             RunLayout(measurer, viewport, abort, incremental: true);
             return _root;
         });
+        return builtStyles!;
     }
 
     private void RunLayout(

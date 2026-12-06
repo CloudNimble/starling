@@ -606,6 +606,7 @@ internal sealed class BoxTreeBuilder
         // The element boxes currently contributed by this parent's DOM children,
         // for pruning the ones whose nodes were removed.
         var oldElementBoxes = CollectChildElementBoxes(parentBox);
+        var oldTextBoxes = CollectChildTextBoxes(parentBox);
         foreach (var old in oldElementBoxes)
         {
             if (old.IsInlineSplitPiece || (old.Element?.ParentNode is { } domParent && domParent != parentElement))
@@ -684,6 +685,14 @@ internal sealed class BoxTreeBuilder
             if (old.Element is { } e && !kept.Contains(e))
             {
                 PruneElementEntries(old);
+            }
+        }
+
+        foreach (var old in oldTextBoxes)
+        {
+            if (old.TextNode is { } t && !ReferenceEquals(t.ParentNode, parentElement))
+            {
+                PruneTextEntry(old);
             }
         }
 
@@ -801,6 +810,33 @@ internal sealed class BoxTreeBuilder
         return list;
     }
 
+    // The text boxes a parent's DOM text children contribute, directly or through an anonymous block.
+    private static List<TextBox> CollectChildTextBoxes(Box.Box parentBox)
+    {
+        var list = new List<TextBox>();
+        foreach (var c in parentBox.Children)
+        {
+            if (c is TextBox text)
+            {
+                list.Add(text);
+            }
+            else if (c.Kind == BoxKind.AnonymousBlock)
+            {
+                list.AddRange(c.Children.OfType<TextBox>());
+            }
+        }
+
+        return list;
+    }
+
+    private void PruneTextEntry(TextBox box)
+    {
+        if (_textMap is not null && box.TextNode is { } t && _textMap.TryGetValue(t, out var mapped) && ReferenceEquals(mapped, box))
+        {
+            _textMap.Remove(t);
+        }
+    }
+
     private void PruneElementEntries(Box.Box box)
     {
         if (_elementMap is null)
@@ -811,6 +847,11 @@ internal sealed class BoxTreeBuilder
         if (box.Element is { } e)
         {
             _elementMap.Remove(e);
+        }
+
+        if (box is TextBox text)
+        {
+            PruneTextEntry(text);
         }
 
         foreach (var child in box.Children)

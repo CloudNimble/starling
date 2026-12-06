@@ -321,7 +321,7 @@ public sealed class WindowDocumentTests
     public void Document_prototype_is_exposed_via_constructor()
     {
         var (runtime, _) = BuildEnv();
-        Eval(runtime, "result = Object.getPrototypeOf(document) === Document.prototype;")
+        Eval(runtime, "result = Object.getPrototypeOf(document) === HTMLDocument.prototype && document instanceof Document;")
             .AsBool.Should().BeTrue();
         // body carries its real interface prototype (HTMLBodyElement.prototype),
         // which still chains through Element.prototype.
