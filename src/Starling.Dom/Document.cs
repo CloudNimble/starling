@@ -625,6 +625,19 @@ public sealed class Document : Node
     /// <c>href</c>, <c>rel</c> or <c>disabled</c> changes.</summary>
     internal Action<Element, string>? ResourceAttributeChanged { get; set; }
 
+    /// <summary>The host's iframe and frame steps, or null when no host loads this document's frames.</summary>
+    internal HtmlIFrameElements.Steps? FrameSteps { get; set; }
+
+    /// <summary>HTML "prepare the script element" for a connected script whose <c>src</c> is set, or null when no
+    /// host runs this document's scripts.</summary>
+    internal Action<Element>? ScriptSrcSet { get; set; }
+
+    /// <summary>The host's refresh pragma for a refresh meta element that becomes connected, or null.</summary>
+    internal Action<Element>? MetaRefreshInserted { get; set; }
+
+    /// <summary>[HTML] The document's "will declaratively refresh" flag: a refresh has started, so no other does.</summary>
+    internal bool WillDeclarativelyRefresh { get; set; }
+
     // HTML §8.1.8.1 event handler content attributes (on*) set while no script
     // realm handles them. The realm takes them once it attaches, so the parser
     // records an attribute and does no other work for it.

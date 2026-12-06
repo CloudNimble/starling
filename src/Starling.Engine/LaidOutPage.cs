@@ -40,6 +40,8 @@ public sealed class LaidOutPage : IDisposable
     // Null when Root did not come from a layout with no frame timestamp over
     // these inputs: a relayout successor, or a tree adopted from script.
     private readonly LayoutInputs? _staticLayoutInputs;
+    private readonly int _imageVersion;
+    private readonly int _webFontVersion;
     private bool _disposed;
     private bool _resourcesTransferred;
 
@@ -80,12 +82,18 @@ public sealed class LaidOutPage : IDisposable
         _scripting = scripting;
         DefaultFontSize = defaultFontSize;
         _staticLayoutInputs = staticLayoutInputs;
+        _imageVersion = images.Version;
+        _webFontVersion = webFonts.Version;
         StyleSheetVersion = document.StyleSheetVersion;
         DisplayListVersion = System.Threading.Interlocked.Increment(ref _nextVersion);
     }
 
     public BlockBox Root { get; }
     public Document Document { get; }
+
+    /// <summary>True when an image or web font has arrived or gone since <see cref="Root"/> was laid out, which a
+    /// layout must take up. A DOM change is not counted.</summary>
+    public bool ResourcesChangedSinceLayout => _images.Version != _imageVersion || _webFonts.Version != _webFontVersion;
 
     private ComputedStyle? FrameStyle(Box box)
     {

@@ -24,7 +24,7 @@ namespace Starling.Bindings.Backend;
 /// methods: it owns the <see cref="JsRuntime"/> and the simulated
 /// <see cref="WebEventLoop"/>, installs the Window/Timers/AnimationFrame
 /// bindings, owns the dynamic <c>&lt;script src&gt;</c> runner + the
-/// <see cref="ScriptSrcHook"/> registration + the runtime-injection routing,
+/// script <c>src</c> steps of its document + the runtime-injection routing,
 /// runs classic and module scripts, fires DOMContentLoaded/load, drains
 /// microtasks, and advances the loop one pump iteration at a time.
 /// </summary>
@@ -38,6 +38,7 @@ internal sealed class StarlingScriptSession : IScriptSession
     private readonly JsRuntime _runtime;
     private readonly WebEventLoop _loop;
     private readonly Document _document;
+    private readonly Action<Element> _scriptSrcSet;
     private readonly StarlingUrl _baseUrl;
     private readonly ScriptFetcherDelegate _fetcher;
     private readonly ILoggerFactory _loggerFactory;
@@ -204,7 +205,8 @@ internal sealed class StarlingScriptSession : IScriptSession
             StartModuleScript,
             _moduleLoader,
             _lifetime.Token);
-        ScriptSrcHook.Register(_runtime.Realm, PrepareInsertedScript);
+        _scriptSrcSet = PrepareInsertedScript;
+        HtmlScriptElements.AttachSrcSteps(_document, _scriptSrcSet);
 
         _abortToken = options.AbortToken;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = CreateDynamicMarkupHost();
@@ -1498,7 +1500,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         WorkerBinding.Shutdown(_runtime);
         FileApiBinding.Shutdown(_runtime);
         _animationClock.Dispose();
-        ScriptSrcHook.Register(_runtime.Realm, null);
+        HtmlScriptElements.DetachSrcSteps(_document, _scriptSrcSet);
         _indexedDb?.Discard();
         _document.CustomElementHost = null;
         Html.DynamicMarkupInsertion.For(_document).ScriptHost = null;

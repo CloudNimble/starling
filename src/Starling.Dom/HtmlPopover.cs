@@ -31,6 +31,19 @@ public static class HtmlPopover
         Documents.GetOrCreateValue(document).QueueTask = queueTask;
     }
 
+    /// <summary>Queues <paramref name="task"/> as an element task of <paramref name="document"/>. False when the
+    /// document has no task queue, and the task never runs.</summary>
+    internal static bool TryQueueElementTask(Document document, Action task)
+    {
+        if (Documents.TryGetValue(document, out var popovers) && popovers.QueueTask is { } queue)
+        {
+            queue(task);
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>The state of the element's popover attribute.</summary>
     public static PopoverState State(Element element)
     {

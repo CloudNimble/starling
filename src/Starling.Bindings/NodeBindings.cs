@@ -51,11 +51,6 @@ public static class NodeBindings
         HtmlMembersBindings.Install(realm);
     }
 
-    /// <summary>The effects of a write to a reflected attribute other than the
-    /// attribute change, such as "prepare a script" for <c>script.src</c>.</summary>
-    internal static void AfterReflectedAttributeSet(JsRealm realm, Element e, string attr) =>
-        MaybeTriggerScriptSrc(realm, e, attr);
-
     // =====================================================================
     //                              Node
     // =====================================================================
@@ -671,34 +666,6 @@ public static class NodeBindings
         }
 
         return fallback;
-    }
-
-    /// <summary>If <paramref name="e"/> is a <c>&lt;script&gt;</c> or
-    /// <c>&lt;iframe&gt;</c> and the mutated attribute is <c>src</c> with a
-    /// non-empty value, notify the engine / iframe loader. For scripts this
-    /// runs HTML §4.12.1 "prepare a script"; for iframes it triggers
-    /// browsing-context load (WPT-07).</summary>
-    private static void MaybeTriggerScriptSrc(JsRealm realm, Element e, string attrName)
-    {
-        if (!attrName.Equals("src", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        var src = e.GetAttribute("src");
-        if (string.IsNullOrWhiteSpace(src))
-        {
-            return;
-        }
-
-        if (e.LocalName.Equals("script", StringComparison.OrdinalIgnoreCase))
-        {
-            ScriptSrcHook.NotifySrcSet(realm, e);
-        }
-        else if (IFrameBinding.IsFrameElement(e))
-        {
-            IFrameBinding.OnSrcSet(realm, e);
-        }
     }
 
     /// <summary>The CSSStyleProperties object of an element's inline style

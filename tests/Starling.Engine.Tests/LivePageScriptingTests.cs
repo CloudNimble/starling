@@ -118,7 +118,7 @@ public sealed class LivePageScriptingTests
         output.GetAttribute("data-async").Should().BeNull("the timer hasn't come due yet");
 
         // Advance the live clock past the 50ms delay.
-        var fired = page.Scripting!.PumpFrame(100);
+        var fired = page.Scripting!.PumpFrame(100, page.Viewport.Height);
 
         fired.Should().BeTrue("pumping past the delay fires the timer and mutates the DOM");
         output.GetAttribute("data-async").Should().Be("yes");
@@ -153,7 +153,7 @@ public sealed class LivePageScriptingTests
             page.Scripting!.DispatchEvent(page.Document.GetElementById("q")!, new InputEvent("input", new EventInit(Bubbles: true)));
             for (var tick = 1; tick <= 100 && output.TextContent == "none"; tick++)
             {
-                page.Scripting.PumpFrame(tick * 16);
+                page.Scripting.PumpFrame(tick * 16, page.Viewport.Height);
                 await Task.Delay(10);
             }
 

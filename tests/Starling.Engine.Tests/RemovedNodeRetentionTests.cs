@@ -33,7 +33,7 @@ public sealed class RemovedNodeRetentionTests
         for (var round = 0; round < Rounds; round++)
         {
             ReplaceNodes(page.Document, held);
-            page.Scripting!.PumpFrame(clock.ElapsedMilliseconds);
+            page.Scripting!.PumpFrame(clock.ElapsedMilliseconds, page.Viewport.Height);
             var shown = session.RelayoutCurrent(page, options);
             page.Dispose();
             page = shown;

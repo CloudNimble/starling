@@ -56,7 +56,7 @@ public sealed class FrameRemovalTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (TitleOf(page) != "removed" && clock.ElapsedMilliseconds < 10_000)
         {
-            page.Scripting!.PumpFrame(clock.ElapsedMilliseconds);
+            page.Scripting!.PumpFrame(clock.ElapsedMilliseconds, page.Viewport.Height);
             await Task.Delay(10);
         }
 
@@ -66,7 +66,7 @@ public sealed class FrameRemovalTests
         page = shown;
         for (var i = 0; i < 10; i++)
         {
-            page.Scripting!.PumpFrame(clock.ElapsedMilliseconds);
+            page.Scripting!.PumpFrame(clock.ElapsedMilliseconds, page.Viewport.Height);
             await Task.Delay(10);
         }
 

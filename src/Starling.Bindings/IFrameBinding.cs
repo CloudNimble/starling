@@ -379,6 +379,26 @@ public static partial class IFrameBinding
         return IsFrameElement(frame) ? WindowValue(realm, new FrameRef(EnsureContext(frame))) : JsValue.Null;
     }
 
+    /// <summary>HTML "process the iframe attributes" for a frame of the window <paramref name="parentRealm"/>, after
+    /// <paramref name="change"/>.</summary>
+    internal static void ProcessAttributes(JsRealm parentRealm, Element frame, FrameAttributeChange change)
+    {
+        switch (change)
+        {
+            case FrameAttributeChange.Inserted:
+                LoadSubframeNow(parentRealm, frame);
+                break;
+            case FrameAttributeChange.Src:
+                OnSrcSet(parentRealm, frame);
+                break;
+            case FrameAttributeChange.Srcdoc:
+                OnSrcdocChanged(parentRealm, frame);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(change), change, null);
+        }
+    }
+
     /// <summary>HTML §iframe — "process the iframe attributes" for <c>src</c>.
     /// Resolves the iframe's src attribute against the parent's document URL,
     /// fetches the resource, parses it into the iframe's nested document,

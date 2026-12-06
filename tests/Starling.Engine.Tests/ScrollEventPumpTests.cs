@@ -44,7 +44,7 @@ public sealed class ScrollEventPumpTests
             "the interactive layout pass measures the scroller into the store");
 
         // Arm the live clock baseline so the next pump advances the loop.
-        scripting.PumpFrame(1);
+        scripting.PumpFrame(1, page.Viewport.Height);
         output.TextContent.Should().Be("", "no scroll event before any write");
 
         // Three writes in one frame...
@@ -55,12 +55,12 @@ public sealed class ScrollEventPumpTests
         // ...one pump: exactly one scroll event, and the rAF the listener
         // scheduled fires in the SAME frame's rAF phase — proof the scroll
         // steps ran before the frame's animation callbacks.
-        var mutated = scripting.PumpFrame(100);
+        var mutated = scripting.PumpFrame(100, page.Viewport.Height);
         mutated.Should().BeTrue("the scroll listener mutated the DOM");
         output.TextContent.Should().Be("scroll:false:false:true;raf;");
 
         // Nothing pending: the next pump dispatches no further event.
-        scripting.PumpFrame(200);
+        scripting.PumpFrame(200, page.Viewport.Height);
         output.TextContent.Should().Be("scroll:false:false:true;raf;");
     }
 
@@ -98,18 +98,18 @@ public sealed class ScrollEventPumpTests
             }
         });
 
-        scripting.PumpFrame(1);
+        scripting.PumpFrame(1, page.Viewport.Height);
         page.ScrollState.Write(el, 0, 30);
 
         // Frame 1: one event; the in-dispatch write lands in the NEXT drain.
-        scripting.PumpFrame(50);
+        scripting.PumpFrame(50, page.Viewport.Height);
         output.TextContent.Should().Be("1", "the re-flag must not recurse the same frame's drain");
         page.ScrollState.HasPendingEvents.Should().BeTrue();
 
         // Frame 2: the re-flag fires once more; frame 3: bounded, silent.
-        scripting.PumpFrame(100);
+        scripting.PumpFrame(100, page.Viewport.Height);
         output.TextContent.Should().Be("2");
-        scripting.PumpFrame(150);
+        scripting.PumpFrame(150, page.Viewport.Height);
         output.TextContent.Should().Be("2");
         page.ScrollState.HasPendingEvents.Should().BeFalse();
     }
