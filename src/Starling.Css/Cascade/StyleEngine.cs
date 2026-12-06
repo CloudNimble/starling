@@ -97,7 +97,8 @@ public sealed class StyleEngine
     /// <paramref name="name"/> of <paramref name="element"/> changes from
     /// <paramref name="oldValue"/> (null when absent) to its current value,
     /// through selectors alone. An attribute a pseudo-class reads reaches the
-    /// document. An <c>attr()</c> value can read any attribute of its element.
+    /// document. An <c>attr()</c> value can read any attribute of its element,
+    /// and an SVG presentation attribute is a declaration of its element.
     /// Box building and layout read other attributes, such as an <c>li</c>
     /// element's <c>value</c>, which the caller must handle.</summary>
     public StyleChangeReach AttributeChangeReach(Element element, string name, string? oldValue)
@@ -106,7 +107,8 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(name);
         var reach = Dependencies.AttributeChangeReach(element, name, oldValue);
         if (reach == StyleChangeReach.None
-            && (_sheetIndexes.Values.Any(index => index.UsesAttr)
+            && (IsPresentationAttribute(element, name)
+                || _sheetIndexes.Values.Any(index => index.UsesAttr)
                 || element.GetAttribute("style")?.Contains("attr(", StringComparison.OrdinalIgnoreCase) == true))
         {
             return StyleChangeReach.Subtree;
@@ -1590,7 +1592,7 @@ public sealed class StyleEngine
                 && ReadsSameContainerSize(element, shared.Style))
             {
                 _work.Shared();
-                return Retain(cache, element, retained, shared.Style, parentStyle);
+                return Retain(cache, element, retained, shared.Style, parentStyle, rematched: lookup == RetainedLookup.Dirty);
             }
         }
 
@@ -1602,7 +1604,7 @@ public sealed class StyleEngine
             return computed;
         }
 
-        computed = Retain(cache, element, retained, computed, parentStyle);
+        computed = Retain(cache, element, retained, computed, parentStyle, rematched: lookup == RetainedLookup.Dirty);
         if (sharingKey is { } key)
         {
             cache.SetSharedEntry(
@@ -1616,18 +1618,19 @@ public sealed class StyleEngine
 
     // Keeps the retained style object when the new style equals it, so the
     // element's descendants, which inherited from it, stay valid.
-    private static ComputedStyle Retain(
-        CascadeCache cache, Element element, ComputedStyle? retained, ComputedStyle computed, ComputedStyle? parentStyle)
+    private ComputedStyle Retain(
+        CascadeCache cache, Element element, ComputedStyle? retained, ComputedStyle computed, ComputedStyle? parentStyle, bool rematched)
     {
-        if (retained is not null && !ReferenceEquals(retained, computed))
+        if (retained is not null && !ReferenceEquals(retained, computed) && !retained.SameComputation(computed))
         {
-            if (retained.SameComputation(computed))
+            cache.NoteRestyled(element, retained, computed);
+        }
+        else if (retained is not null)
+        {
+            computed = retained;
+            if (rematched && Dependencies.UsesPseudoElements)
             {
-                computed = retained;
-            }
-            else
-            {
-                cache.NoteRestyled(element, retained, computed);
+                cache.NoteRematched(element, retained);
             }
         }
 
@@ -3177,6 +3180,15 @@ public sealed class StyleEngine
         "flood-color", "flood-opacity", "opacity", "visibility", "display", "color", "font-family", "font-size",
         "font-style", "font-weight", "transform", "pointer-events", "vector-effect",
     ];
+
+    private static readonly System.Collections.Frozen.FrozenSet<string> s_svgPresentationAttributeNames =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(s_svgPresentationAttributes, StringComparer.Ordinal);
+
+    /// <summary>Whether attribute <paramref name="name"/> of <paramref name="element"/> is a
+    /// presentation attribute, which the cascade reads as a declaration whatever the selectors
+    /// name.</summary>
+    internal static bool IsPresentationAttribute(Element element, string name)
+        => element.Namespace == SvgNamespace && s_svgPresentationAttributeNames.Contains(name);
 
     private static void AddDeclarations(
         IReadOnlyList<CssDeclaration> declarations,

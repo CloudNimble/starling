@@ -1304,13 +1304,18 @@ public sealed partial class StarlingEngine
         }
     }
 
-    /// <summary>Builds a new box tree for <paramref name="page"/> with its retained style engine.</summary>
+    /// <summary>Lays <paramref name="page"/> out with its retained style engine, rebuilding only the boxes
+    /// the changes since its last layout reach.</summary>
     internal Starling.Layout.Box.BlockBox LayoutWithPageStyle(LaidOutPage page, LayoutSize viewport, double? nowMs)
     {
-        using var measurer = new ImageSharpTextMeasurer(webFonts: page.WebFonts);
-        var layout = new Starling.Layout.LayoutEngine(page.Style, measurer, page.Images, _loggerFactory)
-        { ScrollState = page.ScrollState };
-        return layout.LayoutDocument(page.Document, viewport, nowMs);
+        var session = page.GetOrCreateLayoutSession(_loggerFactory);
+        if (!ReferenceEquals(session.Style, page.Style))
+        {
+            page.DiscardLayoutSession();
+            session = page.GetOrCreateLayoutSession(_loggerFactory);
+        }
+
+        return _painter.LayoutDocumentFrame(session, page.Document, viewport, page.WebFonts, nowMs);
     }
 
     /// <summary>

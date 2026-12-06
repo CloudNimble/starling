@@ -28,6 +28,9 @@ public sealed partial class PageSession
     // The last animation frame's display list.
     private readonly Paint.DisplayList.RetainedDisplayList _displayList = new();
 
+    // Counts relayouts, which a retained frame's pixels predate when the count moved.
+    private int _relayouts;
+
     // The text controls whose value layout changed in place since the last frame.
     private readonly HashSet<Element> _repaintControls = new(ReferenceEqualityComparer.Instance);
 
@@ -45,6 +48,7 @@ public sealed partial class PageSession
         {
             ValidateFrame(_options.Viewport, scale);
             _options = _options with { DeviceScaleFactor = scale };
+            _retainedFrame = null;
             if (_page is null)
             {
                 return State();
@@ -119,7 +123,7 @@ public sealed partial class PageSession
                 Buffer.BlockCopy(frame.Rgba, 0, pixels, 0, pixels.Length);
             }
 
-            _retainedFrame = new RetainedFrame(inputs, page.Root, ControlScrollX(inputs.Editing.Selection.Control), frame.Width,
+            _retainedFrame = new RetainedFrame(inputs, page.Root, _relayouts, ControlScrollX(inputs.Editing.Selection.Control), frame.Width,
                 frame.Height, pixels);
         }
 
@@ -160,7 +164,7 @@ public sealed partial class PageSession
     private List<Starling.Layout.Rect>? ChangedControlRects(LaidOutPage page, RetainedFrame retained, FrameInputs inputs)
     {
         var before = retained.Inputs;
-        if (!ReferenceEquals(retained.Root, page.Root) || _styledInputs != inputs.Layout
+        if (!ReferenceEquals(retained.Root, page.Root) || retained.Relayouts != _relayouts || _styledInputs != inputs.Layout
             || inputs.Layout != (before.Layout with { DomVersion = inputs.Layout.DomVersion })
             || inputs != (before with { Layout = inputs.Layout, ScrollVersion = inputs.ScrollVersion, Editing = inputs.Editing }))
         {
@@ -284,9 +288,10 @@ public sealed partial class PageSession
         }
     }
 
-    // The pixels of the last frame, with what it painted from. The frame owns no shared buffer:
+    // The pixels of the last frame, with what it painted from. A relayout can change any box of a
+    // root it keeps, so the frame records the relayout count. The frame owns no shared buffer:
     // callers may change the bitmap a render returns.
-    private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, double TextScrollX, int Width,
+    private sealed record RetainedFrame(FrameInputs Inputs, Starling.Layout.Box.BlockBox Root, int Relayouts, double TextScrollX, int Width,
         int Height, byte[] Pixels);
 
     private Paint.DisplayList.EditingPaint? ResolveEditingPaint(LaidOutPage page)

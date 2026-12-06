@@ -457,6 +457,7 @@ public sealed partial class PageSession : IAsyncDisposable
 
     private void Relayout()
     {
+        _relayouts++;
         var old = RequirePage();
         old.Style.MediaContext = _options.MediaFor(old.Style.MediaContext);
         old.Style.InteractionContext = InteractionContext(old.Document, old.Style.InteractionContext?.HoveredElement);
