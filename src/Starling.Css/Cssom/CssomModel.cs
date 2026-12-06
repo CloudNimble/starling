@@ -216,6 +216,11 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
 
     private static string SerializeComponentValues(string name, IReadOnlyList<CssComponentValue> values)
     {
+        if (name.StartsWith("--", StringComparison.Ordinal))
+        {
+            return Cascade.ComputedStyle.SerializeCustomProperty(values);
+        }
+
         // Reuse the canonical value serializer by reconstructing raw text and
         // re-tokenizing; falls back to the raw concatenation if canonicalization
         // rejects the value (e.g. stylesheet declarations we still want to expose).
@@ -251,25 +256,10 @@ public sealed class CssomDeclarationBlock : CssStyleProperties
 
     private static string ComponentValueText(CssComponentValue value) => value switch
     {
-        CssTokenValue token => TokenText(token.Token),
+        CssTokenValue token => CssomText.Token(token.Token),
         CssFunction function => $"{function.Name}({ComponentValuesToText(function.Values)})",
         CssSimpleBlock block => $"{BlockStart(block.StartToken)}{ComponentValuesToText(block.Values)}{BlockEnd(block.StartToken)}",
         _ => string.Empty,
-    };
-
-    private static string TokenText(Tokenizer.CssToken token) => token.Type switch
-    {
-        Tokenizer.CssTokenType.Ident or Tokenizer.CssTokenType.String => token.Value,
-        Tokenizer.CssTokenType.Hash => "#" + token.Value,
-        Tokenizer.CssTokenType.Number => CssValueSerializer.SerializeNumber(token.Number),
-        Tokenizer.CssTokenType.Percentage => CssValueSerializer.SerializeNumber(token.Number) + "%",
-        Tokenizer.CssTokenType.Dimension => CssValueSerializer.SerializeNumber(token.Number) + token.Unit,
-        Tokenizer.CssTokenType.Delim => token.Delimiter.ToString(),
-        Tokenizer.CssTokenType.Whitespace => " ",
-        Tokenizer.CssTokenType.Colon => ":",
-        Tokenizer.CssTokenType.Comma => ",",
-        Tokenizer.CssTokenType.Url => "url(" + token.Value + ")",
-        _ => token.Value,
     };
 
     private static string BlockStart(Tokenizer.CssTokenType type) => type switch
