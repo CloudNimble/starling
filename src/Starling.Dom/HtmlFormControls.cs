@@ -1232,6 +1232,30 @@ public static partial class HtmlFormControls
         return select.HasAttribute("multiple") ? 4 : 1;
     }
 
+    /// <summary>Sets the selectedness of the options of <paramref name="select"/> that the user picked or dropped,
+    /// marking each dirty. Only the options that changed restyle, unless the select is a drop-down, whose label
+    /// shows the selection, or <c>required</c>, whose validity follows it.</summary>
+    internal static void SetSelectednessFromUser(Element select, IReadOnlyList<Element> options, ReadOnlySpan<bool> selected)
+    {
+        var changed = false;
+        for (var i = 0; i < options.Count; i++)
+        {
+            if (OptionSelected(options[i]) == selected[i])
+            {
+                continue;
+            }
+
+            options[i].FormState.SetSelectedness(selected[i], dirty: true);
+            options[i].NoteStatePseudoClassChange(ElementStatePseudoClass.Checked);
+            changed = true;
+        }
+
+        if (changed && (!IsListBox(select) || select.HasAttribute("required")))
+        {
+            select.NoteFormStateChanged();
+        }
+    }
+
     /// <summary>[HTML] 4.10.7: a select with <c>multiple</c> or a display size above 1 shows a list box, and any
     /// other select a drop-down box.</summary>
     public static bool IsListBox(Element select) => select.HasAttribute("multiple") || DisplaySize(select) > 1;

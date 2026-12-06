@@ -62,6 +62,12 @@ public enum ElementStatePseudoClass
 
     /// <summary><c>:target</c> and <c>:target-within</c>.</summary>
     Target,
+
+    /// <summary><c>:checked</c> of an option whose selectedness changed.</summary>
+    Checked,
+
+    /// <summary><c>:open</c> of a select whose picker opened or closed.</summary>
+    Open,
 }
 
 /// <summary>The element may have started or stopped matching

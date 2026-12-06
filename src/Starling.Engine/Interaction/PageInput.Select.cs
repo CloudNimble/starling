@@ -97,38 +97,22 @@ public sealed partial class PageInput
     }
 
     // Gives the enabled options between the anchor and end the anchor's state. A single-choice list box selects
-    // end alone. Outside the range, a toggling gesture keeps each option as it was and any other clears it.
+    // end alone. Outside the range, a toggling gesture keeps each option as it was and any other clears it, and
+    // a disabled option in a multiple list box keeps its state.
     private static void SelectRange(DragSelection.InListBox drag, IReadOnlyList<Element> options, int end)
     {
-        if (!drag.Select.HasAttribute("multiple"))
-        {
-            HtmlFormControls.SetSelectedIndex(drag.Select, end);
-            return;
-        }
-
-        var low = Math.Min(drag.Anchor, end);
-        var high = Math.Max(drag.Anchor, end);
-        var changed = false;
+        var multiple = drag.Select.HasAttribute("multiple");
+        var low = multiple ? Math.Min(drag.Anchor, end) : end;
+        var high = multiple ? Math.Max(drag.Anchor, end) : end;
+        var selected = options.Count <= 256 ? stackalloc bool[options.Count] : new bool[options.Count];
         for (var i = 0; i < options.Count; i++)
         {
-            var option = options[i];
-            if (HtmlFormControls.IsOptionDisabled(option))
-            {
-                continue;
-            }
-
-            var selected = i >= low && i <= high ? drag.AnchorState : drag.Additive && drag.Before[i];
-            if (HtmlFormControls.OptionSelected(option) != selected)
-            {
-                option.FormState.SetSelectedness(selected, dirty: true);
-                changed = true;
-            }
+            selected[i] = multiple && HtmlFormControls.IsOptionDisabled(options[i])
+                ? HtmlFormControls.OptionSelected(options[i])
+                : i >= low && i <= high ? drag.AnchorState : drag.Additive && drag.Before[i];
         }
 
-        if (changed)
-        {
-            drag.Select.NoteFormStateChanged();
-        }
+        HtmlFormControls.SetSelectednessFromUser(drag.Select, options, selected);
     }
 
     // The select an element under the pointer belongs to: the select itself, or the one listing an option or
