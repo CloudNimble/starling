@@ -327,7 +327,9 @@ internal sealed class PageDriver : IDisposable
         }
 
         var page = open.Page;
-        var target = HitElement(page, point);
+
+        // A click while a select's picker shows goes to the picker, and the page under it sees nothing.
+        var target = Input(open).PickerShows ? null : HitElement(page, point);
         var document = WatchClick(page.Document);
         var before = document.MutationVersion;
         var click = Input(open).Click(Pointer(point));

@@ -451,12 +451,15 @@ public sealed class PageDriverTests
     [TestMethod]
     public async Task A_click_on_a_select_opens_its_picker_and_a_click_on_an_option_chooses_it()
     {
-        // The select spans y 0 to 24; the picker's 20px rows start at y 25: a, b, c.
+        // The select spans y 0 to 24; the picker's 20px rows start at y 25: a, b, c. A text field lies under b and a
+        // link under c.
         var url = Page("a.html", """
             <!doctype html>
             <style>html, body { margin: 0 } select { position: absolute; top: 0; left: 0; width: 120px; font: 16px/20px sans-serif }
             h1 { position: absolute; top: 200px }</style>
             <select><option>a<option>b<option>c</select><h1>none</h1>
+            <input aria-label=Under style="position: absolute; top: 46px; left: 0; width: 150px; height: 20px; padding: 0; border: 0">
+            <a href=b.html style="position: absolute; top: 66px; left: 0; display: block; width: 150px; height: 20px">Under link</a>
             <script>
             var s = document.querySelector('select');
             s.addEventListener('change', function () { document.querySelector('h1').textContent = 'chose ' + s.value; });
@@ -465,6 +468,7 @@ public sealed class PageDriverTests
         using var driver = NewDriver();
         await driver.OpenAsync(url, CancellationToken.None);
 
+        Page("b.html", "<!doctype html><title>Second</title>");
         await driver.ClickAsync(new ViewportPoint(60, 12), CancellationToken.None);
         var picture = await driver.PictureAsync(new PictureScroll.Stay(), CancellationToken.None);
         var result = await driver.ClickAsync(new ViewportPoint(60, 56), CancellationToken.None);
@@ -472,7 +476,14 @@ public sealed class PageDriverTests
         var at = ((int)(36 * picture!.Scale) * picture.Width + (int)(100 * picture.Scale)) * 4;
         picture.Rgba.AsSpan(at, 3).ToArray().Should().Equal([30, 144, 255], "the picker shows with the selected option highlighted");
         Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows
-            .Should().Contain(static r => r.Name == "chose b");
+            .Should().Contain(static r => r.Name == "chose b", "the field under the row gets no click");
+
+        await driver.ClickAsync(new ViewportPoint(60, 12), CancellationToken.None);
+        var second = await driver.ClickAsync(new ViewportPoint(60, 76), CancellationToken.None);
+        var overLink = Loaded(second.Should().BeOfType<ClickResult.Done>().Subject.Result);
+
+        overLink.Title.Should().NotBe("Second", "the link under the row is not followed");
+        overLink.Rows.Should().Contain(static r => r.Name == "chose c");
     }
 
     [TestMethod]

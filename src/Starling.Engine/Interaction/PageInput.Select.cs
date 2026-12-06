@@ -31,6 +31,9 @@ public sealed partial class PageInput
 
     private (string Text, long TimeMs)? _typeAhead;
 
+    /// <summary>True while a select's picker shows. Pointer input then goes to the picker, not the page.</summary>
+    public bool PickerShows => Picker() is not null;
+
     // The layout of the open picker, or null when none shows.
     private SelectPickerLayout? Picker()
         => HtmlSelectPicker.Of(_page().Document) is SelectPicker.Open ? SelectPickerLayout.Of(_page()) : null;
