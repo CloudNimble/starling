@@ -217,6 +217,37 @@ public sealed class DynamicResourceLoadTests
     }
 
     [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element", "4.12.1.1")]
+    public async Task An_inserted_script_runs_at_the_first_advance_after_its_fetch_settles()
+    {
+        using var server = await ImageRouteServer.StartAsync();
+        server.Raw("/chunk.js", () => ImageRouteServer.Response(200, "text/javascript",
+            "document.getElementById('out').textContent = 'ran:' + window.state;"u8.ToArray()));
+        server.Hold("/chunk.js");
+        server.Page("/page", Base + """
+            <script>
+              document.addEventListener('click', function () {
+                var s = document.createElement('script');
+                s.src = '/chunk.js';
+                document.head.appendChild(s);
+                window.state = 'clicked';
+              });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16));
+        (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
+
+        await session.ClickAsync("#out");
+        await server.Requested("/chunk.js").WaitAsync(TimeSpan.FromSeconds(10));
+        server.Release("/chunk.js");
+        await session.WaitForResourceFetchesAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        (await TextAsync(session, "#out")).Should().Be("waiting");
+
+        await session.AdvanceAsync();
+        (await TextAsync(session, "#out")).Should().Be("ran:clicked");
+    }
+
+    [SpecFact]
     [Spec("html", LinkType, "4.6.7.18")]
     public async Task Link_media_disabled_and_rel_changes_after_load_restyle()
     {

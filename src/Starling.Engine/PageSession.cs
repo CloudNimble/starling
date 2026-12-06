@@ -151,8 +151,8 @@ public sealed partial class PageSession : IAsyncDisposable
     /// <summary>
     /// Completes when every image, CSS image and <c>&lt;link&gt;</c> fetch the
     /// page has started so far has finished, and the inserted scripts being
-    /// fetched have run. The next <see cref="AdvanceAsync"/> runs the image and
-    /// link events. A deferred lazy image is not in flight until it nears the viewport.
+    /// fetched have arrived. The next <see cref="AdvanceAsync"/> runs those
+    /// scripts and the image and link events. A deferred lazy image is not in flight until it nears the viewport.
     /// </summary>
     public async Task WaitForResourceFetchesAsync(CancellationToken ct = default)
     {

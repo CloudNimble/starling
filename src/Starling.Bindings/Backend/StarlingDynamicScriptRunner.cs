@@ -14,18 +14,14 @@ using Starling.Net.Fetch;
 namespace Starling.Bindings.Backend;
 
 /// <summary>
-/// Starling-backend half of HTML §4.12.1 "prepare a script" for the dynamic
-/// (<c>src</c>-set-from-JS / runtime-injected) path. Moved here from
-/// <c>Starling.Engine.DynamicScriptRunner</c> so the engine no longer touches
-/// the JS realm — the dynamic-script + <see cref="ScriptSrcHook"/> coupling now
-/// lives entirely inside the backend, as the seam contract requires.
+/// HTML §4.12.1 "prepare the script element" and "execute the script element"
+/// for scripts that page script inserts or points at a new <c>src</c>.
 /// </summary>
 /// <remarks>
-/// Behavior is unchanged from the engine's previous implementation: when JS
-/// sets <c>src</c> on a not-yet-started <c>&lt;script&gt;</c>, queue it; the
-/// session's pump fetches it, executes it on the shared realm, and fires
-/// <c>load</c>/<c>error</c>. The "already started" flag is tracked per element
-/// so the parser-batch and any dynamically-run script never run twice.
+/// Every member runs on the thread that holds the session. Preparing a script
+/// starts its fetch. The fetch finishes on another thread, and its finished
+/// task is the queued task: the session's pump finds it there and runs the
+/// script. No continuation of a fetch touches the realm or the document.
 /// </remarks>
 internal sealed class StarlingDynamicScriptRunner
 {
@@ -37,16 +33,22 @@ internal sealed class StarlingDynamicScriptRunner
     private readonly ScriptFetcherDelegate _fetch;
     private readonly Func<Net.Csp.CspList> _documentCsp;
     private readonly Func<Net.LocalFileGuard> _localFiles;
-    private readonly Func<StarlingUrl, string, Element, CancellationToken, Task> _runModule;
+    private readonly Action<StarlingUrl, string, Element> _runModule;
+    private readonly CancellationToken _lifetime;
 
-    private readonly Queue<Element> _pending = new();
+    // HTML "list of scripts that will execute in order as soon as possible".
+    private readonly Queue<PreparedScript> _inOrder = new();
+
+    // HTML "set of scripts that will execute as soon as possible", in preparation order.
+    private readonly List<PreparedScript> _asSoonAsPossible = [];
 
     public StarlingDynamicScriptRunner(
         ILoggerFactory loggerFactory, JsRuntime runtime, StarlingUrl baseUrl,
         ScriptFetcherDelegate fetch,
         Func<Net.Csp.CspList> documentCsp,
         Func<Net.LocalFileGuard> localFiles,
-        Func<StarlingUrl, string, Element, CancellationToken, Task> runModule)
+        Action<StarlingUrl, string, Element> runModule,
+        CancellationToken lifetime)
     {
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingDynamicScriptRunner>();
@@ -57,15 +59,15 @@ internal sealed class StarlingDynamicScriptRunner
         _documentCsp = documentCsp;
         _localFiles = localFiles;
         _runModule = runModule;
+        _lifetime = lifetime;
     }
 
-    /// <summary>True when at least one src-triggered script is waiting to be
-    /// fetched+executed.</summary>
-    public bool HasPending => _pending.Count > 0;
+    /// <summary>True while a prepared script has not run yet, whether its
+    /// fetch is still in flight or has finished.</summary>
+    public bool HasPending => _inOrder.Count > 0 || _asSoonAsPossible.Count > 0;
 
-    /// <summary>Hook target wired into <see cref="ScriptSrcHook"/>: queue a
-    /// script whose <c>src</c> was just set, unless it already started. Runs
-    /// synchronously on the JS thread, so it only enqueues.</summary>
+    /// <summary>Hook target wired into <see cref="ScriptSrcHook"/>: prepare a
+    /// script whose <c>src</c> was just set, unless it already started.</summary>
     public void OnSrcSet(Element script)
     {
         if (script.ScriptAlreadyStarted)
@@ -74,90 +76,278 @@ internal sealed class StarlingDynamicScriptRunner
         }
 
         script.ScriptAlreadyStarted = true;
-        _pending.Enqueue(script);
+
+        // HTML "prepare the script element": a script-inserted script whose
+        // "force async" flag and async attribute are both clear runs in order.
+        Enqueue(script, inOrder: !script.Async);
     }
 
-    /// <summary>Queue a script-inserted external <c>&lt;script&gt;</c> for the
-    /// deferred phase. Idempotent.</summary>
+    /// <summary>Prepare a script-inserted external <c>&lt;script&gt;</c>. Idempotent.</summary>
     public void EnqueueInjectedExternal(Element script) => OnSrcSet(script);
 
-    /// <summary>Queue a script-inserted module script. Idempotent.</summary>
+    /// <summary>Prepare a script-inserted module script. Idempotent.</summary>
     public void EnqueueInjectedModule(Element script) => OnSrcSet(script);
 
-    /// <summary>Queue a parser-inserted <c>async</c> or <c>defer</c> script
+    /// <summary>Prepare a parser-inserted <c>async</c> or <c>defer</c> script
     /// that the parser has already marked started.</summary>
-    public void EnqueueParserInserted(Element script) => _pending.Enqueue(script);
+    public void EnqueueParserInserted(Element script) => Enqueue(script, inOrder: !script.HasAttribute("async"));
 
     /// <summary>Fetch and run a parser-blocking script before returning, then
-    /// fire load or error at it (HTML §13.2.6.4.8).</summary>
-    public void RunBlocking(Element script, CancellationToken ct) => RunOneAsync(script, ct).GetAwaiter().GetResult();
-
-    /// <summary>Drain every queued script: fetch, execute on the realm, then
-    /// fire load/error. Each execution can enqueue the next script, so we loop
-    /// until the queue empties. Returns the count processed.</summary>
-    public async Task<int> DrainAsync(CancellationToken ct)
+    /// fire load or error at it (HTML §13.2.6.4.8). The fetch finishes on
+    /// another thread while this one waits; the script runs on this one.</summary>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled while the fetch was in flight.</exception>
+    public void RunBlocking(Element script, CancellationToken ct)
     {
-        var processed = 0;
-        while (_pending.Count > 0)
+        if (Prepare(script) is not { } prepared)
         {
-            ct.ThrowIfCancellationRequested();
-            var script = _pending.Dequeue();
-            await RunOneAsync(script, ct).ConfigureAwait(false);
-            processed++;
+            return;
         }
-        return processed;
+
+        if (!prepared.IsReady)
+        {
+            Task.WaitAny([prepared.Fetch], ct);
+            ct.ThrowIfCancellationRequested();
+        }
+
+        Execute(prepared);
     }
 
-    private async Task RunOneAsync(Element script, CancellationToken ct)
+    /// <summary>Run every prepared script whose turn has come: the ready head of
+    /// the in-order list, repeatedly, and each ready script of the
+    /// as-soon-as-possible set. A script that runs can prepare more, and those
+    /// run here too once ready. Returns true when a script ran or fired an event.</summary>
+    public bool RunReady()
+    {
+        var ran = false;
+        while (TakeReady() is { } next)
+        {
+            Execute(next);
+            ran = true;
+        }
+
+        return ran;
+    }
+
+    /// <summary>Block until a prepared script can run, so a load-time pump does
+    /// not advance the clock past a script that is still on the network.</summary>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
+    public void WaitUntilReady(CancellationToken ct)
+    {
+        if (!HasPending || HasReady)
+        {
+            return;
+        }
+
+        var waits = new List<Task>(_asSoonAsPossible.Count + 1);
+        if (_inOrder.TryPeek(out var head))
+        {
+            waits.Add(head.Fetch);
+        }
+
+        foreach (var script in _asSoonAsPossible)
+        {
+            waits.Add(script.Fetch);
+        }
+
+        if (waits.Count > 0)
+        {
+            Task.WaitAny([.. waits], ct);
+            ct.ThrowIfCancellationRequested();
+        }
+    }
+
+    /// <summary>Completes when the fetches in flight now have finished. Their
+    /// scripts then wait for the next pump.</summary>
+    public Task WhenFetchesSettle()
+    {
+        List<Task>? fetches = null;
+        foreach (var script in _inOrder)
+        {
+            AddInFlight(ref fetches, script);
+        }
+
+        foreach (var script in _asSoonAsPossible)
+        {
+            AddInFlight(ref fetches, script);
+        }
+
+        return fetches is null
+            ? Task.CompletedTask
+            : Task.WhenAll(fetches).ContinueWith(static _ => { }, CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+        static void AddInFlight(ref List<Task>? fetches, PreparedScript script)
+        {
+            if (script.Fetch is { IsCompleted: false } fetch)
+            {
+                (fetches ??= []).Add(fetch);
+            }
+        }
+    }
+
+    private bool HasReady =>
+        (_inOrder.TryPeek(out var head) && head.IsReady) || _asSoonAsPossible.Exists(static script => script.IsReady);
+
+    private PreparedScript? TakeReady()
+    {
+        if (_inOrder.TryPeek(out var head) && head.IsReady)
+        {
+            return _inOrder.Dequeue();
+        }
+
+        for (var i = 0; i < _asSoonAsPossible.Count; i++)
+        {
+            var script = _asSoonAsPossible[i];
+            if (script.IsReady)
+            {
+                _asSoonAsPossible.RemoveAt(i);
+                return script;
+            }
+        }
+
+        return null;
+    }
+
+    private void Enqueue(Element script, bool inOrder)
+    {
+        if (Prepare(script) is not { } prepared)
+        {
+            return;
+        }
+
+        if (inOrder)
+        {
+            _inOrder.Enqueue(prepared);
+        }
+        else
+        {
+            _asSoonAsPossible.Add(prepared);
+        }
+    }
+
+    // The parts of "prepare the script element" that read the element: its
+    // type, URL, CORS mode, nonce and policy. The fetch starts here.
+    private PreparedScript? Prepare(Element script)
     {
         if (StarlingScriptSession.IsModuleType(script))
         {
-            await RunModuleAsync(script, ct).ConfigureAwait(false);
-            return;
+            return PrepareModule(script);
         }
 
         if (!StarlingScriptSession.IsClassicJavascriptType(script))
         {
-            return;
+            return null;
         }
 
         var src = script.GetAttribute("src");
         if (string.IsNullOrWhiteSpace(src))
         {
-            FireEvent(script, "error");
-            return;
+            return new PreparedScript.Failed(script);
         }
 
         var absolute = ResolveAbsolute(src, _baseUrl);
         if (absolute is null)
         {
             StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
-            FireEvent(script, "error");
-            return;
+            return new PreparedScript.Failed(script);
         }
 
-        ScriptSource? source;
+        var fetch = StartFetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), script);
+        return new PreparedScript.Classic(script, absolute, fetch);
+    }
+
+    private PreparedScript? PrepareModule(Element script)
+    {
+        var src = script.GetAttribute("src");
+        if (src is null)
+        {
+            var inline = script.TextContent;
+            return string.IsNullOrWhiteSpace(inline) ? null : new PreparedScript.InlineModule(script, inline);
+        }
+
+        var absolute = string.IsNullOrEmpty(src) ? null : ResolveAbsolute(src, _baseUrl);
+        if (absolute is null)
+        {
+            StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
+            return new PreparedScript.Failed(script);
+        }
+
+        // HTML §4.12.1: a module script is fetched in cors mode even without crossorigin.
+        var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
+            ? CorsSettings.UseCredentials
+            : CorsSettings.Anonymous;
+        return new PreparedScript.ExternalModule(script, absolute, StartFetch(absolute, cors, script));
+    }
+
+    private Task<ScriptSource?> StartFetch(StarlingUrl url, CorsSettings cors, Element script)
+    {
         try
         {
-            source = await _fetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), Metadata(script), CspFor(script), _localFiles(), ct).ConfigureAwait(false);
+            return _fetch(url, cors, Metadata(script), CspFor(script), _localFiles(), _lifetime);
         }
         catch (OperationCanceledException)
         {
-            throw;
+            return Task.FromCanceled<ScriptSource?>(new CancellationToken(canceled: true));
         }
         catch (Exception ex)
         {
-            StarlingDynamicScriptRunnerLog.DynamicScriptFetchFailed(_log, ex, absolute);
-            source = null;
+            return Task.FromException<ScriptSource?>(ex);
         }
+    }
 
-        if (source is null)
+    private void Execute(PreparedScript prepared)
+    {
+        switch (prepared)
         {
-            FireEvent(script, "error");
-            return;
+            case PreparedScript.Failed failed:
+                FireEvent(failed.Script, "error");
+                break;
+            case PreparedScript.Classic classic:
+                if (Fetched(classic) is { } source)
+                {
+                    RunClassic(classic.Script, classic.Url, source);
+                }
+
+                break;
+            case PreparedScript.ExternalModule module:
+                if (Fetched(module) is { } moduleSource)
+                {
+                    RunModuleEntry(module.Url, moduleSource.Text, module.Script, module.Url.ToString());
+                }
+
+                break;
+            case PreparedScript.InlineModule inline:
+                RunModuleEntry(_baseUrl, inline.Text, inline.Script, "<inserted inline module>");
+                break;
+        }
+    }
+
+    // The fetched source, or null after firing error. A fetch cancelled because
+    // the window ended fires nothing.
+    private ScriptSource? Fetched(PreparedScript.External script)
+    {
+        var fetch = script.Source;
+        if (fetch.IsCanceled)
+        {
+            return null;
         }
 
-        var label = absolute.ToString();
+        if (fetch.IsFaulted)
+        {
+            StarlingDynamicScriptRunnerLog.DynamicScriptFetchFailed(_log, fetch.Exception.GetBaseException(), script.Url);
+        }
+        else if (fetch.Result is { } source)
+        {
+            return source;
+        }
+
+        FireEvent(script.Script, "error");
+        return null;
+    }
+
+    private void RunClassic(Element script, StarlingUrl url, ScriptSource source)
+    {
+        var label = url.ToString();
         var document = script.OwnerDocument;
         _runtime.WithActiveVm(() =>
         {
@@ -210,64 +400,14 @@ internal sealed class StarlingDynamicScriptRunner
         FireEvent(script, "load");
     }
 
-    /// <summary>HTML §4.12.1.1 for a script-inserted module script, which
-    /// runs as soon as its graph is ready. The session fires error when the
-    /// graph cannot be fetched and load after an external module runs.</summary>
-    private async Task RunModuleAsync(Element script, CancellationToken ct)
-    {
-        var src = script.GetAttribute("src");
-        if (src is null)
-        {
-            var inline = script.TextContent;
-            if (!string.IsNullOrWhiteSpace(inline))
-            {
-                await RunModuleEntryAsync(_baseUrl, inline, script, "<inserted inline module>", ct).ConfigureAwait(false);
-            }
-
-            return;
-        }
-
-        var absolute = string.IsNullOrEmpty(src) ? null : ResolveAbsolute(src, _baseUrl);
-        if (absolute is null)
-        {
-            StarlingDynamicScriptRunnerLog.UnresolvableSrc(_log, src);
-            FireEvent(script, "error");
-            return;
-        }
-
-        // HTML §4.12.1: a module script is fetched in cors mode even without crossorigin.
-        var cors = CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")) is CorsSettings.UseCredentials
-            ? CorsSettings.UseCredentials
-            : CorsSettings.Anonymous;
-        ScriptSource? source;
-        try
-        {
-            source = await _fetch(absolute, cors, Metadata(script), CspFor(script), _localFiles(), ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            StarlingDynamicScriptRunnerLog.DynamicScriptFetchFailed(_log, ex, absolute);
-            source = null;
-        }
-
-        if (source is null)
-        {
-            FireEvent(script, "error");
-            return;
-        }
-
-        await RunModuleEntryAsync(absolute, source.Text, script, absolute.ToString(), ct).ConfigureAwait(false);
-    }
-
-    private async Task RunModuleEntryAsync(StarlingUrl url, string source, Element script, string label, CancellationToken ct)
+    // HTML §4.12.1.1 for a script-inserted module script, which runs as soon
+    // as its graph is ready. The session fires error when the graph cannot be
+    // fetched and load after an external module runs.
+    private void RunModuleEntry(StarlingUrl url, string source, Element script, string label)
     {
         try
         {
-            await _runModule(url, source, script, ct).ConfigureAwait(false);
+            _runModule(url, source, script);
         }
         catch (ScriptThrow ex)
         {
@@ -303,6 +443,29 @@ internal sealed class StarlingDynamicScriptRunner
             ? UrlParser.Parse(href)
             : UrlParser.Parse(href, baseUrl);
         return parsed.IsOk ? parsed.Value : null;
+    }
+
+    /// <summary>A prepared script waiting for its turn to run.</summary>
+    private abstract record PreparedScript(Element Script)
+    {
+        /// <summary>The fetch in flight or finished. A script with nothing to fetch has a completed one.</summary>
+        public virtual Task Fetch => Task.CompletedTask;
+
+        public bool IsReady => Fetch.IsCompleted;
+
+        /// <summary>A script whose preparation failed. It fires error when its turn comes.</summary>
+        public sealed record Failed(Element Script) : PreparedScript(Script);
+
+        public sealed record InlineModule(Element Script, string Text) : PreparedScript(Script);
+
+        public abstract record External(Element Script, StarlingUrl Url, Task<ScriptSource?> Source) : PreparedScript(Script)
+        {
+            public override Task Fetch => Source;
+        }
+
+        public sealed record Classic(Element Script, StarlingUrl Url, Task<ScriptSource?> Source) : External(Script, Url, Source);
+
+        public sealed record ExternalModule(Element Script, StarlingUrl Url, Task<ScriptSource?> Source) : External(Script, Url, Source);
     }
 }
 
