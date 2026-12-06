@@ -7,6 +7,7 @@ using Starling.Headless.Browse.Terminal;
 using Starling.Html.Tokenizer;
 using Starling.Mcp;
 using Starling.Mcp.Telemetry;
+using Starling.Net;
 using Starling.Telemetry;
 
 namespace Starling.Headless;
@@ -258,16 +259,24 @@ internal static class Program
 
     private static async Task<int> Browse(string[] args)
     {
-        if (args.Length != 1)
+        var localFiles = LocalFileAccess.Strict;
+        if (args is [_, AllowLocalFilesFlag])
         {
-            Console.Error.WriteLine("usage: starling browse <url-or-file>");
+            localFiles = LocalFileAccess.PageDirectory;
+        }
+        else if (args.Length != 1)
+        {
+            Console.Error.WriteLine($"usage: starling browse <url-or-file> [{AllowLocalFilesFlag}]");
             return 2;
         }
 
         // The shared logger factory writes to stderr, which is the terminal the outline is drawn on.
-        using var driver = new PageDriver(NullLoggerFactory.Instance);
+        using var driver = new PageDriver(NullLoggerFactory.Instance, localFiles);
         return await BrowseApp.RunAsync(driver, NormalizeUrlOrPath(args[0]), CancellationToken.None);
     }
+
+    // Lets a local page read the files in its own directory tree from script and CORS requests.
+    private const string AllowLocalFilesFlag = "--allow-local-files";
 
     private static async Task<int> Render(string[] args, CancellationToken ct = default)
     {
@@ -275,7 +284,7 @@ internal static class Program
         if (args.Length == 0)
         {
             Console.Error.WriteLine("error: `render` requires a URL or file path.");
-            Console.Error.WriteLine("usage: starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout]");
+            Console.Error.WriteLine($"usage: starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout] [{AllowLocalFilesFlag}]");
             return 1;
         }
 
@@ -286,6 +295,7 @@ internal static class Program
         var frames = 1;
         var frameStepMs = 16L;
         var dumpLayout = false;
+        var localFiles = LocalFileAccess.Strict;
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -296,6 +306,9 @@ internal static class Program
                     break;
                 case "--dump-layout":
                     dumpLayout = true;
+                    break;
+                case AllowLocalFilesFlag:
+                    localFiles = LocalFileAccess.PageDirectory;
                     break;
                 case "--viewport" when i + 1 < args.Length:
                     if (!TryParseViewport(args[++i], out viewport))
@@ -340,7 +353,7 @@ internal static class Program
         try
         {
             var engine = new StarlingEngine(loggerFactory: s_loggerFactory);
-            var options = new RenderOptions(viewport, fontSize);
+            var options = new RenderOptions(viewport, fontSize) { LocalFiles = localFiles };
             return frames > 1
                 ? await RenderFrameSequence(engine, url, options, output, frames, frameStepMs, ct)
                 : await RenderPage(engine, url, options, output, dumpLayout, ct);
@@ -552,8 +565,8 @@ internal static class Program
             "starling — headless browser CLI\n" +
             "\n" +
             "usage:\n" +
-            "  starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout]\n" +
-            "  starling browse <url-or-file>\n" +
+            "  starling render <url-or-file> [-o out.png] [--viewport WxH] [--font-size N] [--dump-layout] [--allow-local-files]\n" +
+            "  starling browse <url-or-file> [--allow-local-files]\n" +
             "  starling tokenize <file>\n" +
             "  starling parse    <file>      (not implemented)\n" +
             "  starling style    <file>      (not implemented)\n" +

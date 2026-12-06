@@ -220,7 +220,7 @@ internal sealed class BrowseRun : IDisposable
 
     public TerminalSize Size { get; }
 
-    public PageDriver Driver { get; } = new(NullLoggerFactory.Instance);
+    public PageDriver Driver { get; } = new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);
 
     public string Output => Encoding.UTF8.GetString(_output.ToArray());
 

@@ -196,7 +196,7 @@ public sealed class FormSubmissionTests
         return "file://" + path.Replace('\\', '/');
     }
 
-    private static PageDriver NewDriver() => new(NullLoggerFactory.Instance);
+    private static PageDriver NewDriver() => new(NullLoggerFactory.Instance, Starling.Net.LocalFileAccess.Strict);
 
     private static PageOutline Loaded(DriveResult result)
     {
