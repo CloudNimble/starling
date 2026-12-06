@@ -507,6 +507,8 @@ public static class PropertyRegistry
             PropertyId.BorderImageOutset => new CssNumber(0),
             PropertyId.BorderImageRepeat => new CssKeyword("stretch"),
 
+            PropertyId.CounterReset or PropertyId.CounterIncrement or PropertyId.CounterSet => new CssKeyword("none"),
+
             _ => new CssKeyword("initial"),
         };
 
@@ -679,6 +681,18 @@ public static class PropertyRegistry
                     else if (CssBorderImage.IsValid(longhand, values))
                     {
                         yield return new PropertyDeclaration(longhand, values.Count == 1 ? values[0] : new CssValueList(values), important);
+                    }
+
+                    break;
+                }
+
+            case "counter-reset" or "counter-increment" or "counter-set":
+                {
+                    var longhand = Names[name];
+                    var value = values.Count == 1 ? values[0] : new CssValueList(values);
+                    if (IsCssWideKeyword(value) || CssCounters.TryParse(value, 0, out _))
+                    {
+                        yield return new PropertyDeclaration(longhand, value, important);
                     }
 
                     break;
