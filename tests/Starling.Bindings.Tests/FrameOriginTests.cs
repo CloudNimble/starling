@@ -99,31 +99,31 @@ public sealed class FrameOriginTests
 
     [SpecFact]
     [Spec(Html, "https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-location-href", "7.2.4 The Location interface")]
-    public async Task A_parent_navigates_a_cross_origin_frame_through_the_frame_navigation_rules()
+    [Spec(Html, "https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate", "7.4.2.2 Beginning navigation")]
+    public async Task A_parent_navigates_a_cross_origin_frame_to_urls_of_its_own_base_without_a_navigate_event_there()
     {
         await using var parentServer = await LocalServer.Start(_ => { });
         await using var child = await LocalServer.Start(ctx => WriteHtml(ctx, """
             <script>
-            var seen = [];
-            navigation.onnavigate = function (e) {
-                seen.push(e.destination.url);
-                document.documentElement.setAttribute('data-r', seen.join('|'));
-            };
+            navigation.onnavigate = function (e) { parent.postMessage('navigate:' + e.destination.url, '*'); };
             </script>
             """));
         using var page = new LoopbackPage(parentServer.BaseUrl + "/dir/");
+        page.Run("addEventListener('message', function (e) { log(e.data); });");
         var frame = LoadFrame(page, child.BaseUrl + "/child.html", """
+            if (window.navigated) { return; }
+            window.navigated = true;
             var w = frame.contentWindow;
             w.location.href = 'href.html';
-            w.location.replace('replace.html');
             w.location = '/assigned.html';
+            w.location.replace('replace.html');
             log('navigated');
             """);
 
-        await page.PumpUntilLogged(1);
+        await page.PumpUntil(() => IFrameBinding.TryGetContext(frame)?.DocumentUrl == parentServer.BaseUrl + "/dir/replace.html");
+        await page.PumpFor(50);
 
-        ChildResult(frame).Should().Be(
-            parentServer.BaseUrl + "/dir/href.html|" + parentServer.BaseUrl + "/dir/replace.html|" + parentServer.BaseUrl + "/assigned.html");
+        page.Log.Should().Equal("navigated");
     }
 
     [SpecFact]

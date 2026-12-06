@@ -191,6 +191,7 @@ public enum PropertyId
     OutlineOffset,
     Resize,
     TextOverflow,
+    FieldSizing,
 
     // Logical: margin
     MarginInlineStart,
@@ -334,6 +335,7 @@ public enum PropertyId
     StrokeMiterlimit,
     StopOpacity,
     PaintOrder,
+    VectorEffect,
     MarkerStart,
     MarkerMid,
     MarkerEnd,

@@ -45,11 +45,13 @@ public sealed partial class StarlingEngine
         private readonly FrameSurfaceHost _host;
         private readonly Dictionary<Element, LiveFrame> _frames = new(ReferenceEqualityComparer.Instance);
         private readonly Lock _lock = new();
+        private readonly Action<Element> _frameRemoved;
         private Document? _document;
         private bool _disposed;
 
         public LiveFrames(StarlingEngine engine, RenderOptions options, float rasterScale, StarlingHttpClient http, int depth, PixelBudget pixels)
         {
+            _frameRemoved = Release;
             _engine = engine;
             _pixels = pixels;
             _options = options;
@@ -161,11 +163,28 @@ public sealed partial class StarlingEngine
                 if (_document is { } previous)
                 {
                     FrameSurfaces.Detach(previous, _host);
+                    previous.FrameElementRemoved -= _frameRemoved;
                 }
 
                 _document = document;
                 FrameSurfaces.Attach(document, _host);
+                document.FrameElementRemoved += _frameRemoved;
             }
+        }
+
+        // HTML "destroy a child navigable": a removed frame's document and its resources go with it.
+        private void Release(Element element)
+        {
+            LiveFrame? frame;
+            lock (_lock)
+            {
+                if (!_frames.Remove(element, out frame))
+                {
+                    return;
+                }
+            }
+
+            frame.Dispose();
         }
 
         // The frame state of the document the frame element shows now. A navigated
@@ -254,6 +273,7 @@ public sealed partial class StarlingEngine
                 if (_document is { } document)
                 {
                     FrameSurfaces.Detach(document, _host);
+                    document.FrameElementRemoved -= _frameRemoved;
                 }
 
                 foreach (var frame in _frames.Values)

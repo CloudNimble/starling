@@ -31,6 +31,9 @@ public enum RequestDestination
 
     /// <summary>A top-level document. No fetch directive governs it.</summary>
     Document,
+
+    /// <summary>A JSON module script. <c>connect-src</c> governs it.</summary>
+    Json,
 }
 
 /// <summary>A request's parser metadata (Fetch §2.2.5).</summary>
