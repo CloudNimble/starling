@@ -29,6 +29,12 @@ public sealed class InlineSvgScene
     // Every property the decoder reads. The decoder sees neither document
     // style sheets nor var(), so each node carries the computed value in its
     // style attribute, which the decoder applies last.
+    private static readonly PropertyId[] s_penProperties =
+    [
+        PropertyId.StrokeDasharray, PropertyId.StrokeDashoffset, PropertyId.StrokeLinecap, PropertyId.StrokeLinejoin,
+        PropertyId.StrokeMiterlimit,
+    ];
+
     private static readonly (PropertyId Id, string Name)[] s_paintProperties =
     [
         (PropertyId.Fill, "fill"),
@@ -179,6 +185,28 @@ public sealed class InlineSvgScene
         return node is null ? null : ElementOf(node);
     }
 
+    /// <summary>Every element <see cref="HitTest"/> could return at the
+    /// point, topmost first.</summary>
+    public IReadOnlyList<Element> HitTestAll(Element svg, double x, double y, double width, double height)
+    {
+        ArgumentNullException.ThrowIfNull(svg);
+        if (!_images.TryGetValue(svg, out var image) || !(width > 0) || !(height > 0))
+        {
+            return [];
+        }
+
+        var hits = new List<Element>();
+        foreach (var node in SvgImageDecoder.HitTestAll(image, (float)width, (float)height, new Vector2((float)x, (float)y), HitStyle))
+        {
+            if (ElementOf(node) is { } element)
+            {
+                hits.Add(element);
+            }
+        }
+
+        return hits;
+    }
+
     /// <summary>
     /// The geometry of <paramref name="element"/>, a descendant of an inline
     /// svg whose content box is <paramref name="width"/> x
@@ -200,8 +228,29 @@ public sealed class InlineSvgScene
         var box = SvgImageDecoder.BoundingBox(image, node.Xml, (float)width, (float)height) ?? default;
         var path = SvgImageDecoder.ShapePath(image, node.Xml, (float)width, (float)height);
         var style = HitStyle(node.Xml);
-        return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport, path,
+        return new SvgElementGeometry(svg, new Layout.Rect(box.X, box.Y, box.Width, box.Height), toViewport,
+            ToNearestViewport(image, node.Xml, toViewport, (float)width, (float)height), path,
             style?.EvenOdd == true, style?.StrokeWidth ?? 1f);
+    }
+
+    // [Spec] SVG 2 §8.2: the CTM ends in the space the nearest viewport
+    // element is placed in, so it includes that element's own placement.
+    private static Matrix3x2 ToNearestViewport(SvgImage image, XElement xml, Matrix3x2 toViewport, float width, float height)
+    {
+        var viewport = xml.Parent;
+        while (viewport is not null && !viewport.Name.LocalName.Equals("svg", StringComparison.OrdinalIgnoreCase))
+        {
+            viewport = viewport.Parent;
+        }
+
+        if (viewport?.Parent is not { } placedIn
+            || SvgImageDecoder.UserToViewport(image, placedIn, width, height) is not { } outer
+            || !Matrix3x2.Invert(outer, out var inverse))
+        {
+            return toViewport;
+        }
+
+        return toViewport * inverse;
     }
 
     /// <summary>The outermost svg element at or above <paramref name="element"/>, or null outside svg.</summary>
@@ -280,7 +329,22 @@ public sealed class InlineSvgScene
             HasFill: !IsKeyword(style.Get(PropertyId.Fill), "none"),
             HasStroke: !IsKeyword(style.Get(PropertyId.Stroke), "none"),
             StrokeWidth: StrokeWidthOf(style),
-            EvenOdd: IsKeyword(style.Get(PropertyId.FillRule), "evenodd"));
+            EvenOdd: IsKeyword(style.Get(PropertyId.FillRule), "evenodd"),
+            Pen: PenOf(style));
+    }
+
+    private static SvgStyle PenOf(ComputedStyle style)
+    {
+        var pen = new SvgStyle();
+        var text = new StringBuilder();
+        foreach (var id in s_penProperties)
+        {
+            Append(text, PropertyRegistry.Name(id), ValueText(id, style.Get(id), style));
+        }
+
+        pen.ApplyStyleString(text.ToString());
+        pen.StrokeWidth = StrokeWidthOf(style);
+        return pen;
     }
 
     /// <summary>The tree node of <paramref name="element"/>, or null when no sync has reached it.</summary>
@@ -335,12 +399,42 @@ public sealed class InlineSvgScene
         node = existing;
         var before = node.Style;
         node.Style = style;
-        if ((element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var target])
+        // With no DOM change since the last sync, the attributes and child
+        // list still match, and the styles decide whether anything else did.
+        var domVersion = element.OwnerDocument?.MutationVersion ?? -1;
+        if (node.DomVersion != domVersion)
+        {
+            node.Reference = (element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var id]
+                ? id
+                : null;
+        }
+
+        if (node.Reference is { } target)
         {
             _change?.Referenced.Add(target);
         }
 
+        if (node.DomVersion == domVersion && ReferenceEquals(before, style) && ReferenceEquals(node.ParentStyle, parentStyle))
+        {
+            var childChanged = false;
+            foreach (var childXml in node.Xml.Elements())
+            {
+                if (childXml.Annotation<Element>() is { } childElement)
+                {
+                    childChanged |= SyncElement(childElement, styleOf, style, out _);
+                }
+            }
+
+            return childChanged;
+        }
+
+        node.DomVersion = domVersion;
+        node.ParentStyle = parentStyle;
         var changed = SyncAttributes(element, node.Xml, Declarations(element, style, parentStyle), before);
+        if (changed)
+        {
+            ForgetBounds(node.Xml);
+        }
 
         var children = new List<XNode>();
         for (var child = element.FirstChild; child is not null; child = child.NextSibling)
@@ -382,11 +476,22 @@ public sealed class InlineSvgScene
                 node.Xml.Add(child);
             }
 
+            ForgetBounds(node.Xml);
             _change?.Full();
             changed = true;
         }
 
         return changed;
+    }
+
+    // A node's attributes place its whole subtree, so its descendants'
+    // retained bounds go with its own.
+    private static void ForgetBounds(XElement xml)
+    {
+        foreach (var element in xml.DescendantsAndSelf())
+        {
+            element.RemoveAnnotations<SvgImageDecoder.RetainedBounds>();
+        }
     }
 
     private static bool SameNodes(XElement parent, List<XNode> children)
@@ -535,6 +640,14 @@ public sealed class InlineSvgScene
         public XElement Xml { get; } = xml;
 
         public ComputedStyle Style { get; set; } = style;
+
+        public ComputedStyle? ParentStyle { get; set; }
+
+        /// <summary>The document's mutation version at the last full sync; -2 before it.</summary>
+        public int DomVersion { get; set; } = -2;
+
+        /// <summary>The id a same-document href names.</summary>
+        public string? Reference { get; set; }
     }
 
     // The document-wide id map an image renders with. A hit outside the
@@ -652,12 +765,14 @@ public sealed class InlineSvgScene
 /// <summary>
 /// The geometry of an element inside an inline svg. <see cref="BoundingBox"/>
 /// is in the element's user space (SVG 2 §8.10); <see cref="UserToSvg"/> maps
-/// that space to the content box of <see cref="Svg"/>, in CSS px.
+/// that space to the content box of <see cref="Svg"/>, in CSS px, and
+/// <see cref="UserToNearestViewport"/> to the space the nearest ancestor
+/// svg is placed in.
 /// <see cref="Path"/> is null for an element that is not a shape.
 /// <see cref="StrokeWidth"/> is in user units.
 /// </summary>
 public sealed record SvgElementGeometry(
-    Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, SixLabors.ImageSharp.Drawing.IPath? Path, bool EvenOdd, float StrokeWidth)
+    Element Svg, Layout.Rect BoundingBox, Matrix3x2 UserToSvg, Matrix3x2 UserToNearestViewport, SixLabors.ImageSharp.Drawing.IPath? Path, bool EvenOdd, float StrokeWidth)
 {
     /// <summary>The length of the outline; 0 for an element that is not a shape.</summary>
     public double TotalLength => Path is null ? 0 : SvgImageDecoder.OutlineLength(Path);
