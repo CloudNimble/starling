@@ -131,7 +131,7 @@ public static class BoxTransform
     /// <summary>
     /// CSS Transforms 2 §6.1: the used value of <c>transform-style</c> is
     /// preserve-3d only when no grouping property forces the box flat. The
-    /// grouping properties are overflow other than visible or clip, opacity
+    /// grouping properties are overflow other than visible, opacity
     /// below 1, filter, clip-path, mask-image, isolation: isolate,
     /// mix-blend-mode other than normal, and paint containment.
     /// </summary>
@@ -201,8 +201,8 @@ public static class BoxTransform
     }
 
     private static bool HasGroupingProperty(ComputedStyle style)
-        => !IsVisibleOrClip(style.Get(PropertyId.OverflowX))
-            || !IsVisibleOrClip(style.Get(PropertyId.OverflowY))
+        => !IsVisible(style.Get(PropertyId.OverflowX))
+            || !IsVisible(style.Get(PropertyId.OverflowY))
             || style.Get(PropertyId.Opacity) switch
             {
                 CssNumber number => number.Value < 1,
@@ -216,8 +216,8 @@ public static class BoxTransform
             || style.Get(PropertyId.MixBlendMode) is CssKeyword { Name: not "normal" }
             || ContainsPaint(style.Get(PropertyId.Contain));
 
-    private static bool IsVisibleOrClip(CssValue? value)
-        => value is null or CssKeyword { Name: "visible" or "clip" };
+    private static bool IsVisible(CssValue? value)
+        => value is null or CssKeyword { Name: "visible" };
 
     private static bool ContainsPaint(CssValue? value) => value switch
     {

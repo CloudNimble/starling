@@ -314,8 +314,31 @@ public sealed class TransformPaintTests
     }
 
     [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#3d-rendering-contexts")]
+    public void Coplanar_planes_keep_painting_order()
+    {
+        // Green is a grandchild through a preserve-3d child, red a later
+        // child; both lie at z 0, so red paints over green as in a flat page.
+        // The small tilted box gives the context depth.
+        using var bmp = Render(
+            "<div style=\"position:relative;width:200px;height:200px;transform-style:preserve-3d\">" +
+            "<div style=\"position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(0)\">" +
+            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;background:#0f0;transform:translateZ(0)\"></div>" +
+            "</div>" +
+            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;background:#f00;transform:translateZ(0)\"></div>" +
+            "<div style=\"position:absolute;left:0;top:180px;width:20px;height:20px;background:#00f;transform:rotateX(30deg)\"></div>" +
+            "</div>");
+
+        Colour(bmp.GetPixel(100, 100)).Should().Be("red");
+    }
+
+    [SpecFact]
     [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#grouping-property-values")]
     [DataRow("overflow:hidden")]
+    [DataRow("overflow:clip")]
+    [DataRow("overflow:auto")]
+    [DataRow("opacity:0.999")]
+    [DataRow("mask-image:linear-gradient(#000, #000)")]
     [DataRow("isolation:isolate")]
     [DataRow("filter:saturate(1)")]
     [DataRow("clip-path:inset(0)")]
@@ -327,6 +350,22 @@ public sealed class TransformPaintTests
 
         Colour(bmp.GetPixel(80, 100)).Should().Be("blue", "a flattened box paints its children in tree order");
         Colour(bmp.GetPixel(120, 100)).Should().Be("blue", "a flattened box paints its children in tree order");
+    }
+
+    [SpecFact]
+    [Spec("css-transforms-2", "https://www.w3.org/TR/css-transforms-2/#grouping-property-values")]
+    [DataRow("overflow:clip")]
+    [DataRow("overflow:hidden")]
+    public void Clipping_overflow_on_a_preserve_3d_box_clips_its_children(string overflow)
+    {
+        // The child is turned in depth and moved to x 130..230; the box clips at x 150.
+        using var bmp = Render(
+            "<div style=\"position:absolute;left:50px;top:50px;width:100px;height:100px;transform-style:preserve-3d;" + overflow + "\">" +
+            Face("#f00", "translateX(80px) rotateY(20deg)") +
+            "</div>");
+
+        Colour(bmp.GetPixel(140, 100)).Should().Be("red");
+        Colour(bmp.GetPixel(170, 100)).Should().Be("white", "the flattened box clips its overflow");
     }
 
     [SpecFact]
