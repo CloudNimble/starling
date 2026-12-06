@@ -130,7 +130,7 @@ internal sealed class InlineLayout
         // CSS Text 3 §9.1 — `text-indent` offsets the start edge of the first
         // line of a block container. Percentages resolve against the available
         // inline-axis width. We apply it as the initial pen-X.
-        var indent = ResolveTextIndent(container.Style, fontSize, availableWidth) + container.MarkerInset;
+        var indent = ResolveTextIndent(container.Style, fontSize, availableWidth);
         cursorX = line.Left + indent;
 
         var firstLine = true;
@@ -1049,6 +1049,16 @@ internal sealed class InlineLayout
         ref double cursorY,
         ref double currentLineHeight)
     {
+        if (box is MarkerBox marker)
+        {
+            var (markerWidth, markerHeight, margin) = InsideMarkerGeometry(marker);
+            box.Margin = margin;
+            box.Padding = Edges.Zero;
+            box.Border = Edges.Zero;
+            PlaceAtomic(box, markerWidth, markerHeight, placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight, strutLineHeight);
+            return;
+        }
+
         ResolveAtomicBoxModel(box, availableWidth);
 
         // CSS 2.1 §10.3.9: shrink-to-fit is
@@ -1203,6 +1213,20 @@ internal sealed class InlineLayout
             PlaceControlTextLine(box, contentHeight);
         }
 
+        PlaceAtomic(box, contentWidth, contentHeight, placedAtomics, ref cursorX, ref cursorY, ref currentLineHeight, strutLineHeight);
+    }
+
+    /// <summary>Places a laid-out atomic inline with the given content size on the current line.</summary>
+    private void PlaceAtomic(
+        InlineBox box,
+        double contentWidth,
+        double contentHeight,
+        List<InlineBox> placedAtomics,
+        ref double cursorX,
+        ref double cursorY,
+        ref double currentLineHeight,
+        double strutLineHeight)
+    {
         var outerWidth = contentWidth + box.Padding.Horizontal + box.Border.Horizontal;
         var outerHeight = contentHeight + box.Padding.Vertical + box.Border.Vertical;
 
@@ -2369,7 +2393,7 @@ internal sealed class InlineLayout
                 continue;
             }
 
-            if (Block.BlockLayout.IsOutOfFlow(child.Style))
+            if (Block.BlockLayout.IsOutOfFlow(child.Style) || child is MarkerBox { Position: MarkerPosition.Outside })
             {
                 continue;
             }
@@ -2401,31 +2425,43 @@ internal sealed class InlineLayout
         return (ascent, offset, Math.Floor((offset + 1) / 2));
     }
 
-    /// <summary>The inline space an inside marker takes at the start of its
-    /// item's first line, including the gap after it.</summary>
-    internal double InsideMarkerInset(MarkerBox marker)
+    /// <summary>
+    /// The content size and margins of an inside shape or image marker, an
+    /// atomic inline whose bottom margin edge sits on the baseline. A
+    /// symbol's box starts 1px before the line, draws 1px in and is followed
+    /// by a 1em gap; an image is followed by the marker padding.
+    /// </summary>
+    private (double Width, double Height, Edges Margin) InsideMarkerGeometry(MarkerBox marker)
     {
         var fontSize = ResolveFontSize(marker.Style);
         var spec = ResolveFontSpec(marker.Style);
-        return marker.Content switch
+        switch (marker.Content)
         {
-            // The symbol box starts 1px before the line and a 1em gap follows it.
-            MarkerContent.Symbol => -1 + SymbolMetrics(fontSize, spec).Bullet + 2 + fontSize,
-            MarkerContent.Text text => _measurer.MeasureWidth(text.Value, fontSize, spec),
-            MarkerContent.Image image => image.Width + MarkerPadding,
-            MarkerContent.Gradient gradient => gradient.Size + MarkerPadding,
-            _ => 0,
-        };
+            case MarkerContent.Symbol:
+                {
+                    var (ascent, offset, bullet) = SymbolMetrics(fontSize, spec);
+                    var below = ascent - Math.Floor(3 * (ascent - offset) / 2) - bullet;
+                    return (bullet, bullet, new Edges(0, 1 + fontSize, below, 0));
+                }
+
+            case MarkerContent.Image image:
+                return (image.Width, image.Height, new Edges(0, MarkerPadding, 0, 0));
+            case MarkerContent.Gradient gradient:
+                return (gradient.Size, gradient.Size, new Edges(0, MarkerPadding, 0, 0));
+            default:
+                return (0, 0, Edges.Zero);
+        }
     }
 
     /// <summary>
-    /// Places <paramref name="marker"/> on the baseline of
-    /// <paramref name="item"/>'s first line, in the item's content-box
-    /// coordinates: an outside marker ends before the content edge and an
-    /// inside one starts at it. Returns the content height the marker needs
-    /// when the item has no line of its own, else 0.
+    /// Places outside <paramref name="marker"/> before the content edge of
+    /// <paramref name="item"/> on the baseline of its first line. The marker's
+    /// parent box has its content box at (<paramref name="parentX"/>,
+    /// <paramref name="parentY"/>) in the item's content box. Returns the
+    /// content height the marker needs when the item has no line of its
+    /// own, else 0.
     /// </summary>
-    internal double PlaceMarker(Box.Box item, MarkerBox marker)
+    internal double PlaceOutsideMarker(Box.Box item, MarkerBox marker, double parentX, double parentY)
     {
         var fontSize = ResolveFontSize(marker.Style);
         var spec = ResolveFontSpec(marker.Style);
@@ -2439,15 +2475,14 @@ internal sealed class InlineLayout
             minHeight = lineHeight;
         }
 
-        var outside = marker.Position == MarkerPosition.Outside;
+        Rect frame;
         switch (marker.Content)
         {
             case MarkerContent.Symbol:
                 {
                     var (roundedAscent, offset, bullet) = SymbolMetrics(fontSize, spec);
-                    var boxX = outside ? -(offset + MarkerPadding + 1) : -1;
                     var top = baseline - roundedAscent + Math.Floor(3 * (roundedAscent - offset) / 2);
-                    marker.Frame = new Rect(boxX + 1, top, bullet, bullet);
+                    frame = new Rect(-(offset + MarkerPadding), top, bullet, bullet);
                     break;
                 }
 
@@ -2456,29 +2491,28 @@ internal sealed class InlineLayout
                     var shaped = _measurer.Shape(text.Value, fontSize, spec);
                     var width = _measurer.MeasureWidth(text.Value, fontSize, spec);
                     var height = _measurer.NormalLineHeight(fontSize, spec);
-                    var x = outside ? -width : 0;
                     var label = marker.Label!;
                     label.Fragments.Clear();
-                    label.Fragments.Add(new TextFragment(text.Value, x, baseline - ascent, width, height, ascent, shaped));
-                    marker.Frame = new Rect(x, baseline - ascent, width, height);
+                    label.Fragments.Add(new TextFragment(text.Value, 0, 0, width, height, ascent, shaped));
+                    frame = new Rect(-width, baseline - ascent, width, height);
                     break;
                 }
 
             case MarkerContent.Image image:
-                {
-                    var x = outside ? -(image.Width + MarkerPadding) : 0;
-                    marker.Frame = new Rect(x, baseline - image.Height, image.Width, image.Height);
-                    break;
-                }
-
+                frame = new Rect(-(image.Width + MarkerPadding), baseline - image.Height, image.Width, image.Height);
+                break;
             case MarkerContent.Gradient gradient:
-                {
-                    var x = outside ? -(gradient.Size + MarkerPadding) : 0;
-                    marker.Frame = new Rect(x, baseline - gradient.Size, gradient.Size, gradient.Size);
-                    break;
-                }
+                frame = new Rect(-(gradient.Size + MarkerPadding), baseline - gradient.Size, gradient.Size, gradient.Size);
+                break;
+            default:
+                frame = default;
+                break;
         }
 
+        marker.Margin = Edges.Zero;
+        marker.Padding = Edges.Zero;
+        marker.Border = Edges.Zero;
+        marker.Frame = frame with { X = frame.X - parentX, Y = frame.Y - parentY };
         return minHeight;
     }
 
@@ -2944,6 +2978,12 @@ internal sealed class InlineLayout
     {
         foreach (var child in box.Children)
         {
+            // Block layout places an outside marker.
+            if (child is MarkerBox { Position: MarkerPosition.Outside })
+            {
+                continue;
+            }
+
             // A text box shares its parent's style, so only the parent can be
             // out of flow.
             var outOfFlow = child is not TextBox && Block.BlockLayout.IsOutOfFlow(child.Style);
