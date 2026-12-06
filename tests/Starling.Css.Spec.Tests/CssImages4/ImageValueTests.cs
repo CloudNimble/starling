@@ -9,7 +9,6 @@ namespace Starling.Css.Spec.Tests.CssImages4;
 /// Value parsing conformance for
 /// <see href="https://www.w3.org/TR/css-images-4/">CSS Images Module Level 4</see>:
 /// the <c>image-set()</c> and <c>cross-fade()</c> image functions.
-/// Parse level only — resolution selection + cross-fade compositing are not yet implemented.
 /// </summary>
 [TestClass]
 [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/")]
@@ -33,10 +32,12 @@ public sealed class ImageValueTests
 
     [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#cross-fade-function", section: "4")]
     [SpecFact]
-    public void Cross_fade_parses_as_a_function_value()
+    public void Cross_fade_is_invalid_while_the_engine_cannot_paint_it()
     {
-        var value = BackgroundImageValue("cross-fade(url(a.png), url(b.png), 50%)");
-        value.Should().BeOfType<CssFunctionValue>().Which.Name.Should().Be("cross-fade");
+        var sheet = CssParser.ParseStyleSheet("x { background-image: cross-fade(url(a.png), url(b.png), 50%); }");
+        var rule = (StyleRule)sheet.Rules[0];
+
+        rule.Declarations.SelectMany(PropertyRegistry.Parse).Should().BeEmpty();
     }
 
     [Spec("css-images-4", "https://www.w3.org/TR/css-images-4/#image-set-notation", section: "3")]
