@@ -630,6 +630,12 @@ internal sealed class BoxTreeBuilder
             }
         }
 
+        // The marker is generated, not built from a DOM child, so it carries over.
+        if (ExistingMarker(parentBox) is { } marker)
+        {
+            newChildren.Insert(0, marker);
+        }
+
         parentBox.Children.Clear();
         foreach (var c in newChildren)
         {
@@ -639,6 +645,15 @@ internal sealed class BoxTreeBuilder
         WrapDirectChildrenForReconcile(parentBox);
         return true;
     }
+
+    /// <summary>The marker among <paramref name="box"/>'s children: its first
+    /// child, or the first child of its first anonymous block.</summary>
+    private static MarkerBox? ExistingMarker(Box.Box box) => box.Children switch
+    {
+        [MarkerBox marker, ..] => marker,
+        [{ Kind: BoxKind.AnonymousBlock, Children: [MarkerBox marker, ..] }, ..] => marker,
+        _ => null,
+    };
 
     /// <summary>Build the box(es) one element child contributes, each with its
     /// subtree wrapped: 0 = <c>display:none</c>, 1 = a normal element box,
@@ -1718,7 +1733,13 @@ internal sealed class BoxTreeBuilder
         var position = style.Get(PropertyId.ListStylePosition) is CssKeyword { Name: "inside" }
             ? MarkerPosition.Inside
             : MarkerPosition.Outside;
-        box.Marker = new MarkerBox(markerStyle, position, content);
+        // A shape or image inside marker is an atomic inline.
+        if (position == MarkerPosition.Inside && content is not MarkerContent.Text)
+        {
+            markerStyle = markerStyle.WithOverrides(new Dictionary<PropertyId, CssValue> { [PropertyId.Display] = new CssKeyword("inline-block") });
+        }
+
+        box.AppendChild(new MarkerBox(markerStyle, position, content));
     }
 
     private MarkerContent? TypeMarker(ComputedStyle style) => style.Get(PropertyId.ListStyleType) switch

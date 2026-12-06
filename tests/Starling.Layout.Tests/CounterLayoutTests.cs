@@ -147,7 +147,7 @@ public sealed class CounterLayoutTests
 
         void Walk(Box.Box node)
         {
-            if (node.Marker?.Content is MarkerContent.Text text)
+            if (node is MarkerBox { Content: MarkerContent.Text text })
             {
                 texts.Add(text.Value);
             }

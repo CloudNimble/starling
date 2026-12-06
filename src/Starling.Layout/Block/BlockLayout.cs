@@ -823,27 +823,23 @@ internal sealed class BlockLayout
         flow.Place(child, width + child.Padding.Horizontal + child.Border.Horizontal, height, borderTop);
     }
 
-    /// <summary>The anonymous block holding the first line of
-    /// <paramref name="box"/>'s block flow, or null when its first in-flow
-    /// child is not a block in the same flow.</summary>
-    private static Box.Box? FirstLineHolder(Box.Box box)
+    /// <summary>The outside marker of list item <paramref name="box"/>, its
+    /// first child or the first child of its first anonymous block, with
+    /// that parent's content origin in the item's content box.</summary>
+    private static (MarkerBox Marker, double ParentX, double ParentY)? OutsideMarker(Box.Box box)
     {
-        foreach (var child in box.Children)
+        if (box.Children.Count == 0)
         {
-            if (IsOutOfFlow(child.Style) || (child.Kind != BoxKind.AnonymousBlock && GetFloatSide(child.Style) is not null))
-            {
-                continue;
-            }
-
-            return child.Kind switch
-            {
-                BoxKind.AnonymousBlock => child,
-                BoxKind.BlockContainer when !EstablishesFormattingContext(child) => FirstLineHolder(child),
-                _ => null,
-            };
+            return null;
         }
 
-        return null;
+        return box.Children[0] switch
+        {
+            MarkerBox { Position: MarkerPosition.Outside } marker => (marker, 0, 0),
+            { Kind: BoxKind.AnonymousBlock, Children: [MarkerBox { Position: MarkerPosition.Outside } marker, ..] } holder
+                => (marker, holder.Frame.X, holder.Frame.Y),
+            _ => null,
+        };
     }
 
     /// <summary>
@@ -856,15 +852,10 @@ internal sealed class BlockLayout
         // Flex container: hand off to the flex formatting context. Flex sizes
         // its items inside the container's content box; the result replaces
         // what block stacking would have produced.
-        if (child.Marker is { Position: MarkerPosition.Inside } inside && FirstLineHolder(child) is { } holder)
-        {
-            holder.MarkerInset = _inline.InsideMarkerInset(inside);
-        }
-
         var childContentHeight = LayoutContents(child, width, explicitHeight, measure, reuseHeight, floats);
-        if (child.Marker is { } marker)
+        if (OutsideMarker(child) is var (marker, parentX, parentY))
         {
-            childContentHeight = Math.Max(childContentHeight, _inline.PlaceMarker(child, marker));
+            childContentHeight = Math.Max(childContentHeight, _inline.PlaceOutsideMarker(child, marker, parentX, parentY));
         }
 
         var resolvedHeight = explicitHeight ?? AutoHeight(child, width, containerHeight, ref childContentHeight, measure, reuseHeight);

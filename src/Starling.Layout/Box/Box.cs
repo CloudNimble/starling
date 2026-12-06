@@ -35,13 +35,6 @@ public abstract class Box
 
     public Rect Frame { get; internal set; }
 
-    /// <summary>The marker of a <c>display: list-item</c> box, or null when it has none.</summary>
-    public MarkerBox? Marker { get; internal set; }
-
-    /// <summary>The inline space an inside marker takes at the start of this
-    /// box's first line, set by block layout on the box holding that line.</summary>
-    internal double MarkerInset;
-
     /// <summary>
     /// Why this box establishes a stacking context, populated during the
     /// box-tree build pass by <see cref="StackingContextResolver"/>. Paint order
@@ -291,7 +284,7 @@ public sealed class AnonymousBlockBox : Box
     public AnonymousBlockBox(ComputedStyle? parentStyle) : base(BoxKind.AnonymousBlock, parentStyle, element: null) { }
 }
 
-public sealed class InlineBox : Box
+public class InlineBox : Box
 {
     public InlineBox(ComputedStyle? style, Element? element) : base(BoxKind.Inline, style, element) { }
 
