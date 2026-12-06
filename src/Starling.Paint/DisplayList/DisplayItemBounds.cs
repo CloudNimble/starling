@@ -1,4 +1,5 @@
 using Starling.Css.Transforms;
+using Starling.Css.Values;
 using Starling.Layout;
 
 namespace Starling.Paint.DisplayList;
@@ -121,6 +122,108 @@ internal static class DisplayItemBounds
 
         bounds = new Rect(minX, minY, maxX - minX, maxY - minY);
         return true;
+    }
+
+    /// <summary>
+    /// The AABB union of the items in [start, end) seeded with a group's
+    /// border box, tracking nested transform and plane brackets.
+    /// </summary>
+    public static Rect UnionGroupBounds(IReadOnlyList<DisplayItem> items, int start, int end, Rect seed)
+    {
+        var minX = seed.X;
+        var minY = seed.Y;
+        var maxX = seed.Right;
+        var maxY = seed.Bottom;
+        var transform = Matrix2D.Identity;
+        Stack<Matrix2D>? stack = null;
+        for (var i = start; i < end; i++)
+        {
+            var item = items[i];
+            switch (item)
+            {
+                case PushTransform p:
+                    stack ??= new Stack<Matrix2D>();
+                    stack.Push(transform);
+                    transform = transform.Multiply(p.Matrix);
+                    continue;
+                case PushPlane plane:
+                    {
+                        // A plane's items are in its own coordinates; its
+                        // extent is the projection of their union.
+                        var close = MatchingPopPlane(items, i);
+                        var inner = UnionGroupBounds(items, i + 1, close - 1, plane.Bounds);
+                        if (TryProjectBounds(inner, plane.Matrix, out var projected))
+                        {
+                            var planeAabb = TransformedAabb(projected, transform);
+                            minX = Math.Min(minX, planeAabb.X);
+                            minY = Math.Min(minY, planeAabb.Y);
+                            maxX = Math.Max(maxX, planeAabb.Right);
+                            maxY = Math.Max(maxY, planeAabb.Bottom);
+                        }
+
+                        i = close - 1;
+                        continue;
+                    }
+                case PopTransform:
+                    if (stack is { Count: > 0 })
+                    {
+                        transform = stack.Pop();
+                    }
+
+                    continue;
+            }
+            if (!TryGet(item, out var local))
+            {
+                continue;
+            }
+
+            var aabb = TransformedAabb(local, transform);
+            minX = Math.Min(minX, aabb.X);
+            minY = Math.Min(minY, aabb.Y);
+            maxX = Math.Max(maxX, aabb.Right);
+            maxY = Math.Max(maxY, aabb.Bottom);
+        }
+        return new Rect(minX, minY, maxX - minX, maxY - minY);
+    }
+
+    /// <summary>The index past the <see cref="PopPlane"/> that closes the plane opened at <paramref name="start"/>.</summary>
+    public static int MatchingPopPlane(IReadOnlyList<DisplayItem> items, int start)
+    {
+        var depth = 1;
+        var end = start + 1;
+        while (end < items.Count && depth > 0)
+        {
+            if (items[end] is PushPlane)
+            {
+                depth++;
+            }
+            else if (items[end] is PopPlane)
+            {
+                depth--;
+            }
+
+            end++;
+        }
+
+        return end;
+    }
+
+    private static Rect TransformedAabb(Rect r, Matrix2D m)
+    {
+        if (m.IsIdentity)
+        {
+            return r;
+        }
+
+        var (x0, y0) = m.Transform(r.X, r.Y);
+        var (x1, y1) = m.Transform(r.X + r.Width, r.Y);
+        var (x2, y2) = m.Transform(r.X + r.Width, r.Y + r.Height);
+        var (x3, y3) = m.Transform(r.X, r.Y + r.Height);
+        var minX = Math.Min(Math.Min(x0, x1), Math.Min(x2, x3));
+        var minY = Math.Min(Math.Min(y0, y1), Math.Min(y2, y3));
+        var maxX = Math.Max(Math.Max(x0, x1), Math.Max(x2, x3));
+        var maxY = Math.Max(Math.Max(y0, y1), Math.Max(y2, y3));
+        return new Rect(minX, minY, maxX - minX, maxY - minY);
     }
 
     private static Rect InflateByPen(Rect r, double penWidth)

@@ -24,7 +24,7 @@ internal sealed partial class ImageSharpBackend
         PushBlendGroup group, float scale, DisposableBag pendingImageSources, Stack<Matrix2D> transforms, LayoutRect target)
     {
         var current = transforms.Peek();
-        var aabb = TransformedAabb(UnionGroupBounds(items, start, end, group.Bounds), current);
+        var aabb = TransformedAabb(DisplayItemBounds.UnionGroupBounds(items, start, end, group.Bounds), current);
         var window = Rectangle.Intersect(
             Rectangle.FromLTRB(
                 (int)Math.Floor(aabb.X * scale), (int)Math.Floor(aabb.Y * scale),
