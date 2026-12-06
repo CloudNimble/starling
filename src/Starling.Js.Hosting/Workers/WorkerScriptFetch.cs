@@ -38,6 +38,10 @@ public enum WorkerScriptKind
     /// <summary>A module that a module worker imports: CORS, and every
     /// response must have a JavaScript MIME type.</summary>
     ImportedModule,
+
+    /// <summary>A JSON module that a module worker imports: CORS, the
+    /// <c>json</c> destination, and every response must have a JSON MIME type.</summary>
+    ImportedJsonModule,
 }
 
 /// <summary>
@@ -82,9 +86,12 @@ public static class WorkerScriptFetch
         }
 
         // [CSP] a worker's own script is governed by worker-src, a script it imports by script-src-elem.
-        var metadata = RequestMetadata.ScriptApi(kind is WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker
-            ? RequestDestination.Worker
-            : RequestDestination.Script);
+        var metadata = RequestMetadata.ScriptApi(kind switch
+        {
+            WorkerScriptKind.ClassicWorker or WorkerScriptKind.ModuleWorker => RequestDestination.Worker,
+            WorkerScriptKind.ImportedJsonModule => RequestDestination.Json,
+            _ => RequestDestination.Script,
+        });
         if (csp.BlocksRequest(metadata, "", url, url, 0))
         {
             return Fail(CspList.BlockedMessage);
@@ -156,7 +163,7 @@ public static class WorkerScriptFetch
                 return Fail($"HTTP {response.StatusCode} for {current}");
             }
 
-            if (kind == WorkerScriptKind.ImportedModule && !CorsAllows(response.Headers, Origin.Of(current), clientOrigin))
+            if (kind is WorkerScriptKind.ImportedModule or WorkerScriptKind.ImportedJsonModule && !CorsAllows(response.Headers, Origin.Of(current), clientOrigin))
             {
                 return Fail($"{current} is cross-origin and its response does not allow {clientOrigin}");
             }
@@ -204,6 +211,13 @@ public static class WorkerScriptFetch
     {
         // HTML "fetch a classic worker script" exempts responses of other
         // schemes from the MIME check for web compatibility.
+        if (kind == WorkerScriptKind.ImportedJsonModule)
+        {
+            return contentType is not null && MimeTypeRecord.Parse(contentType) is { } type && MimeSniffing.IsJson(type)
+                ? Result<WorkerScript, string>.Ok(new WorkerScript(url, Utf8Decode(body), policies ?? []))
+                : Fail($"{url} has the MIME type '{contentType}', which is not a JSON MIME type");
+        }
+
         var checkMime = kind != WorkerScriptKind.ClassicWorker || policies is not null;
         if (checkMime && !IsJavaScriptMimeType(contentType))
         {

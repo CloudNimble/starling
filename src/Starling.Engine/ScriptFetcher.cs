@@ -305,7 +305,7 @@ internal sealed class ScriptFetcher : IDisposable
         // still record the URL (not the body) so the loader treats it as the
         // entry module and resolves its imports relative to it.
         var source = await FetchAsync(absolute, ModuleMode(script), ParserInserted(script), CspFor(script), DocumentReferrers.ForElement(script), _client.LocalFiles, ct).ConfigureAwait(false);
-        if (source is null)
+        if (source is not { HasJavaScriptMimeType: true })
         {
             return Failed(script, disposition);
         }
@@ -442,8 +442,10 @@ internal sealed class ScriptFetcher : IDisposable
         }
 
         Activity.Current?.SetTag("bytes", fetched.Value.Bytes.Length);
+        // A file: response has no header, so its extension names its type.
+        var contentType = fetched.Value.ContentType ?? (fetched.Value.Url.IsFile ? LocalFileGuard.ContentTypeOf(fetched.Value.Url) : null);
         var source = new ScriptSource(Decode(fetched.Value.ContentType, fetched.Value.Bytes), !fetched.Value.CorsSameOrigin,
-            fetched.Value.ContentType is { } contentType ? FetchHeaderRules.MimeEssence(contentType) : null);
+            contentType is null ? null : FetchHeaderRules.MimeEssence(contentType));
         if (key is not null)
         {
             _byUrl[key] = (source, fetched.Value.Url);

@@ -202,7 +202,8 @@ public sealed class PageScripting : IDisposable
 
     /// <summary>Completes when the image, link and script fetches in flight now have finished.</summary>
     internal Task WhenFetchesSettle() => _disposed ? Task.CompletedTask
-        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle(), _session.WhenFrameFetchesSettle());
+        : Task.WhenAll(_images.WhenFetchesSettle(), _links.WhenFetchesSettle(), _session.WhenInsertedScriptsSettle(), _session.WhenFrameFetchesSettle(),
+            _session.WhenFetchesQueued());
 
     private void FireImageEvent(Element image, string type) => _session.DispatchEvent(image, new Event(type));
 

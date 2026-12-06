@@ -230,6 +230,27 @@ public sealed class FrameOriginTests
         page.Log.Should().Equal("1,true,false,SecurityError,null,true,true,0,SecurityError");
     }
 
+    [TestMethod]
+    public async Task A_canceled_host_stops_a_frame_document_script_without_reporting_an_error()
+    {
+        await using var child = await LocalServer.Start(ctx => WriteHtml(ctx, "<script>while (true) {}</script>"));
+        using var abort = new CancellationTokenSource();
+        using var page = new LoopbackPage(child.BaseUrl + "/", abortToken: abort.Token);
+        page.Run($"var f = document.createElement('iframe'); f.src = '{child.BaseUrl}/child.html'; document.body.appendChild(f);");
+        await page.Session.WhenFrameFetchesSettle();
+        abort.Cancel();
+
+        var pump = () =>
+        {
+            while (page.Session.PumpOnce())
+            {
+            }
+        };
+
+        pump.Should().Throw<OperationCanceledException>();
+        page.Errors.Should().BeEmpty();
+    }
+
     private static Element LoadFrame(LoopbackPage page, string src, string? onLoad = null)
     {
         page.Run($$"""
