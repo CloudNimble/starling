@@ -175,13 +175,16 @@ internal sealed class StarlingDynamicScriptRunner
     public void RunModuleNow(Element script, PendingModuleScript pending) =>
         RunModule(new PreparedScript.Module(script, pending));
 
-    /// <summary>Run a parsing-blocking script: one that
-    /// <see cref="ParsingBlockingReady"/> reported ready, or one that the page
-    /// parser's writes inserted, which this thread fetches and waits for.</summary>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled first.</exception>
-    public void RunBlocking(Element script, CancellationToken ct)
+    /// <summary>Run a parsing-blocking script that
+    /// <see cref="ParsingBlockingReady"/> reported ready.</summary>
+    /// <exception cref="InvalidOperationException">The script is not ready.</exception>
+    public void RunBlocking(Element script)
     {
-        var prepared = _parsingBlocking.Remove(script, out var reported) ? reported : Prepare(script);
+        if (!_parsingBlocking.Remove(script, out var prepared))
+        {
+            throw new InvalidOperationException("A parser ran a blocking script it had not reported ready.");
+        }
+
         if (prepared is null)
         {
             return;
@@ -189,8 +192,7 @@ internal sealed class StarlingDynamicScriptRunner
 
         if (!prepared.IsReady)
         {
-            Task.WaitAny([prepared.Fetch], ct);
-            ct.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("A parser ran a blocking script before its fetch completed.");
         }
 
         Execute(prepared);

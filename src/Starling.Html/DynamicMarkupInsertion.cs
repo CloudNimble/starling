@@ -19,12 +19,11 @@ public sealed class DynamicMarkupScriptHost
     public required Action<Element> RunInlineScript { get; init; }
 
     /// <summary>Runs a parser-blocking external script, then fires
-    /// <c>load</c> or <c>error</c> at it. For a script-created parser,
-    /// <see cref="ParsingBlockingScriptReady"/> has reported its fetch
-    /// finished. For the page parser, the host waits for the fetch.</summary>
+    /// <c>load</c> or <c>error</c> at it. <see cref="ParsingBlockingScriptReady"/>
+    /// has reported its fetch finished.</summary>
     public required Action<Element> RunBlockingExternalScript { get; init; }
 
-    /// <summary>HTML §13.2.6.4.8: true when a script-created parser's pending
+    /// <summary>HTML §13.2.6.4.8: true when a parser's pending
     /// parsing-blocking script is ready to be parser-executed, fetching it
     /// first if needed. Otherwise false: the host calls the second argument
     /// from a task of the event loop once the script is ready, and the parser
@@ -124,8 +123,10 @@ public sealed class DynamicMarkupInsertion
     /// <summary>
     /// The page parser runs <paramref name="script"/>, a parser-blocking
     /// script (HTML §13.2.6.4.8). Until the scope ends, the insertion point is
-    /// just after the script. When the outermost scope ends, the scripts that
-    /// written markup inserted run and the written markup is parsed to its end.
+    /// just after the script. When the outermost scope ends, the written markup
+    /// is parsed to its end, or until a script it inserted waits for its fetch:
+    /// <see cref="IsPageParserBlocked"/> then holds until the host's event loop
+    /// has run that script and the rest of the markup.
     /// </summary>
     public ParserScriptScope EnterPageParserScript(Element script, bool external)
     {
@@ -140,6 +141,11 @@ public sealed class DynamicMarkupInsertion
 
         return new ParserScriptScope(this, previous, external);
     }
+
+    /// <summary>True while markup that a parser-blocking script wrote waits for
+    /// the fetch of a script it inserted (HTML §13.2.6.4.8). The host's page
+    /// parser runs no further script until this is false.</summary>
+    public bool IsPageParserBlocked => _parser is { IsScriptCreated: false } && _pendingParsingBlockingScript is not null && _scriptNestingLevel == 0;
 
     /// <summary>HTML §4.12.1.1 "execute the script element": an external or
     /// module script runs inside this scope.</summary>
@@ -167,11 +173,15 @@ public sealed class DynamicMarkupInsertion
         // waited behind a parser-blocking script is parsed now, with no
         // insertion point, and the resumed parser ends with it.
         resumed.Tokenizer.ClearInsertionPoint();
+        PumpPageParser(resumed);
+    }
+
+    private void PumpPageParser(ActiveParser resumed)
+    {
         Pump(resumed);
-        if (ReferenceEquals(_parser, resumed))
+        if (ReferenceEquals(_parser, resumed) && _pendingParsingBlockingScript is null)
         {
             _parser = null;
-            _pendingParsingBlockingScript = null;
         }
     }
 
@@ -379,11 +389,10 @@ public sealed class DynamicMarkupInsertion
                     return;
                 }
 
-                // A script-created parser leaves the event loop running while the
-                // script is on the network. The page parser runs the written
-                // script before its own next script, so it waits in the host.
-                if (parser.IsScriptCreated && ScriptHost is { } blockingHost
-                    && !blockingHost.ParsingBlockingScriptReady(pending, () => Pump(parser)))
+                // The parser leaves the event loop running while the script is
+                // on the network, and the event loop resumes it.
+                if (ScriptHost is { } blockingHost
+                    && !blockingHost.ParsingBlockingScriptReady(pending, parser.IsScriptCreated ? () => Pump(parser) : () => PumpPageParser(parser)))
                 {
                     return;
                 }

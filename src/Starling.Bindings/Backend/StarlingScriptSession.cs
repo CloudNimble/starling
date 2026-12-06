@@ -408,7 +408,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         {
             if (!_scriptingDisabled && IsClassicJavascriptType(script))
             {
-                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script, _abortToken));
+                CustomElementsBinding.RunIsolated(_runtime.Realm, () => _dynamicRunner.RunBlocking(script));
             }
         },
         ParsingBlockingScriptReady = (script, resume) =>
