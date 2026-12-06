@@ -179,6 +179,10 @@ public abstract class Box
     /// </summary>
     internal double? TextControlWidth;
 
+    /// <summary>The laid-out value of a <c>&lt;textarea&gt;</c>, or null for other boxes and
+    /// before layout.</summary>
+    public TextControlLayout? TextControl { get; internal set; }
+
     /// <summary>
     /// The constraint space and consumed height of this box's last
     /// <em>measurement-mode</em> (intrinsic-sizing) layout. Mirrors

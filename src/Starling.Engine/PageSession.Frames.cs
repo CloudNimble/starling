@@ -171,14 +171,20 @@ public sealed partial class PageSession
     private readonly record struct EditingInputs(EditingSelection Selection, (int Start, int End)? Composition, bool? CaretShown,
         bool HasFocus);
 
-    /// <summary>The document selection and, while a text control has focus, the control's own selection.</summary>
+    /// <summary>The document selection and, while a text control has focus, the control's own selection
+    /// with the visual line its caret is on.</summary>
     private readonly record struct EditingSelection(SelectionInputs Document, Element? Control, int ControlStart, int ControlEnd)
     {
+        public CaretAffinity ControlAffinity { get; init; }
+
         public bool Collapsed => Control is null ? Document.Collapsed : ControlStart == ControlEnd;
 
         public static EditingSelection Of(Document document)
             => document.FocusedElement is { } focused && HtmlFormControls.IsTextControl(focused)
                 ? new EditingSelection(SelectionInputs.Of(document.Selection), focused, focused.SelectionStart, focused.SelectionEnd)
+                {
+                    ControlAffinity = HtmlFormControls.SelectionAffinity(focused),
+                }
                 : new EditingSelection(SelectionInputs.Of(document.Selection), null, 0, 0);
     }
 
