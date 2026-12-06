@@ -12,8 +12,10 @@ public static class OverflowClipShape
     /// <summary>
     /// The clip of <paramref name="box"/>, whose border box is at
     /// (<paramref name="frameX"/>, <paramref name="frameY"/>). Overflow that
-    /// hides or scrolls clips to the border box rounded by the border radii.
-    /// <c>overflow: clip</c> clips at its <see cref="OverflowClipEdge"/>, on
+    /// hides or scrolls clips at the padding edge, its corners the inner
+    /// border radii (CSS Overflow 3 §3.1, CSS Backgrounds 3 §5.2), so content
+    /// never covers the box's border. A replaced element clips at its border
+    /// box. <c>overflow: clip</c> clips at its <see cref="OverflowClipEdge"/>, on
     /// its clipped axes only. With both axes clipped, its corners follow the
     /// border radii moved to the reference box, then outset by the margin
     /// (CSS Backgrounds 3 §5.2, CSS Overflow 4 §3.2).
@@ -26,7 +28,17 @@ public static class OverflowClipShape
         var radii = CornerRadii.FromStyle(style, border.Width, border.Height);
         if (OverflowClipEdge.Of(box, style, frameX, frameY) is not { } edge)
         {
-            return (border, radii);
+            if (box.Kind is BoxKind.Replaced)
+            {
+                return (border, radii);
+            }
+
+            var padding = new Rect(
+                frameX + box.Border.Left,
+                frameY + box.Border.Top,
+                Math.Max(0, box.Frame.Width - box.Border.Left - box.Border.Right),
+                Math.Max(0, box.Frame.Height - box.Border.Top - box.Border.Bottom));
+            return (padding, Inset(radii, box.Border.Left, box.Border.Top, box.Border.Right, box.Border.Bottom, outset: 0));
         }
 
         if (!edge.ClipsX || !edge.ClipsY || radii.IsZero)
@@ -48,17 +60,25 @@ public static class OverflowClipShape
             bottom += box.Padding.Bottom;
         }
 
-        var margin = edge.Margin;
+        return (edge.ToRect(), Inset(radii, left, top, right, bottom, edge.Margin));
+    }
+
+    /// <summary>
+    /// The border radii moved in by each side's inset, then out by
+    /// <paramref name="outset"/> where a corner stays rounded.
+    /// </summary>
+    private static CornerRadii Inset(CornerRadii radii, double left, double top, double right, double bottom, double outset)
+    {
         double Adjust(double radius, double inset)
         {
             var inner = Math.Max(0, radius - inset);
-            return inner > 0 ? inner + margin : 0;
+            return inner > 0 ? inner + outset : 0;
         }
 
-        return (edge.ToRect(), new CornerRadii(
+        return new CornerRadii(
             Adjust(radii.TopLeftX, left), Adjust(radii.TopLeftY, top),
             Adjust(radii.TopRightX, right), Adjust(radii.TopRightY, top),
             Adjust(radii.BottomRightX, right), Adjust(radii.BottomRightY, bottom),
-            Adjust(radii.BottomLeftX, left), Adjust(radii.BottomLeftY, bottom)));
+            Adjust(radii.BottomLeftX, left), Adjust(radii.BottomLeftY, bottom));
     }
 }
