@@ -131,8 +131,13 @@ public sealed class ModuleTypeFetchTests
         });
         page.Serve("/image.js", new CspTestServer.Route("image/png", "document.body.dataset.image = 'ran';"));
         page.Serve("/csv.js", new CspTestServer.Route("text/csv", "document.body.dataset.csv = 'ran';"));
+        page.Serve("/nosniff.css", new CspTestServer.Route("text/plain", "p { color: red; }")
+        {
+            Headers = [("X-Content-Type-Options", "nosniff")],
+        });
         page.Page("/", """
             <!doctype html><body>
+            <link rel=stylesheet href=/nosniff.css onload="document.body.dataset.sheet = 'load'" onerror="document.body.dataset.sheet = 'error'">
             <script src=/plain.js></script>
             <script src=/nosniff.js onerror="document.body.dataset.nosniff = 'error'"></script>
             <script src=/typed.js></script>
@@ -153,6 +158,7 @@ public sealed class ModuleTypeFetchTests
         body.GetAttribute("data-typed").Should().Be("ran");
         body.GetAttribute("data-image").Should().Be("error");
         body.GetAttribute("data-csv").Should().Be("error");
+        body.GetAttribute("data-sheet").Should().Be("error");
     }
 
     private static async Task<LaidOutPage> LoadAsync(string url)
