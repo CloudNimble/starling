@@ -159,11 +159,11 @@ Each action fires a trusted, cancelable `copy`, `cut` or `paste` `ClipboardEvent
 
 Paste inserts by target:
 
-| Target | Inserts |
-|---|---|
-| Rich editing host | `text/html`, sanitized, else `text/plain` with a `<br>` per line break |
-| `plaintext-only` host | `text/plain` |
-| Text control | `text/plain`. A single-line control turns each line break into a space |
+| Target | Inserts | `beforeinput` and `input` carry |
+|---|---|---|
+| Rich editing host | `text/html`, sanitized, else `text/plain` with a `<br>` per line break | `dataTransfer`: a read-only copy of the clipboard; `data` is null |
+| `plaintext-only` host | `text/plain` | `dataTransfer` with that `text/plain`; `data` is null |
+| Text control | `text/plain`. A single-line control turns each line break into a space | `data` with the inserted text; `dataTransfer` is null |
 
 The sanitizer keeps text, list, table, heading and image elements with presentational attributes. It drops `script`, `style`, frames, plugins, form controls, SVG and MathML with their content, unwraps other elements, removes every `on*` attribute, and keeps only `http`, `https`, `mailto` and relative URLs, plus `data:` raster images. A paste runs no script.
 
