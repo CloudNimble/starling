@@ -13,7 +13,12 @@ internal interface IPaintBackendFactory
 {
     PaintBackendKind Kind { get; }
 
-    IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts);
+    /// <summary>
+    /// A backend for one paint. <paramref name="backgroundTiles"/> is the
+    /// caller's tile cache, which outlives the backend; a backend without
+    /// tile rasters ignores it.
+    /// </summary>
+    IPaintBackend CreateBackend(FontResolver fonts, FontFaceRegistry? webFonts, BackgroundTileCache backgroundTiles);
 
     ITextMeasurer CreateMeasurer(FontResolver fonts, FontFaceRegistry? webFonts);
 }

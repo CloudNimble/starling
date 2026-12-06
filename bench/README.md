@@ -53,6 +53,8 @@ Pages: `plain` (no script), `blocking`, `defer`, `module`, and `three`, which
 has three blocking bundles. Run each page in its own process to see its cold
 first load.
 
+The benchmark programs always run in process, because BenchmarkDotNet 0.15 cannot build a separate process for .NET 11.
+
 BenchmarkDotNet writes reports to `BenchmarkDotNet.Artifacts/` in the working
 directory. A new run overwrites reports with the same name. Copy the baseline
 aside before measuring a change. Add `--job dry` for a one-shot smoke run,
