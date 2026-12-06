@@ -1296,6 +1296,14 @@ internal sealed class BoxLayoutHost : ILayoutHost
                 {
                     if (seen.Add(element))
                     {
+                        foreach (var shape in InlineSvgHitTest.Shapes(box, x, y, static b => b.Style, _scrollState))
+                        {
+                            if (seen.Add(shape))
+                            {
+                                elements.Add(shape);
+                            }
+                        }
+
                         elements.Add(element);
                     }
 

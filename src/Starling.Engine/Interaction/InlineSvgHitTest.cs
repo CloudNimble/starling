@@ -46,6 +46,27 @@ internal static class InlineSvgHitTest
         return null;
     }
 
+    /// <summary>
+    /// The svg children under the viewport point in the inline svg of
+    /// <paramref name="box"/>, topmost first; empty for any other box.
+    /// </summary>
+    public static IReadOnlyList<Element> Shapes(Box box, double viewportX, double viewportY, Func<Box, ComputedStyle?> styleOf, ScrollStateStore? scroll)
+    {
+        if (box.Element is not { } element || !IsInlineSvg(box, element) || element.OwnerDocument is not { } document)
+        {
+            return [];
+        }
+
+        var map = BoxCoordinates.Map(box, ancestor: null, new TransformInputs(styleOf, scroll is null ? null : scroll.GetOffset), scroll);
+        if (!map.TryMapBack(viewportX, viewportY, out var localX, out var localY))
+        {
+            return [];
+        }
+
+        var (x, y, width, height) = ContentBox(box);
+        return InlineSvgScene.For(document).HitTestAll(element, localX - x, localY - y, width, height);
+    }
+
     /// <summary>The content box of <paramref name="box"/>, relative to its border-box origin.</summary>
     public static (double X, double Y, double Width, double Height) ContentBox(Box box)
     {
