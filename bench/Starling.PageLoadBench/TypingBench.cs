@@ -64,6 +64,7 @@ internal static class TypingBench
         await TimeAsync(session, name, "type", () => session.TypeTextAsync("x"), render: true).ConfigureAwait(false);
         await TimeAsync(session, name, "type", () => session.TypeTextAsync("x"), render: false).ConfigureAwait(false);
         await TimeAsync(session, name, "caret", () => session.PressKeyAsync("ArrowLeft"), render: true).ConfigureAwait(false);
+        await TimeAsync(session, name, "caret", () => session.PressKeyAsync("ArrowLeft"), render: false).ConfigureAwait(false);
         await TimeAsync(session, name, "frame only", () => Task.CompletedTask, render: true).ConfigureAwait(false);
     }
 
