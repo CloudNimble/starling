@@ -32,7 +32,7 @@ public static class HtmlFocus
     private static readonly ConditionalWeakTable<Document, Action<Element>> Revealers = [];
 
     /// <summary>True for an element the user or script can focus: not inert,
-    /// not actually disabled, and focusable by default, an editing host or given
+    /// not actually disabled, and focusable by default, an editing host, a frame showing a document, or given
     /// a valid <c>tabindex</c>. Rendering is not checked here; the host's focus fixup
     /// blurs a focused element that is no longer rendered.</summary>
     public static bool IsFocusable(Element element)
@@ -55,7 +55,7 @@ public static class HtmlFocus
             return false;
         }
 
-        return HasValidTabIndex(element) || Editing.EditingHost.IsEditingHost(element) || element.LocalName switch
+        return HasValidTabIndex(element) || Editing.EditingHost.IsEditingHost(element) || ContentDocument(element) is not null || element.LocalName switch
         {
             "a" => element.HasAttribute("href"),
             "button" or "input" or "select" or "textarea" => true,
@@ -261,6 +261,12 @@ public static class HtmlFocus
             return;
         }
 
+        EnterFrameChain(document, dispatch);
+        if (ReferenceEquals(document.FocusedElement, target) || !target.IsConnectedToDocument)
+        {
+            return;
+        }
+
         var old = document.FocusedElement;
         var oldVisible = old is not null && document.FocusVisible;
         if (old is not null)
@@ -360,6 +366,13 @@ public static class HtmlFocus
 
     private static readonly ConditionalWeakTable<Document, Element> Containers = [];
 
+    // The content document of each frame element, the reverse of Containers. The reference is weak, so that a
+    // frame element kept alive after removal does not keep its document, window and realm alive.
+    private static readonly ConditionalWeakTable<Element, WeakReference<Document>> ContentDocuments = [];
+
+    private static Document? ContentDocument(Element container)
+        => ContentDocuments.TryGetValue(container, out var reference) && reference.TryGetTarget(out var document) ? document : null;
+
     // Top-level documents whose host view does not hold system focus. Documents start focused.
     private static readonly ConditionalWeakTable<Document, object> SystemUnfocused = [];
 
@@ -379,10 +392,12 @@ public static class HtmlFocus
     }
 
     /// <summary>The host view of the top-level <paramref name="document"/> gained or lost system focus. A change
-    /// fires, as Chrome and Firefox do, <c>blur</c> and <c>focusout</c> at the focused element and then
-    /// <c>blur</c> at the window on loss, and <c>focus</c> at the window and then <c>focus</c> and
-    /// <c>focusin</c> at the focused element on gain. The focused element stays focused.
-    /// <paramref name="dispatch"/> fires the events.</summary>
+    /// fires its events in the focused document: the deepest document reached by following focused frame
+    /// elements, which is the top-level document when no frame has focus. On loss, as Chrome and Firefox do,
+    /// <c>blur</c> and <c>focusout</c> fire at that document's focused element and then <c>blur</c> at its
+    /// window; on gain, <c>focus</c> fires at the window and then <c>focus</c> and <c>focusin</c> at the
+    /// focused element. The focused element stays focused, and every document of the chain reports
+    /// <see cref="HasFocus"/> accordingly. <paramref name="dispatch"/> fires the events.</summary>
     public static void SetSystemFocus(Document document, bool focused, Action<EventTarget, Event> dispatch)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -393,27 +408,113 @@ public static class HtmlFocus
         }
 
         InitializeSystemFocus(document, focused);
-        var element = document.FocusedElement;
-        var window = document.WindowTarget;
+        var chain = Chain(FocusedDocument(document));
         if (focused)
         {
-            Fire(window, "focus", bubbles: false);
-            Fire(element, "focus", bubbles: false);
-            Fire(element, "focusin", bubbles: true);
+            for (var i = chain.Count - 1; i >= 0; i--)
+            {
+                Enter(chain[i], chain[i].FocusedElement, dispatch);
+            }
         }
         else
         {
-            Fire(element, "blur", bubbles: false);
-            Fire(element, "focusout", bubbles: true);
-            Fire(window, "blur", bubbles: false);
+            foreach (var entry in chain)
+            {
+                Leave(entry, entry.FocusedElement, dispatch);
+            }
+        }
+    }
+
+    // A document of the focus chain gains focus: focus at its window, then focus and focusin at its focused
+    // element.
+    private static void Enter(Document document, Element? element, Action<EventTarget, Event> dispatch)
+    {
+        Fire(dispatch, document.WindowTarget, FocusEvent("focus", bubbles: false, null, document));
+        Fire(dispatch, element, FocusEvent("focus", bubbles: false, null, document));
+        Fire(dispatch, element, FocusEvent("focusin", bubbles: true, null, document));
+    }
+
+    // A document of the focus chain loses focus: blur and focusout at its focused element, then blur at its
+    // window.
+    private static void Leave(Document document, Element? element, Action<EventTarget, Event> dispatch)
+    {
+        Fire(dispatch, element, FocusEvent("blur", bubbles: false, null, document));
+        Fire(dispatch, element, FocusEvent("focusout", bubbles: true, null, document));
+        Fire(dispatch, document.WindowTarget, FocusEvent("blur", bubbles: false, null, document));
+    }
+
+    // document and the documents of the frame elements that contain it, innermost first.
+    private static List<Document> Chain(Document document)
+    {
+        var chain = new List<Document> { document };
+        while (Containers.TryGetValue(chain[^1], out var container) && container.OwnerDocument is { } parent
+            && ReferenceEquals(ContentDocument(container), chain[^1]))
+        {
+            chain.Add(parent);
         }
 
-        void Fire(EventTarget? target, string type, bool bubbles)
+        return chain;
+    }
+
+    private static void Fire(Action<EventTarget, Event> dispatch, EventTarget? target, Event focusEvent)
+    {
+        if (target is not null)
         {
-            if (target is not null)
+            dispatch(target, focusEvent);
+        }
+    }
+
+    // [HTML] focus update steps across frames, before an element of document takes focus. The documents of the
+    // old focus chain that the new one leaves lose focus, innermost first. Each frame element of the new chain
+    // then takes focus in its document, outermost first, and each document that joins the chain gains focus.
+    private static void EnterFrameChain(Document document, Action<EventTarget, Event> dispatch)
+    {
+        var chain = Chain(document);
+        var old = Chain(FocusedDocument(chain[^1]));
+        if (chain.Count == 1 && old.Count == 1)
+        {
+            return;
+        }
+
+        foreach (var leaving in old)
+        {
+            if (chain.Contains(leaving))
             {
-                dispatch(target, FocusEvent(type, bubbles, null, document));
+                break;
             }
+
+            var element = leaving.FocusedElement;
+            if (element is not null)
+            {
+                LeaveFocus(leaving, element, related: null, dispatch);
+            }
+
+            Fire(dispatch, leaving.WindowTarget, FocusEvent("blur", bubbles: false, null, leaving));
+        }
+
+        for (var i = chain.Count - 1; i > 0; i--)
+        {
+            var parent = chain[i];
+            var child = chain[i - 1];
+            if (!Containers.TryGetValue(child, out var container) || ReferenceEquals(parent.FocusedElement, container))
+            {
+                continue;
+            }
+
+            if (parent.FocusedElement is { } previous)
+            {
+                LeaveFocus(parent, previous, container, dispatch);
+            }
+
+            if (parent.FocusedElement is not null || !container.IsConnectedToDocument)
+            {
+                return;
+            }
+
+            parent.FocusedElement = container;
+            dispatch(container, FocusEvent("focus", bubbles: false, null, parent));
+            dispatch(container, FocusEvent("focusin", bubbles: true, null, parent));
+            Fire(dispatch, child.WindowTarget, FocusEvent("focus", bubbles: false, null, child));
         }
     }
 
@@ -424,6 +525,20 @@ public static class HtmlFocus
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(container);
         Containers.AddOrUpdate(document, container);
+        ContentDocuments.AddOrUpdate(container, new WeakReference<Document>(document));
+    }
+
+    // The deepest document whose frame element has focus, starting from top.
+    private static Document FocusedDocument(Document top)
+    {
+        var current = top;
+        while (current.FocusedElement is { } focused && ContentDocument(focused) is { } content
+            && Containers.TryGetValue(content, out var container) && ReferenceEquals(container, focused))
+        {
+            current = content;
+        }
+
+        return current;
     }
 
     /// <summary>[HTML] sequential focus navigation for Tab and Shift+Tab. Positive <c>tabindex</c> values come
