@@ -109,9 +109,7 @@ public sealed partial class PageSession : IAsyncDisposable
             var page = RequirePage();
             page.Scripting?.PumpFrame(_frameTimeMs);
             var scrollState = page.ScrollState;
-            var scroll = scrollState.Root;
-            page.Scripting?.UpdateIntersectionObservations(scroll.OffsetX, scroll.OffsetY,
-                page.Viewport.Width, page.Viewport.Height);
+            page.Scripting?.UpdateIntersectionObservations(page.Viewport.Width, page.Viewport.Height);
             // Animation and transition listeners run here and may change the page, so tick before comparing.
             _engine.PrepareAnimationFrame(page, _frameTimeMs, advanceClock: page.Scripting is null);
             RelayoutIfNeeded();

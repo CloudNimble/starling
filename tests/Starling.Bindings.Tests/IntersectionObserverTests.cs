@@ -170,7 +170,7 @@ public sealed class IntersectionObserverTests
         Eval(runtime, "calls.length = 0;");
 
         // Scroll so the viewport (0,1800,1000,800) covers b (y 2000) but not a (y 100).
-        IntersectionObserverBinding.UpdateForDocument(doc, new LayoutRect(0, 1800, 1000, 800));
+        IntersectionObserverBinding.UpdateForDocument(doc, new ViewportRect(0, 1800, 1000, 800));
         Drain(runtime);
 
         Eval(runtime, "result = calls.slice().sort().join(',');")
@@ -183,7 +183,7 @@ public sealed class IntersectionObserverTests
     public void Observe_delivers_initial_intersecting_entry_for_in_viewport_target()
     {
         var host = new FakeLayoutHost();
-        host.Rects["t"] = new LayoutRect(10, 10, 40, 40); // fully inside 100x100
+        host.Rects["t"] = new ViewportRect(10, 10, 40, 40); // fully inside 100x100
         var (runtime, _) = BuildEnv(host, 100, 100);
 
         IntersectionObserverBinding.HasPending(runtime).Should().BeFalse("no observer yet");
@@ -200,7 +200,7 @@ public sealed class IntersectionObserverTests
     public void Below_viewport_target_reports_not_intersecting()
     {
         var host = new FakeLayoutHost();
-        host.Rects["t"] = new LayoutRect(0, 200, 40, 40); // below a 100-tall viewport
+        host.Rects["t"] = new ViewportRect(0, 200, 40, 40); // below a 100-tall viewport
         var (runtime, _) = BuildEnv(host, 100, 100);
 
         SetupObserver(runtime, threshold: "0");
@@ -214,7 +214,7 @@ public sealed class IntersectionObserverTests
     public void Entry_rects_are_DOMRectReadOnly_objects()
     {
         var host = new FakeLayoutHost();
-        host.Rects["t"] = new LayoutRect(10, 10, 40, 40);
+        host.Rects["t"] = new ViewportRect(10, 10, 40, 40);
         var (runtime, _) = BuildEnv(host, 100, 100);
         Eval(runtime, """
             window.__log = [];
@@ -240,7 +240,7 @@ public sealed class IntersectionObserverTests
     {
         // Target sits with only 25% of its area inside the viewport.
         var host = new FakeLayoutHost();
-        host.Rects["t"] = new LayoutRect(0, 90, 40, 40); // 10px of 40px tall visible -> ratio 0.25
+        host.Rects["t"] = new ViewportRect(0, 90, 40, 40); // 10px of 40px tall visible -> ratio 0.25
         var (runtime, _) = BuildEnv(host, 100, 100);
 
         SetupObserver(runtime, threshold: "0.5");
@@ -254,7 +254,7 @@ public sealed class IntersectionObserverTests
     public void Delivery_is_idempotent_until_state_changes()
     {
         var host = new FakeLayoutHost();
-        host.Rects["t"] = new LayoutRect(10, 10, 40, 40);
+        host.Rects["t"] = new ViewportRect(10, 10, 40, 40);
         var (runtime, _) = BuildEnv(host, 100, 100);
 
         SetupObserver(runtime, threshold: "0");
@@ -270,7 +270,7 @@ public sealed class IntersectionObserverTests
     public void Disconnect_before_delivery_suppresses_the_callback()
     {
         var host = new FakeLayoutHost();
-        host.Rects["t"] = new LayoutRect(10, 10, 40, 40);
+        host.Rects["t"] = new ViewportRect(10, 10, 40, 40);
         var (runtime, _) = BuildEnv(host, 100, 100);
 
         SetupObserver(runtime, threshold: "0");
@@ -335,10 +335,10 @@ public sealed class IntersectionObserverTests
         body.AppendChild(a);
         body.AppendChild(b);
 
-        var host = new FakeLayoutHost(new Dictionary<Element, LayoutRect>
+        var host = new FakeLayoutHost(new Dictionary<Element, ViewportRect>
         {
-            [a] = new LayoutRect(0, 100, 200, 50),
-            [b] = new LayoutRect(0, 2000, 200, 50),
+            [a] = new ViewportRect(0, 100, 200, 50),
+            [b] = new ViewportRect(0, 2000, 200, 50),
         });
         var runtime = new JsRuntime();
         WindowBinding.Install(runtime, doc, Js.Hosting.WindowState.Create("about:blank"),
@@ -363,13 +363,13 @@ public sealed class IntersectionObserverTests
     /// (<see cref="Rects"/>). Elements without an entry report "not laid out".</summary>
     private sealed class FakeLayoutHost : ILayoutHost
     {
-        private readonly Dictionary<Element, LayoutRect> _byElement;
-        public readonly Dictionary<string, LayoutRect> Rects = new();
+        private readonly Dictionary<Element, ViewportRect> _byElement;
+        public readonly Dictionary<string, ViewportRect> Rects = new();
 
         public FakeLayoutHost() => _byElement = new();
-        public FakeLayoutHost(Dictionary<Element, LayoutRect> rects) => _byElement = rects;
+        public FakeLayoutHost(Dictionary<Element, ViewportRect> rects) => _byElement = rects;
 
-        public bool TryGetBoundingClientRect(Element element, out LayoutRect rect)
+        public bool TryGetBoundingClientRect(Element element, out ViewportRect rect)
         {
             if (_byElement.TryGetValue(element, out rect))
             {
