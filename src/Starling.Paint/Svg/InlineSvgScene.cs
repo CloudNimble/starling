@@ -356,12 +356,42 @@ public sealed class InlineSvgScene
         node = existing;
         var before = node.Style;
         node.Style = style;
-        if ((element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var target])
+        // With no DOM change since the last sync, the attributes and child
+        // list still match, and the styles decide whether anything else did.
+        var domVersion = element.OwnerDocument?.MutationVersion ?? -1;
+        if (node.DomVersion != domVersion)
+        {
+            node.Reference = (element.GetAttribute("href") ?? element.GetAttributeNS("http://www.w3.org/1999/xlink", "href")) is ['#', .. var id]
+                ? id
+                : null;
+        }
+
+        if (node.Reference is { } target)
         {
             _change?.Referenced.Add(target);
         }
 
+        if (node.DomVersion == domVersion && ReferenceEquals(before, style) && ReferenceEquals(node.ParentStyle, parentStyle))
+        {
+            var childChanged = false;
+            foreach (var childXml in node.Xml.Elements())
+            {
+                if (childXml.Annotation<Element>() is { } childElement)
+                {
+                    childChanged |= SyncElement(childElement, styleOf, style, out _);
+                }
+            }
+
+            return childChanged;
+        }
+
+        node.DomVersion = domVersion;
+        node.ParentStyle = parentStyle;
         var changed = SyncAttributes(element, node.Xml, Declarations(element, style, parentStyle), before);
+        if (changed)
+        {
+            ForgetBounds(node.Xml);
+        }
 
         var children = new List<XNode>();
         for (var child = element.FirstChild; child is not null; child = child.NextSibling)
@@ -403,11 +433,22 @@ public sealed class InlineSvgScene
                 node.Xml.Add(child);
             }
 
+            ForgetBounds(node.Xml);
             _change?.Full();
             changed = true;
         }
 
         return changed;
+    }
+
+    // A node's attributes place its whole subtree, so its descendants'
+    // retained bounds go with its own.
+    private static void ForgetBounds(XElement xml)
+    {
+        foreach (var element in xml.DescendantsAndSelf())
+        {
+            element.RemoveAnnotations<SvgImageDecoder.RetainedBounds>();
+        }
     }
 
     private static bool SameNodes(XElement parent, List<XNode> children)
@@ -556,6 +597,14 @@ public sealed class InlineSvgScene
         public XElement Xml { get; } = xml;
 
         public ComputedStyle Style { get; set; } = style;
+
+        public ComputedStyle? ParentStyle { get; set; }
+
+        /// <summary>The document's mutation version at the last full sync; -2 before it.</summary>
+        public int DomVersion { get; set; } = -2;
+
+        /// <summary>The id a same-document href names.</summary>
+        public string? Reference { get; set; }
     }
 
     // The document-wide id map an image renders with. A hit outside the
