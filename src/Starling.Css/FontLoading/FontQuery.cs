@@ -10,7 +10,7 @@ namespace Starling.Css.FontLoading;
 /// (CSS Font Loading 3 §4): the family list and the requested style, with
 /// relative values absolutized against the initial values.
 /// </summary>
-internal sealed record FontQuery(IReadOnlyList<string> Families, FontSlopeRequest Slope, double Weight, double WidthPercent)
+internal sealed record FontQuery(IReadOnlyList<string> Families, FontSelection Selection)
 {
     private static readonly FrozenSet<string> s_systemFonts = new[]
     {
@@ -61,12 +61,12 @@ internal sealed record FontQuery(IReadOnlyList<string> Families, FontSlopeReques
             if (s_systemFonts.Contains(first.Value))
             {
                 reader.Next();
-                return reader.AtEnd ? new FontQuery([], new FontSlopeRequest.Normal(), 400, 100) : null;
+                return reader.AtEnd ? new FontQuery([], FontSelection.Default) : null;
             }
         }
 
         // [ <'font-style'> || <font-variant-css2> || <'font-weight'> || <font-width-css3> ]?
-        FontSlopeRequest? slope = null;
+        FontStyleRequest? slope = null;
         double? weight = null;
         double? width = null;
         var variant = false;
@@ -82,7 +82,7 @@ internal sealed record FontQuery(IReadOnlyList<string> Families, FontSlopeReques
                 }
                 else if (name == "italic" && slope is null)
                 {
-                    slope = new FontSlopeRequest.Italic();
+                    slope = FontStyleRequest.Italic;
                 }
                 else if (name == "oblique" && slope is null)
                 {
@@ -99,7 +99,7 @@ internal sealed record FontQuery(IReadOnlyList<string> Families, FontSlopeReques
                         reader.Next();
                     }
 
-                    slope = new FontSlopeRequest.Oblique(angle);
+                    slope = FontStyleRequest.Oblique((float)angle);
                     continue;
                 }
                 else if (name == "small-caps" && !variant)
@@ -166,9 +166,9 @@ internal sealed record FontQuery(IReadOnlyList<string> Families, FontSlopeReques
             return null;
         }
 
-        return new FontQuery(families, slope ?? new FontSlopeRequest.Normal(), weight ?? 400, width ?? 100);
+        return new FontQuery(families, new FontSelection((float)(weight ?? FontWeightValue.Normal), (float)(width ?? 100), slope ?? FontStyleRequest.Normal));
 
-        static int Count(FontSlopeRequest? slope, double? weight, double? width, bool variant) =>
+        static int Count(FontStyleRequest? slope, double? weight, double? width, bool variant) =>
             (slope is null ? 0 : 1) + (weight is null ? 0 : 1) + (width is null ? 0 : 1) + (variant ? 1 : 0);
     }
 
@@ -237,18 +237,4 @@ internal sealed record FontQuery(IReadOnlyList<string> Families, FontSlopeReques
         degrees = converted ?? 0;
         return converted is not null;
     }
-}
-
-/// <summary>The slope a <c>font</c> value asks for.</summary>
-internal abstract record FontSlopeRequest
-{
-    private FontSlopeRequest()
-    {
-    }
-
-    public sealed record Normal : FontSlopeRequest;
-
-    public sealed record Italic : FontSlopeRequest;
-
-    public sealed record Oblique(double Degrees) : FontSlopeRequest;
 }

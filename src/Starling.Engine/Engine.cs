@@ -304,7 +304,7 @@ public sealed partial class StarlingEngine
             using (StarlingTelemetry.Span("engine", "fetch_fonts"))
             {
                 var fontOutcomes = await fontFaceFetcher
-                    .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
+                    .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                     .ConfigureAwait(false);
                 FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
             }
@@ -823,7 +823,7 @@ public sealed partial class StarlingEngine
                     {
                         await stylesheets.FetchAllAsync(doc, baseUrl: u, ct).ConfigureAwait(false);
                         var fontOutcomes = await fontFaceFetcher
-                            .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, ct)
+                            .FetchAllAsync(EnumerateAuthorSheets(doc, u, stylesheets), doc.Fonts.Media, webFonts, FontUsesOf(doc, stylesheets, options), ct)
                             .ConfigureAwait(false);
                         FontFaceFetcher.RecordOutcomes(doc, fontOutcomes);
                     }
@@ -2030,6 +2030,18 @@ public sealed partial class StarlingEngine
     /// per-sheet base URL so a <c>url("foo.woff2")</c> declared in a remote
     /// CSS resolves against that CSS's origin, not the document's.
     /// </summary>
+    /// <summary>The font requests of the text in <paramref name="doc"/>,
+    /// from a cascade over its loaded stylesheets.</summary>
+    internal Func<IReadOnlyList<FontUse>> FontUsesOf(Document doc, StylesheetFetcher stylesheets, RenderOptions options) =>
+        () =>
+        {
+            using var _ = StarlingTelemetry.Span("engine", "font_uses");
+            var style = _painter.BuildStyleEngine(
+                doc, new LayoutSize(options.Viewport.Width, options.Viewport.Height), options.FontSize, stylesheets.Resolve,
+                options.PreferredColorScheme, options.DeviceScaleFactor);
+            return DocumentFontUses.Collect(doc, style);
+        };
+
     private IEnumerable<(StyleSheet Sheet, StarlingUrl? BaseUrl)> EnumerateAuthorSheets(
         Document doc, StarlingUrl? docUrl, StylesheetFetcher stylesheets)
     {

@@ -327,6 +327,8 @@ Paths:
 
 - `samples/MauiBrowser/Resources/Fonts/`
 - `samples/UnoBrowser/Assets/Fonts/`
+- `testdata/fonts/weights/`: static instances of Geist at weights 300 to
+  700, cut to Basic Latin and renamed Starling Weight Test
 
 Source: <https://github.com/vercel/geist-font>
 

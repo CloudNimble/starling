@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Concurrent;
+using Starling.Css.FontLoading;
 using Starling.Css.Values;
 using Starling.Layout.Text;
 
@@ -21,16 +22,16 @@ internal sealed class MeasuredFontMetricsProvider(Func<ITextMeasurer> measurer) 
 
     private FontMetrics Measure((string Family, double SizePx, string Style, double Weight, double? OpticalSizePx) key)
     {
-        // Sorted by tag, as FontSpec.FromStyle builds them, so the '0' is
-        // measured with the face instance the text uses.
-        FontVariation[] variations = key.OpticalSizePx is { } opsz
-            ? [new FontVariation("opsz", (float)opsz), new FontVariation("wght", (float)key.Weight)]
-            : [new FontVariation("wght", (float)key.Weight)];
-        var spec = new FontSpec(
-            [key.Family],
-            Bold: key.Weight >= 600,
-            Italic: key.Style is "italic" or "oblique",
-            Variations: variations);
+        // Built as FontSpec.FromStyle builds it, so the '0' is measured with
+        // the face instance the text uses.
+        FontVariation[] variations = key.OpticalSizePx is { } opsz ? [new FontVariation("opsz", (float)opsz)] : [];
+        var style = key.Style switch
+        {
+            "italic" => FontStyleRequest.Italic,
+            "oblique" => FontStyleRequest.Oblique(FontStyleRequest.DefaultObliqueAngle),
+            _ => FontStyleRequest.Normal,
+        };
+        var spec = new FontSpec([key.Family], new FontSelection((float)key.Weight, 100f, style), variations);
         return s_heuristic.Resolve(key.Family, key.SizePx, key.Style, key.Weight, key.OpticalSizePx) with
         {
             ZeroAdvancePx = measurer().MeasureWidth("0", key.SizePx, spec),

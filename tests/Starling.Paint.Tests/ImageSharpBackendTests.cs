@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Starling.Css.FontLoading;
 using Starling.Common.Image;
 using Starling.Css.Values;
 using Starling.Layout.Text;
@@ -204,7 +205,7 @@ public sealed class ImageSharpBackendTests
                 BaselineY = 60,
                 FontSize = 48,
                 Color = new CssColor(0, 0, 0, 255),
-                Font = new FontSpec(["Geist"], Bold: false, Italic: false, Variations: [new FontVariation("wght", weight)]),
+                Font = new FontSpec(["Geist"], new FontSelection(weight, 100f, FontStyleRequest.Normal), []),
             });
             using var bmp = backend.Render(list, new LayoutSize(200, 80));
             return BitmapPixels.CountNonWhite(bmp);
@@ -561,7 +562,7 @@ public sealed class ImageSharpBackendTests
                 break;
             case "text-clip":
                 list.Add(new FillBackgroundTextClip(box, null, green,
-                    [new ClipGlyphRun("Hello", box.X + 100, box.Y + 110, 48, ["sans-serif"], true, false, [], null)]));
+                    [new ClipGlyphRun("Hello", box.X + 100, box.Y + 110, 48, new FontSpec(["sans-serif"], new FontSelection(700f, 100f, FontStyleRequest.Normal), []), null)]));
                 break;
             case "masked-background":
                 list.Add(new FillMaskedBackground(box, conic, new CssColor(0, 0, 0, 0), null, radii, mask, null,

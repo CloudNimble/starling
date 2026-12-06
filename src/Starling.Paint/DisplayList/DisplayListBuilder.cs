@@ -1080,10 +1080,7 @@ public sealed class DisplayListBuilder
                     frameX + frag.X,
                     frameY + frag.Y + frag.Baseline,
                     fontSize,
-                    spec.Families,
-                    spec.Bold,
-                    spec.Italic,
-                    spec.Variations,
+                    spec,
                     frag.Shaped));
             }
             return; // Text boxes have no children.
