@@ -15,6 +15,7 @@ using Starling.Css.Cssom;
 using Starling.Dom;
 using Starling.Js.Hosting;
 using Starling.Js.Hosting.IndexedDb;
+using Starling.Js.Parse;
 using Starling.Net;
 using Starling.Net.Csp;
 using Starling.Paint;
@@ -44,6 +45,9 @@ public sealed partial class StarlingEngine
     private readonly LockRegistry _locks = new();
     private readonly IndexedDbStorage _indexedDb = new(new InMemoryIndexedDbStore());
     private readonly SessionClipboard _clipboard = new();
+
+    // Every script session and prepared script of this engine parses through its one cache.
+    private readonly StarlingScriptEngineFactory _scripting;
 
     // A file document has no fetch timing: its page clock starts at zero when the
     // session opens, so local pages run on a deterministic timeline.
@@ -117,9 +121,17 @@ public sealed partial class StarlingEngine
         System.Text.Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
+    /// <summary>Creates an engine.</summary>
+    /// <param name="loggerFactory">Receives engine and page console logs.</param>
+    /// <param name="painter">Lays out and paints pages.</param>
+    /// <param name="httpFactory">Creates the HTTP clients that pages fetch with.</param>
+    /// <param name="scriptCache">The syntax trees of scripts this engine loaded, shared by its pages, frames and
+    /// workers. Null gives the engine a cache of its own with a budget of
+    /// <see cref="ParsedSourceCache.DefaultBudgetBytes"/>. Pass one cache to several engines to share it.</param>
     public StarlingEngine(ILoggerFactory? loggerFactory = null, Painter? painter = null,
-        Func<StarlingHttpClient>? httpFactory = null)
+        Func<StarlingHttpClient>? httpFactory = null, ParsedSourceCache? scriptCache = null)
     {
+        _scripting = new StarlingScriptEngineFactory(scriptCache ?? new ParsedSourceCache(ParsedSourceCache.DefaultBudgetBytes));
         _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
         _log = _loggerFactory.CreateLogger<StarlingEngine>();
         _jsConsoleLog = _loggerFactory.CreateLogger("Starling.engine.js");
@@ -244,7 +256,7 @@ public sealed partial class StarlingEngine
             images.UseDocumentResponse(u, imageDocument.Body);
         }
         using var stylesheets = new StylesheetFetcher(_loggerFactory, http, client);
-        using var scripts = new ScriptFetcher(_loggerFactory, http, client);
+        using var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting, ct);
 
         // Start downloading external scripts now, concurrently with the
         // stylesheet/image fetch below (and the font fetch that follows).
@@ -799,7 +811,7 @@ public sealed partial class StarlingEngine
             // mode (the deferred phase reads its scripts and the dynamic runner
             // fetches through it), so it can't be a single `using`. Dispose it
             // idempotently once the deferred phase finishes (or on the way out).
-            var scripts = new ScriptFetcher(_loggerFactory, http, client);
+            var scripts = new ScriptFetcher(_loggerFactory, http, client, _scripting, ct);
             var scriptsDisposed = false;
             void DisposeScripts()
             {
@@ -1512,7 +1524,7 @@ public sealed partial class StarlingEngine
         // Stand up the JS backend. The session owns the realm, the simulated
         // loop, the dynamic-script runner, and the src/inject hooks; the engine
         // keeps only script ordering/selection/dedup and the pump-loop shape.
-        var inner = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+        var inner = _scripting.CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: baseUrl,
             // The dynamic-script runner + ES module loader inside the backend
@@ -1830,7 +1842,8 @@ public sealed partial class StarlingEngine
             return;
         }
 
-        var label = script.IsInline ? "<inline>" : (script.BaseUrl?.ToString() ?? "<unknown>");
+        var compile = script.Compile ?? throw new InvalidOperationException("A classic script has no compile.");
+        var label = compile.Label;
         var markup = Html.DynamicMarkupInsertion.For(s.Document);
         try
         {
@@ -1840,12 +1853,12 @@ public sealed partial class StarlingEngine
             if (script.Disposition == ScriptDisposition.None)
             {
                 using var parserScript = markup.EnterPageParserScript(script.Element, external: !script.IsInline);
-                s.Session.RunClassicScript(script.Source, label, script.Element, script.MutedErrors);
+                s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
             }
             else
             {
                 using var external = markup.EnterExternalScript();
-                s.Session.RunClassicScript(script.Source, label, script.Element, script.MutedErrors);
+                s.Session.RunClassicScript(compile, script.Element, script.MutedErrors);
             }
 
             StarlingTelemetry.Counter("engine.script.ok", 1);
