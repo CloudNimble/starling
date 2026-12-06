@@ -322,8 +322,8 @@ public sealed class FrameFetchGuardTests
         await using (var session = new PageSession(new RenderOptions(new ViewportSize(80, 80), 16)))
         {
             (await session.NavigateAsync(server.Origin + "/page")).IsOk.Should().BeTrue();
-            // The blob: frame loads and holds the file frame. The javascript: frame does not load.
-            (await SettleAsync(session)).Should().Be("/child 1 0");
+            // The blob: frame and the javascript: frame's string result each hold the file frame.
+            (await SettleAsync(session)).Should().Be("/child 1 1");
             await session.WaitForResourceFetchesAsync();
         }
 

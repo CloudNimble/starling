@@ -73,10 +73,11 @@ public static partial class IFrameBinding
             : null;
 
     // frame-src checks the URL and every redirect hop inside the guarded fetch.
+    // blob is the entry a blob: URL named when the container parsed it.
     private static Task<Result<DocumentBody, string>> FetchFrameDocumentAsync(
-        FetchClient? client, ParentEnv parent, string url, Element frame, CancellationToken ct) =>
+        FetchClient? client, ParentEnv parent, string url, BlobUrlEntry? blob, Element frame, CancellationToken ct) =>
         client is not null && ParseUrl(url) is { } target
-            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, client, FrameDestination(frame), ct)
+            ? GuardedFetch.FetchDocumentAsync(parent.Http, target, blob, client, FrameDestination(frame), ct)
             : Task.FromResult(Result<DocumentBody, string>.Err($"'{url}' is not a URL."));
 
     // The page's event loop waits for a frame load's blocking fetches, so they

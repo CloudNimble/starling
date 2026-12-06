@@ -113,13 +113,15 @@ public static class GuardedFetch
     /// <summary>Fetches the document of a frame in <paramref name="client"/>'s document.
     /// A response displays whatever its status. Every failure, a refused redirect
     /// included, is the same error.</summary>
-    /// <param name="http">The client for an HTTP(S) or <c>blob:</c> URL, or null when the page has none.</param>
+    /// <param name="http">The client for an HTTP(S), <c>blob:</c> or <c>data:</c> URL, or null when the page has none.</param>
     /// <param name="url">The frame's URL.</param>
+    /// <param name="blobEntry">The entry <paramref name="url"/>, a <c>blob:</c> URL, named when the frame's
+    /// container parsed it, or null to resolve it at fetch time.</param>
     /// <param name="client">The document that contains the frame, whose policies check every hop.</param>
     /// <param name="destination">The frame's request destination: <c>iframe</c> or <c>frame</c>.</param>
     /// <param name="ct">Cancels the fetch, which then throws <see cref="OperationCanceledException"/>.</param>
     public static async Task<Result<DocumentBody, string>> FetchDocumentAsync(
-        StarlingHttpClient? http, StarlingUrl url, FetchClient client, RequestDestination destination, CancellationToken ct)
+        StarlingHttpClient? http, StarlingUrl url, BlobUrlEntry? blobEntry, FetchClient client, RequestDestination destination, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(client);
@@ -137,7 +139,7 @@ public static class GuardedFetch
                 : Result<DocumentBody, string>.Ok(new DocumentBody(file.Value, TypeFromExtension(url.ToFileSystemPath()), [], url, []));
         }
 
-        if (!url.IsHttp && !url.IsHttps && !url.IsBlob)
+        if (!url.IsHttp && !url.IsHttps && !url.IsBlob && !url.IsData)
         {
             return Result<DocumentBody, string>.Err($"A frame does not fetch a {url.Scheme}: URL.");
         }
@@ -148,7 +150,7 @@ public static class GuardedFetch
         }
 
         var request = Request(url, client, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            RequestMode.Navigate, RequestCredentials.Include, metadata);
+            RequestMode.Navigate, RequestCredentials.Include, metadata) with { BlobUrlEntry = blobEntry };
         var response = await http.FetchDocumentAsync(request, MaxResponseBytes, ct).ConfigureAwait(false);
         if (response.IsErr)
         {
