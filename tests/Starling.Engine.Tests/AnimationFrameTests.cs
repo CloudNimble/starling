@@ -160,6 +160,40 @@ public sealed class AnimationFrameTests
         frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the scroll paints as a render from scratch");
     }
 
+    [SpecFact]
+    [Spec("css-overflow-3", "https://www.w3.org/TR/css-overflow-3/#scrollable", "2.2")]
+    [DataRow("the document", "")]
+    [DataRow("a scroll container", "section { display: block; height: 100px; overflow: auto }")]
+    public async Task A_transform_animation_that_moves_a_box_down_extends_the_scroll_of(string _, string scroller)
+    {
+        using var files = new Pages();
+        var style = "body { margin: 0 } div { width: 40px; height: 40px; background-color: #208040 } " + scroller;
+        var url = files.Write("moving.html", "<style>" + style + """
+            @keyframes a { 0% { transform: none } 1% { transform: translateY(300px) } 100% { transform: translateY(300px) } }
+            div { animation: a 10s linear }
+            </style><section><div></div></section>
+            """);
+        var still = files.Write("still.html", "<style>" + style + "div { transform: translateY(300px) }</style><section><div></div></section>");
+        await using var live = await Open(url);
+        await live.AdvanceAsync(50);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.AdvanceAsync(400);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.ScrollAsync(5, 5, 0, 250);
+        using var frame = await live.RenderAsync();
+
+        await using var fresh = await Open(still);
+        await fresh.ScrollAsync(5, 5, 0, 250);
+        using var reference = await fresh.RenderAsync();
+        frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the scroll reaches the box the animation moved");
+    }
+
     private static async Task<PageSession> Open(string url)
     {
         var session = new PageSession(new RenderOptions(new ViewportSize(160, 120), 16));
