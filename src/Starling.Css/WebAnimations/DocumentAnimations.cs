@@ -208,7 +208,8 @@ public sealed class DocumentAnimations
 
         CssValue? result = null;
         var current = underlying;
-        foreach (var animation in AnimationsTargeting(element))
+        // One animation needs no composite-order sort, nor the copy it sorts.
+        foreach (var animation in list.Count == 1 ? list : AnimationsTargeting(element))
         {
             if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
             {
@@ -262,6 +263,40 @@ public sealed class DocumentAnimations
         }
 
         return result;
+    }
+
+    /// <summary>The tracked animations whose effect targets <paramref name="element"/>, in no set order.</summary>
+    internal IReadOnlyList<WebAnimation> AnimationsOf(Element element)
+        => _byTarget.TryGetValue(element, out var list) ? list : [];
+
+    /// <summary>True when an animation or transition targets <paramref name="element"/> or one of its pseudo-elements.</summary>
+    public bool HasAnimations(Element element) => _byTarget.ContainsKey(element);
+
+    /// <summary>Adds to <paramref name="into"/> the properties that
+    /// <see cref="AnimatedProperties"/> yields, each once, without allocating.</summary>
+    internal void CollectAnimatedProperties(Element element, string? pseudoElement, List<AnimatedProperty> into)
+    {
+        if (!_byTarget.TryGetValue(element, out var list))
+        {
+            return;
+        }
+
+        foreach (var animation in list)
+        {
+            if (animation is CssTransition || animation.Effect is not KeyframeEffect effect || effect.PseudoElement != pseudoElement)
+            {
+                continue;
+            }
+
+            var properties = effect.TargetProperties();
+            for (var i = 0; i < properties.Count; i++)
+            {
+                if (!into.Contains(properties[i]))
+                {
+                    into.Add(properties[i]);
+                }
+            }
+        }
     }
 
     /// <summary>The longhands that the effects of non-transition animations on

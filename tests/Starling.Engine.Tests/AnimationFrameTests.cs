@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+using AwesomeAssertions;
+using Starling.Spec;
+
+namespace Starling.Engine.Tests;
+
+/// <summary>
+/// A session that renders an animation frame by frame paints each frame as a
+/// session that loads the page and renders only that time does.
+/// </summary>
+[TestClass]
+[Spec("css-animations-1", "https://www.w3.org/TR/css-animations-1/#animations", "3")]
+public sealed class AnimationFrameTests
+{
+    // The times include both ends of a loop, where a rotation is the identity,
+    // and the times an opacity reaches 1 and 0.
+    private static readonly long[] Times = [16, 100, 250, 500, 750, 1000];
+
+    [SpecFact]
+    [DataRow("transform", "@keyframes a { to { transform: rotate(360deg) translateX(10px) } } div { animation: a 1s linear infinite }")]
+    [DataRow("opacity", "@keyframes a { 0% { opacity: 1 } 50% { opacity: 0 } 100% { opacity: 1 } } div { animation: a 1s linear infinite }")]
+    [DataRow("filter", "@keyframes a { from { filter: blur(0px) } to { filter: blur(4px) } } div { animation: a 1s linear infinite alternate }")]
+    [DataRow("colour", "@keyframes a { from { background-color: #ff0000 } to { background-color: #0000ff } } div { animation: a 1s linear infinite }")]
+    [DataRow("width", "@keyframes a { from { width: 10px } to { width: 60px } } div { animation: a 1s linear infinite }")]
+    [DataRow("custom property", """
+        @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+        @keyframes a { to { --angle: 360deg } }
+        div { animation: a 1s linear infinite; transform: rotate(var(--angle)) }
+        """)]
+    [DataRow("ending", """
+        @keyframes a { from { transform: rotate(30deg); width: 60px; opacity: 0.5 } to { transform: rotate(90deg); width: 80px; opacity: 0.8 } }
+        div { animation: a 1s linear infinite }
+        div:first-child { animation: a 0.3s linear }
+        """)]
+    [DataRow("transition", """
+        div { transition: transform 1s linear, opacity 1s linear }
+        div.moved { transform: translateX(30px) rotate(45deg); opacity: 0.5 }
+        """)]
+    public async Task Each_frame_paints_as_a_render_from_scratch(string name, string css)
+    {
+        _ = name;
+        using var files = new Pages();
+        var transition = name == "transition";
+        var script = transition
+            ? "<script>document.addEventListener('click', function () { for (const d of document.querySelectorAll('div')) d.className = 'moved'; });</script>"
+            : "";
+        var url = files.Write("frames.html", $$"""
+            <style>
+            body { margin: 0 }
+            div { width: 30px; height: 20px; margin: 10px; background-color: #208040; border-top: 4px solid #000 }
+            span { display: inline-block; width: 50px; height: 10px; background: #c0c000 }
+            {{css}}
+            </style>
+            <div>ab</div><div><span>cd</span></div><span></span>
+            {{script}}
+            """);
+        await using var live = await Open(url);
+        if (transition)
+        {
+            await live.AdvanceAsync(5);
+            await live.ClickAsync(1, 1);
+        }
+
+        foreach (var time in Times)
+        {
+            await live.AdvanceAsync(time);
+            using var frame = await live.RenderAsync();
+
+            await using var fresh = await Open(url);
+            if (transition)
+            {
+                await fresh.AdvanceAsync(5);
+                await fresh.ClickAsync(1, 1);
+            }
+
+            await fresh.AdvanceAsync(time);
+            using var reference = await fresh.RenderAsync();
+            frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue($"the frame at {time} ms paints as a render from scratch");
+        }
+    }
+
+    [SpecFact]
+    [DataRow("sibling class under transform", "@keyframes a { to { transform: rotate(360deg) } } div { animation: a 1s linear infinite }",
+        "document.querySelector('span').className = 'wide'")]
+    [DataRow("sibling class under width", "@keyframes a { from { width: 10px } to { width: 60px } } div { animation: a 1s linear infinite }",
+        "document.querySelector('span').className = 'wide'")]
+    [DataRow("geometry read", "@keyframes a { to { transform: rotate(360deg) } } div { animation: a 1s linear infinite }",
+        "document.title = String(document.querySelector('div').offsetWidth)")]
+    [DataRow("animation ends between frames", "@keyframes w { from { width: 80px } to { width: 100px } } div.go { animation: w 50ms linear }",
+        "for (const d of document.querySelectorAll('div')) d.className = 'go'")]
+    public async Task A_change_between_frames_paints_as_a_render_from_scratch(string name, string css, string onClick)
+    {
+        _ = name;
+        using var files = new Pages();
+        var url = files.Write("change.html", $$"""
+            <style>
+            body { margin: 0 }
+            div { width: 30px; height: 20px; margin: 10px; background-color: #208040 }
+            span { display: inline-block; width: 20px; height: 10px; background: #c0c000 }
+            span.wide { width: 70px }
+            {{css}}
+            </style>
+            <div></div><div></div><span></span>
+            <script>document.addEventListener('click', function () { {{onClick}}; });</script>
+            """);
+        await using var live = await Open(url);
+        await live.AdvanceAsync(100);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.ClickAsync(1, 1);
+        await live.AdvanceAsync(120);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.AdvanceAsync(250);
+        using var frame = await live.RenderAsync();
+
+        await using var fresh = await Open(url);
+        await fresh.AdvanceAsync(100);
+        await fresh.ClickAsync(1, 1);
+        await fresh.AdvanceAsync(250);
+        using var reference = await fresh.RenderAsync();
+        frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the change paints as a render from scratch");
+    }
+
+    [SpecFact]
+    [Spec("cssom-view-1", "https://www.w3.org/TR/cssom-view-1/#dom-element-scrolltop", "7")]
+    public async Task A_scroll_between_frames_paints_as_a_render_from_scratch()
+    {
+        using var files = new Pages();
+        var url = files.Write("scroll.html", """
+            <style>
+            body { margin: 0 }
+            #s { width: 100px; height: 60px; overflow: auto }
+            #s div { width: 30px; height: 20px; margin: 10px; background-color: #208040 }
+            @keyframes a { to { transform: rotate(360deg) } }
+            #s div { animation: a 1s linear infinite }
+            </style>
+            <div id="s"><div></div><div></div><div></div><div></div></div>
+            <script>document.addEventListener('click', function () { document.getElementById('s').scrollTop = 30; });</script>
+            """);
+        await using var live = await Open(url);
+        await live.AdvanceAsync(100);
+        using (await live.RenderAsync())
+        {
+        }
+
+        await live.ClickAsync(5, 5);
+        await live.AdvanceAsync(250);
+        using var frame = await live.RenderAsync();
+
+        await using var fresh = await Open(url);
+        await fresh.AdvanceAsync(100);
+        await fresh.ClickAsync(5, 5);
+        await fresh.AdvanceAsync(250);
+        using var reference = await fresh.RenderAsync();
+        frame.Rgba.SequenceEqual(reference.Rgba).Should().BeTrue("the frame after the scroll paints as a render from scratch");
+    }
+
+    private static async Task<PageSession> Open(string url)
+    {
+        var session = new PageSession(new RenderOptions(new ViewportSize(160, 120), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        return session;
+    }
+
+    private sealed class Pages : IDisposable
+    {
+        public string Directory { get; } = Path.Combine(Path.GetTempPath(), "starling-animation-frames-" + Guid.NewGuid());
+
+        public Pages() => System.IO.Directory.CreateDirectory(Directory);
+
+        public string Write(string name, string html)
+        {
+            var path = Path.Combine(Directory, name);
+            File.WriteAllText(path, "<!doctype html><html><body>" + html + "</body></html>");
+            return new Uri(path).AbsoluteUri;
+        }
+
+        public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+    }
+}

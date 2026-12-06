@@ -122,6 +122,13 @@ internal sealed class CustomPropertyFrames
         return frame;
     }
 
+    /// <summary>The frames of this clock and these animations, by element.</summary>
+    public IReadOnlyDictionary<Element, CustomPropertyFrame> Frames()
+    {
+        EnsureCurrent();
+        return _frames;
+    }
+
     /// <summary>The elements whose frame changes a property that moves geometry.</summary>
     public IEnumerable<Element> LayoutTargets()
     {

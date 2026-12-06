@@ -30,6 +30,10 @@ public sealed class TransitionEngine
     private readonly Dictionary<(Element, AnimatedProperty), Entry> _active
         = new(ActiveKeyComparer.Instance);
 
+    // _active's properties by element, so a per-element query does not scan
+    // every running transition.
+    private readonly Dictionary<Element, List<AnimatedProperty>> _byElement = new(ReferenceEqualityComparer.Instance);
+
     // Pending transition DOM-event facts (transitionrun / transitionstart /
     // transitionend / transitioncancel) recorded as transitions are created,
     // replaced and completed. The embedder drains these after the frame's
@@ -78,7 +82,7 @@ public sealed class TransitionEngine
     {
         get
         {
-            foreach (var (element, _) in _active.Keys)
+            foreach (var element in _byElement.Keys)
             {
                 yield return element;
             }
@@ -143,7 +147,7 @@ public sealed class TransitionEngine
 
         var created = new Entry(new CssTransition(
             Document, element, property, fromValue, newValue, layer.DurationMs, layer.DelayMs, layer.TimingFunction));
-        _active[key] = created;
+        Add(key, created);
         // transitionrun fires when the transition is created — the start of
         // its delay phase (CSS Transitions 2 §events). transitionstart waits
         // for the active phase and is queued by Tick.
@@ -217,7 +221,7 @@ public sealed class TransitionEngine
         {
             foreach (var k in toRemove)
             {
-                _active.Remove(k);
+                Remove(k);
             }
         }
 
@@ -228,30 +232,11 @@ public sealed class TransitionEngine
     /// Enumerate the properties that currently have a running transition
     /// for <paramref name="element"/>.
     /// </summary>
-    public IEnumerable<AnimatedProperty> ActiveProperties(Element element)
-    {
-        foreach (var key in _active.Keys)
-        {
-            if (ReferenceEquals(key.Item1, element))
-            {
-                yield return key.Item2;
-            }
-        }
-    }
+    public IReadOnlyList<AnimatedProperty> ActiveProperties(Element element)
+        => _byElement.TryGetValue(element, out var properties) ? properties : [];
 
     /// <summary>True when <paramref name="element"/> has a running transition.</summary>
-    public bool HasActiveTransition(Element element)
-    {
-        foreach (var key in _active.Keys)
-        {
-            if (ReferenceEquals(key.Item1, element))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public bool HasActiveTransition(Element element) => _byElement.ContainsKey(element);
 
     /// <summary>True when a running transition still advances: playing, not
     /// paused or finished.</summary>
@@ -280,21 +265,20 @@ public sealed class TransitionEngine
     /// </summary>
     public bool HasLayoutAffectingProperty(Element element)
     {
-        var any = false;
-        foreach (var key in _active.Keys)
+        if (!_byElement.TryGetValue(element, out var properties))
         {
-            if (!ReferenceEquals(key.Item1, element))
-            {
-                continue;
-            }
+            return true;
+        }
 
-            any = true;
-            if (key.Item2.AffectsLayout)
+        foreach (var property in properties)
+        {
+            if (property.AffectsLayout)
             {
                 return true;
             }
         }
-        return !any;
+
+        return false;
     }
 
     /// <summary>
@@ -304,11 +288,15 @@ public sealed class TransitionEngine
     /// </summary>
     public void Forget(Element element)
     {
-        var keys = _active.Keys.Where(k => ReferenceEquals(k.Item1, element)).ToList();
-        foreach (var k in keys)
+        if (!_byElement.TryGetValue(element, out var properties))
+        {
+            return;
+        }
+
+        foreach (var property in properties.ToArray())
         {
             // Destroyed before completing — transitioncancel, not transitionend.
-            Cancel(k, _active[k]);
+            Cancel((element, property), _active[(element, property)]);
         }
     }
 
@@ -321,6 +309,7 @@ public sealed class TransitionEngine
         }
 
         _active.Clear();
+        _byElement.Clear();
         _pendingEvents.Clear();
     }
 
@@ -346,8 +335,37 @@ public sealed class TransitionEngine
     private void Cancel((Element, AnimatedProperty) key, Entry entry)
     {
         QueueEvent(AnimationEventKind.TransitionCancel, entry.Transition);
-        _active.Remove(key);
+        Remove(key);
         entry.Transition.Cancel();
+    }
+
+    private void Add((Element Element, AnimatedProperty Property) key, Entry entry)
+    {
+        if (_active.TryAdd(key, entry))
+        {
+            if (!_byElement.TryGetValue(key.Element, out var properties))
+            {
+                _byElement[key.Element] = properties = [];
+            }
+
+            properties.Add(key.Property);
+        }
+        else
+        {
+            _active[key] = entry;
+        }
+    }
+
+    private void Remove((Element Element, AnimatedProperty Property) key)
+    {
+        if (_active.Remove(key) && _byElement.TryGetValue(key.Element, out var properties))
+        {
+            properties.Remove(key.Property);
+            if (properties.Count == 0)
+            {
+                _byElement.Remove(key.Element);
+            }
+        }
     }
 
     /// <summary>Queue one transition DOM-event fact for <paramref name="t"/>.
