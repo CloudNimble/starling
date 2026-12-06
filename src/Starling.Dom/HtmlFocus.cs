@@ -336,9 +336,9 @@ public static class HtmlFocus
             IsTrusted = true,
         };
 
-    /// <summary>True when <paramref name="document"/> has focus: a top-level document always does, since the
-    /// host's view holds system focus, and a frame's document does while its container element has focus in a
-    /// document that has focus.</summary>
+    /// <summary>True when <paramref name="document"/> has focus: a top-level document does while the host's view
+    /// holds system focus, and a frame's document does while its container element has focus in a document that
+    /// has focus.</summary>
     public static bool HasFocus(Document document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -346,7 +346,7 @@ public static class HtmlFocus
         {
             if (!Containers.TryGetValue(current, out var container))
             {
-                return true;
+                return !SystemUnfocused.TryGetValue(current, out _);
             }
 
             if (container.OwnerDocument is not { } parent || !ReferenceEquals(parent.FocusedElement, container))
@@ -359,6 +359,63 @@ public static class HtmlFocus
     }
 
     private static readonly ConditionalWeakTable<Document, Element> Containers = [];
+
+    // Top-level documents whose host view does not hold system focus. Documents start focused.
+    private static readonly ConditionalWeakTable<Document, object> SystemUnfocused = [];
+
+    /// <summary>Sets whether the host view of the top-level <paramref name="document"/> holds system focus,
+    /// without events, for a document that loads into an unfocused view.</summary>
+    public static void InitializeSystemFocus(Document document, bool focused)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (focused)
+        {
+            SystemUnfocused.Remove(document);
+        }
+        else
+        {
+            SystemUnfocused.AddOrUpdate(document, document);
+        }
+    }
+
+    /// <summary>The host view of the top-level <paramref name="document"/> gained or lost system focus. A change
+    /// fires, as Chrome and Firefox do, <c>blur</c> and <c>focusout</c> at the focused element and then
+    /// <c>blur</c> at the window on loss, and <c>focus</c> at the window and then <c>focus</c> and
+    /// <c>focusin</c> at the focused element on gain. The focused element stays focused.
+    /// <paramref name="dispatch"/> fires the events.</summary>
+    public static void SetSystemFocus(Document document, bool focused, Action<EventTarget, Event> dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(dispatch);
+        if (focused == !SystemUnfocused.TryGetValue(document, out _))
+        {
+            return;
+        }
+
+        InitializeSystemFocus(document, focused);
+        var element = document.FocusedElement;
+        var window = document.WindowTarget;
+        if (focused)
+        {
+            Fire(window, "focus", bubbles: false);
+            Fire(element, "focus", bubbles: false);
+            Fire(element, "focusin", bubbles: true);
+        }
+        else
+        {
+            Fire(element, "blur", bubbles: false);
+            Fire(element, "focusout", bubbles: true);
+            Fire(window, "blur", bubbles: false);
+        }
+
+        void Fire(EventTarget? target, string type, bool bubbles)
+        {
+            if (target is not null)
+            {
+                dispatch(target, FocusEvent(type, bubbles, null, document));
+            }
+        }
+    }
 
     /// <summary>Records that <paramref name="document"/> is the content document of the frame element
     /// <paramref name="container"/>.</summary>

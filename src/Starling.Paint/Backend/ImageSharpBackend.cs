@@ -1,8 +1,6 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
 using SixLabors.Fonts;
-using SixLabors.Fonts.Unicode;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
 using SixLabors.ImageSharp.Drawing.Processing;
@@ -43,11 +41,9 @@ namespace Starling.Paint.Backend;
 /// creates a block from the resolved font at paint time.
 /// </para>
 /// <para>
-/// Fonts: the backend snapshots a private <see cref="FontCollection"/> at
-/// construction time. It contains the bundled fonts, any registered web fonts,
-/// and system fonts when the host exposes them. Family lookup walks
-/// <see cref="FontSpec.Families"/> against that collection and falls back to
-/// the first registered family when nothing matches.
+/// Fonts: the backend resolves a <see cref="FontSpec"/> through the
+/// <see cref="FontSelector"/> that text measurement uses, so a run paints
+/// with the face layout measured.
 /// </para>
 /// </remarks>
 internal sealed partial class ImageSharpBackend : IPaintBackend
@@ -64,9 +60,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
     private readonly FontResolver _fonts;
     private readonly FontFaceRegistry? _webFonts;
     private readonly bool _useWebGpu;
-    private readonly FontCollection _fontCollection;
-    private readonly ConcurrentDictionary<FontCacheKey, Font> _fontCache = new();
-    private readonly BoxShadowRasterCache _boxShadowCache;
+    private readonly FontSelector _fontSelector;
     private static readonly Lazy<WebGPUEnvironmentError> _webGpuAvailability = new(WebGPUEnvironment.ProbeAvailability);
 
     public ImageSharpBackend(FontResolver fonts, FontFaceRegistry? webFonts, bool useWebGpu = false)
@@ -75,15 +69,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         _fonts = fonts;
         _webFonts = webFonts;
         _useWebGpu = useWebGpu;
-        _fontCollection = ImageSharpFontLookup.LoadCollection(webFonts);
-        _boxShadowCache = new BoxShadowRasterCache();
+        _fontSelector = FontSelector.For(webFonts);
     }
 
     /// <summary>
-    /// Background tile rasters. A backend made for one frame takes its
-    /// owner's cache so the next frame reuses the rasters.
+    /// Rasters that outlive a frame. A backend made for one frame takes its
+    /// owner's caches so the next frame reuses the rasters.
     /// </summary>
-    internal BackgroundTileCache BackgroundTiles { get; init; } = new(BackgroundTileCache.DefaultBudgetBytes);
+    internal PaintCaches Caches { get; init; } = new();
+
+    private BackgroundTileCache BackgroundTiles => Caches.BackgroundTiles;
 
     public string Name => _useWebGpu ? "imagesharp-webgpu" : "imagesharp";
 
@@ -804,9 +799,8 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
                 continue;
             }
 
-            var spec = new FontSpec(run.FontFamilies, run.Bold, run.Italic, run.Variations);
             var size = (float)run.FontSize;
-            var font = ResolveFont(spec, FirstCodepoint(run.Text), size);
+            var font = ResolveFont(run.Font, size);
             var textBlock = run.Shaped is ImageSharpShapedRun shaped && shaped.CanReuseAtSize(size)
                 ? shaped.TextBlock
                 : new TextBlock(run.Text, ImageSharpFontLookup.BaselineTextOptions(font));
@@ -1412,8 +1406,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var size = (float)text.FontSize;
-        var probe = FirstCodepoint(text.Text);
-        var font = ResolveFont(text.Font, probe, size);
+        var font = ResolveFont(text.Font, size);
         var color = ToColor(text.Color);
 
         var originX = (float)text.X;
@@ -1447,7 +1440,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var size = (float)d.FontSize;
-        var font = ResolveFont(d.Font, probeCodepoint: 'x', size);
+        var font = ResolveFont(d.Font, size);
         var fm = font.FontMetrics;
         var unitsScale = fm.UnitsPerEm > 0 ? size / (float)fm.UnitsPerEm : size / 1000f;
 
@@ -1565,8 +1558,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var size = (float)s.FontSize;
-        var probe = FirstCodepoint(s.Text);
-        var font = ResolveFont(s.Font, probe, size);
+        var font = ResolveFont(s.Font, size);
         var color = ToColor(s.Color);
         var brush = Brushes.Solid(color);
 
@@ -1841,32 +1833,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
     }
 
-    private readonly record struct FontCacheKey(FontSpec Spec, float Size, int Probe);
-
-    private static int FirstCodepoint(string text)
-    {
-        foreach (var codePoint in text.EnumerateCodePoints())
-        {
-            return codePoint.Value;
-        }
-
-        return 0;
-    }
-
-    private Font ResolveFont(FontSpec spec, int probeCodepoint, float size)
-    {
-        var key = new FontCacheKey(spec, size, probeCodepoint);
-        if (_fontCache.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        var font = _fontCache.GetOrAdd(key, k => CreateFont(k.Spec, k.Size));
-        return font;
-    }
-
-    private Font CreateFont(FontSpec spec, float size)
-        => ImageSharpFontLookup.CreateFont(_fontCollection, spec, size);
+    private Font ResolveFont(FontSpec spec, float size) => _fontSelector.Resolve(spec, size);
 
     private static Matrix4x4 ToCanvasMatrix(Matrix2D m, float scale)
     {
@@ -2030,12 +1997,17 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var key = BoxShadowCacheKey.From(scaled, geometry, rasterScale);
-        if (!_boxShadowCache.TryGet(key, out var shadowImage))
+        if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            shadowImage = RasterizeBoxShadow(scaled, geometry);
+            using var drawn = RasterizeBoxShadow(scaled, geometry);
+            raster = BoxShadowRaster.CopyOf(drawn);
             Interlocked.Increment(ref _boxShadowRasterizations);
-            _boxShadowCache.Put(key, shadowImage, pendingImageSources);
+            Caches.BoxShadows.Put(key, raster);
         }
+
+        // The canvas may draw after this returns, so the wrapper lives to the frame's end.
+        var shadowImage = raster.Wrap();
+        pendingImageSources.Add(shadowImage);
 
         var sourceRect = new Rectangle(0, 0, geometry.ImageWidth, geometry.ImageHeight);
         if (fast)
@@ -2184,12 +2156,16 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         }
 
         var key = BoxShadowCacheKey.FromInset(scaled, imgW, imgH, margin, rasterScale);
-        if (!_boxShadowCache.TryGet(key, out var shadowImage))
+        if (!Caches.BoxShadows.TryGet(key, out var raster))
         {
-            shadowImage = RasterizeInsetBoxShadow(scaled, imgW, imgH, margin);
+            using var drawn = RasterizeInsetBoxShadow(scaled, imgW, imgH, margin);
+            raster = BoxShadowRaster.CopyOf(drawn);
             Interlocked.Increment(ref _boxShadowRasterizations);
-            _boxShadowCache.Put(key, shadowImage, pendingImageSources);
+            Caches.BoxShadows.Put(key, raster);
         }
+
+        var shadowImage = raster.Wrap();
+        pendingImageSources.Add(shadowImage);
 
         var sourceRect = new Rectangle(0, 0, imgW, imgH);
         if (fast)
@@ -2319,7 +2295,7 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
         return true;
     }
 
-    private readonly record struct BoxShadowRasterGeometry(
+    internal readonly record struct BoxShadowRasterGeometry(
         double SilhouetteWidth,
         double SilhouetteHeight,
         int Margin,
@@ -2884,10 +2860,6 @@ internal sealed partial class ImageSharpBackend : IPaintBackend
 
     public void Dispose()
     {
-        // FontCollection has no Dispose. Clear cached Font entries so a
-        // long-lived host releases per-spec lookup results.
-        _boxShadowCache.Dispose();
-        _fontCache.Clear();
         _ = _fonts;
         _ = _webFonts;
     }

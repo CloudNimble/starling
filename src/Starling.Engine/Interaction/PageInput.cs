@@ -308,7 +308,7 @@ public sealed class PageInput
     {
         if (HtmlFormControls.IsTextControl(target))
         {
-            PlaceControlCaretFromPointer(document, target, x);
+            PlaceControlCaretFromPointer(document, target, x, y);
             return;
         }
 
@@ -336,7 +336,7 @@ public sealed class PageInput
 
     // A press in a focused text control collapses its selection at the character boundary nearest
     // the pointer, measured on the value as the last frame scrolled it.
-    private void PlaceControlCaretFromPointer(Document document, Element control, double x)
+    private void PlaceControlCaretFromPointer(Document document, Element control, double x, double y)
     {
         if (!ReferenceEquals(document.FocusedElement, control))
         {
@@ -345,16 +345,10 @@ public sealed class PageInput
 
         var page = _laidOut();
         var scroll = page.ScrollState.Root;
-        if (CaretGeometry.FindControl(page.Root, control) is not { } found
-            || found.PlacedValue(_controlScrollX(control)) is not { } value)
+        if (ControlTextLayout.Find(page.Root, control) is { } layout)
         {
-            return;
-        }
-
-        var caret = SelectionModel.CaretFromPoint([value], x + scroll.OffsetX, value.Y + value.Height / 2);
-        if (caret.IsValid)
-        {
-            HtmlFormControls.SetSelectionRange(control, caret.CharOffset, caret.CharOffset, "none");
+            var offset = layout.OffsetAt(x + scroll.OffsetX, y + scroll.OffsetY, _controlScrollX(control));
+            HtmlFormControls.SetSelectionRange(control, offset, offset, "none");
         }
     }
 

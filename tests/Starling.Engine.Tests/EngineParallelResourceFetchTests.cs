@@ -49,7 +49,7 @@ public sealed class EngineParallelResourceFetchTests
                 "<!doctype html><html><head><style>" +
                 "@font-face{font-family:A;src:url(/a.woff2) format('woff2');}" +
                 "@font-face{font-family:B;src:url(/b.woff2) format('woff2');}" +
-                "</style></head><body><p style=\"font-family:A\">hi</p></body></html>", DelayMs: 0),
+                "</style></head><body><p style=\"font-family:A\">hi</p><p style=\"font-family:B\">hi</p></body></html>", DelayMs: 0),
             ["/a.woff2"] = new("font/woff2", "not-a-real-font-a", DelayMs: 150),
             ["/b.woff2"] = new("font/woff2", "not-a-real-font-b", DelayMs: 150),
         };

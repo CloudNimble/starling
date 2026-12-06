@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 using Starling.Dom;
+using Starling.Net;
 using Starling.Net.Fetch;
 
 namespace Starling.Js.Hosting;
@@ -18,6 +19,9 @@ public abstract record DocumentNavigationRequest
     {
         public FormPostBody? Post { get; init; }
 
+        /// <summary>[URL] The entry a <c>blob:</c> URL named when the navigation started; null otherwise.</summary>
+        public BlobUrlEntry? Blob { get; init; }
+
         /// <summary>The document that started the navigation, whose URL and policy decide the referrer.</summary>
         public required NavigationInitiator Initiator { get; init; }
     }
@@ -30,6 +34,10 @@ public abstract record DocumentNavigationRequest
     /// and load it with the request that first loaded it. <paramref name="UserActivation"/> is true when a user
     /// activation started the traversal.</summary>
     public sealed record Traverse(int Delta, bool UserActivation) : DocumentNavigationRequest;
+
+    /// <summary>HTML "evaluate a <c>javascript:</c> URL": replace the document with <paramref name="Html"/>, the
+    /// string the URL's script evaluated to, at the current URL and in <paramref name="Creator"/>'s origin.</summary>
+    public sealed record JavaScriptResult(string Html, CreatorEnvironment Creator) : DocumentNavigationRequest;
 }
 
 /// <summary>The encoded entries of a POST form submission. <paramref name="ContentType"/> includes any
@@ -41,4 +49,8 @@ public sealed record FormPostBody(IReadOnlyList<FormEntry> Entries, ReadOnlyMemo
 /// <param name="Referrer">The document's URL, or null when it is not an HTTP(S) URL and so sends no referrer.</param>
 /// <param name="ReferrerPolicy">The policy of the element that started the navigation, else the document's.</param>
 /// <param name="UserActivation">True when a user activation started the navigation, as a click on a link does.</param>
-public sealed record NavigationInitiator(Url.Origin Origin, Url.Url? Referrer, ReferrerPolicy ReferrerPolicy, bool UserActivation);
+public sealed record NavigationInitiator(Url.Origin Origin, Url.Url? Referrer, ReferrerPolicy ReferrerPolicy, bool UserActivation)
+{
+    /// <summary>The initiating document's origin, URL and base URL.</summary>
+    public required CreatorEnvironment Creator { get; init; }
+}

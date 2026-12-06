@@ -38,6 +38,28 @@ public sealed class CssomCascadeTests
         </script></body></html>
         """;
 
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/#relative-weights", section: "2.2.1")]
+    [SpecFact]
+    public async Task Computed_font_weight_resolves_bolder_and_lighter_chains_to_numbers()
+    {
+        const string Html = """
+            <!doctype html><html><head><style>
+                #a { font-weight: 300 } .b { font-weight: bolder } .l { font-weight: lighter } #h { font-weight: bold }
+            </style></head>
+            <body><div id="a"><b class="b" id="a1"><b class="b" id="a2"><b class="b" id="a3"><i class="l" id="a4">x</i></b></b></b></div>
+            <h1 id="h"><span class="l" id="h1"><span class="l" id="h2">y</span></span></h1><p id="out">?</p>
+            <script>
+                var ids = ['a', 'a1', 'a2', 'a3', 'a4', 'h', 'h1', 'h2'];
+                document.getElementById('out').textContent =
+                    ids.map(function (id) { return getComputedStyle(document.getElementById(id)).fontWeight; }).join(' ');
+            </script></body></html>
+            """;
+        var engine = new StarlingEngine();
+        using var page = await LayOutAsync(engine, Html);
+
+        page.Document.GetElementById("out")!.TextContent.Should().Be("300 400 700 900 700 700 400 100");
+    }
+
     [Spec("css-conditional", "https://drafts.csswg.org/css-conditional-3/#dom-cssmediarule-matches", section: "7.2")]
     [SpecFact]
     public async Task Media_rule_matches_evaluates_its_media_list_against_the_viewport()
