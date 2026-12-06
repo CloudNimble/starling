@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Text;
 using AwesomeAssertions;
+using Starling.Spec;
 
 namespace Starling.Engine.Tests;
 
@@ -70,5 +71,36 @@ public sealed class RetainedFrameRepaintTests
             using var full = await session.RenderAsync();
             frame.Rgba.Should().Equal(full.Rgba, $"the frame after hovering at y {y} matches a full paint");
         }
+    }
+
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#body-background", "2.11.2")]
+    [TestMethod]
+    public async Task A_hovered_body_background_paints_the_whole_canvas()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "starling-canvas-repaint-" + Guid.NewGuid() + ".html");
+        await File.WriteAllTextAsync(path, "<!doctype html><style>html, body { margin: 0; width: 60px; height: 40px } body:hover { background-color: rgb(255, 0, 0) } p { margin: 0; width: 20px; height: 20px; background-color: rgb(0, 0, 255) }</style><p></p>");
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(200, 200), 16));
+        try
+        {
+            (await session.NavigateAsync(new Uri(path).AbsoluteUri)).IsOk.Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        using (await session.RenderAsync())
+        {
+        }
+
+        await session.MoveAsync(150, 150);
+        using (await session.RenderAsync())
+        {
+        }
+
+        await session.MoveAsync(5, 5);
+        using var frame = await session.RenderAsync();
+
+        frame.GetPixel(150, 150).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255), "the background propagates to the whole canvas");
     }
 }
