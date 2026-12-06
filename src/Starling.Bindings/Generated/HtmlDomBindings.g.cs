@@ -469,6 +469,24 @@ internal static partial class HtmlDomBindings
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "getBoxQuads");
             return ElementGetBoxQuads(realm, self, args);
         });
+        IdlInterfaces.Operation(realm, prototype, "convertQuadFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "convertQuadFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertQuadFromNode");
+            return ElementConvertQuadFromNode(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertRectFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "convertRectFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertRectFromNode");
+            return ElementConvertRectFromNode(realm, self, args);
+        });
+        IdlInterfaces.Operation(realm, prototype, "convertPointFromNode", 2, (thisValue, args) =>
+        {
+            var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "convertPointFromNode");
+            IdlMarshal.RequireArguments(realm, args, 2, null, "convertPointFromNode");
+            return ElementConvertPointFromNode(realm, self, args);
+        });
         IdlInterfaces.Operation(realm, prototype, "checkVisibility", 0, (thisValue, args) =>
         {
             var self = IdlMarshal.Receiver<Element>(realm, thisValue, "Element", "checkVisibility");
@@ -1283,6 +1301,12 @@ internal static partial class HtmlDomBindings
     private static partial JsValue ElementGetClientRects(JsRealm realm, Element self, JsObject wrapper);
 
     private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue ElementConvertQuadFromNode(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue ElementConvertRectFromNode(JsRealm realm, Element self, JsValue[] args);
+
+    private static partial JsValue ElementConvertPointFromNode(JsRealm realm, Element self, JsValue[] args);
 
     private static partial JsValue ElementCheckVisibility(JsRealm realm, Element self, JsObject wrapper, CheckVisibilityOptions @options);
 

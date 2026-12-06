@@ -308,6 +308,104 @@ internal static partial class HtmlDomBindings
     }
 
     // CSSOM View §8 getBoxQuads: one DOMQuad per box fragment, after transforms.
+    private static partial JsValue ElementConvertPointFromNode(JsRealm realm, Element self, JsValue[] args)
+    {
+        var point = GeometryBindings.ToPointInit(realm, IdlMarshal.Argument(args, 0));
+        var converter = new GeometryConverter(realm, self, args, "convertPointFromNode");
+        var p = converter.Convert(point.X, point.Y);
+        GeometryBindings.InstallWindow(realm);
+        return IdlInterfaces.Wrap(realm, new Starling.Css.Geometry.DomPoint(p.X, p.Y, 0, 1));
+    }
+
+    private static partial JsValue ElementConvertQuadFromNode(JsRealm realm, Element self, JsValue[] args)
+    {
+        var quad = GeometryBindings.ToQuadInit(realm, IdlMarshal.Argument(args, 0));
+        var converter = new GeometryConverter(realm, self, args, "convertQuadFromNode");
+        return converter.Quad((quad.P1.X, quad.P1.Y), (quad.P2.X, quad.P2.Y), (quad.P3.X, quad.P3.Y), (quad.P4.X, quad.P4.Y));
+    }
+
+    private static partial JsValue ElementConvertRectFromNode(JsRealm realm, Element self, JsValue[] args)
+    {
+        var rect = IdlInterfaces.Unwrap<Starling.Css.Geometry.DomRectReadOnly>(IdlMarshal.Argument(args, 0))
+            ?? throw new JsThrow(realm.NewTypeError("convertRectFromNode: rect must be a DOMRectReadOnly"));
+        var converter = new GeometryConverter(realm, self, args, "convertRectFromNode");
+        var (x, y, w, h) = (rect.X, rect.Y, rect.Width, rect.Height);
+        return converter.Quad((x, y), (x + w, y), (x + w, y + h), (x, y + h));
+    }
+
+    /// <summary>The shared arguments of the GeometryUtils convert methods:
+    /// the <c>from</c> node and the <c>fromBox</c> and <c>toBox</c> options.</summary>
+    private readonly struct GeometryConverter
+    {
+        private readonly JsRealm _realm;
+        private readonly Element _to;
+        private readonly Node _from;
+        private readonly QuadBox _fromBox;
+        private readonly QuadBox _toBox;
+        private readonly string _method;
+
+        public GeometryConverter(JsRealm realm, Element to, JsValue[] args, string method)
+        {
+            _realm = realm;
+            _to = to;
+            _method = method;
+            _from = DomWrappers.UnwrapNode(IdlMarshal.Argument(args, 1)) is { } node and (Element or Text or Document)
+                ? node
+                : throw new JsThrow(realm.NewTypeError($"{method}: from must be a Text, Element or Document"));
+            _fromBox = QuadBox.Border;
+            _toBox = QuadBox.Border;
+            var options = IdlMarshal.Argument(args, 2);
+            if (options.IsUndefined || options.IsNull)
+            {
+                return;
+            }
+
+            if (!options.IsObject)
+            {
+                throw new JsThrow(realm.NewTypeError($"{method}: options must be an object"));
+            }
+
+            _fromBox = BoxOption(realm, options.AsObject, "fromBox", method);
+            _toBox = BoxOption(realm, options.AsObject, "toBox", method);
+        }
+
+        public GeometryPoint Convert(double x, double y)
+        {
+            var host = WindowBinding.LayoutHostForRealm(_realm);
+            if (host is null || !host.TryConvertPoint(_from, _fromBox, _to, _toBox, x, y, out var point))
+            {
+                throw DomExceptionBinding.Throw(_realm, "NotFoundError", $"{_method}: a node has no box");
+            }
+
+            return point;
+        }
+
+        public JsValue Quad((double X, double Y) p1, (double X, double Y) p2, (double X, double Y) p3, (double X, double Y) p4)
+        {
+            var q1 = Convert(p1.X, p1.Y);
+            var q2 = Convert(p2.X, p2.Y);
+            var q3 = Convert(p3.X, p3.Y);
+            var q4 = Convert(p4.X, p4.Y);
+            GeometryBindings.InstallWindow(_realm);
+            return IdlInterfaces.Wrap(_realm, Starling.Css.Geometry.DomQuad.FromPoints(Point(q1), Point(q2), Point(q3), Point(q4)));
+
+            static Starling.Css.Geometry.DomPoint Point(GeometryPoint p) => new(p.X, p.Y, 0, 1);
+        }
+    }
+
+    private static QuadBox BoxOption(JsRealm realm, JsObject options, string name, string method)
+    {
+        var value = AbstractOperations.Get(realm.ActiveVm, options, name);
+        return value.IsUndefined ? QuadBox.Border : IdlMarshal.ToDomString(realm, value) switch
+        {
+            "margin" => QuadBox.Margin,
+            "border" => QuadBox.Border,
+            "padding" => QuadBox.Padding,
+            "content" => QuadBox.Content,
+            var other => throw new JsThrow(realm.NewTypeError($"{method}: '{other}' is not a valid CSSBoxType")),
+        };
+    }
+
     private static partial JsValue ElementGetBoxQuads(JsRealm realm, Element self, JsValue[] args)
     {
         var edge = QuadBox.Border;

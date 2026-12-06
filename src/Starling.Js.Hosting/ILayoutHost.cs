@@ -73,6 +73,21 @@ public interface ILayoutHost
     }
 
     /// <summary>
+    /// Geometry Interfaces <c>convertPointFromNode</c>: maps the point
+    /// (<paramref name="x"/>, <paramref name="y"/>), relative to the
+    /// <paramref name="fromBox"/> edge of <paramref name="from"/>'s first box
+    /// fragment, to the same point relative to the <paramref name="toBox"/>
+    /// edge of <paramref name="to"/>'s first box fragment, through every
+    /// transform. A document stands for the viewport. Returns <c>false</c>
+    /// when an element or text node has no box. Default: <c>false</c>.
+    /// </summary>
+    bool TryConvertPoint(Node from, QuadBox fromBox, Node to, QuadBox toBox, double x, double y, out GeometryPoint point)
+    {
+        point = default;
+        return false;
+    }
+
+    /// <summary>
     /// Maps the viewport point (<paramref name="x"/>, <paramref name="y"/>)
     /// into the border-box space of <paramref name="element"/>'s first box,
     /// undoing every transform. Returns <c>false</c> when the element has no

@@ -338,6 +338,36 @@ public sealed class EngineClientRectTests
     }
 
     [SpecFact]
+    [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#the-geometryutils-interface", "12")]
+    public async Task Convert_methods_map_between_node_boxes_through_transforms()
+    {
+        var title = await TitleAfterLoadAsync("""
+            <style>body{margin:0}</style>
+            <div id=a style="position:absolute;left:10px;top:20px;width:100px;height:50px;padding:5px"></div>
+            <div id=b style="position:absolute;left:200px;top:0;width:50px;height:50px;transform:scale(2);transform-origin:0 0"></div>
+            <div style="display:none"><span id=hidden>x</span></div>
+            <script>
+            function p(pt) { return f(pt.x) + ',' + f(pt.y); }
+            function q(quad) { return [p(quad.p1), p(quad.p2), p(quad.p3), p(quad.p4)].join(' '); }
+            var point = $('b').convertPointFromNode({ x: 10, y: 10 }, $('a'));
+            var content = $('b').convertPointFromNode({ x: 0, y: 0 }, $('a'), { fromBox: 'content' });
+            var doc = $('b').convertPointFromNode({ x: 200, y: 0 }, document);
+            var rect = $('b').convertRectFromNode(new DOMRect(0, 0, 10, 10), $('a'));
+            var quad = $('a').convertQuadFromNode({ p1: { x: 0, y: 0 }, p2: { x: 5, y: 0 }, p3: { x: 5, y: 5 }, p4: { x: 0, y: 5 } }, $('b'), { toBox: 'content' });
+            var missing;
+            try { $('b').convertPointFromNode({ x: 0, y: 0 }, $('hidden')); missing = 'none'; } catch (e) { missing = e.name; }
+            document.title = 'point=' + p(point) + ' content=' + p(content) + ' doc=' + p(doc) + ' rect=' + q(rect)
+                + ' quad=' + q(quad) + ' missing=' + missing;
+            </script>
+            """, width: 800, height: 600);
+
+        // b's border box starts at viewport (200, 0) and doubles, so a
+        // viewport point (x, y) is ((x - 200) / 2, y / 2) in b.
+        title.Should().Be("point=-90,15 content=-92.5,12.5 doc=0,0 rect=-95,10 -90,10 -90,15 -95,15"
+            + " quad=185,-25 195,-25 195,-15 185,-15 missing=NotFoundError");
+    }
+
+    [SpecFact]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-mouseevent-offsetx", "10")]
     [Spec("cssom-view", "https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint", "5")]
     public async Task Pointer_geometry_inverts_transforms()

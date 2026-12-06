@@ -527,6 +527,67 @@ internal sealed class BoxLayoutHost : ILayoutHost
         return new Rect(border.X + left, border.Y + top, Math.Max(0, border.Width - left - right), Math.Max(0, border.Height - top - bottom));
     }
 
+    public bool TryConvertPoint(Node from, QuadBox fromBox, Node to, QuadBox toBox, double x, double y, out GeometryPoint point)
+    {
+        EnsureFresh("convertPointFromNode");
+        point = default;
+        if (!TryEdgeSpace(from, fromBox, out var fromMap, out var fromX, out var fromY)
+            || !TryEdgeSpace(to, toBox, out var toMap, out var toX, out var toY))
+        {
+            return false;
+        }
+
+        var vx = x + fromX;
+        var vy = y + fromY;
+        fromMap?.TryMapPoint(vx, vy, out vx, out vy);
+        toMap?.TryMapBack(vx, vy, out vx, out vy);
+        point = new GeometryPoint(vx - toX, vy - toY);
+        return true;
+    }
+
+    // The map from a node's first-fragment border-box space to the viewport,
+    // and the origin of its chosen edge in that space. A document is the
+    // viewport itself, so it has no map.
+    private bool TryEdgeSpace(Node node, QuadBox edge, out BoxMap? map, out double originX, out double originY)
+    {
+        map = null;
+        originX = 0;
+        originY = 0;
+        if (node is Document)
+        {
+            return true;
+        }
+
+        if (FirstBox(node) is not { } box)
+        {
+            return false;
+        }
+
+        _fragmentScratch.Clear();
+        if (box is TextBox text)
+        {
+            if (text.Fragments.Count > 0)
+            {
+                var f = text.Fragments[0];
+                _fragmentScratch.Add(new Rect(f.X, f.Y, f.Width, f.Height));
+            }
+        }
+        else
+        {
+            BoxGeometry.AppendFragments(box, _fragmentScratch);
+        }
+
+        if (_fragmentScratch.Count > 0)
+        {
+            var r = EdgeRect(box, _fragmentScratch[0], edge, first: true, last: _fragmentScratch.Count == 1);
+            originX = r.X;
+            originY = r.Y;
+        }
+
+        map = _geometry.ToViewport(box);
+        return true;
+    }
+
     public bool TryMapToBox(Element element, double x, double y, out double localX, out double localY)
     {
         EnsureFresh("offsetX");
