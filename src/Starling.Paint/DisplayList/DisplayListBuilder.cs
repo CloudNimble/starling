@@ -1753,7 +1753,7 @@ public sealed partial class DisplayListBuilder
 
     private static void EmitBorderOrImage(Box box, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, CornerRadii radii, IImageResolver? images)
     {
-        if (!TryEmitBorderImage(box, style, new Rect(x, y, box.Frame.Width, box.Frame.Height), list, current, cull, images))
+        if (!TryEmitBorderImage(style, new Rect(x, y, box.Frame.Width, box.Frame.Height), box.Border, list, current, cull, images))
         {
             EmitBorders(box, x, y, list, current, cull, style, radii);
         }
@@ -2147,7 +2147,7 @@ public sealed partial class DisplayListBuilder
         var paintsBackground = style.GetColor(PropertyId.BackgroundColor).A > 0;
         var hasLayers = style.BackgroundLayers.Count > 0;
         var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
-        if (!paintsBackground && !hasLayers && !hasBorder)
+        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null)
         {
             return;
         }
@@ -2175,6 +2175,24 @@ public sealed partial class DisplayListBuilder
             EmitBackground(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, list, current, cull, images, text);
 
             offset += local.Width;
+
+            // box-decoration-break: slice. The border image lays out over the
+            // fragments joined into one box, and each fragment shows its part.
+            if (TryLayoutBorderImage(style, slice, border, images) is { } borderImage)
+            {
+                var area = borderImage.Bounds;
+                var left = fragment.HasStartEdge ? rect.X - (slice.X - area.X) : rect.X;
+                var right = fragment.HasEndEdge ? rect.Right + (area.Right - slice.Right) : rect.Right;
+                var clip = new Rect(left, area.Y, right - left, area.Height);
+                if (borderImage.Regions.Count > 0 && clip.Width > 0)
+                {
+                    list.Add(new PushClip(clip));
+                    Emit(list, borderImage, clip, current, cull);
+                    list.Add(PopClip.Instance);
+                }
+
+                continue;
+            }
 
             if (hasBorder)
             {
