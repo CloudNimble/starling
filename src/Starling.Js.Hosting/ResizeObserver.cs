@@ -15,6 +15,10 @@ public sealed class ResizeObserverSize(double inlineSize, double blockSize)
     public double BlockSize { get; } = blockSize;
 }
 
+/// <summary>Resize Observer 1 §3.4.4 <c>contentRect</c>: the content box in CSS px,
+/// relative to the padding box's top-left corner.</summary>
+public readonly record struct ContentBoxRect(double X, double Y, double Width, double Height);
+
 /// <summary>Resize Observer 1 §3.4.4. Sizes use horizontal writing mode: the
 /// inline size is the width.</summary>
 public sealed class ResizeObserverEntry
@@ -22,14 +26,14 @@ public sealed class ResizeObserverEntry
     internal ResizeObserverEntry(Element target, BoxSizes sizes, double devicePixelRatio)
     {
         Target = target;
-        ContentRect = new LayoutRect(sizes.PaddingLeft, sizes.PaddingTop, sizes.ContentWidth, sizes.ContentHeight);
+        ContentRect = new ContentBoxRect(sizes.PaddingLeft, sizes.PaddingTop, sizes.ContentWidth, sizes.ContentHeight);
         BorderBoxSize = ResizeObserver.Measure(ResizeBox.Border, sizes, devicePixelRatio);
         ContentBoxSize = ResizeObserver.Measure(ResizeBox.Content, sizes, devicePixelRatio);
         DevicePixelContentBoxSize = ResizeObserver.Measure(ResizeBox.DevicePixelContent, sizes, devicePixelRatio);
     }
 
     public Element Target { get; }
-    public LayoutRect ContentRect { get; }
+    public ContentBoxRect ContentRect { get; }
     public ResizeObserverSize BorderBoxSize { get; }
     public ResizeObserverSize ContentBoxSize { get; }
     public ResizeObserverSize DevicePixelContentBoxSize { get; }

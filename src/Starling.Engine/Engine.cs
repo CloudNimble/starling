@@ -1447,7 +1447,6 @@ public sealed partial class StarlingEngine
             () => EnumerateAuthorSheets(document, documentUrl, stylesheets),
             honorLazy);
 
-    // While loading, the page is at its initial scroll position.
     private static Func<Element, bool>? NearInitialViewport(ScriptSession s)
     {
         if (!s.Images.HasDeferred || s.LayoutHost is not { } layout)
@@ -1456,7 +1455,7 @@ public sealed partial class StarlingEngine
         }
 
         return image => layout.TryGetBoundingClientRect(image, out var rect)
-            && ImageFetcher.LiveImages.IsNear(rect.Y, rect.Y + rect.Height, 0, s.ViewportHeight);
+            && ImageFetcher.LiveImages.IsNear(rect.Top, rect.Bottom, 0, s.ViewportHeight);
     }
 
     /// <summary>

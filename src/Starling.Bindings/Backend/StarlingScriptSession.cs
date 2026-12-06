@@ -1256,7 +1256,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         return _document.MutationVersion != before;
     }
 
-    public bool UpdateIntersectionObservations(double viewportX, double viewportY, double viewportWidth, double viewportHeight)
+    public bool UpdateIntersectionObservations(double viewportWidth, double viewportHeight)
     {
         if (_disposed)
         {
@@ -1269,7 +1269,7 @@ internal sealed class StarlingScriptSession : IScriptSession
         // we read the mutation version back.
         _runtime.WithActiveVm(() =>
             Observers.IntersectionObserverBinding.UpdateForDocument(
-                _document, new LayoutRect(viewportX, viewportY, viewportWidth, viewportHeight)));
+                _document, new ViewportRect(0, 0, viewportWidth, viewportHeight)));
         return _document.MutationVersion != before;
     }
 
