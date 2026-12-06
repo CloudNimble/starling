@@ -5,7 +5,6 @@ using Starling.Dom;
 using Starling.Dom.Events;
 using Starling.Js.Bytecode;
 using Starling.Js.Hosting;
-using Starling.Js.Parse;
 using Starling.Js.Runtime;
 using Starling.Url;
 using StarlingUrl = global::Starling.Url.Url;
@@ -274,7 +273,7 @@ internal sealed class StarlingDynamicScriptRunner
         }
 
         var fetch = StartFetch(absolute, CorsSettingsAttribute.Parse(script.GetAttribute("crossorigin")), script);
-        return new PreparedScript.Classic(script, absolute, fetch);
+        return new PreparedScript.Classic(script, absolute, fetch, CompileWhenFetched(fetch));
     }
 
     private PreparedScript? PrepareModule(Element script)
@@ -316,6 +315,23 @@ internal sealed class StarlingDynamicScriptRunner
         }
     }
 
+    // The compile starts on the fetch's thread as soon as the text arrives.
+    private Task<PendingCompile<Chunk>?> CompileWhenFetched(Task<ScriptSource?> fetch)
+    {
+        var cache = _runtime.SourceCache;
+        var lifetime = _lifetime;
+        return fetch.ContinueWith(
+            done => done.IsCompletedSuccessfully && done.Result is { } source
+                ? BackgroundCompile.Script(cache, source.Text, DynamicScriptName, lifetime)
+                : null,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    // The chunk name of an inserted classic script, as in error stacks.
+    private const string DynamicScriptName = "<script>";
+
     private void Execute(PreparedScript prepared)
     {
         switch (prepared)
@@ -326,7 +342,7 @@ internal sealed class StarlingDynamicScriptRunner
             case PreparedScript.Classic classic:
                 if (Fetched(classic) is { } source)
                 {
-                    RunClassic(classic.Script, classic.Url, source);
+                    RunClassic(classic.Script, classic.Url, source, classic.Compile);
                 }
 
                 break;
@@ -366,7 +382,7 @@ internal sealed class StarlingDynamicScriptRunner
         return null;
     }
 
-    private void RunClassic(Element script, StarlingUrl url, ScriptSource source)
+    private void RunClassic(Element script, StarlingUrl url, ScriptSource source, Task<PendingCompile<Chunk>?> compile)
     {
         var label = url.ToString();
         var document = script.OwnerDocument;
@@ -380,8 +396,10 @@ internal sealed class StarlingDynamicScriptRunner
                     document.CurrentScript = script;
                 }
 
-                var program = ParsedSourceCache.Shared.ParseScript(source.Text);
-                var chunk = JsCompiler.Compile(program);
+                // The continuation that sets the compile runs with the fetch, so it has finished.
+                var chunk = compile.Result is { } pending && ReferenceEquals(pending.Source, source.Text)
+                    ? pending.Take()
+                    : JsCompiler.Compile(_runtime.SourceCache.ParseScript(source.Text), DynamicScriptName);
                 if (document is null)
                 {
                     new JsVm(_runtime).Run(chunk);
@@ -484,7 +502,10 @@ internal sealed class StarlingDynamicScriptRunner
             public override Task Fetch => Source;
         }
 
-        public sealed record Classic(Element Script, StarlingUrl Url, Task<ScriptSource?> Source) : External(Script, Url, Source);
+        /// <summary>An external classic script. <paramref name="Compile"/> completes with the
+        /// compile of the fetched text, or null when the fetch failed.</summary>
+        public sealed record Classic(Element Script, StarlingUrl Url, Task<ScriptSource?> Source, Task<PendingCompile<Chunk>?> Compile)
+            : External(Script, Url, Source);
 
         public sealed record ExternalModule(Element Script, StarlingUrl Url, Task<ScriptSource?> Source) : External(Script, Url, Source);
     }

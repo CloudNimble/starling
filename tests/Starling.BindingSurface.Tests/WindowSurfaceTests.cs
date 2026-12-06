@@ -153,7 +153,7 @@ public sealed class WindowSurfaceTests
             ViewportWidth = 1280,
             ViewportHeight = 720,
         };
-        using var session = new StarlingScriptEngineFactory().CreateSession(options);
+        using var session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(options);
         var lines = new List<string>();
         session.ConsoleSink = (_, message) => lines.Add(message);
 

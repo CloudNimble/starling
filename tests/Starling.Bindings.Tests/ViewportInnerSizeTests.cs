@@ -73,6 +73,6 @@ public sealed class ViewportInnerSizeTests
             ViewportHeight = viewportHeight,
         };
 
-        return new StarlingScriptEngineFactory().CreateSession(options);
+        return new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(options);
     }
 }

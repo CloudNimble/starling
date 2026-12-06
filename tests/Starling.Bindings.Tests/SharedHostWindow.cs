@@ -30,7 +30,7 @@ internal sealed class SharedHostWindow : IDisposable
         _html.AppendChild(document.CreateElement("body"));
         var history = new SessionHistory();
         history.Navigate(url, new DocumentRequest.Host());
-        Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+        Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
             Document: document,
             BaseUrl: UrlParser.Parse(url).Value,
             Fetcher: static (_, _, _, _, _, _, _) => Task.FromResult<ScriptSource?>(null),

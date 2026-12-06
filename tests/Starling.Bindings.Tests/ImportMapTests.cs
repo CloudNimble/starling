@@ -343,7 +343,7 @@ public sealed class ImportMapTests
             _html.AppendChild(Head);
             _html.AppendChild(Document.CreateElement("body"));
 
-            Session = new StarlingScriptEngineFactory().CreateSession(new ScriptSessionOptions(
+            Session = new StarlingScriptEngineFactory(Starling.Js.Parse.ParsedSourceCache.Shared).CreateSession(new ScriptSessionOptions(
                 Document: Document,
                 BaseUrl: s_documentUrl,
                 Fetcher: Fetch,

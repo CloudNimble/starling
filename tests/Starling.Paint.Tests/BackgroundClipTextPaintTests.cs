@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
 using Starling.Css.Cascade;
+using Starling.Css.Values;
 using Starling.Html;
 using Starling.Layout;
 using Starling.Layout.Text;
@@ -40,14 +41,14 @@ public sealed class BackgroundClipTextPaintTests
             </body>
             """, new LayoutSize(800, 200));
 
-        // The glyph-clipped fill replaces the normal full-box gradient.
-        var clips = dl.Items.OfType<FillBackgroundTextClip>().ToList();
-        clips.Should().ContainSingle("background-clip: text must emit a glyph-clipped fill");
-        clips[0].Gradient.Should().NotBeNull("the background is a gradient");
-        clips[0].Glyphs.Should().NotBeEmpty("the clip must carry the element's glyph runs");
-
-        dl.Items.OfType<DrawBackgroundLayer>()
-            .Should().BeEmpty("the gradient must not also fill the whole box (the bar bug)");
+        // The gradient layer paints only inside a mask of the element's glyphs.
+        var items = dl.Items.ToList();
+        var push = items.FindIndex(i => i is PushMask { Source: MaskSource.Glyphs });
+        push.Should().BeGreaterThanOrEqualTo(0, "background-clip: text must mask the background by the glyphs");
+        ((MaskSource.Glyphs)((PushMask)items[push]).Source).Runs.Should().NotBeEmpty("the mask must carry the element's glyph runs");
+        var pop = items.FindIndex(push, i => i is PopMask);
+        items.FindIndex(i => i is DrawBackgroundLayer).Should().BeInRange(push + 1, pop - 1,
+            "the gradient must not also fill the whole box outside the glyph mask");
     }
 
     [TestMethod]
@@ -61,11 +62,11 @@ public sealed class BackgroundClipTextPaintTests
             </body>
             """, new LayoutSize(800, 200));
 
-        var clips = dl.Items.OfType<FillBackgroundTextClip>().ToList();
-        clips.Should().ContainSingle("a solid color background-clip: text must emit a glyph-clipped fill");
-        clips[0].Gradient.Should().BeNull();
-        clips[0].Color.R.Should().Be(255);
-        clips[0].Color.B.Should().Be(255);
+        var items = dl.Items.ToList();
+        var push = items.FindIndex(i => i is PushMask { Source: MaskSource.Glyphs });
+        push.Should().BeGreaterThanOrEqualTo(0, "a solid color background-clip: text must be masked by the glyphs");
+        items[push + 1].Should().BeOfType<FillRect>().Which.Color.Should().Be(new CssColor(255, 0, 255));
+        items[push + 2].Should().BeOfType<PopMask>();
     }
 
     [TestMethod]
@@ -101,5 +102,67 @@ public sealed class BackgroundClipTextPaintTests
         ((int)cr).Should().BeGreaterThan(245);
         ((int)cg).Should().BeGreaterThan(245);
         ((int)cb).Should().BeGreaterThan(245);
+    }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#background-clip", section: "3.8")]
+    public void Text_clip_layer_keeps_its_size_position_and_repeat()
+    {
+        var dl = BuildList("""
+            <body style="margin:0">
+              <div style="width:200px; height:60px; font-size:40px; color:transparent;
+                          background: linear-gradient(red, blue) 10px 5px / 30px 20px repeat-x;
+                          background-clip: text">AB</div>
+            </body>
+            """, new LayoutSize(400, 100));
+
+        var items = dl.Items.ToList();
+        var push = items.FindIndex(i => i is PushMask { Source: MaskSource.Glyphs });
+        push.Should().BeGreaterThanOrEqualTo(0);
+        var layer = items[push + 1].Should().BeOfType<DrawBackgroundLayer>().Subject;
+        layer.PaintingArea.Width.Should().Be(200, "a text-clipped layer repeats across the border box");
+        layer.Tiling.X.Origin.Should().Be(10);
+        layer.Tiling.X.Size.Should().Be(30);
+        layer.Tiling.X.Repeats.Should().BeTrue();
+        layer.Tiling.Y.Origin.Should().Be(5);
+        layer.Tiling.Y.Size.Should().Be(20);
+        layer.Tiling.Y.Repeats.Should().BeFalse();
+    }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#background-clip", section: "3.8")]
+    public void Only_text_clipped_layers_are_masked_by_the_glyphs()
+    {
+        var dl = BuildList("""
+            <body style="margin:0">
+              <div style="width:200px; height:60px; font-size:40px;
+                          background: linear-gradient(red, red), linear-gradient(blue, blue);
+                          background-clip: text, border-box">AB</div>
+            </body>
+            """, new LayoutSize(400, 100));
+
+        var items = dl.Items.ToList();
+        var push = items.FindIndex(i => i is PushMask { Source: MaskSource.Glyphs });
+        var pop = items.FindIndex(push, i => i is PopMask);
+        var layers = items.Select((item, index) => (item, index)).Where(p => p.item is DrawBackgroundLayer).Select(p => p.index).ToList();
+        layers.Should().HaveCount(2);
+        layers[0].Should().BeLessThan(push, "the bottom border-box layer paints unmasked first");
+        layers[1].Should().BeInRange(push + 1, pop - 1, "the top layer is clipped to the text");
+    }
+
+    [TestMethod]
+    [Spec("css-backgrounds-3", "https://www.w3.org/TR/css-backgrounds-3/#background-clip", section: "3.8")]
+    public void Inline_box_text_clip_masks_its_background_by_its_glyphs()
+    {
+        var dl = BuildList("""
+            <body style="margin:0; font-size:40px">
+              <span style="background: linear-gradient(red, blue); background-clip: text; color: transparent">HI</span>
+            </body>
+            """, new LayoutSize(400, 100));
+
+        var mask = dl.Items.OfType<PushMask>().Should().ContainSingle(m => m.Source is MaskSource.Glyphs).Subject;
+        ((MaskSource.Glyphs)mask.Source).Runs.Should().NotBeEmpty();
+        var items = dl.Items.ToList();
+        items[items.IndexOf(mask) + 1].Should().BeOfType<DrawBackgroundLayer>();
     }
 }

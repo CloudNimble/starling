@@ -50,6 +50,29 @@ public delegate Task<ScriptSource?> ScriptFetcherDelegate(
 /// muted errors reports its errors to script only as "Script error." (HTML §8.1.3.1).</param>
 public sealed record ScriptSource(string Text, bool MutedErrors);
 
+/// <summary>A classic script whose parse and compile started when its text
+/// arrived, from <see cref="IScriptEngineFactory.PrepareClassicScript"/>. Run it
+/// once, through <see cref="IScriptSession.RunClassicScript(PreparedClassicScript, Element?, bool)"/>.</summary>
+public abstract class PreparedClassicScript
+{
+    /// <summary>Holds the text and the label of a script whose compile has started.</summary>
+    /// <param name="source">The text being compiled.</param>
+    /// <param name="label">The script's URL, or <c>"&lt;inline&gt;"</c>.</param>
+    protected PreparedClassicScript(string source, string label)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(label);
+        Source = source;
+        Label = label;
+    }
+
+    /// <summary>The text being compiled.</summary>
+    public string Source { get; }
+
+    /// <summary>The script's URL, or <c>"&lt;inline&gt;"</c>.</summary>
+    public string Label { get; }
+}
+
 /// <summary>
 /// Construction inputs for an <see cref="IScriptSession"/>. The
 /// <paramref name="LayoutHost"/> is the strongly-typed <see cref="ILayoutHost"/>
@@ -115,6 +138,14 @@ public interface IScriptSession : IDisposable
     /// <c>document.currentScript</c> while the script runs. With <paramref name="mutedErrors"/>,
     /// an error the script throws reaches script only as "Script error.".</summary>
     void RunClassicScript(string source, string label, Element? element = null, bool mutedErrors = false);
+
+    /// <summary>Runs <paramref name="script"/> as
+    /// <see cref="RunClassicScript(string, string, Element?, bool)"/> runs its
+    /// text, with the compile that started when the text arrived. A compile
+    /// still running is awaited, not repeated. When script must run other text,
+    /// such as the result of a Trusted Types default policy, that text compiles
+    /// here.</summary>
+    void RunClassicScript(PreparedClassicScript script, Element? element, bool mutedErrors);
 
     /// <summary>Evaluate <paramref name="source"/> as the entry of an ES module
     /// graph rooted at <paramref name="url"/>. Imported modules are fetched via
@@ -216,7 +247,7 @@ public interface IScriptSession : IDisposable
     /// <summary>Mark a parser-batch <c>&lt;script&gt;</c> element as "already
     /// started" (HTML §4.12.1) so a later <c>src</c> write from JS never re-runs
     /// a script the engine already executed. The engine calls this for every
-    /// element it ran via <see cref="RunClassicScript"/> /
+    /// element it ran via <see cref="RunClassicScript(PreparedClassicScript, Element?, bool)"/> /
     /// <see cref="RunModuleScriptAsync"/>, since those entry points are
     /// element-agnostic.</summary>
     void MarkScriptStarted(Node scriptEl);
@@ -281,6 +312,15 @@ public interface IScriptEngineFactory
     /// <summary>Stand up a fresh session (realm + bindings + hooks) for one
     /// page render.</summary>
     IScriptSession CreateSession(ScriptSessionOptions options);
+
+    /// <summary>Starts parsing and compiling a classic script on a background
+    /// thread. Call it as soon as the text arrives. The result belongs to no
+    /// session until one runs it.</summary>
+    /// <param name="source">The script text.</param>
+    /// <param name="label">The script's URL, or <c>"&lt;inline&gt;"</c>.</param>
+    /// <param name="ct">Stops work that has not started, such as for a
+    /// navigation that ends.</param>
+    PreparedClassicScript PrepareClassicScript(string source, string label, CancellationToken ct);
 }
 
 /// <summary>
