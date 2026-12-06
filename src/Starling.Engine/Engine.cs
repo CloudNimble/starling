@@ -856,9 +856,10 @@ public sealed partial class StarlingEngine
                 // parser-blocking scripts and CSS/fonts can delay first paint,
                 // but images and defer/async/module scripts settle after the
                 // first visible frame. Every script fetch starts here either way.
-                // A session that follows page navigations needs the script session on every document: links, forms and
-                // refresh run their navigation steps there. A frame's document loads into a window, so frames need one too.
-                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null || HasFrames(doc);
+                // PageSession runs the navigation steps of links, forms and refresh in the script session, so it asks for
+                // one on every document. A frame's document loads into a window, so frames need one too.
+                var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.ScriptSessionOnEveryDocument
+                    || HasFrames(doc);
                 var interactive = onFirstPaint is not null && hasScripts;
                 var scriptsFetch = interactive
                     ? scripts.FetchBlockingAsync(doc, ct)
@@ -2315,6 +2316,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>Receives the navigations to another document that the top-level page starts.</summary>
     internal Action<DocumentNavigationRequest>? NavigationRequested { get; init; }
+
+    /// <summary>Whether a document without script or event handler attributes still gets a script session.</summary>
+    internal bool ScriptSessionOnEveryDocument { get; init; }
 
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }

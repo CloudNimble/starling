@@ -322,6 +322,7 @@ public sealed partial class PageSession : IAsyncDisposable
                         _scriptNavigation = request;
                     }
                 },
+                ScriptSessionOnEveryDocument = true,
             };
             // Supplying a callback keeps the script realm alive. Do not publish
             // this intermediate page while the engine still mutates it.
