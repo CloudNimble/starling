@@ -96,6 +96,10 @@ internal sealed partial class SelectorDependencies
 
     public bool UsesHas => _has.Count != 0;
 
+    /// <summary>Whether a <c>:has()</c> argument reads the anchor's later
+    /// siblings through <c>+</c> or <c>~</c>.</summary>
+    public bool UsesHasSiblings => _hasSiblings;
+
     public bool UsesFormValidity => _usesFormValidity;
 
     /// <summary>Whether any selector tests the pseudo-class <paramref name="name"/>.</summary>

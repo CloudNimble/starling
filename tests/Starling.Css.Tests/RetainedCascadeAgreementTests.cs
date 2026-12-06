@@ -48,6 +48,12 @@ public sealed class RetainedCascadeAgreementTests
         div { padding-right: 1em }
         """;
 
+    private const string HasRules = """
+        .a:has(+ .c) { margin-bottom: 4px }
+        :has(~ [data-x='1']) { border-top: 2px solid }
+        li:has(+ * .b) { --v: 11px }
+        """;
+
     private const string ExtraSheet = ".c { padding-top: 4px } :hover > .d { border-left: 3px solid }";
 
     private const string ShadowSheet = ":host { margin-right: 2px } .a { color: rgb(3, 4, 5) } span:hover { padding-bottom: 6px }";
@@ -82,6 +88,36 @@ public sealed class RetainedCascadeAgreementTests
         world.Engine.WorkCounts.Cascaded.Should().BeGreaterThan(0);
     }
 
+    [Spec("selectors-4", "https://www.w3.org/TR/selectors-4/#relational", section: "14.1")]
+    [SpecFact]
+    public void An_insertion_inside_a_later_sibling_restyles_the_has_anchor_before_it()
+    {
+        var document = new Document();
+        var list = document.CreateElement("ul");
+        var first = document.CreateElement("li");
+        var second = document.CreateElement("li");
+        var inner = document.CreateElement("div");
+        document.AppendChild(list);
+        list.AppendChild(first);
+        list.AppendChild(second);
+        second.AppendChild(inner);
+        var engine = new StyleEngine(includeUserAgentStyleSheet: false);
+        engine.AddStyleSheet(CssParser.ParseStyleSheet("li:has(+ li .b) { color: rgb(255, 0, 0) }"));
+        var cache = new CascadeCache();
+        document.TryDrainStyleChanges(out _);
+        engine.PrecomputeTree(list, cache);
+        var inputs = engine.CaptureRuleInputs();
+
+        var hot = document.CreateElement("span");
+        hot.SetAttribute("class", "b");
+        inner.AppendChild(hot);
+        var complete = document.TryDrainStyleChanges(out var changes);
+        engine.InvalidateSince(cache, document, inputs, complete, changes);
+        engine.PrecomputeTree(list, cache);
+
+        engine.Compute(first, context: null, cache).GetPropertyValue("color").Should().Be("rgb(255, 0, 0)");
+    }
+
     private sealed class World
     {
         private readonly Random _random;
@@ -100,7 +136,7 @@ public sealed class RetainedCascadeAgreementTests
         {
             _random = random;
             _simples = withHas ? Simples : [.. Simples.Where(simple => !simple.Contains(":has", StringComparison.Ordinal))];
-            _main = CssParser.ParseStyleSheet(FixedRules + RandomRules());
+            _main = CssParser.ParseStyleSheet(FixedRules + (withHas ? HasRules : "") + RandomRules());
             Document = new Document();
             var html = Document.CreateElement("html");
             _body = Document.CreateElement("body");
@@ -237,6 +273,12 @@ public sealed class RetainedCascadeAgreementTests
 
                     return "nothing";
                 case 11:
+                    var holders = Elements().Where(e => e.FirstChild is Text).ToList();
+                    if (holders.Count != 0 && _random.Next(3) != 0)
+                    {
+                        element = holders[_random.Next(holders.Count)];
+                    }
+
                     if (element.FirstChild is Text text)
                     {
                         text.Data = text.Data.Length == 0 ? "x" : "";

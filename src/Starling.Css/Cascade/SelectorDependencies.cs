@@ -68,6 +68,7 @@ internal sealed partial class SelectorDependencies
     private readonly List<ComplexSelector> _layoutHoverPrefixes = [];
     private static readonly SelectorMatchContext s_staticContext = new();
     private bool _nestedHas;
+    private bool _hasSiblings;
 
     /// <summary>One <c>:has()</c> and the compound that holds it, which every
     /// anchor matches.</summary>
@@ -112,6 +113,7 @@ internal sealed partial class SelectorDependencies
         _hoverPrefixes.AddRange(other._hoverPrefixes);
         _layoutHoverPrefixes.AddRange(other._layoutHoverPrefixes);
         _nestedHas |= other._nestedHas;
+        _hasSiblings |= other._hasSiblings;
         UsesEmpty |= other.UsesEmpty;
         _usesFormValidity |= other._usesFormValidity;
         _usesFocusWithin |= other._usesFocusWithin;
@@ -513,6 +515,7 @@ internal sealed partial class SelectorDependencies
                 if (complex.Parts[i].CombinatorFromPrevious is SelectorCombinator.NextSibling or SelectorCombinator.SubsequentSibling)
                 {
                     sibling = true;
+                    _hasSiblings |= has is not null;
                     NoteStructure(complex, i, has, subjectContext);
                 }
             }

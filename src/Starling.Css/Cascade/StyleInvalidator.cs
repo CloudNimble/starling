@@ -287,10 +287,11 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
         }
     }
 
-    // A :has() anchor reads its descendants and its later siblings and their
-    // descendants. So an anchor whose match a change at element can flip is an
-    // inclusive ancestor of element, an earlier sibling of one, or, when the
-    // change can reach element's descendants, inside element's subtree.
+    // A :has() anchor reads its descendants and, through + or ~, its later
+    // siblings and their descendants. So an anchor whose match a change at
+    // element can flip is an inclusive ancestor of element, an earlier sibling
+    // of one when an argument reads siblings, or, when the change can reach
+    // element's descendants, inside element's subtree.
     private void HasAnchors(Node node, bool includeSubtree)
     {
         if (dependencies.UsesNestedHas)
@@ -299,9 +300,10 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
             return;
         }
 
+        var siblings = dependencies.UsesHasSiblings;
         for (Node? n = node; n is not null; n = n.ParentNode ?? (n as ShadowRoot)?.Host)
         {
-            for (var sibling = n; sibling is not null; sibling = sibling.PreviousSibling)
+            for (var sibling = n; sibling is not null; sibling = siblings ? sibling.PreviousSibling : null)
             {
                 if (sibling is Element candidate)
                 {
@@ -504,13 +506,17 @@ internal sealed class StyleInvalidator(SelectorDependencies dependencies, Cascad
     }
 
     // A child list change can flip :empty on the parent, the position of every
-    // sibling, and :has() matches of the parent, its ancestors and the earlier
-    // siblings of either.
+    // sibling, and :has() matches of the parent, its ancestors, and, when a
+    // :has() argument reads siblings, the earlier siblings of any of them.
     private void ChildList(Node parent)
     {
         if (dependencies.UsesHas)
         {
             HasAnchors(parent, includeSubtree: false);
+        }
+
+        if (dependencies.UsesHasSiblings)
+        {
             for (var child = parent.FirstChild; child is not null; child = child.NextSibling)
             {
                 if (child is Element sibling)
