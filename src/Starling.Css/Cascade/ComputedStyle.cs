@@ -426,7 +426,7 @@ public sealed class ComputedStyle
     }
 
     /// <summary>Serialize a flat token list, inserting <c>/**/</c> between
-    /// consecutive tokens that would re-tokenize differently (CSS Syntax §8.1
+    /// consecutive tokens that would re-tokenize differently (CSS Syntax 3 §9
     /// serialization table). A run of white space tokens keeps the first
     /// token's text.</summary>
     private static string SerializeWithComments(IReadOnlyList<Starling.Css.Tokenizer.CssToken> tokens)
@@ -447,7 +447,7 @@ public sealed class ComputedStyle
 
                 continue;
             }
-            if (prev.HasValue && NeedsComment(prev.Value, t))
+            if (prev.HasValue && SubstitutionText.NeedsComment(prev.Value, t))
             {
                 sb.Append("/**/");
             }
@@ -456,179 +456,6 @@ public sealed class ComputedStyle
             prev = t;
         }
         return sb.ToString();
-    }
-
-    /// <summary>CSS Syntax §8.1 serialization table: returns true if a comment
-    /// must be inserted between <paramref name="a"/> and <paramref name="b"/>
-    /// to prevent them from re-tokenizing as a single token.</summary>
-    private static bool NeedsComment(
-        Starling.Css.Tokenizer.CssToken a,
-        Starling.Css.Tokenizer.CssToken b)
-    {
-        var aType = a.Type;
-        var bType = b.Type;
-
-        // ident / at-keyword / hash / dimension start with a name code point.
-        var aIsIdent = aType is
-            Starling.Css.Tokenizer.CssTokenType.Ident or
-            Starling.Css.Tokenizer.CssTokenType.AtKeyword or
-            Starling.Css.Tokenizer.CssTokenType.Hash or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-        var bIsIdentStart = bType is
-            Starling.Css.Tokenizer.CssTokenType.Ident or
-            Starling.Css.Tokenizer.CssTokenType.Function or
-            Starling.Css.Tokenizer.CssTokenType.Url or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-
-        // ident followed by: ident, function, url, dimension, number, percentage,
-        // Cdc (-->), or '(' or '-'.
-        if (aIsIdent && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType == Starling.Css.Tokenizer.CssTokenType.Delim && (b.Delimiter == '-' || b.Delimiter == '('))
-        {
-            return true;
-        }
-
-        if (aIsIdent && bType == Starling.Css.Tokenizer.CssTokenType.LeftParen)
-        {
-            return true;
-        }
-
-        // number / percentage followed by: ident, function, url, %, dimension,
-        // number, '('.
-        var aIsNum = aType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension;
-        if (aIsNum && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aIsNum && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage)
-        {
-            return true;
-        }
-
-        if (aIsNum && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '%')
-        {
-            return true;
-        }
-
-        if (aIsNum && bType == Starling.Css.Tokenizer.CssTokenType.LeftParen)
-        {
-            return true;
-        }
-
-        // hash / delim('#') followed by ident-start tokens.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Hash && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-        {
-            return true;
-        }
-
-        // '#' delim followed by ident.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bIsIdentStart)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bType is
-            Starling.Css.Tokenizer.CssTokenType.Number or
-            Starling.Css.Tokenizer.CssTokenType.Percentage or
-            Starling.Css.Tokenizer.CssTokenType.Dimension or
-            Starling.Css.Tokenizer.CssTokenType.Cdc)
-        {
-            return true;
-        }
-
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '#' && bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-        {
-            return true;
-        }
-
-        // '-' delim followed by: ident, function, url, number, percentage, dimension.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '-')
-        {
-            if (bIsIdentStart || bType is
-                Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-
-            if (bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-            {
-                return true;
-            }
-        }
-
-        // '@' delim followed by ident.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '@')
-        {
-            if (bIsIdentStart || bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '-')
-            {
-                return true;
-            }
-        }
-
-        // '.' delim followed by number/percentage/dimension.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '.')
-        {
-            if (bType is Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-        }
-
-        // '+' delim followed by number/percentage/dimension — "+123" is a signed number.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '+')
-        {
-            if (bType is Starling.Css.Tokenizer.CssTokenType.Number or
-                Starling.Css.Tokenizer.CssTokenType.Percentage or
-                Starling.Css.Tokenizer.CssTokenType.Dimension)
-            {
-                return true;
-            }
-        }
-
-        // '/' delim followed by '*' delim — "/*" starts a CSS block comment.
-        if (aType == Starling.Css.Tokenizer.CssTokenType.Delim && a.Delimiter == '/' &&
-            bType == Starling.Css.Tokenizer.CssTokenType.Delim && b.Delimiter == '*')
-        {
-            return true;
-        }
-
-        return false;
     }
 
     private static string ComponentValueToText(CssComponentValue value) => value switch
