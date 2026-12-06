@@ -268,6 +268,8 @@ public sealed class Painter
     /// Paint an existing box tree without running cascade or layout. With a
     /// <paramref name="scrollState"/>, scroll containers paint at their stored
     /// offsets and sticky boxes at their shifts; null paints everything unscrolled.
+    /// <paramref name="styleOverride"/> gives the style a box paints with in
+    /// place of its own; null from it, or no function, paints the box's own.
     /// </summary>
     public RenderedBitmap PaintLaidOut(
         Starling.Layout.Box.BlockBox root,
@@ -275,7 +277,8 @@ public sealed class Painter
         Starling.Layout.Scroll.ScrollStateStore? scrollState,
         IImageResolver? images = null,
         FontFaceRegistry? webFonts = null,
-        LayoutRect? clipViewport = null)
+        LayoutRect? clipViewport = null,
+        Func<Starling.Layout.Box.Box, ComputedStyle?>? styleOverride = null)
     {
         ArgumentNullException.ThrowIfNull(root);
 
@@ -287,7 +290,7 @@ public sealed class Painter
             // root (or body) background propagates onto.
             var canvasRect = clipViewport ?? new LayoutRect(0, 0, viewport.Width, viewport.Height);
             displayList = new DisplayListBuilder().Build(
-                root, clipViewport, styleOverride: null, images: images,
+                root, clipViewport, styleOverride, images: images,
                 scrollOffsets: scrollState is null ? null : scrollState.GetOffset, canvasRect,
                 stickyShifts: scrollState is null ? null : scrollState.GetStickyShift);
         }

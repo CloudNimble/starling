@@ -374,7 +374,7 @@ internal sealed class PageDriver : IDisposable
             static box => box.Style);
         for (var box = hit.Box; box is not null; box = box.Parent)
         {
-            if (box.Element is { } element)
+            if ((box.BackdropOf ?? box.Element) is { } element)
             {
                 return element;
             }
@@ -584,6 +584,18 @@ internal sealed class PageDriver : IDisposable
 
         var open = new OpenPage(page, laidOutVersion, OutlineBuilder.Build(page));
         _open = open;
+
+        // Content may have moved under a still pointer. The boundary events it fires can change the page again; a
+        // second pass finds the same element under the pointer and fires none.
+        if (_input is { } input && ReferenceEquals(_inputDocument, page.Document))
+        {
+            var before = page.Document.MutationVersion;
+            if (input.RehoverAtPointer() && page.Document.MutationVersion != before)
+            {
+                return await SettleAsync(page, laidOutVersion, domChanged: true, settleFrames: 0, ct).ConfigureAwait(false);
+            }
+        }
+
         return open;
     }
 

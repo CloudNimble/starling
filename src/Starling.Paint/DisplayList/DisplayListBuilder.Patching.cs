@@ -130,7 +130,7 @@ public sealed partial class DisplayListBuilder
         /// from the last frame's. False, with the list unchanged, when one of
         /// them was not built to patch, or an element would now paint with other
         /// brackets, another stacking order, or a 3D or perspective map.</summary>
-        public bool TryPatch(IReadOnlySet<Element> changing, Func<Box, ComputedStyle?> styleOf, Func<Element, (double X, double Y)>? scrollOffsets)
+        public bool TryPatch(IReadOnlySet<Element> changing, Func<Box, ComputedStyle?> styleOf)
         {
             foreach (var element in changing)
             {
@@ -140,8 +140,10 @@ public sealed partial class DisplayListBuilder
                 }
             }
 
-            // An element that stopped animating takes its own style again.
-            var inputs = new TransformInputs(b => styleOf(b) ?? b.Style, scrollOffsets);
+            // An element that stopped animating takes its own style again. A
+            // perspective leaves the plane z = 0 in place, so a matrix that can
+            // patch does not depend on the scroll offset that moves its origin.
+            var inputs = new TransformInputs(b => styleOf(b) ?? b.Style, ScrollOffsets: null);
             var pending = _pending;
             pending.Clear();
             foreach (var slot in _slots.Values)
