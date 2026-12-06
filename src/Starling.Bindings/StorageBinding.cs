@@ -53,13 +53,6 @@ public static class StorageBinding
             window.DispatchEvent(storage);
         }
 
-        if (WindowEventLoop.For(realm) is { } loop)
-        {
-            loop.Post(Fire);
-        }
-        else
-        {
-            realm.Microtasks.Enqueue(Fire);
-        }
+        WindowEventLoop.Post(realm, Fire);
     }
 }

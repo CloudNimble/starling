@@ -225,6 +225,8 @@ public sealed class DomSelection
             "word" => Editing.CaretGranularity.Word,
             "line" => Editing.CaretGranularity.Line,
             "lineboundary" => Editing.CaretGranularity.LineBoundary,
+            "sentence" => Editing.CaretGranularity.Sentence,
+            "sentenceboundary" => Editing.CaretGranularity.SentenceBoundary,
             "paragraph" => Editing.CaretGranularity.Paragraph,
             "paragraphboundary" => Editing.CaretGranularity.ParagraphBoundary,
             "documentboundary" => Editing.CaretGranularity.DocumentBoundary,

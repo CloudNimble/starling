@@ -39,7 +39,7 @@ public sealed class ModuleHostBytesTests
         using var http = new StarlingHttpClient();
         var documentUrl = UrlParser.Parse(server.BaseUrl + "/index.html").Value;
         var host = new StarlingModuleHost(documentUrl, (url, _) =>
-            Task.FromResult<string?>(url.Path.EndsWith("/entry.js", StringComparison.Ordinal) ? entry : null), http, () => NoPolicy(documentUrl), NoLocalFiles);
+            Task.FromResult<string?>(url.Path.EndsWith("/entry.js", StringComparison.Ordinal) ? entry : null), http, () => Client(documentUrl));
 
         await Task.Run(() => new ModuleLoader(runtime, host).LoadAndEvaluate("./entry.js"));
 
@@ -62,15 +62,46 @@ public sealed class ModuleHostBytesTests
             }
         });
         using var http = new StarlingHttpClient();
-        var host = NewHost(http);
+        var host = NewHost(http, server.BaseUrl);
 
         (await host.FetchBytesAsync(server.BaseUrl + "/data.bin", CancellationToken.None)).Should().Equal(s_raw);
         (await host.FetchBytesAsync(server.BaseUrl + "/missing.bin", CancellationToken.None)).Should().BeNull();
     }
 
-    private static StarlingModuleHost NewHost(StarlingHttpClient http) =>
-        new(UrlParser.Parse("http://127.0.0.1/").Value,
-            (_, _) => Task.FromResult<string?>(null), http, () => NoPolicy(UrlParser.Parse("http://127.0.0.1/").Value), NoLocalFiles);
+    [SpecFact]
+    [Spec("fetch", "https://fetch.spec.whatwg.org/#http-redirect-fetch", "HTTP-redirect fetch")]
+    public async Task Http_read_follows_a_redirect_to_the_bytes_it_points_at()
+    {
+        await using var server = await LocalServer.Start(ctx =>
+        {
+            if (ctx.Request.Url!.AbsolutePath == "/moved.bin")
+            {
+                ctx.Response.StatusCode = 302;
+                ctx.Response.RedirectLocation = "/data.bin";
+                ctx.Response.OutputStream.Write("redirect page"u8);
+            }
+            else
+            {
+                ctx.Response.StatusCode = 200;
+                ctx.Response.OutputStream.Write(s_raw);
+            }
+        });
+        using var http = new StarlingHttpClient();
+        var host = NewHost(http, server.BaseUrl);
+
+        (await host.FetchBytesAsync(server.BaseUrl + "/moved.bin", CancellationToken.None)).Should().Equal(s_raw);
+    }
+
+    // A bytes module is fetched in cors mode, so the document shares the server's origin.
+    private static StarlingModuleHost NewHost(StarlingHttpClient http, string baseUrl)
+    {
+        var documentUrl = UrlParser.Parse(baseUrl + "/").Value;
+        return new(documentUrl, (_, _) => Task.FromResult<string?>(null), http, () => Client(documentUrl));
+    }
+
+    private static Starling.Net.FetchClient Client(global::Starling.Url.Url documentUrl) =>
+        new(documentUrl, global::Starling.Url.Origin.Of(documentUrl), NoPolicy(documentUrl), NoLocalFiles(),
+            new Starling.Net.Fetch.LiveReferrerPolicy(Starling.Net.Fetch.ReferrerPolicy.Unset));
 
     private static Starling.Net.LocalFileGuard NoLocalFiles() => new(Starling.Net.LocalFileReads.None.Instance, static _ => { });
 
