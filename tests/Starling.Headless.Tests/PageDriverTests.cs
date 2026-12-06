@@ -520,7 +520,7 @@ public sealed class PageDriverTests
         """;
 
     [TestMethod]
-    public async Task A_click_fires_trusted_pointer_and_mouse_events_and_focuses_the_target()
+    public async Task A_click_moves_the_pointer_then_fires_trusted_pointer_and_mouse_events_and_focuses_the_target()
     {
         var url = Page("a.html", TrustPage);
         using var driver = NewDriver();
@@ -529,7 +529,7 @@ public sealed class PageDriverTests
         var result = await driver.ClickAsync(new ViewportPoint(20, 10), CancellationToken.None);
 
         Loaded(result.Should().BeOfType<ClickResult.Done>().Subject.Result).Rows.Should().Contain(static r =>
-            r.Name == "pointerdown@b mousedown@b focus@b pointerup@b mouseup@b click@b");
+            r.Name == "pointerover@b mouseover@b pointermove@b mousemove@b pointerdown@b mousedown@b focus@b pointerup@b mouseup@b click@b");
     }
 
     [TestMethod]
