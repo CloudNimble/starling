@@ -1,63 +1,283 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Properties;
+using Starling.Css.Values;
 using Starling.Dom;
 using Starling.Dom.Editing;
+using Starling.Dom.Events;
 
 namespace Starling.Engine;
 
-// Pointer input and caret geometry for editing hosts. Key input reaches hosts through
-// HtmlKeyboard; the editing itself lives in Starling.Dom.
+// Pointer selection and caret geometry. A primary press selects by its click count: a caret, then a word,
+// then a paragraph. A drag with the button held extends that selection by the same unit, and Shift extends
+// the existing selection. Key input reaches editing hosts through HtmlKeyboard; the editing itself lives in
+// Starling.Dom.
 public sealed partial class PageSession
 {
-    // A primary press in editable content focuses its editing host. When the pointer is over the
-    // host, the caret goes to the text position under it.
-    private void PlaceCaretFromPointer(Element target, double x, double y)
+    // The selection a primary-button drag extends, or null when no drag runs.
+    private DragSelection? _drag;
+
+    private enum SelectUnit
     {
-        var document = RequirePage().Document;
+        Character = 0,
+        Word = 1,
+        Paragraph = 2,
+    }
+
+    // The unit a press selected, which a drag keeps whole while it extends the selection.
+    private abstract record DragSelection
+    {
+        private DragSelection()
+        {
+        }
+
+        public sealed record InControl(Element Control, int Start, int End, SelectUnit Unit) : DragSelection;
+
+        public sealed record InDocument(Element Root, DomPoint Start, DomPoint End, SelectUnit Unit) : DragSelection;
+    }
+
+    // A primary press: focuses the editing host it lands in, then selects at the point by the click count, or
+    // extends the selection with Shift. user-select none leaves the selection alone, and all selects the
+    // element whole. A press on a form control other than a text control does not select.
+    private void SelectFromPress(Element target, double x, double y, int clickCount, bool extend)
+    {
+        _drag = null;
+        var unit = clickCount >= 3 ? SelectUnit.Paragraph : clickCount == 2 ? SelectUnit.Word : SelectUnit.Character;
         if (HtmlFormControls.IsTextControl(target))
         {
-            PlaceControlCaretFromPointer(target, x, y);
+            SelectInControl(target, x, y, unit, extend);
             return;
         }
 
-        if (EditingHost.Of(target) is not { } host)
-        {
-            return;
-        }
-
-        if (host.ParentNode is not Document && (document.FocusedElement is not { } focused || !host.Contains(focused)))
+        var document = RequirePage().Document;
+        var host = EditingHost.Of(target);
+        if (host is not null && host.ParentNode is not Document && (document.FocusedElement is not { } focused || !host.Contains(focused)))
         {
             HtmlFocus.FocusFromUser(host, FocusTrigger.Pointer);
         }
 
-        if (Target(Hit(x, y).Box) is not { } under || !ReferenceEquals(EditingHost.Of(under), host))
+        if (host is null && HtmlFormControls.IsFormControl(target))
+        {
+            return;
+        }
+
+        var userSelect = UsedUserSelect(target);
+        if (userSelect == "none")
+        {
+            return;
+        }
+
+        if (userSelect == "all" && host is null)
+        {
+            var whole = OutermostSelectAll(target);
+            if (FireSelectStart(whole))
+            {
+                document.Selection.SelectAllChildren(whole);
+            }
+
+            return;
+        }
+
+        var root = host ?? document.Body ?? document.DocumentElement;
+        if (root is null || Target(Hit(x, y).Box) is not { } under || !root.Contains(under)
+            || (host is not null && !ReferenceEquals(EditingHost.Of(under), host)))
         {
             return;
         }
 
         var scroll = RequirePage().ScrollState.Root;
-        if (CurrentCaretLayout().GetPositionFromPoint(host, x + scroll.OffsetX, y + scroll.OffsetY) is { } position)
-        {
-            document.Editor.CollapseTo(host, position);
-        }
-    }
-
-    // A press in a focused text control collapses its selection at the character boundary nearest
-    // the pointer, measured on the value as the last frame scrolled it.
-    private void PlaceControlCaretFromPointer(Element control, double x, double y)
-    {
-        if (!ReferenceEquals(RequirePage().Document.FocusedElement, control))
+        if (CurrentCaretLayout().GetPositionFromPoint(root, x + scroll.OffsetX, y + scroll.OffsetY) is not { } position)
         {
             return;
         }
 
+        var map = CaretMap.For(root);
+        var (start, end) = UnitAround(map, map.Locate(position.Point), unit);
+        var selection = document.Selection;
+        if (extend && selection.AnchorNode is { } anchorNode && root.Contains(anchorNode))
+        {
+            var anchor = map.Locate(new DomPoint(anchorNode, selection.AnchorOffset));
+            var focus = Before(start, anchor) ? start : end;
+            var focusPoint = map.Point(focus);
+            selection.SetBaseAndExtent(anchorNode, selection.AnchorOffset, focusPoint.Node, focusPoint.Offset);
+            var startPoint = map.Point(Before(anchor, start) ? anchor : start);
+            var endPoint = map.Point(Before(anchor, end) ? end : anchor);
+            _drag = new DragSelection.InDocument(root, startPoint, endPoint, unit);
+            return;
+        }
+
+        if (!FireSelectStart(position.Point.Node))
+        {
+            return;
+        }
+
+        var from = map.Point(start);
+        var to = map.Point(end);
+        if (unit == SelectUnit.Character && host is not null)
+        {
+            document.Editor.CollapseTo(host, position);
+        }
+        else
+        {
+            selection.SetBaseAndExtent(from.Node, from.Offset, to.Node, to.Offset);
+        }
+
+        _drag = new DragSelection.InDocument(root, from, to, unit);
+    }
+
+    // A press in a focused text control selects in its value at the boundary nearest the pointer, measured
+    // on the value as the last frame scrolled it.
+    private void SelectInControl(Element control, double x, double y, SelectUnit unit, bool extend)
+    {
+        if (!ReferenceEquals(RequirePage().Document.FocusedElement, control) || ControlOffsetAt(control, x, y) is not { } offset)
+        {
+            return;
+        }
+
+        var (start, end) = ControlUnitAround(HtmlFormControls.EditText(control), offset, unit);
+        if (extend)
+        {
+            var anchor = control.SelectionDirection == "backward" ? control.SelectionEnd : control.SelectionStart;
+            SetControlSelection(control, anchor, anchor, start, end);
+            _drag = new DragSelection.InControl(control, Math.Min(anchor, start), Math.Max(anchor, end), unit);
+            return;
+        }
+
+        HtmlFormControls.SetSelectionRange(control, start, end, "none");
+        _drag = new DragSelection.InControl(control, start, end, unit);
+    }
+
+    // A pointer move with the primary button held extends the pressed selection to the unit under the pointer.
+    private void ExtendDrag(double x, double y)
+    {
+        if (_drag is null || (_heldButtons & ButtonMask(MouseButton.Primary)) == 0)
+        {
+            return;
+        }
+
+        switch (_drag)
+        {
+            case DragSelection.InControl control:
+                if (control.Control.IsConnectedToDocument && ControlOffsetAt(control.Control, x, y) is { } offset)
+                {
+                    var (start, end) = ControlUnitAround(HtmlFormControls.EditText(control.Control), offset, control.Unit);
+                    SetControlSelection(control.Control, control.Start, control.End, start, end);
+                }
+
+                break;
+            case DragSelection.InDocument drag:
+                // A drag whose pressed unit left the document ends.
+                if (!drag.Root.IsConnectedToDocument || !drag.Root.Contains(drag.Start.Node) || !drag.Root.Contains(drag.End.Node))
+                {
+                    _drag = null;
+                    break;
+                }
+
+                var scroll = RequirePage().ScrollState.Root;
+                if (CurrentCaretLayout().GetPositionFromPoint(drag.Root, x + scroll.OffsetX, y + scroll.OffsetY) is not { } position)
+                {
+                    break;
+                }
+
+                var map = CaretMap.For(drag.Root);
+                var (from, to) = UnitAround(map, map.Locate(position.Point), drag.Unit);
+                var anchorStart = map.Locate(drag.Start);
+                var anchorEnd = map.Locate(drag.End);
+                var (baseStop, focusStop) = Before(from, anchorStart) ? (anchorEnd, from) : (anchorStart, Before(anchorEnd, to) ? to : anchorEnd);
+                var basePoint = map.Point(baseStop);
+                var focusPoint = map.Point(focusStop);
+                RequirePage().Document.Selection.SetBaseAndExtent(basePoint.Node, basePoint.Offset, focusPoint.Node, focusPoint.Offset);
+                break;
+        }
+    }
+
+    // Selects from the anchor unit [anchorStart, anchorEnd) to the unit [start, end), with the direction
+    // pointing at the moving end.
+    private static void SetControlSelection(Element control, int anchorStart, int anchorEnd, int start, int end)
+    {
+        if (start < anchorStart)
+        {
+            HtmlFormControls.SetSelectionRange(control, start, anchorEnd, "backward");
+        }
+        else
+        {
+            var focus = Math.Max(end, anchorEnd);
+            HtmlFormControls.SetSelectionRange(control, anchorStart, focus, focus == anchorStart ? "none" : "forward");
+        }
+    }
+
+    private int? ControlOffsetAt(Element control, double x, double y)
+    {
         RelayoutIfNeeded();
         var page = RequirePage();
         var scroll = page.ScrollState.Root;
-        if (ControlTextLayout.Find(page.Root, control) is { } layout)
+        return ControlTextLayout.Find(page.Root, control) is { } layout
+            ? layout.OffsetAt(x + scroll.OffsetX, y + scroll.OffsetY, ControlScrollX(control))
+            : null;
+    }
+
+    // A word is the UAX #29 word segment at the offset; a paragraph is the value's line between line breaks.
+    private static (int Start, int End) ControlUnitAround(string value, int offset, SelectUnit unit)
+    {
+        switch (unit)
         {
-            var offset = layout.OffsetAt(x + scroll.OffsetX, y + scroll.OffsetY, ControlScrollX(control));
-            HtmlFormControls.SetSelectionRange(control, offset, offset, "none");
+            case SelectUnit.Word:
+                return WordBoundaries.SegmentAt(value, offset);
+            case SelectUnit.Paragraph:
+                var start = offset == 0 ? 0 : value.LastIndexOf('\n', offset - 1) + 1;
+                var end = value.IndexOf('\n', offset);
+                return (start, end < 0 ? value.Length : end);
+            default:
+                return (offset, offset);
         }
+    }
+
+    private static (CaretMap.Stop Start, CaretMap.Stop End) UnitAround(CaretMap map, CaretMap.Stop stop, SelectUnit unit) => unit switch
+    {
+        SelectUnit.Word => map.WordAround(stop),
+        SelectUnit.Paragraph => (map.ParagraphBoundary(stop, forward: false), map.ParagraphBoundary(stop, forward: true)),
+        _ => (stop, stop),
+    };
+
+    private static bool Before(CaretMap.Stop a, CaretMap.Stop b)
+        => a.Segment < b.Segment || (a.Segment == b.Segment && a.Position < b.Position);
+
+    // [Selection API] selectstart fires, cancelable, where a new selection starts. Returns false when cancelled.
+    private bool FireSelectStart(Node node)
+    {
+        var selectStart = new Event("selectstart", new EventInit(Bubbles: true, Cancelable: true)) { IsTrusted = true };
+        Dispatch(node, selectStart);
+        return !selectStart.DefaultPrevented;
+    }
+
+    // [CSS UI 4] §6.1 the used value of user-select: auto is contain on an editable element, and otherwise
+    // takes none or all from the parent's used value, else text.
+    private string UsedUserSelect(Element element)
+    {
+        var value = RequirePage().Style.Compute(element).Get(PropertyId.UserSelect) is CssKeyword { Name: var name } ? name : "auto";
+        if (value != "auto")
+        {
+            return value;
+        }
+
+        if (HtmlElementAttributes.IsContentEditable(element) || HtmlFormControls.IsTextControl(element))
+        {
+            return "contain";
+        }
+
+        var inherited = element.ParentElement is { } parent ? UsedUserSelect(parent) : "text";
+        return inherited is "none" or "all" ? inherited : "text";
+    }
+
+    // The outermost element whose user-select is all, which a press selects whole.
+    private Element OutermostSelectAll(Element element)
+    {
+        var whole = element;
+        for (var current = element.ParentElement; current is not null && UsedUserSelect(current) == "all"; current = current.ParentElement)
+        {
+            whole = current;
+        }
+
+        return whole;
     }
 
     private ICaretLayout CurrentCaretLayout()

@@ -115,6 +115,8 @@ public sealed partial class PageSession
             var movement = previous is { } from ? (pointer.X - from.X, pointer.Y - from.Y) : (0d, 0d);
             DispatchPointerMove(target, pointer, button: -1, movement, mouse: true);
         }
+
+        ExtendDrag(pointer.X, pointer.Y);
     }
 
     // A real pointer reaches a point before it presses there, so a press, release or wheel turn at a new point
@@ -512,7 +514,7 @@ public sealed partial class PageSession
         if (!mouseDown.DefaultPrevented && pointer.Button == MouseButton.Primary)
         {
             HtmlFocus.FocusFromPointer(document, target);
-            PlaceCaretFromPointer(target, pointer.X, pointer.Y);
+            SelectFromPress(target, pointer.X, pointer.Y, count, (pointer.Modifiers & EventModifiers.Shift) != 0);
         }
 
         // The session follows the macOS and Linux order: contextmenu after the press.
@@ -533,6 +535,7 @@ public sealed partial class PageSession
         if (pointer.Button == MouseButton.Primary)
         {
             _activeElement = null;
+            _drag = null;
         }
 
         var count = _clickRun is { } run && run.Button == pointer.Button ? run.Count : 1;
@@ -624,6 +627,7 @@ public sealed partial class PageSession
         _pointerPosition = null;
         _clickRun = null;
         _activeElement = null;
+        _drag = null;
     }
 
     // [UI Events] buttons numbers the secondary and auxiliary bits the other way round from button.

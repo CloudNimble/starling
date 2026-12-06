@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Cascade;
 using Starling.Dom;
 
 namespace Starling.Css.Cssom;
@@ -37,7 +38,8 @@ public static class InlineStyleProperties
                 return;
             }
 
-            if (CssValueSerializer.CanonicalizeDeclaration(name, trimmed) is { } canonical)
+            if (SupportsEvaluator.Supports(name, trimmed)
+                && CssValueSerializer.CanonicalizeDeclaration(name, trimmed) is { } canonical)
             {
                 Set(element, name, canonical);
             }

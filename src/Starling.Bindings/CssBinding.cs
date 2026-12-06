@@ -15,9 +15,10 @@ namespace Starling.Bindings;
 /// </summary>
 internal static class CssBinding
 {
-    public static void Install(JsRealm realm)
+    public static void Install(JsRealm realm, Dom.Document document)
     {
         ArgumentNullException.ThrowIfNull(realm);
+        ArgumentNullException.ThrowIfNull(document);
         var global = realm.GlobalObject;
 
         var css = new JsObject(realm.ObjectPrototype);
@@ -37,30 +38,41 @@ internal static class CssBinding
         EventTargetBinding.DefineMethod(realm, css, "escape", (_, args) =>
             JsValue.String(SelectorSerializer.SerializeIdent(args.Length > 0 ? IdlMarshal.ToDomString(realm, args[0]) : string.Empty)), length: 1);
 
-        // CSS Properties and Values API 1 §3 — CSS.registerProperty(definition).
-        // Validates the descriptor and rejects duplicates; a per-realm set
-        // tracks names registered in this session.
-        var registered = new CustomPropertyRegistry();
+        // CSS Properties and Values API 1 §3.1 — CSS.registerProperty(definition)
+        // registers into the document's registry, which its style engines read.
+        var registry = CustomPropertyRegistry.For(document);
         EventTargetBinding.DefineMethod(realm, css, "registerProperty", (_, args) =>
         {
-            if (args.Length < 1 || !args[0].IsObject)
+            // WebIDL §3.2.17: a PropertyDefinition dictionary with the required
+            // members name and inherits.
+            var def = args.Length > 0 && args[0].IsObject ? args[0].AsObject : null;
+            if (args.Length > 0 && !args[0].IsNullish && def is null)
             {
-                throw new JsThrow(realm.NewTypeError("registerProperty requires a descriptor object"));
+                throw new JsThrow(realm.NewTypeError("CSS.registerProperty: the definition is not an object."));
             }
 
-            var def = args[0].AsObject;
-
-            var name = GetString(def, "name");
-            var syntax = GetString(def, "syntax") ?? "*";
-            var inheritsVal = def.Get("inherits");
-            var initial = GetString(def, "initialValue");
-
-            if (registered.Register(name, syntax, !inheritsVal.IsUndefined, initial) is { } error)
+            var nameValue = def?.Get("name") ?? JsValue.Undefined;
+            var inheritsValue = def?.Get("inherits") ?? JsValue.Undefined;
+            if (nameValue.IsUndefined || inheritsValue.IsUndefined)
             {
-                throw new JsThrow(realm.NewTypeError(error));
+                throw new JsThrow(realm.NewTypeError("CSS.registerProperty: name and inherits are required."));
             }
 
-            return JsValue.Undefined;
+            var name = IdlMarshal.ToDomString(realm, nameValue);
+            var syntaxValue = def!.Get("syntax");
+            var syntax = syntaxValue.IsUndefined ? "*" : IdlMarshal.ToDomString(realm, syntaxValue);
+            var inherits = JsValue.ToBoolean(inheritsValue);
+            var initialValue = def.Get("initialValue");
+            var initial = initialValue.IsUndefined ? null : IdlMarshal.ToDomString(realm, initialValue);
+
+            return registry.Register(name, syntax, inherits, initial) switch
+            {
+                RegistrationOutcome.Registered => JsValue.Undefined,
+                RegistrationOutcome.AlreadyRegistered => throw DomExceptionBinding.Throw(
+                    realm, "InvalidModificationError", $"CSS.registerProperty: {name} is already registered."),
+                _ => throw DomExceptionBinding.Throw(
+                    realm, "SyntaxError", $"CSS.registerProperty: the definition of {name} is invalid."),
+            };
         }, length: 1);
 
         // CSSOM §6.5.1 — CSS.supports(property, value) and CSS.supports(conditionText).
@@ -83,11 +95,5 @@ internal static class CssBinding
 
         global.DefineOwnProperty("CSS",
             PropertyDescriptor.Data(JsValue.Object(css), writable: true, enumerable: false, configurable: true));
-    }
-
-    private static string? GetString(JsObject obj, string name)
-    {
-        var v = obj.Get(name);
-        return v.IsNullish ? null : JsValue.ToStringValue(v);
     }
 }

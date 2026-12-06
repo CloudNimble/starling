@@ -90,6 +90,28 @@ public sealed class TextControlCommandSessionTests
         log.Should().EndWith("beforeinput:historyUndo:null | input:historyUndo:null => a");
     }
 
+    [SpecFact]
+    [Spec("uax29", "https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundaries", "3")]
+    public async Task Character_deletion_and_caret_moves_in_a_text_control_take_whole_grapheme_clusters()
+    {
+        var log = await Run("<input id=field>" + Log + """
+            <script>
+            var field = document.getElementById('field');
+            field.value = 'a\u0915\u094D\u0937\uD83D\uDC69\u200D\uD83D\uDC67\uD83C\uDDEF\uD83C\uDDF5';
+            field.focus();
+            field.setSelectionRange(field.value.length, field.value.length);
+            run('delete');
+            run('delete');
+            field.setSelectionRange(1, 1);
+            run('forwardDelete');
+            </script>
+            """, session => Task.CompletedTask);
+
+        log.Should().Contain("delete=true \"a\u0915\u094D\u0937\uD83D\uDC69\u200D\uD83D\uDC67\" 9-9");
+        log.Should().Contain("delete=true \"a\u0915\u094D\u0937\" 4-4");
+        log.Should().EndWith("forwardDelete=true \"a\" 1-1 => a");
+    }
+
     private static async Task<string> Run(string body, Func<PageSession, Task> steps)
     {
         var path = Path.Combine(Path.GetTempPath(), "starling-control-command-" + Guid.NewGuid() + ".html");
