@@ -510,20 +510,7 @@ public sealed partial class DisplayListBuilder
         {
             var rootMatrix = BoxTransform.TryGetMatrix(root, inputs, frameX, frameY) ?? TransformMatrix.Identity;
             context.Members[root] = rootMatrix;
-            PaintPlane(root, frameX, frameY, rootMatrix, planes, styleOverride, images);
-
-            // Queued in paint order, so coplanar planes keep it.
-            for (var i = 0; i < context.Pending.Count; i++)
-            {
-                var (box, x, y, parentMatrix) = context.Pending[i];
-                var matrix = BoxTransform.TryGetMatrix(box, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
-                if (inputs.StyleOf(box) is { } style && BoxTransform.UsesPreserveThreeD(style))
-                {
-                    context.Members[box] = matrix;
-                }
-
-                PaintPlane(box, x, y, matrix, planes, styleOverride, images);
-            }
+            PaintPlaneTree(context, root, frameX, frameY, rootMatrix, planes, styleOverride, images);
         }
         finally
         {
@@ -537,16 +524,47 @@ public sealed partial class DisplayListBuilder
             depthPlanes[i] = new DepthPlane(matrix, DisplayItemBounds.UnionGroupBounds(items, 0, items.Count, borderBox));
         }
 
+        var layers = new PlaneLayer?[planes.Count];
         foreach (var (index, clip) in PlaneDepthSorter.Sort(depthPlanes))
         {
-            var (matrix, borderBox, items) = planes[index];
-            list.Add(new PushPlane(matrix, borderBox) { Clip = clip });
+            var (matrix, _, items) = planes[index];
+
+            // Every piece carries the plane's items, so each is complete on
+            // its own; the shared layer lets a render rasterize them once.
+            var layer = clip is null ? null : layers[index] ??= new PlaneLayer();
+            list.Add(new PushPlane(matrix, depthPlanes[index].Bounds) { Clip = clip, Layer = layer });
             foreach (var item in items)
             {
                 list.Add(item);
             }
 
             list.Add(PopPlane.Instance);
+        }
+    }
+
+    /// <summary>
+    /// Paints the plane of <paramref name="box"/>, then the plane of each box
+    /// that takes part through it, depth first, so the planes come out in
+    /// painting order and coplanar planes keep it.
+    /// </summary>
+    private void PaintPlaneTree(ThreeDContext context, Box box, double frameX, double frameY, TransformMatrix matrix,
+        List<(TransformMatrix Matrix, Rect BorderBox, IReadOnlyList<DisplayItem> Items)> planes, Func<Box, ComputedStyle?>? styleOverride, IImageResolver? images)
+    {
+        var first = context.Pending.Count;
+        PaintPlane(box, frameX, frameY, matrix, planes, styleOverride, images);
+        var queued = context.Pending.GetRange(first, context.Pending.Count - first);
+        context.Pending.RemoveRange(first, queued.Count);
+
+        var inputs = _transformInputs;
+        foreach (var (child, x, y, parentMatrix) in queued)
+        {
+            var childMatrix = BoxTransform.TryGetMatrix(child, inputs, x, y) is { } own ? parentMatrix.Multiply(own) : parentMatrix;
+            if (inputs.StyleOf(child) is { } style && BoxTransform.UsesPreserveThreeD(style))
+            {
+                context.Members[child] = childMatrix;
+            }
+
+            PaintPlaneTree(context, child, x, y, childMatrix, planes, styleOverride, images);
         }
     }
 
@@ -2287,10 +2305,11 @@ public sealed partial class DisplayListBuilder
     }
 
     /// <summary>
-    /// Paints the background and border of a <c>display:inline</c> box around
-    /// each of its line fragments. [Spec] CSS Break 3 §5.4
-    /// <c>box-decoration-break: slice</c>: the background images paint as if
-    /// the fragments were laid end to end in one box.
+    /// Paints the shadows, background and border of a <c>display:inline</c>
+    /// box around each of its line fragments. [Spec] CSS Break 3 §5.4: with
+    /// <c>box-decoration-break: slice</c> the background images paint as if
+    /// the fragments were laid end to end in one box; with <c>clone</c> each
+    /// fragment paints as a whole box with its own radii and shadows.
     /// </summary>
     private void EmitInlineBoxDecorations(Box box, InlineBoxMetrics metrics, double x, double y, DisplayList list, Matrix2D current, Rect? cull, ComputedStyle style, IImageResolver? images)
     {
@@ -2298,7 +2317,9 @@ public sealed partial class DisplayListBuilder
         var paintsBackground = style.GetColor(PropertyId.BackgroundColor).A > 0;
         var hasLayers = style.BackgroundLayers.Count > 0;
         var hasBorder = border.Top + border.Right + border.Bottom + border.Left > 0;
-        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null)
+        var clone = InlineBoxFragments.Clones((InlineBox)box);
+        if (!paintsBackground && !hasLayers && !hasBorder && style.BorderImage is null
+            && !(clone && style.Get(PropertyId.BoxShadow) is not CssKeyword { Name: "none" }))
         {
             return;
         }
@@ -2322,13 +2343,23 @@ public sealed partial class DisplayListBuilder
             }
 
             var rect = new Rect(x + local.X, y + local.Y, local.Width, local.Height);
-            var slice = new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
-            EmitBackground(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, list, current, cull, images, text);
+            // A cloned fragment is its own box; a sliced one is a window onto the joined box.
+            var slice = clone ? rect : new Rect(rect.X - offset, rect.Y, sliceWidth, rect.Height);
+            if (clone)
+            {
+                var radii = ReadCornerRadii(style, rect.Width, rect.Height);
+                EmitBoxShadows(box, rect, radii, list, current, cull, style);
+                EmitBackground(box, style, new BackgroundBoxes(rect, border, metrics.Padding, radii), rect, list, current, cull, images, text);
+                EmitInsetBoxShadows(box, rect, radii, list, current, cull, style);
+            }
+            else
+            {
+                EmitBackground(box, style, new BackgroundBoxes(slice, border, metrics.Padding, CornerRadii.None), rect, list, current, cull, images, text);
+            }
 
             offset += local.Width;
 
-            // box-decoration-break: slice. The border image lays out over the
-            // fragments joined into one box, and each fragment shows its part.
+            // The border image lays out over the slice box, and each fragment shows its part.
             if (TryLayoutBorderImage(style, slice, border, images) is { } borderImage)
             {
                 var area = borderImage.Bounds;
@@ -2348,7 +2379,7 @@ public sealed partial class DisplayListBuilder
             if (hasBorder)
             {
                 Emit(list, new DrawBorderSides(
-                    rect, default,
+                    rect, clone ? ReadCornerRadii(style, rect.Width, rect.Height) : default,
                     border.Top,
                     fragment.HasEndEdge ? border.Right : 0,
                     border.Bottom,

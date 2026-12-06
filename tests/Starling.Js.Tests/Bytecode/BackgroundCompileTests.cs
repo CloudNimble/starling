@@ -73,6 +73,16 @@ public class BackgroundCompileTests
     }
 
     [TestMethod]
+    public void Compiled_code_goes_to_one_caller()
+    {
+        var pending = BackgroundCompile.Script(new ParsedSourceCache(1 << 24), Padding + "globalThis.once = 1;", "once.js", CancellationToken.None);
+
+        pending.Take();
+
+        FluentActions.Invoking(pending.Take).Should().Throw<InvalidOperationException>();
+    }
+
+    [TestMethod]
     public void A_compile_cancelled_before_it_is_taken_throws_only_when_taken()
     {
         using var cancel = new CancellationTokenSource();

@@ -196,7 +196,9 @@ public sealed class PageSessionScriptCompileTests
                 Func<TState, Exception?, string> formatter)
             {
                 var message = formatter(state, exception);
-                if (logLevel >= LogLevel.Warning && message.StartsWith("Uncaught script error", StringComparison.Ordinal))
+                if (logLevel >= LogLevel.Warning
+                    && (message.StartsWith("Uncaught script error", StringComparison.Ordinal)
+                        || message.StartsWith("Script compile/run failure", StringComparison.Ordinal)))
                 {
                     lock (owner._warnings)
                     {

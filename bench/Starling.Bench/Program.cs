@@ -42,9 +42,13 @@ internal static class Program
         var config = DefaultConfig.Instance
             .AddColumn(StatisticColumn.P95)
             .AddColumn(StatisticColumn.P90);
-        BenchmarkSwitcher.FromTypes(BenchmarkTypes(args)).Run(args, config);
+        BenchmarkSwitcher.FromTypes(BenchmarkTypes(args)).Run(InProcess(args), config);
         return 0;
     }
+
+    // BenchmarkDotNet 0.15 cannot build a separate benchmark process for .NET 11,
+    // so every run uses the in-process toolchain.
+    private static string[] InProcess(string[] args) => args.Any(static arg => arg is "--inProcess" or "-i") ? args : [.. args, "--inProcess"];
 
     private static Type[] BenchmarkTypes(string[] args)
     {
