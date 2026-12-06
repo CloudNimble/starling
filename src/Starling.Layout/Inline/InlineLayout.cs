@@ -1325,11 +1325,29 @@ internal sealed class InlineLayout
         double width = 0;
         double height = 0;
 
+        var textControl = box.Element is { } control && HtmlFormControls.IsTextControl(control);
         foreach (var child in box.Children)
         {
             if (child is TextBox tb)
             {
                 tb.Fragments.Clear();
+                if (textControl && !tb.IsPlaceholder)
+                {
+                    // A text control's value keeps every character, one fragment character per value
+                    // character, so caret and selection offsets index the fragment directly.
+                    var value = TextTransformer.Apply(PreserveControlWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
+                    if (value.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var shaped = _measurer.Shape(value, fontSize, spec);
+                    tb.Fragments.Add(new TextFragment(value, width, 0, shaped.Advance, fontSize, baseline, shaped));
+                    width += shaped.Advance;
+                    height = Math.Max(height, fontSize);
+                    continue;
+                }
+
                 var text = TextTransformer.Apply(NormalizeWhitespace(tb.Text), TextTransformer.Resolve(tb.Style ?? box.Style));
                 if (text.Length == 0)
                 {
@@ -3058,6 +3076,18 @@ internal sealed class InlineLayout
         }
         return false;
     }
+
+    // Text controls lay out on one line, so each line break or tab shows as one space.
+    private static string PreserveControlWhitespace(string text)
+        => text.AsSpan().IndexOfAny('\n', '\r', '\t') < 0
+            ? text
+            : string.Create(text.Length, text, static (span, source) =>
+            {
+                for (var i = 0; i < source.Length; i++)
+                {
+                    span[i] = source[i] is '\n' or '\r' or '\t' ? ' ' : source[i];
+                }
+            });
 
     private static string NormalizeWhitespace(string text)
     {
