@@ -60,7 +60,7 @@ public sealed class RetainedFrameAgreementTests
             html.Append("<li>item ").Append(i).Append(" <span>s</span></li>");
         }
 
-        var document = HtmlParser.Parse(html.Append("</ul><p>tail <input size=4></p></body></html>").ToString());
+        var document = HtmlParser.Parse(html.Append("</ul><p>tail <input size=4> <svg width=20 height=20><g fill='rgb(255, 0, 0)'><rect width=20 height=20 /></g></svg></p></body></html>").ToString());
         var sheet = CssParser.ParseStyleSheet(Css);
         var style = NewStyle(sheet, new SelectorMatchContext());
         var session = new LayoutSession(style);
@@ -147,6 +147,13 @@ public sealed class RetainedFrameAgreementTests
                 list.InsertBefore(inserted, item);
                 return $"insert before item {index}";
             case 7:
+                if (random.Next(2) == 0)
+                {
+                    var group = document.GetElementsByTagName("g")[0]!;
+                    group.SetAttribute("fill", group.GetAttribute("fill") == "rgb(255, 0, 0)" ? "rgb(0, 0, 255)" : "rgb(255, 0, 0)");
+                    return "fill of the svg group";
+                }
+
                 var input = document.GetElementsByTagName("input")[0]!;
                 input.SetAttribute("size", input.GetAttribute("size") == "4" ? "12" : "4");
                 return "size of the input";
