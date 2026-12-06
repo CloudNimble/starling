@@ -198,15 +198,37 @@ public sealed class StyleEngine
     public CounterStyleResolver CounterStyles => _counterStyles ??= BuildCounterStyles();
 
     /// <summary>Custom properties registered via <c>@property</c> across the
-    /// attached stylesheets (CSS Properties and Values API 1 §2), keyed by name
-    /// (including the leading <c>--</c>). Later registrations of the same name
-    /// win, matching the cascade's last-wins order. The cascade applies each
-    /// registration's syntax, inheritance and initial value.</summary>
+    /// attached stylesheets (CSS Properties and Values API 1 §2) and by
+    /// <see cref="ScriptRegistry"/>, keyed by name (including the leading
+    /// <c>--</c>). Later <c>@property</c> rules of the same name win, matching
+    /// the cascade's last-wins order, and a script registration wins over
+    /// every rule. The cascade applies each registration's syntax, inheritance
+    /// and initial value.</summary>
     public IReadOnlyDictionary<string, PropertiesValues.RegisteredProperty> RegisteredProperties
-        => (_registeredProperties ??= BuildRegisteredProperties()).Rules;
+        => Registrations.Rules;
+
+    /// <summary>The document's script registrations
+    /// (<c>CSS.registerProperty</c>).</summary>
+    public PropertiesValues.CustomPropertyRegistry ScriptRegistry
+    {
+        get => _scriptRegistry;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _scriptRegistry = value;
+            _registeredProperties = null;
+        }
+    }
+
+    private PropertiesValues.CustomPropertyRegistry _scriptRegistry = new();
 
     private IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> CustomPropertyRegistrations
-        => (_registeredProperties ??= BuildRegisteredProperties()).Cascade;
+        => Registrations.Cascade;
+
+    private PropertyRegistrations Registrations
+        => _registeredProperties is { } built && built.ScriptVersion == _scriptRegistry.Version
+            ? built
+            : _registeredProperties = BuildRegisteredProperties();
 
     // Built on first use after a sheet change: adding each sheet of a page
     // would otherwise parse every earlier sheet again. Concurrent cascades
@@ -216,7 +238,8 @@ public sealed class StyleEngine
 
     private sealed record PropertyRegistrations(
         IReadOnlyDictionary<string, PropertiesValues.RegisteredProperty> Rules,
-        IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Cascade);
+        IReadOnlyDictionary<string, PropertiesValues.CustomPropertyRegistration> Cascade,
+        int ScriptVersion);
 
     private readonly AnimationTimeline _timeline;
 
@@ -693,14 +716,21 @@ public sealed class StyleEngine
             }
         }
 
+        // §3.1: a script registration hides any @property rule of its name.
+        var script = _scriptRegistry;
+        foreach (var (name, registered) in script.Registered)
+        {
+            map[name] = registered;
+        }
+
         var cascade = new Dictionary<string, PropertiesValues.CustomPropertyRegistration>(map.Count, StringComparer.Ordinal);
         foreach (var (name, registered) in map)
         {
-            // The parser keeps only rules that form a valid registration.
+            // The parser and the script registry keep only valid registrations.
             cascade[name] = PropertiesValues.CustomPropertyRegistration.TryCreate(registered)!;
         }
 
-        return new PropertyRegistrations(map, cascade);
+        return new PropertyRegistrations(map, cascade, script.Version);
     }
 
     private void RegisterKeyframesFromSheet(StyleSheet sheet)
@@ -1222,10 +1252,7 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(cache);
         context ??= InteractionContext;
-
-        // Interactive cascades (hover/focus) are per-element and the cache
-        // bypass kicks in inside Compute. Nothing to pre-cache.
-        if (context is not null)
+        if (!cache.IsFor(context))
         {
             return;
         }
@@ -1247,12 +1274,12 @@ public sealed class StyleEngine
             {
                 foreach (var el in level)
                 {
-                    Compute(el, context: null, cache);
+                    Compute(el, context, cache);
                 }
             }
             else
             {
-                Parallel.ForEach(level, el => Compute(el, context: null, cache));
+                Parallel.ForEach(level, el => Compute(el, context, cache));
             }
         }
     }
@@ -1294,10 +1321,9 @@ public sealed class StyleEngine
     /// Pass a <see cref="CascadeCache"/> when computing styles for many
     /// elements that share ancestors (e.g. during box-tree construction) to
     /// avoid recomputing each ancestor's cascade once per descendant. The
-    /// cache is bypassed when <paramref name="context"/> is non-null because
-    /// pseudo-class state (<c>:hover</c>/<c>:focus</c>/<c>:active</c>) is part
-    /// of the selector-match input and would otherwise contaminate entries
-    /// computed under a different context.
+    /// cache is bypassed when <paramref name="context"/> is not the context
+    /// it holds styles for, because pseudo-class state is part of the
+    /// selector-match input.
     /// </remarks>
     /// <summary>
     /// Compute under an interactive pseudo-class context WITH a caller-owned
@@ -1314,19 +1340,14 @@ public sealed class StyleEngine
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(cache);
         var elementsStyled = 0;
-        return ComputeWithAncestors(element, context, cache, ref elementsStyled);
+        return ComputeWithAncestors(element, context, cache.IsFor(context) ? cache : null, ref elementsStyled);
     }
 
     public ComputedStyle Compute(Element element, SelectorMatchContext? context, CascadeCache? cache)
     {
         ArgumentNullException.ThrowIfNull(element);
         context ??= InteractionContext;
-
-        // Interactive cascades are skipped — see remarks. Treating the cache
-        // as a miss is the safest option: it keeps callers that share a cache
-        // across a hover/focus pass correct without forcing them to build a
-        // separate cache for each pseudo-class state.
-        var effectiveCache = context is null ? cache : null;
+        var effectiveCache = cache is not null && cache.IsFor(context) ? cache : null;
 
         try
         {

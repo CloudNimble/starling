@@ -81,6 +81,55 @@ public sealed class PageSessionScriptCompileTests
 
     [SpecFact]
     [Spec("html", Scripting + "#prepare-the-script-element", "4.12.1.1")]
+    public async Task Large_frame_scripts_run_in_order_and_a_changed_src_runs_its_new_script()
+    {
+        using var server = RoutedHttpServer.Start();
+        server.Script("/fa.js", Large("note('fa'); document.getElementById('later').src = '/fc2.js';"));
+        server.Script("/fc.js", Large("note('fc');"));
+        server.Script("/fc2.js", Large("note('fc2');"));
+        server.Page("/frame", """
+            <script>var log = []; function note(tag) { log.push(tag); parent.document.title = log.join(' '); }</script>
+            <script src="/fa.js"></script>
+            <script>
+            """ + Large("note('fi' + typeof padding);") + """
+            </script>
+            <script id="later" src="/fc.js"></script>
+            """);
+        var page = server.Page("/page", "<title></title><iframe src=\"/frame\"></iframe>");
+        await using var session = new PageSession();
+
+        var loaded = await session.NavigateAsync(page);
+
+        loaded.IsOk.Should().BeTrue();
+        loaded.Value.Title.Should().Be("fa fistring fc2");
+    }
+
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/workers.html#run-a-worker", "10.2.4")]
+    public async Task A_large_worker_script_runs_with_its_result()
+    {
+        using var server = RoutedHttpServer.Start();
+        server.Script("/worker.js", Large("postMessage('worker ' + typeof padding);"));
+        var page = server.Page("/page", """
+            <title></title><script>
+            new Worker('/worker.js').onmessage = function (e) { document.title = e.data; };
+            </script>
+            """);
+        await using var session = new PageSession();
+        await session.NavigateAsync(page);
+
+        var title = "";
+        for (var frame = 1; frame <= 400 && title.Length == 0; frame++)
+        {
+            await session.WaitForResourceFetchesAsync();
+            title = (await session.AdvanceAsync(frame * 16)).Title ?? "";
+        }
+
+        title.Should().Be("worker string");
+    }
+
+    [SpecFact]
+    [Spec("html", Scripting + "#prepare-the-script-element", "4.12.1.1")]
     public async Task A_reload_runs_cached_scripts_with_the_same_results()
     {
         using var server = RoutedHttpServer.Start();

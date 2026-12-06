@@ -2,7 +2,7 @@
 using System.Globalization;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.PixelFormats;
+using Starling.Paint.DisplayList;
 
 namespace Starling.Paint.Svg;
 
@@ -85,9 +85,8 @@ internal sealed class SvgStyle
     /// fill (i.e. <c>paint-order:stroke</c>). Inherited.</summary>
     public bool PaintOrderStrokeFirst { get; set; }
 
-    /// <summary><c>mix-blend-mode</c> for this element's paint, or
-    /// <see cref="PixelColorBlendingMode.Normal"/>. Not inherited.</summary>
-    public PixelColorBlendingMode BlendMode { get; set; } = PixelColorBlendingMode.Normal;
+    /// <summary><c>mix-blend-mode</c> of this element and its subtree. Not inherited.</summary>
+    public BlendMode BlendMode { get; set; } = BlendMode.Normal;
 
     /// <summary>Marker references (ids) for <c>marker-start/-mid/-end</c>, or
     /// null. Markers apply to path/line/polyline/polygon. Inherited.</summary>
@@ -299,16 +298,7 @@ internal sealed class SvgStyle
                 MarkerStart = MarkerMid = MarkerEnd = MarkerRef(value);
                 break;
             case "mix-blend-mode":
-                BlendMode = value.Trim().ToLowerInvariant() switch
-                {
-                    "multiply" => PixelColorBlendingMode.Multiply,
-                    "screen" => PixelColorBlendingMode.Screen,
-                    "darken" => PixelColorBlendingMode.Darken,
-                    "lighten" => PixelColorBlendingMode.Lighten,
-                    "overlay" => PixelColorBlendingMode.Overlay,
-                    "hard-light" => PixelColorBlendingMode.HardLight,
-                    _ => PixelColorBlendingMode.Normal,
-                };
+                BlendMode = BlendModes.FromKeyword(value.Trim().ToLowerInvariant());
                 break;
             case "paint-order":
                 // The first painted layer decides ordering for our fill/stroke

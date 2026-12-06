@@ -261,4 +261,37 @@ public sealed class SvgConformancePaintingTests
         var p = SvgRaster.At(img, 10, 10);
         (p.R + p.G + p.B).Should().BeLessThan(60, "multiply of red and cyan is black");
     }
+
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#blendingseparable", section: "10.1")]
+    [TestMethod]
+    [DataRow("difference", 55, 155, 205)]
+    [DataRow("exclusion", 55, 155, 205)]
+    [DataRow("color-burn", 200, 100, 50)]
+    [DataRow("soft-light", 226, 160, 113)]
+    public void Mix_blend_mode_blends_a_shape_with_the_backdrop(string mode, int r, int g, int b)
+    {
+        using var img = SvgRaster.Decode(
+            "<svg width='20' height='20' viewBox='0 0 20 20'>" +
+            "<rect width='20' height='20' fill='rgb(200,100,50)'/>" +
+            $"<rect width='20' height='20' fill='#ffffff' style='mix-blend-mode:{mode}'/></svg>");
+        var p = SvgRaster.At(img, 10, 10);
+        ((int)p.R).Should().BeCloseTo(r, 2);
+        ((int)p.G).Should().BeCloseTo(g, 2);
+        ((int)p.B).Should().BeCloseTo(b, 2);
+    }
+
+    [Spec("compositing-1", "https://www.w3.org/TR/compositing-1/#mix-blend-mode", section: "5.3")]
+    [SpecFact]
+    public void Mix_blend_mode_on_a_group_blends_the_composited_group()
+    {
+        // The white child covers the black one inside the group, and the
+        // group then multiplies the red backdrop by white, leaving red.
+        using var img = SvgRaster.Decode(
+            "<svg width='20' height='20' viewBox='0 0 20 20'>" +
+            "<rect width='20' height='20' fill='#ff0000'/>" +
+            "<g style='mix-blend-mode:multiply'>" +
+            "<rect width='20' height='20' fill='#000000'/>" +
+            "<rect width='20' height='20' fill='#ffffff'/></g></svg>");
+        SvgRaster.At(img, 10, 10).Should().Be(((byte)255, (byte)0, (byte)0, (byte)255));
+    }
 }

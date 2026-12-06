@@ -219,6 +219,13 @@ public static class PropertyRegistry
             yield break;
         }
 
+        // CSS Syntax 3 §8.2: a value that does not match the property's
+        // grammar makes the declaration invalid.
+        if (!PropertyGrammar.Matches(GrammarName(name), declaration.Value))
+        {
+            yield break;
+        }
+
         // font-family idents are family names, not CSS keywords — the value
         // parser lowercases idents which would mangle "Helvetica Neue" to
         // "helvetica neue". Family matching is case-insensitive at lookup
@@ -268,6 +275,12 @@ public static class PropertyRegistry
             _ => new CssValueList(families),
         };
     }
+
+    // A -webkit- alias takes the grammar of the property it aliases.
+    private static string GrammarName(string name)
+        => name.StartsWith(WebkitPrefix, StringComparison.Ordinal) && !PropertyGrammars.Properties.ContainsKey(name)
+            ? name[WebkitPrefix.Length..]
+            : name;
 
     public static CssValue InitialValue(PropertyId id)
     {
