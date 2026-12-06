@@ -71,11 +71,20 @@ public sealed class AnimationCompositor
         //    the AnimationEngine so it starts/stops instances. Compare
         //    structurally so a re-cascade with the same shorthand doesn't
         //    reset playback.
+        //    Only elements that declare animations keep an entry, so the
+        //    elements a page removes do not stay reachable from here.
         var decls = BuildDeclarations(staticStyle);
-        if (!_lastDecls.TryGetValue(element, out var prior) || !DeclsEqual(prior, decls))
+        if (_lastDecls.TryGetValue(element, out var prior) ? !DeclsEqual(prior, decls) : decls.Count > 0)
         {
             _animations.OnAnimationsCascaded(element, decls);
-            _lastDecls[element] = decls;
+            if (decls.Count == 0)
+            {
+                _lastDecls.Remove(element);
+            }
+            else
+            {
+                _lastDecls[element] = decls;
+            }
         }
 
         // 2. Start, retarget or cancel transitions for the properties whose
