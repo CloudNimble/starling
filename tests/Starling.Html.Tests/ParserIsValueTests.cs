@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 using AwesomeAssertions;
-using Starling.Common.Encoding;
 using Starling.Dom;
 using Starling.Spec;
 
@@ -26,7 +25,7 @@ public sealed class ParserIsValueTests
     public void The_xml_frame_parser_sets_the_is_value_from_the_is_attribute()
     {
         var document = FrameDocumentParser.Parse(
-            new DecodedHtml("""<html xmlns="http://www.w3.org/1999/xhtml"><body><button is="x-button" id="b">b</button></body></html>""", "UTF-8"),
+            """<html xmlns="http://www.w3.org/1999/xhtml"><body><button is="x-button" id="b">b</button></body></html>"""u8,
             "application/xhtml+xml", SandboxingFlagSet.None);
 
         Element(document, "b").IsValue.Should().Be("x-button");

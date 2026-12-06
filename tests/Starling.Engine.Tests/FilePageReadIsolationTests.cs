@@ -91,7 +91,7 @@ public sealed class FilePageReadIsolationTests
         });
         """, "error:2", DisplayName = "EventSource")]
     [DataRow("secret.ttf", "return new FontFace('Probe', 'url(' + u + ')').load().then(function () { return 'loaded'; }, function (e) { return e.name; });", "NetworkError", DisplayName = "FontFace")]
-    [DataRow("secret.txt", "return Promise.resolve(String(navigator.sendBeacon(u, 'x')));", "false", DisplayName = "sendBeacon")]
+    [DataRow("secret.txt", "try { return Promise.resolve(String(navigator.sendBeacon(u, 'x'))); } catch (e) { return Promise.resolve(e.name); }", "TypeError", DisplayName = "sendBeacon")]
     [Spec("fetch", SchemeFetch, "4.3")]
     public async Task A_file_page_learns_the_same_from_an_existing_and_a_missing_sibling(string existing, string probe, string expected)
     {
