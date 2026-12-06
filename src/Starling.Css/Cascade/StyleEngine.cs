@@ -1911,9 +1911,9 @@ public sealed class StyleEngine
             values[(int)property] = value;
         }
 
-        var (rootFontPx, lengthContext) = ResolveLengths(values, parentStyle, element);
+        var (rootFontPx, rootLineHeightPx, lengthContext) = ResolveLengths(values, parentStyle, element);
 
-        var style = new ComputedStyle(values, customProperties) { RootFontSizePx = rootFontPx, LengthContext = lengthContext };
+        var style = new ComputedStyle(values, customProperties) { RootFontSizePx = rootFontPx, RootLineHeightPx = rootLineHeightPx, LengthContext = lengthContext };
         if (t_containerRead is { } read)
         {
             t_containerRead = null;
@@ -1932,10 +1932,10 @@ public sealed class StyleEngine
     /// <see cref="CssCalc"/> trees to literals where possible. Percentages are
     /// left symbolic — they resolve at layout time against the containing block.
     /// </summary>
-    /// <returns>The px value <c>rem</c> resolves to in this element's
-    /// descendants, which is the root element's computed font size, and the
-    /// context that resolved this element's lengths.</returns>
-    private (double RootFontPx, CssResolutionContext Context) ResolveLengths(
+    /// <returns>The px values <c>rem</c> and <c>rlh</c> resolve to in this
+    /// element's descendants, which are the root element's computed font size
+    /// and line height, and the context that resolved this element's lengths.</returns>
+    private (double RootFontPx, double RootLineHeightPx, CssResolutionContext Context) ResolveLengths(
         CssValue[] values,
         ComputedStyle? parentStyle,
         Element element)
@@ -1947,6 +1947,11 @@ public sealed class StyleEngine
         // font size; everywhere else it uses the root's computed font size.
         var inheritedRootFontPx = parentStyle?.RootFontSizePx ?? 16d;
 
+        // lh in font-size and line-height refers to the parent's line height,
+        // and rlh in the root element to the initial one.
+        var parentLineHeightPx = parentStyle?.LengthContext.LineHeightPx ?? CssResolutionContext.Default.LineHeightPx;
+        var inheritedRootLineHeightPx = parentStyle?.RootLineHeightPx ?? CssResolutionContext.Default.RootLineHeightPx;
+
         var recordRead = ContainerSizeReads is not null;
         var container = ResolveContainerSize(element);
         var fontSize = values[(int)PropertyId.FontSize];
@@ -1956,11 +1961,11 @@ public sealed class StyleEngine
             recordRead = false;
         }
 
-        var fontPx = ResolveFontSizeValue(fontSize, parentFontPx, inheritedRootFontPx, container);
+        var fontPx = ResolveFontSizeValue(fontSize, parentFontPx, inheritedRootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, container);
         values[(int)PropertyId.FontSize] = new CssLength(fontPx, CssLengthUnit.Px);
 
         var rootFontPx = parentStyle is null ? fontPx : inheritedRootFontPx;
-        var ctx = BuildResolutionContext(fontPx, rootFontPx, values, container);
+        var (ctx, lineHeightCtx) = BuildResolutionContext(fontPx, rootFontPx, parentLineHeightPx, inheritedRootLineHeightPx, values, container);
 
         foreach (var property in PropertyRegistry.All)
         {
@@ -1975,11 +1980,11 @@ public sealed class StyleEngine
                 recordRead = false;
             }
 
-            values[(int)property] = CssCalcResolver.Resolve(values[(int)property], ctx);
+            values[(int)property] = CssCalcResolver.Resolve(values[(int)property], property == PropertyId.LineHeight ? lineHeightCtx : ctx);
         }
 
         ComputeTransforms(values);
-        return (rootFontPx, ctx);
+        return (rootFontPx, parentStyle is null ? ctx.LineHeightPx : inheritedRootLineHeightPx, ctx);
     }
 
     private static readonly PropertyId[] TransformListProperties =
@@ -2000,18 +2005,24 @@ public sealed class StyleEngine
         }
     }
 
-    private CssResolutionContext BuildResolutionContext(double fontPx, double rootFontPx, CssValue[] values, (double Width, double Height) container)
+    /// <summary>
+    /// The context for the element's lengths, whose <c>lh</c> is the
+    /// element's own line height, and the context for <c>line-height</c>
+    /// itself, whose <c>lh</c> is the parent's.
+    /// </summary>
+    private (CssResolutionContext Lengths, CssResolutionContext LineHeight) BuildResolutionContext(
+        double fontPx, double rootFontPx, double parentLineHeightPx, double rootLineHeightPx, CssValue[] values, (double Width, double Height) container)
     {
         var family = ExtractFontFamily(values);
         var style = ExtractFontStyle(values);
         var weight = ExtractFontWeight(values);
         var metrics = FontMetrics.Resolve(family, fontPx, style, weight, ExtractOpticalSize(values, fontPx));
-        return CssResolutionContext.Default with
+        var lineHeightCtx = CssResolutionContext.Default with
         {
             FontSizePx = fontPx,
             RootFontSizePx = rootFontPx,
-            LineHeightPx = fontPx * 1.2,
-            RootLineHeightPx = 16d * 1.2,
+            LineHeightPx = parentLineHeightPx,
+            RootLineHeightPx = rootLineHeightPx,
             XHeightPx = metrics.XHeightPx,
             CapHeightPx = metrics.CapHeightPx,
             ZeroAdvancePx = metrics.ZeroAdvancePx,
@@ -2026,6 +2037,26 @@ public sealed class StyleEngine
             DynamicViewportHeightPx = _mediaContext.ViewportHeightPx,
             ContainerWidthPx = container.Width,
             ContainerHeightPx = container.Height,
+        };
+
+        var lineHeightPx = LineHeightPx(values[(int)PropertyId.LineHeight], fontPx, metrics.NormalLineHeightPx, lineHeightCtx);
+        return (lineHeightCtx with { LineHeightPx = lineHeightPx }, lineHeightCtx);
+    }
+
+    /// <summary>
+    /// CSS Inline 3 §4.2: the line height in px that <c>lh</c> names. A
+    /// number or percentage scales the font size, and <c>normal</c> uses the
+    /// font's metrics as layout does.
+    /// </summary>
+    private static double LineHeightPx(CssValue? lineHeight, double fontPx, double normalPx, CssResolutionContext ctx)
+    {
+        var resolved = lineHeight is null or CssKeyword ? lineHeight : CssCalcResolver.Resolve(lineHeight, ctx with { PercentageBasisPx = fontPx });
+        return resolved switch
+        {
+            CssLength { Unit: CssLengthUnit.Px } length => length.Value,
+            CssNumber number => number.Value * fontPx,
+            CssPercentage percentage => percentage.Value / 100 * fontPx,
+            _ => normalPx,
         };
     }
 
@@ -2164,14 +2195,14 @@ public sealed class StyleEngine
 
     // CSS Containment 3 §5.1: cq* units in font-size resolve against the
     // element's query container, like every other property.
-    private double ResolveFontSizeValue(CssValue value, double parentFontPx, double rootFontPx, (double Width, double Height) container)
+    private double ResolveFontSizeValue(CssValue value, double parentFontPx, double rootFontPx, double parentLineHeightPx, double rootLineHeightPx, (double Width, double Height) container)
     {
         var ctx = CssResolutionContext.Default with
         {
             FontSizePx = parentFontPx,
             RootFontSizePx = rootFontPx,
-            LineHeightPx = parentFontPx * 1.2,
-            RootLineHeightPx = 16d * 1.2,
+            LineHeightPx = parentLineHeightPx,
+            RootLineHeightPx = rootLineHeightPx,
             XHeightPx = parentFontPx * 0.5,
             CapHeightPx = parentFontPx * 0.7,
             ZeroAdvancePx = parentFontPx * 0.5,
