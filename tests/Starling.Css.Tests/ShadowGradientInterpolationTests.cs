@@ -208,8 +208,8 @@ public sealed class ShadowGradientInterpolationTests
             Repeating: false,
             Stops:
             [
-                new CssColorStop(c0, new CssGradientStopPosition(pos0, IsPercent: true)),
-                new CssColorStop(c1, new CssGradientStopPosition(pos1, IsPercent: true)),
+                new CssColorStop(c0, CssGradientStopPosition.Percent(pos0)),
+                new CssColorStop(c1, CssGradientStopPosition.Percent(pos1)),
             ],
             Line: CssGradientLine.FromAngle(angle));
 
@@ -224,8 +224,8 @@ public sealed class ShadowGradientInterpolationTests
         mid.Kind.Should().Be(CssGradientKind.Linear);
         mid.Line!.AngleDegrees.Should().BeApproximately(45, 1e-9);
         mid.Stops.Should().HaveCount(2);
-        mid.Stops[0].Position!.Value.Value.Should().BeApproximately(10, 1e-9);
-        mid.Stops[1].Position!.Value.Value.Should().BeApproximately(90, 1e-9);
+        mid.Stops[0].Position!.Value.Offset.Percent.Should().BeApproximately(10, 1e-9);
+        mid.Stops[1].Position!.Value.Offset.Percent.Should().BeApproximately(90, 1e-9);
         mid.Stops[0].Color.R.Should().BeInRange(126, 130);
         mid.Stops[0].Color.B.Should().BeInRange(126, 130);
     }
@@ -236,8 +236,8 @@ public sealed class ShadowGradientInterpolationTests
         var fromRadial = new CssGradient(
             CssGradientKind.Radial, false,
             [
-                new CssColorStop(new CssColor(255, 255, 255, 255), new CssGradientStopPosition(0, true)),
-                new CssColorStop(new CssColor(0, 0, 0, 255), new CssGradientStopPosition(100, true)),
+                new CssColorStop(new CssColor(255, 255, 255, 255), CssGradientStopPosition.Percent(0)),
+                new CssColorStop(new CssColor(0, 0, 0, 255), CssGradientStopPosition.Percent(100)),
             ],
             Position: Percentages(0, 0));
         var toRadial = fromRadial with { Position = Percentages(100, 50) };
@@ -284,8 +284,8 @@ public sealed class ShadowGradientInterpolationTests
     {
         var stops = new[]
         {
-            new CssColorStop(new CssColor(255, 0, 0, 255), new CssGradientStopPosition(0, true)),
-            new CssColorStop(new CssColor(0, 0, 255, 255), new CssGradientStopPosition(100, true)),
+            new CssColorStop(new CssColor(255, 0, 0, 255), CssGradientStopPosition.Percent(0)),
+            new CssColorStop(new CssColor(0, 0, 255, 255), CssGradientStopPosition.Percent(100)),
         };
         var from = new CssGradient(CssGradientKind.Conic, false, stops, CssGradientLine.FromAngle(0));
         var to = new CssGradient(CssGradientKind.Conic, false, stops, CssGradientLine.FromAngle(180));
@@ -303,9 +303,9 @@ public sealed class ShadowGradientInterpolationTests
         var to = new CssGradient(
             CssGradientKind.Linear, false,
             [
-                new CssColorStop(new CssColor(255, 0, 0, 255), new CssGradientStopPosition(0, true)),
-                new CssColorStop(new CssColor(0, 255, 0, 255), new CssGradientStopPosition(50, true)),
-                new CssColorStop(new CssColor(0, 0, 255, 255), new CssGradientStopPosition(100, true)),
+                new CssColorStop(new CssColor(255, 0, 0, 255), CssGradientStopPosition.Percent(0)),
+                new CssColorStop(new CssColor(0, 255, 0, 255), CssGradientStopPosition.Percent(50)),
+                new CssColorStop(new CssColor(0, 0, 255, 255), CssGradientStopPosition.Percent(100)),
             ],
             Line: CssGradientLine.FromAngle(0));
 
@@ -318,8 +318,8 @@ public sealed class ShadowGradientInterpolationTests
     {
         var stops = new[]
         {
-            new CssColorStop(new CssColor(255, 0, 0, 255), new CssGradientStopPosition(0, true)),
-            new CssColorStop(new CssColor(0, 0, 255, 255), new CssGradientStopPosition(100, true)),
+            new CssColorStop(new CssColor(255, 0, 0, 255), CssGradientStopPosition.Percent(0)),
+            new CssColorStop(new CssColor(0, 0, 255, 255), CssGradientStopPosition.Percent(100)),
         };
         var linear = new CssGradient(CssGradientKind.Linear, false, stops, CssGradientLine.FromAngle(0));
         var radial = new CssGradient(CssGradientKind.Radial, false, stops);
