@@ -1,26 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-using Starling.Common.Encoding;
 using Starling.Dom;
 
 namespace Starling.Html;
 
 public static class FrameDocumentParser
 {
-    /// <summary>Decodes and parses a frame's document, restricted by <paramref name="sandboxingFlags"/>.
-    /// XML uses the XML encoding rules and HTML the HTML ones. A document whose sandbox blocks script
-    /// parses <c>noscript</c> as markup.</summary>
-    public static Document Parse(ReadOnlySpan<byte> bytes, string contentType, SandboxingFlagSet sandboxingFlags)
-    {
-        var isXml = contentType.Contains("xml", StringComparison.OrdinalIgnoreCase);
-        var body = isXml ? HtmlEncodingSniffer.DecodeXml(contentType, bytes) : HtmlEncodingSniffer.Decode(contentType, bytes);
-        var document = isXml
-            ? ParseXml(body.Text)
-            : HtmlParser.ParseNavigatedDocument(body.Text, scriptingEnabled: !sandboxingFlags.Has(SandboxingFlag.Scripts));
-        document.ApplySandboxingFlags(sandboxingFlags);
-        document.CharacterSet = body.EncodingName;
-        return document;
-    }
-
     /// <summary>Parses the value of an iframe's <c>srcdoc</c> attribute as its document,
     /// restricted by <paramref name="sandboxingFlags"/>.</summary>
     public static Document ParseIframeSrcdoc(string srcdoc, SandboxingFlagSet sandboxingFlags)

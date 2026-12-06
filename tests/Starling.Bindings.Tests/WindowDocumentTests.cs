@@ -696,6 +696,32 @@ public sealed class WindowDocumentTests
         Eval(runtime, "result = navigator.vendor;").AsString.Should().Be(expected);
     }
 
+    // Expected values are what Chrome, Safari and Firefox report for each user agent string.
+    [SpecFact]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-platform", "8.9.1.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-appversion", "8.9.1.1")]
+    [Spec("html", "https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-oscpu", "8.9.1.1")]
+    [DataRow(Net.StarlingHttpClientOptions.DefaultUserAgent,
+        "MacIntel|5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36|Google Inc.|-")]
+    [DataRow("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+        "Win32|5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36|Google Inc.|-")]
+    [DataRow("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+        "Linux x86_64|5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36|Google Inc.|-")]
+    [DataRow("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+        "MacIntel|5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15|Apple Computer, Inc.|-")]
+    [DataRow("Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:140.0) Gecko/20100101 Firefox/140.0", "MacIntel|5.0 (Macintosh)||Intel Mac OS X 10.15")]
+    [DataRow("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0", "Win32|5.0 (Windows)||Windows NT 10.0; Win64; x64")]
+    [DataRow("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "Linux x86_64|5.0 (X11)||Linux x86_64")]
+    public void Navigator_platform_fields_agree_with_the_user_agent_string(string userAgent, string expected)
+    {
+        var runtime = new JsRuntime();
+        WindowBinding.Install(runtime, BuildDocument(), Js.Hosting.WindowState.Create("about:blank"),
+            new WindowInstallOptions(UserAgent: userAgent));
+        Eval(runtime, """
+            result = [navigator.platform, navigator.appVersion, navigator.vendor, 'oscpu' in navigator ? navigator.oscpu : '-'].join('|');
+            """).AsString.Should().Be(expected);
+    }
+
     [SpecFact]
     [Spec("html", "https://html.spec.whatwg.org/multipage/webappapis.html#dom-origin", "8.1.3.2")]
     [DataRow("https://www.Example.com/path?q=1#frag", "https://www.example.com", true)]
