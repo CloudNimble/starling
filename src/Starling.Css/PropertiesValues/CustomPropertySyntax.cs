@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 using System.Collections.Frozen;
+using System.Globalization;
+using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Tokenizer;
 using Starling.Css.Values;
@@ -143,6 +145,32 @@ internal sealed class CustomPropertySyntax
         return false;
     }
 
+    /// <summary>
+    /// The computed value of <paramref name="value"/>, which matches the syntax
+    /// (§2.4): lengths absolute through <paramref name="context"/>, angles,
+    /// times and resolutions in their canonical units, colors resolved, calc()
+    /// simplified, and each list item computed. A value of the universal syntax
+    /// computes to itself.
+    /// </summary>
+    public IReadOnlyList<CssComponentValue> Compute(IReadOnlyList<CssComponentValue> value, CssResolutionContext context)
+    {
+        foreach (var alternative in _alternatives)
+        {
+            if (alternative.Matches(value))
+            {
+                var text = alternative.Compute(value, context);
+                return new SourcedComponentValues(new CssParser(text).ParseComponentValueList(), text);
+            }
+        }
+
+        return value;
+    }
+
+    private static string Format(double value)
+        => Math.Round(value, 6).ToString(CultureInfo.InvariantCulture);
+
+    private static string AsSpecified(CssComponentValue item) => ComputedStyle.SerializeCustomProperty([item]);
+
     private static bool IsIdent(string text)
     {
         var tokens = new CssParser(text).ParseComponentValueList();
@@ -232,6 +260,22 @@ internal sealed class CustomPropertySyntax
         protected virtual bool MatchesWhole(List<CssComponentValue> items) => items.Count == 1 && MatchesOne(items[0]);
 
         protected abstract bool MatchesOne(CssComponentValue item);
+
+        public string Compute(IReadOnlyList<CssComponentValue> value, CssResolutionContext context)
+        {
+            var computed = new List<string>(value.Count);
+            foreach (var item in value)
+            {
+                if (item is not CssTokenValue { Token.Type: CssTokenType.Whitespace or CssTokenType.Comma })
+                {
+                    computed.Add(ComputeOne(item, context));
+                }
+            }
+
+            return string.Join(multiplier == Multiplier.CommaSeparated ? ", " : " ", computed);
+        }
+
+        protected abstract string ComputeOne(CssComponentValue item, CssResolutionContext context);
     }
 
     private sealed class IdentComponent(string ident, Multiplier multiplier) : Component(multiplier)
@@ -240,6 +284,8 @@ internal sealed class CustomPropertySyntax
         protected override bool MatchesOne(CssComponentValue item)
             => item is CssTokenValue { Token: { Type: CssTokenType.Ident } token }
                 && string.Equals(token.Value, ident, StringComparison.Ordinal);
+
+        protected override string ComputeOne(CssComponentValue item, CssResolutionContext context) => ident;
     }
 
     private sealed class DataTypeComponent(DataType type, Multiplier multiplier) : Component(multiplier)
@@ -250,6 +296,54 @@ internal sealed class CustomPropertySyntax
                 : base.MatchesWhole(items);
 
         protected override bool MatchesOne(CssComponentValue item) => IsType(type, item);
+
+        protected override string ComputeOne(CssComponentValue item, CssResolutionContext context)
+        {
+            if (type is DataType.CustomIdent or DataType.String or DataType.Url or DataType.Image)
+            {
+                return AsSpecified(item);
+            }
+
+            if (type == DataType.Integer && item is CssTokenValue { Token: { Type: CssTokenType.Number, IsInteger: true } integer })
+            {
+                return Format(integer.Number);
+            }
+
+            var resolved = CssCalcResolver.Resolve(CssValueParser.Parse([item]), context);
+            return (type, resolved) switch
+            {
+                (DataType.Length or DataType.LengthPercentage, CssLength length) => Format(Px(length, context)) + "px",
+                (DataType.Length or DataType.LengthPercentage, CssNumber { Value: 0 }) => "0px",
+                (DataType.Integer, CssNumber number) => Format(Math.Round(number.Value, MidpointRounding.AwayFromZero)),
+                (DataType.Number, CssNumber number) => Format(number.Value),
+                (DataType.Percentage or DataType.LengthPercentage, CssPercentage percentage) => Format(percentage.Value) + "%",
+                (DataType.Angle, CssAngle angle) => Format(angle.InDegrees) + "deg",
+                (DataType.Time, CssTime time) => Format(time.InSeconds) + "s",
+                (DataType.Resolution, CssResolution resolution) => Format(resolution.InDppx) + "dppx",
+                (DataType.Color, CssColor color) => color.ToString(),
+                (DataType.Color, CssKeyword { Name: "currentcolor" }) => "currentcolor",
+                (DataType.TransformFunction or DataType.TransformList, CssFunctionValue function) => TransformFunction(item, function, context),
+                _ => AsSpecified(item),
+            };
+        }
+
+        private static double Px(CssLength length, CssResolutionContext context)
+            => length.Unit.IsAbsolute() ? length.Unit.AbsoluteToPx(length.Value) : length.Value;
+
+        // The function keeps its authored name; its lengths become absolute.
+        private static string TransformFunction(CssComponentValue item, CssFunctionValue function, CssResolutionContext context)
+        {
+            var name = item is CssFunction authored ? authored.Name : function.Name;
+            var arguments = function.Arguments.Select(argument => argument switch
+            {
+                CssLength length => Format(Px(length, context)) + "px",
+                CssNumber number => Format(number.Value),
+                CssPercentage percentage => Format(percentage.Value) + "%",
+                CssAngle angle => Format(angle.InDegrees) + "deg",
+                _ => ComputedStyle.ToCssText(argument),
+            });
+            return $"{name}({string.Join(", ", arguments)})";
+        }
 
         private static bool IsType(DataType type, CssComponentValue item)
         {
