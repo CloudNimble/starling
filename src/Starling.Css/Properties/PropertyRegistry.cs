@@ -37,6 +37,8 @@ public static class PropertyRegistry
         PropertyId.FontVariationSettings,
         PropertyId.FontFeatureSettings,
         PropertyId.FontOpticalSizing,
+        PropertyId.FontSynthesisWeight,
+        PropertyId.FontSynthesisStyle,
         PropertyId.FontWeight,
         PropertyId.LineHeight,
         PropertyId.TextAlign,
@@ -321,6 +323,7 @@ public static class PropertyRegistry
             PropertyId.FontStyle => new CssKeyword("normal"),
             PropertyId.FontVariationSettings => new CssKeyword("normal"),
             PropertyId.FontOpticalSizing => new CssKeyword("auto"),
+            PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle => new CssKeyword("auto"),
             // CSS Fonts 4 §6.11 (font-feature-settings) / §9.5 (size-adjust).
             PropertyId.FontFeatureSettings => new CssKeyword("normal"),
             PropertyId.SizeAdjust => new CssPercentage(100),
@@ -859,6 +862,17 @@ public static class PropertyRegistry
 
                 break;
 
+            // CSS Fonts 4 §2.8: none | [ weight || style || small-caps || position ].
+            // Starling has no small-caps or position synthesis to switch.
+            case "font-synthesis":
+                if (ParseFontSynthesis(values) is var (weight, style))
+                {
+                    yield return new PropertyDeclaration(PropertyId.FontSynthesisWeight, new CssKeyword(weight ? "auto" : "none"), important);
+                    yield return new PropertyDeclaration(PropertyId.FontSynthesisStyle, new CssKeyword(style ? "auto" : "none"), important);
+                }
+
+                break;
+
             // ---- Gap shorthands ----
             case "gap":
                 yield return new PropertyDeclaration(PropertyId.RowGap, values[0], important);
@@ -1326,6 +1340,8 @@ public static class PropertyRegistry
             PropertyId.BoxDecorationBreak => value is CssKeyword { Name: "slice" or "clone" },
             // CSS Fonts 4 §7.9: auto | none.
             PropertyId.FontOpticalSizing => value is CssKeyword { Name: "auto" or "none" },
+            // CSS Fonts 4 §2.8: auto | none.
+            PropertyId.FontSynthesisWeight or PropertyId.FontSynthesisStyle => value is CssKeyword { Name: "auto" or "none" },
             // CSS Overscroll Behavior 1 §2: auto | contain | none.
             PropertyId.OverscrollBehaviorX or PropertyId.OverscrollBehaviorY
                 => value is CssKeyword { Name: "auto" or "contain" or "none" },
@@ -2509,6 +2525,7 @@ public static class PropertyRegistry
         ["mask"] = [PropertyId.MaskImage, PropertyId.MaskMode, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat, PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskComposite],
         // CSS Masking 1: -webkit-mask is an alias for mask.
         ["-webkit-mask"] = [PropertyId.MaskImage, PropertyId.MaskMode, PropertyId.MaskPosition, PropertyId.MaskSize, PropertyId.MaskRepeat, PropertyId.MaskOrigin, PropertyId.MaskClip, PropertyId.MaskComposite],
+        ["font-synthesis"] = [PropertyId.FontSynthesisWeight, PropertyId.FontSynthesisStyle],
         ["font"] = [PropertyId.FontStyle, PropertyId.FontWeight, PropertyId.FontStretch, PropertyId.FontSize, PropertyId.LineHeight, PropertyId.FontFamily],
         ["scroll-timeline"] = [PropertyId.ScrollTimelineName, PropertyId.ScrollTimelineAxis],
         ["view-timeline"] = [PropertyId.ViewTimelineName, PropertyId.ViewTimelineAxis],
@@ -2544,6 +2561,25 @@ public static class PropertyRegistry
 
     private static bool IsBorderStyle(CssValue value)
         => value is CssKeyword { Name: "none" or "hidden" or "dotted" or "dashed" or "solid" or "double" or "groove" or "ridge" or "inset" or "outset" };
+
+    private static (bool Weight, bool Style)? ParseFontSynthesis(IReadOnlyList<CssValue> values)
+    {
+        if (values is [CssKeyword { Name: "none" }])
+        {
+            return (false, false);
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in values)
+        {
+            if (value is not CssKeyword { Name: "weight" or "style" or "small-caps" or "position" } keyword || !seen.Add(keyword.Name))
+            {
+                return null;
+            }
+        }
+
+        return seen.Count == 0 ? null : (seen.Contains("weight"), seen.Contains("style"));
+    }
 
     private static string ToCssName(PropertyId id)
     {

@@ -18,6 +18,8 @@ internal static class ImageSharpFontLookup
     // the selector's cache, so the entry lives as long as the font is used.
     private static readonly ConditionalWeakTable<Font, IFontFallbackResolver> s_fallbacks = new();
 
+    private static readonly ConditionalWeakTable<Font, StrongBox<float>> s_syntheticBold = new();
+
     /// <summary>
     /// Options for a run drawn with its alphabetic baseline at the origin.
     /// The default origin is the top of a line box one em tall, which puts
@@ -31,7 +33,15 @@ internal static class ImageSharpFontLookup
         {
             TextBaseline = TextBaseline.Alphabetic,
             FontFallbackResolver = FallbackFor(font),
+            Tracking = SyntheticBoldTracking(font),
         };
+
+    /// <summary>The extra advance per glyph, in em, that synthetic bold adds
+    /// to <paramref name="font"/>; zero when the font is not emboldened.</summary>
+    public static float SyntheticBoldTracking(Font font) =>
+        s_syntheticBold.TryGetValue(font, out var tracking) ? tracking.Value : 0f;
+
+    internal static void SetSyntheticBoldTracking(Font font, float em) => s_syntheticBold.AddOrUpdate(font, new StrongBox<float>(em));
 
     /// <summary>The fallback for code points <paramref name="font"/> lacks.</summary>
     public static IFontFallbackResolver? FallbackFor(Font font) =>

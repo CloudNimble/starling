@@ -186,7 +186,7 @@ public sealed class ImageSharpCanvasRasterizer : ICanvasRasterizer
         FontFallbackResolver = ImageSharpFontLookup.FallbackFor(font),
         TextDirection = options.RightToLeft ? TextDirection.RightToLeft : TextDirection.LeftToRight,
         KerningMode = options.Kerning ? KerningMode.Standard : KerningMode.None,
-        Tracking = requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0,
+        Tracking = (requested.SizePx > 0 ? (float)(options.LetterSpacing / requested.SizePx) : 0) + ImageSharpFontLookup.SyntheticBoldTracking(font),
     };
 
     // The font at its outline size, and the factor from that size to the requested one.

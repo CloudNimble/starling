@@ -114,6 +114,64 @@ public sealed class FontWeightMatchingTests
         Measure("650 100px Probe").Should().BeApproximately(Advance(700, "0000", 100), 0.5);
     }
 
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-synthesis-weight")]
+    public void Synthetic_bold_widens_each_advance_by_the_stroke_it_adds()
+    {
+        using var registry = Register(400);
+        var document = HtmlParser.Parse("""
+            <body style="margin:0; font-family: Probe; font-size: 93px">
+              <span id="synthetic" style="display: inline-block; font-weight: 700">HHHHHHHHHH</span><br>
+              <span id="none" style="display: inline-block; font-weight: 700; font-synthesis: none">HHHHHHHHHH</span>
+            </body>
+            """);
+
+        var root = new Painter().LayoutDocument(document, new LayoutSize(3000, 600), webFonts: registry);
+
+        // The emboldening stroke is 1/31 em, so each glyph grows by 3px at 93px.
+        Find(root, "synthetic").Frame.Width.Should().BeApproximately(Advance(400, "HHHHHHHHHH", 93) + 30, 0.5);
+        Find(root, "none").Frame.Width.Should().BeApproximately(Advance(400, "HHHHHHHHHH", 93), 0.5);
+    }
+
+    [SpecFact]
+    [Spec("css-fonts-4", "https://drafts.csswg.org/css-fonts-4/", "#font-synthesis")]
+    public void Font_synthesis_none_paints_the_face_without_synthetic_bold_or_slant()
+    {
+        using var registry = Register(400);
+        string Page(string style) => $"""
+            <body style="margin:0; background: #fff; color: #000; font-family: Probe; font-size: 80px; line-height: 100px">
+              <div style="{style}">lllHlll</div>
+            </body>
+            """;
+
+        using var plain = new Painter().RenderDocument(HtmlParser.Parse(Page("")), new LayoutSize(600, 100), webFonts: registry);
+        using var declined = new Painter().RenderDocument(
+            HtmlParser.Parse(Page("font-weight: 700; font-style: italic; font-synthesis: none")), new LayoutSize(600, 100), webFonts: registry);
+        using var styleOnly = new Painter().RenderDocument(
+            HtmlParser.Parse(Page("font-weight: 700; font-style: italic; font-synthesis: style")), new LayoutSize(600, 100), webFonts: registry);
+        using var slanted = new Painter().RenderDocument(HtmlParser.Parse(Page("font-style: italic")), new LayoutSize(600, 100), webFonts: registry);
+
+        Differ(declined, plain).Should().BeFalse("font-synthesis: none draws the regular upright face");
+        Differ(styleOnly, slanted).Should().BeFalse("font-synthesis: style allows the slant but not the bold");
+        Differ(slanted, plain).Should().BeTrue();
+    }
+
+    private static bool Differ(RenderedBitmap a, RenderedBitmap b)
+    {
+        for (var y = 0; y < a.Height; y++)
+        {
+            for (var x = 0; x < a.Width; x++)
+            {
+                if (a.GetPixel(x, y) != b.GetPixel(x, y))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static void AddFace(FontFaceRegistry registry, int file, FontFaceTraits traits) =>
         registry.TryAdd(new WebFontFace("Probe", DeclaredFontFaceTraits.Of(traits), UnicodeRange: null, FontDisplay.Auto), File.ReadAllBytes(FixturePath(file)))
             .Should().BeTrue();

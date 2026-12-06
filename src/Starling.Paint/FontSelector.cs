@@ -18,6 +18,10 @@ namespace Starling.Paint;
 /// </summary>
 internal sealed class FontSelector
 {
+    // The outline strength SixLabors.Fonts gives synthetic bold: one 31st of
+    // the em (FontGlyphMetrics.SyntheticBoldEmScale, which is internal).
+    private const float SyntheticBoldStrokeEm = 1f / 31f;
+
     // Canvas text can ask for any size; the cache starts again past this.
     private const int MaxCachedFonts = 4096;
 
@@ -212,12 +216,13 @@ internal sealed class FontSelector
         face.TryGetFamily(out var family, out var ownStyle);
         var selection = spec.Selection;
         var style = ownStyle;
-        if (FontMatcher.NeedsSyntheticBold(face.Traits, selection))
+        var syntheticBold = spec.Synthesis.HasFlag(FontSynthesis.Weight) && FontMatcher.NeedsSyntheticBold(face.Traits, selection);
+        if (syntheticBold)
         {
             style |= FontStyle.Bold;
         }
 
-        if (FontMatcher.NeedsSyntheticOblique(face.Traits, selection))
+        if (spec.Synthesis.HasFlag(FontSynthesis.Style) && FontMatcher.NeedsSyntheticOblique(face.Traits, selection))
         {
             style |= FontStyle.Italic;
         }
@@ -227,6 +232,13 @@ internal sealed class FontSelector
         var font = family.CreateFont(size, style);
         if (!font.FontMetrics.TryGetVariationAxes(out var axes) || axes.Length == 0)
         {
+            if (syntheticBold)
+            {
+                // The emboldening stroke widens each glyph; the advance grows
+                // with it, so layout leaves room for the ink paint draws.
+                ImageSharpFontLookup.SetSyntheticBoldTracking(font, SyntheticBoldStrokeEm);
+            }
+
             return font;
         }
 

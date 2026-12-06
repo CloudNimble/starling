@@ -35,7 +35,8 @@ Layout, paint, canvas text and `document.fonts` pick faces with one CSS Fonts 4 
 - Each `@font-face` rule is one face, with its own weight, stretch and style ranges, `unicode-range` and `font-display`. Five rules for one family at five weights are five faces.
 - Installed families are matched on the weight, width and slope that each face's OS/2, `head` and `fvar` tables declare. A request for weight 300 gets Helvetica Neue Light, not Regular.
 - The first available font is the first matched face whose `unicode-range` holds the space. A code point that face lacks comes from the later faces in the family list, then from an installed font that has it.
-- A request of 600 or heavier draws a face lighter than 600 with synthetic bold. Italic or oblique text with only upright faces gets a synthetic slant. Starling does not parse `font-synthesis`.
+- A request of 600 or heavier draws a face lighter than 600 with synthetic bold. Italic or oblique text with only upright faces gets a synthetic slant. `font-synthesis` turns either off.
+- Synthetic bold adds 1/31 em to each glyph's advance, in layout and in paint. Starling does not synthesize small caps.
 - The engine downloads only the faces that the page's text matches. It finds them with a cascade over the loaded style sheets, before layout. Faces for text that script adds load after layout asks for them. A face that nothing matched stays `unloaded` in `document.fonts`.
 - The engine waits for every needed face before it draws, whatever `font-display` says.
 

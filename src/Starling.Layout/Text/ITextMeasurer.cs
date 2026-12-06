@@ -16,12 +16,24 @@ namespace Starling.Layout.Text;
 /// </summary>
 public readonly record struct FontVariation(string Tag, float Value);
 
+/// <summary>The faux styles <c>font-synthesis</c> allows when the matched
+/// face lacks the requested weight or slope (CSS Fonts 4 §2.8).</summary>
+[Flags]
+public enum FontSynthesis
+{
+    None = 0,
+    Weight = 1,
+    Style = 2,
+    WeightAndStyle = Weight | Style,
+}
+
 /// <summary>
 /// One font request: a prioritised family list, the requested weight,
 /// width and style (<see cref="Selection"/>), and the OpenType variation-axis
 /// settings the author set with <c>font-variation-settings</c> or
-/// <c>font-optical-sizing</c>. Layout and paint resolve a spec to a face with
-/// the same matcher, so both see the same face for a run.
+/// <c>font-optical-sizing</c>, and the faux styles <see cref="Synthesis"/>
+/// allows. Layout and paint resolve a spec to a face with the same matcher,
+/// so both see the same face for a run.
 /// <para>
 /// <see cref="Equals(FontSpec?)"/> compares families element-wise so two
 /// instances built from the same cascade compare equal (the default record
@@ -32,7 +44,8 @@ public readonly record struct FontVariation(string Tag, float Value);
 public sealed record FontSpec(
     IReadOnlyList<string> Families,
     FontSelection Selection,
-    IReadOnlyList<FontVariation> Variations)
+    IReadOnlyList<FontVariation> Variations,
+    FontSynthesis Synthesis = FontSynthesis.WeightAndStyle)
 {
     public static readonly FontSpec Default = new(["sans-serif"], FontSelection.Default, Array.Empty<FontVariation>());
 
@@ -48,7 +61,7 @@ public sealed record FontSpec(
             return true;
         }
 
-        if (Selection != other.Selection)
+        if (Selection != other.Selection || Synthesis != other.Synthesis)
         {
             return false;
         }
@@ -86,6 +99,7 @@ public sealed record FontSpec(
         // first family is hashed; Equals still compares the whole list.
         var hash = new HashCode();
         hash.Add(Selection);
+        hash.Add(Synthesis);
         hash.Add(Families.Count);
         hash.Add(Variations.Count);
         if (Families.Count > 0)
@@ -116,7 +130,23 @@ public sealed record FontSpec(
     private static readonly ConditionalWeakTable<ComputedStyle, FontSpec> s_byStyle = new();
 
     private static FontSpec Build(ComputedStyle style) =>
-        new(ExtractFamilies(style), ExtractSelection(style), ExtractVariations(style));
+        new(ExtractFamilies(style), ExtractSelection(style), ExtractVariations(style), ExtractSynthesis(style));
+
+    private static FontSynthesis ExtractSynthesis(ComputedStyle style)
+    {
+        var synthesis = FontSynthesis.None;
+        if (style.Get(PropertyId.FontSynthesisWeight) is not CssKeyword { Name: "none" })
+        {
+            synthesis |= FontSynthesis.Weight;
+        }
+
+        if (style.Get(PropertyId.FontSynthesisStyle) is not CssKeyword { Name: "none" })
+        {
+            synthesis |= FontSynthesis.Style;
+        }
+
+        return synthesis;
+    }
 
     /// <summary>The computed <c>font-weight</c>, <c>font-stretch</c> and
     /// <c>font-style</c> of <paramref name="style"/>.</summary>
