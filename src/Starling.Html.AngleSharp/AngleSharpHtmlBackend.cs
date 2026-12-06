@@ -26,6 +26,13 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
 
     /// <inheritdoc/>
     public StarlingDom.Document Parse(string html, bool scriptingEnabled)
+        => ParseDocument(html, allowDeclarativeShadowRoots: false);
+
+    /// <inheritdoc/>
+    public StarlingDom.Document ParseWithDeclarativeShadowRoots(string html, bool scriptingEnabled)
+        => ParseDocument(html, allowDeclarativeShadowRoots: true);
+
+    private static StarlingDom.Document ParseDocument(string html, bool allowDeclarativeShadowRoots)
     {
         // scriptingEnabled is intentionally ignored for tree shape: AngleSharp does
         // not run scripts by default, so the parsed tree shape is the same either
@@ -34,7 +41,7 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
         ArgumentNullException.ThrowIfNull(html);
 
         var source = new AsHtmlParser().ParseDocument(html);
-        var doc = new StarlingDom.Document { IsHtml = true };
+        var doc = new StarlingDom.Document { IsHtml = true, AllowDeclarativeShadowRoots = allowDeclarativeShadowRoots };
 
         // Locked decision 1: do NOT set Document.Mode/quirks. The copied document
         // stays at its default; nothing in CSS or layout reads compatMode here.
@@ -43,7 +50,7 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
         // and any comments that sit before or after it.
         foreach (var child in source.ChildNodes)
         {
-            var copied = CopyNode(child, doc);
+            var copied = CopyNode(child, doc, allowDeclarativeShadowRoots);
             if (copied is not null)
             {
                 doc.AppendChild(copied);
@@ -56,6 +63,15 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
     /// <inheritdoc/>
     public StarlingDom.DocumentFragment ParseFragment(string markup, StarlingDom.Element context,
         StarlingDom.Document ownerDocument)
+        => ParseFragment(markup, context, ownerDocument, allowDeclarativeShadowRoots: false);
+
+    /// <inheritdoc/>
+    public StarlingDom.DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup,
+        StarlingDom.Element context, StarlingDom.Document ownerDocument)
+        => ParseFragment(markup, context, ownerDocument, allowDeclarativeShadowRoots: true);
+
+    private static StarlingDom.DocumentFragment ParseFragment(string markup, StarlingDom.Element context,
+        StarlingDom.Document ownerDocument, bool allowDeclarativeShadowRoots)
     {
         ArgumentNullException.ThrowIfNull(markup);
         ArgumentNullException.ThrowIfNull(context);
@@ -76,7 +92,7 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
         var nodes = new AsHtmlParser().ParseFragment(markup, asContext);
         foreach (var node in nodes)
         {
-            var copied = CopyNode(node, ownerDocument);
+            var copied = CopyNode(node, ownerDocument, allowDeclarativeShadowRoots);
             if (copied is not null)
             {
                 fragment.AppendChild(copied);
@@ -86,25 +102,15 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
         return fragment;
     }
 
-    // The copy walk does not attach shadow roots, so declarative shadow root
-    // templates stay ordinary template elements.
-    /// <inheritdoc/>
-    public StarlingDom.Document ParseWithDeclarativeShadowRoots(string html) => Parse(html, scriptingEnabled: false);
-
-    /// <inheritdoc/>
-    public StarlingDom.DocumentFragment ParseFragmentWithDeclarativeShadowRoots(string markup,
-        StarlingDom.Element context, StarlingDom.Document ownerDocument)
-        => ParseFragment(markup, context, ownerDocument);
-
     // Deep-copies a single AngleSharp node (and its subtree) into a detached
     // Starling node owned by <paramref name="owner"/>. Returns null for node kinds
     // the Starling DOM does not model.
-    private static StarlingDom.Node? CopyNode(INode node, StarlingDom.Document owner)
+    private static StarlingDom.Node? CopyNode(INode node, StarlingDom.Document owner, bool allowDeclarativeShadowRoots)
     {
         switch (node.NodeType)
         {
             case NodeType.Element:
-                return CopyElement((IElement)node, owner);
+                return CopyElement((IElement)node, owner, allowDeclarativeShadowRoots);
 
             case NodeType.Text:
                 return owner.CreateTextNode(((IText)node).Data);
@@ -131,7 +137,7 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
         }
     }
 
-    private static StarlingDom.Element CopyElement(IElement source, StarlingDom.Document owner)
+    private static StarlingDom.Element CopyElement(IElement source, StarlingDom.Document owner, bool allowDeclarativeShadowRoots)
     {
         var element = CreateElement(source, owner);
         CopyAttributes(source, element);
@@ -141,21 +147,18 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
             // <template> children live in a separate content fragment, not as normal
             // children. Copy AngleSharp's template.Content into the Starling
             // template element's own Content fragment.
-            var content = ((StarlingDom.HtmlTemplateElement)element).Content;
-            foreach (var child in template.Content.ChildNodes)
-            {
-                var copied = CopyNode(child, owner);
-                if (copied is not null)
-                {
-                    content.AppendChild(copied);
-                }
-            }
+            CopyChildren(template.Content, ((StarlingDom.HtmlTemplateElement)element).Content, owner, allowDeclarativeShadowRoots);
             return element;
         }
 
         foreach (var child in source.ChildNodes)
         {
-            var copied = CopyNode(child, owner);
+            if (allowDeclarativeShadowRoots && TryAttachDeclarativeShadowRoot(child, element, owner))
+            {
+                continue;
+            }
+
+            var copied = CopyNode(child, owner, allowDeclarativeShadowRoots);
             if (copied is not null)
             {
                 element.AppendChild(copied);
@@ -164,6 +167,61 @@ public sealed class AngleSharpHtmlBackend : IHtmlParserBackend
 
         return element;
     }
+
+    private static void CopyChildren(INode source, StarlingDom.Node target, StarlingDom.Document owner, bool allowDeclarativeShadowRoots)
+    {
+        foreach (var child in source.ChildNodes)
+        {
+            var copied = CopyNode(child, owner, allowDeclarativeShadowRoots);
+            if (copied is not null)
+            {
+                target.AppendChild(copied);
+            }
+        }
+    }
+
+    // AngleSharp parses declarative shadow root templates as ordinary templates.
+    // HTML §13.2.6.4.4 gives the same contents to a shadow root on the template's
+    // parent instead, unless that parent is the html element, the parser's topmost
+    // element, or already has a shadow root, and leaves the template out of the tree.
+    private static bool TryAttachDeclarativeShadowRoot(INode child, StarlingDom.Element host, StarlingDom.Document owner)
+    {
+        if (child is not IHtmlTemplateElement template
+            || host is { LocalName: "html", Namespace: StarlingDom.Element.HtmlNamespace }
+            || host.ShadowRoot is not null
+            || ShadowRootModeOf(template) is not { } mode)
+        {
+            return false;
+        }
+
+        StarlingDom.ShadowRoot shadow;
+        try
+        {
+            shadow = host.AttachShadow(new StarlingDom.ShadowRootInit
+            {
+                Mode = mode,
+                DelegatesFocus = template.HasAttribute("shadowrootdelegatesfocus"),
+                SlotAssignment = StarlingDom.SlotAssignmentMode.Named,
+                Clonable = template.HasAttribute("shadowrootclonable"),
+                Serializable = template.HasAttribute("shadowrootserializable"),
+            });
+        }
+        catch (StarlingDom.DomException)
+        {
+            return false;
+        }
+
+        CopyChildren(template.Content, shadow, owner, allowDeclarativeShadowRoots: true);
+        return true;
+    }
+
+    private static StarlingDom.ShadowRootMode? ShadowRootModeOf(IHtmlTemplateElement template) =>
+        template.GetAttribute("shadowrootmode") switch
+        {
+            { } value when value.Equals("open", StringComparison.OrdinalIgnoreCase) => StarlingDom.ShadowRootMode.Open,
+            { } value when value.Equals("closed", StringComparison.OrdinalIgnoreCase) => StarlingDom.ShadowRootMode.Closed,
+            _ => null,
+        };
 
     private static StarlingDom.Element CreateElement(IElement source, StarlingDom.Document owner)
     {

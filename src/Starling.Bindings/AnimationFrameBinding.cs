@@ -79,13 +79,9 @@ public static class AnimationFrameBinding
                     AbstractOperations.Call(realm.ActiveVm, handler, JsValue.Undefined, args);
                 }
             }
-            catch (JsThrow ex)
+            catch (Exception ex) when (!ErrorReporting.IsHostCancellation(ex))
             {
-                ErrorReporting.Report(realm, ex.Value, ex, "Uncaught (in animation frame)");
-            }
-            catch (Exception ex)
-            {
-                realm.ConsoleSink(ConsoleLevel.Error, $"Uncaught (in animation frame) {ex.Message}");
+                ErrorReporting.ReportCallbackException(realm, ex, "Uncaught (in animation frame)");
             }
         });
     }
