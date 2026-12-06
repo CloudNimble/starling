@@ -60,8 +60,25 @@ internal sealed class FormControlState
     /// resolved to through the form's named getter.</summary>
     public Dictionary<string, Element>? PastNames { get; set; }
 
+    /// <summary>The option a select's last selectedness setting algorithm left selected, or null for none, and the
+    /// <see cref="SelectednessEpoch"/> after it ran.</summary>
+    public SelectReset? LastReset { get; set; }
+
+    // Advances whenever any option's selectedness or disabledness may change, so a select's last reset result is
+    // current only while it has not moved.
+    private static long s_selectednessEpoch;
+
+    public static long SelectednessEpoch => Volatile.Read(ref s_selectednessEpoch);
+
+    public static void AdvanceSelectednessEpoch() => Interlocked.Increment(ref s_selectednessEpoch);
+
     public void SetSelectedness(bool selected, bool dirty)
     {
+        if (Selectedness != selected)
+        {
+            AdvanceSelectednessEpoch();
+        }
+
         Selectedness = selected;
         SelectednessDirty |= dirty;
     }
@@ -69,6 +86,7 @@ internal sealed class FormControlState
     /// <summary>Returns a clean option to its selected content attribute.</summary>
     public void ResetSelectedness()
     {
+        AdvanceSelectednessEpoch();
         Selectedness = null;
         SelectednessDirty = false;
     }
@@ -77,8 +95,13 @@ internal sealed class FormControlState
     /// dirty flags carry over.</summary>
     public void CopyFrom(FormControlState source)
     {
+        AdvanceSelectednessEpoch();
         Checkedness = source.Checkedness;
         Selectedness = source.Selectedness;
         SelectednessDirty = source.SelectednessDirty;
     }
 }
+
+/// <summary>The outcome of a select's selectedness setting algorithm: the one option it left selected, or null for
+/// none, at <see cref="Epoch"/>.</summary>
+internal readonly record struct SelectReset(long Epoch, Element? Selected);

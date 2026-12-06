@@ -971,7 +971,7 @@ public abstract class Node : EventTarget
         }
 
         (OwnerDocument ?? this as Document)?.NoteChildInserted(this, child);
-        HtmlFormControls.ChildrenChanged(this);
+        HtmlFormControls.ChildrenChanged(this, child, inserted: true);
         if (child is Element { IsConnectedToDocument: true } inserted && inserted.OwnerDocument is { } dialogDocument)
         {
             HtmlDialog.Inserted(inserted, dialogDocument);
@@ -1149,7 +1149,7 @@ public abstract class Node : EventTarget
         NextSibling = null;
         parent._childNodeList?.ChildRemoved();
         (parent.OwnerDocument ?? parent as Document)?.NoteChildRemoved(parent, this);
-        HtmlFormControls.ChildrenChanged(parent);
+        HtmlFormControls.ChildrenChanged(parent, this, inserted: false);
         HtmlImageElements.ChildrenChanged(parent, this);
         if (OwnerDocument is { } popoverDocument)
         {
@@ -1270,7 +1270,7 @@ public abstract class Node : EventTarget
         var oldNext = node.NextSibling;
         node.UnlinkSiblings(oldParent);
         document?.NoteChildRemoved(oldParent, node);
-        HtmlFormControls.ChildrenChanged(oldParent);
+        HtmlFormControls.ChildrenChanged(oldParent, node, inserted: false);
         var removedAffectsLayout = !NeverRenders(node) && !NeverRenders(oldParent);
         oldParent.OnTreeMutated(affectsLayout: removedAffectsLayout);
         if (removedAffectsLayout)
@@ -1288,7 +1288,7 @@ public abstract class Node : EventTarget
         }
 
         document?.NoteChildInserted(this, node);
-        HtmlFormControls.ChildrenChanged(this);
+        HtmlFormControls.ChildrenChanged(this, node, inserted: true);
         var insertedAffectsLayout = !NeverRenders(node) && !NeverRenders(this);
         OnTreeMutated(affectsLayout: insertedAffectsLayout);
         if (insertedAffectsLayout)
