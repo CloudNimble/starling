@@ -130,8 +130,10 @@ public static class FetchBinding
                 RequestReferrer.Client => UrlParser.Parse(WindowBinding.UrlFor(realm, document)) is { IsOk: true } documentUrl ? documentUrl.Value : null,
                 _ => null,
             },
-            ReferrerPolicy = request.ReferrerPolicy,
+            // [Fetch] main fetch step 8: the empty policy means the client's policy.
+            ReferrerPolicy = request.ReferrerPolicy == ReferrerPolicy.Unset ? Js.Hosting.DocumentReferrers.PolicyOf(document) : request.ReferrerPolicy,
             Mode = request.Mode,
+            Trigger = RequestTrigger.Page,
             Credentials = request.Credentials,
             Redirect = request.Redirect,
             Cache = request.Cache,

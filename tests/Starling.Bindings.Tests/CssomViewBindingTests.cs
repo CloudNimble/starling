@@ -454,6 +454,8 @@ public sealed class CssomViewBindingTests
     /// host's do.</summary>
     private sealed class FakeScrollHost : ILayoutHost
     {
+        public GeometryVersion GeometryVersion => default;
+
         public sealed class Scroller
         {
             public double X, Y, PortW, PortH, OverW, OverH;

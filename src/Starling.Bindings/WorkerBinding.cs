@@ -282,5 +282,5 @@ internal static partial class WorkerScopeBindings
     private static readonly ConditionalWeakTable<JsObject, JsObject> Languages = [];
 
     private static partial JsValue WorkerNavigatorLanguages(JsRealm realm, WorkerNavigator self, JsObject wrapper) =>
-        JsValue.Object(Languages.GetValue(wrapper, _ => IdlMarshal.FrozenArray(realm, [JsValue.String(self.Language), JsValue.String("en")]).AsObject));
+        JsValue.Object(Languages.GetValue(wrapper, _ => IdlMarshal.FrozenArray(realm, [.. self.Languages.Select(JsValue.String)]).AsObject));
 }

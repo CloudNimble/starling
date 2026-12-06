@@ -238,6 +238,45 @@ public sealed class EngineClientRectTests
         (await session.GetStateAsync()).Title.Should().Be("host:false script:false host:true host:false script:true");
     }
 
+    [SpecFact]
+    [Spec("intersection-observer", "https://w3c.github.io/IntersectionObserver/#calculate-intersection-rect-algo", "3.2.8")]
+    public async Task Observer_clips_by_each_ancestor_scroller_up_to_an_element_root()
+    {
+        using var files = new Pages();
+        var url = files.Write("io.html", """
+            <style>body{margin:0} div{box-sizing:border-box}</style>
+            <div id=root style="overflow:hidden;width:100px;height:100px;border:5px solid;position:relative">
+              <div id=clip style="overflow:hidden;width:50px;height:50px">
+                <div id=part style="margin:40px 0 0 40px;width:40px;height:40px"></div>
+                <div id=hidden style="width:40px;height:40px"></div>
+                <div id=escape style="position:absolute;left:60px;top:60px;width:10px;height:10px"></div>
+              </div>
+            </div>
+            <script>
+            function f(n) { return Math.round(n * 100) / 100; }
+            function r(b) { return f(b.left) + ',' + f(b.top) + ',' + f(b.width) + ',' + f(b.height); }
+            var log = {};
+            var io = new IntersectionObserver(function (entries) {
+              entries.forEach(function (e) {
+                log[e.target.id] = e.isIntersecting + ' ' + f(e.intersectionRatio) + ' ' + r(e.intersectionRect);
+                log.root = r(e.rootBounds);
+              });
+              document.title = ['part', 'hidden', 'escape', 'root'].map(function (k) { return k + '=' + log[k]; }).join(' | ');
+            }, { root: document.getElementById('root') });
+            ['part', 'hidden', 'escape'].forEach(function (id) { io.observe(document.getElementById(id)); });
+            </script>
+            """);
+        await using var session = new PageSession(new RenderOptions(new ViewportSize(300, 300), 16));
+        (await session.NavigateAsync(url)).IsOk.Should().BeTrue();
+        await session.AdvanceAsync(16);
+
+        // part (45..85) is cut to clip's 5..55 box; hidden sits below clip's
+        // bottom; escape's containing block is the root, so clip does not cut
+        // it. The root bounds are root's padding box.
+        (await session.GetStateAsync()).Title.Should().Be(
+            "part=true 0.06 45,45,10,10 | hidden=false 0 0,0,0,0 | escape=true 1 65,65,10,10 | root=5,5,90,90");
+    }
+
     private static async Task<string?> TitleAfterLoadAsync(string body, int width, int height)
     {
         using var files = new Pages();

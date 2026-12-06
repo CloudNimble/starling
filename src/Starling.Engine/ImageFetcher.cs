@@ -70,6 +70,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     // Each fetched image by request mode and absolute URL, with its tainting.
     private readonly ConcurrentDictionary<string, FetchedImage> _fetched = new(StringComparer.Ordinal);
+
+    // The body of an image document's own response, which its img element would otherwise fetch again.
+    private (StarlingUrl Url, byte[] Body)? _documentResponse;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ConcurrentQueue<string> _missedCssUrls = new();
     private readonly ConcurrentDictionary<string, byte> _requestedCssUrls = new(StringComparer.Ordinal);
@@ -209,6 +212,19 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     private sealed record InlineSvgSource(int MutationVersion, int StyleSheetVersion, string Text);
 
+    // The display scale for image-set() when no live page tracks it.
+    private double _cssDeviceScale = 1;
+
+    /// <summary>
+    /// [Spec] CSS Images 4 §2.4: picks the option for the page's device scale
+    /// among those whose <c>type()</c> this host decodes.
+    /// </summary>
+    public Starling.Css.Values.BackgroundImage? SelectImageSetOption(IReadOnlyList<Starling.Css.Values.ImageSetOption> options)
+        => SelectImageSetOption(options, _live?.DeviceScale ?? _cssDeviceScale);
+
+    private static Starling.Css.Values.BackgroundImage? SelectImageSetOption(IReadOnlyList<Starling.Css.Values.ImageSetOption> options, double deviceScale)
+        => Starling.Css.Values.CssBackground.SelectImageSetOption(options, deviceScale, static type => ImageTypes.IsSupported(type));
+
     public bool TryResolveUrl(string url, out DecodedImage image)
     {
         // The fetcher's prefetch pass keys the cache by absolute URL string;
@@ -286,7 +302,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((img, density, DecodeOrNullAsync(absolute, ct)));
+            pending.Add((img, density, DecodeOrNullAsync(absolute, Js.Hosting.DocumentReferrers.ForElement(img), ct)));
         }
 
         // HTML §4.8.9: a <video>'s poster supplies its natural size and the
@@ -307,7 +323,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((video, 1, DecodeOrNullAsync(absolute, ct)));
+            pending.Add((video, 1, DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct)));
         }
 
         var frames = _frames?.LoadAllAsync(document, ct) ?? Task.CompletedTask;
@@ -350,9 +366,11 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         Document? document,
         IEnumerable<(Starling.Css.Parser.StyleSheet Sheet, StarlingUrl? BaseUrl)> stylesheets,
         StarlingUrl? documentBaseUrl,
+        double deviceScale,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(stylesheets);
+        _cssDeviceScale = deviceScale;
 
         // (raw url, base url used to resolve relative references). External
         // stylesheets carry their own base URL so relative paths inside them
@@ -361,7 +379,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         foreach (var (sheet, sheetBase) in stylesheets)
         {
             var perSheet = new HashSet<string>(StringComparer.Ordinal);
-            CollectBackgroundUrls(sheet, perSheet);
+            CollectBackgroundUrls(sheet, perSheet, deviceScale);
             foreach (var raw in perSheet)
             {
                 rawByBase.TryAdd(raw, sheetBase ?? documentBaseUrl);
@@ -384,7 +402,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
                 foreach (var decl in new Starling.Css.Parser.CssParser(inlineStyle).ParseDeclarationList())
                 {
-                    CollectFromDeclaration(decl, inlineUrls);
+                    CollectFromDeclaration(decl, inlineUrls, deviceScale);
                 }
             }
 
@@ -413,7 +431,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 continue;
             }
 
-            pending.Add((raw, DecodeOrNullAsync(absolute, ct)));
+            pending.Add((raw, DecodeOrNullAsync(absolute, _client.ReferrerPolicy.Value, ct)));
         }
 
         if (pending.Count == 0)
@@ -437,21 +455,21 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
         }
     }
 
-    private static void CollectBackgroundUrls(Starling.Css.Parser.StyleSheet sheet, HashSet<string> urls)
+    private static void CollectBackgroundUrls(Starling.Css.Parser.StyleSheet sheet, HashSet<string> urls, double deviceScale)
     {
         foreach (var rule in sheet.Rules)
         {
-            CollectFromRule(rule, urls);
+            CollectFromRule(rule, urls, deviceScale);
         }
     }
 
-    private static void CollectFromRule(Starling.Css.Parser.CssRule rule, HashSet<string> urls)
+    private static void CollectFromRule(Starling.Css.Parser.CssRule rule, HashSet<string> urls, double deviceScale)
     {
         if (rule is Starling.Css.Parser.StyleRule sr)
         {
             foreach (var decl in sr.Declarations)
             {
-                CollectFromDeclaration(decl, urls);
+                CollectFromDeclaration(decl, urls, deviceScale);
             }
         }
         else if (rule is Starling.Css.Parser.AtRule at)
@@ -460,17 +478,17 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             // declarations carried directly on the at-rule (rare, but harmless).
             foreach (var inner in at.Rules)
             {
-                CollectFromRule(inner, urls);
+                CollectFromRule(inner, urls, deviceScale);
             }
 
             foreach (var decl in at.Declarations)
             {
-                CollectFromDeclaration(decl, urls);
+                CollectFromDeclaration(decl, urls, deviceScale);
             }
         }
     }
 
-    private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, HashSet<string> urls)
+    private static void CollectFromDeclaration(Starling.Css.Parser.CssDeclaration decl, HashSet<string> urls, double deviceScale)
     {
         // Prefetch url() images referenced by background-image, mask-image (and
         // the -webkit-mask-* aliases / mask shorthand), and custom properties.
@@ -488,6 +506,18 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             {
                 urls.Add(u.Value);
             }
+            else if (v is Starling.Css.Values.CssFunctionValue { Name: "image-set" or "-webkit-image-set" })
+            {
+                // Only the option that paint selects needs fetching.
+                foreach (var image in Starling.Css.Values.CssBackground.ParseImages(v))
+                {
+                    if (image is Starling.Css.Values.BackgroundImage.ImageSet set
+                        && SelectImageSetOption(set.Options, deviceScale) is Starling.Css.Values.BackgroundImage.Url chosen)
+                    {
+                        urls.Add(chosen.Value);
+                    }
+                }
+            }
         }
     }
 
@@ -496,8 +526,8 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             || name.Contains("mask", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("--", StringComparison.Ordinal);
 
-    private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, CancellationToken ct)
-        => (await FetchAndDecodeAsync(url, ImageCorsMode.NoCors, ct).ConfigureAwait(false))?.Image;
+    private async Task<DecodedImage?> DecodeOrNullAsync(StarlingUrl url, ReferrerPolicy referrerPolicy, CancellationToken ct)
+        => (await FetchAndDecodeAsync(url, ImageCorsMode.NoCors, referrerPolicy, ct).ConfigureAwait(false))?.Image;
 
     /// <summary>
     /// Fetches and decodes <paramref name="url"/> for the fetcher's document, through the Fetch Standard's rules for
@@ -505,7 +535,9 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
     /// for a <c>file:</c> document. Returns null on any failure, including a
     /// response or decoded image past the <see cref="ImageLoadLimits"/>.
     /// </summary>
-    private async Task<FetchedImage?> FetchAndDecodeAsync(StarlingUrl url, ImageCorsMode cors, CancellationToken ct)
+    // referrerPolicy is the requesting element's referrerpolicy attribute, else the document's policy.
+    // The cache does not key on it: the response does not depend on the Referer.
+    private async Task<FetchedImage?> FetchAndDecodeAsync(StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
     {
         var key = cors == ImageCorsMode.NoCors ? url.ToString() : $"{cors}|{url}";
         if (_fetched.TryGetValue(key, out var cached))
@@ -531,7 +563,7 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
                 return SubresourceFetch.BlockedForCachedResponse(_client, ImageRequest, url, cached.ResponseUrl) ? null : cached;
             }
 
-            if (await ReadAsync(url, cors, ct).ConfigureAwait(false) is not { } body)
+            if (await ReadAsync(url, cors, referrerPolicy, ct).ConfigureAwait(false) is not { } body)
             {
                 StarlingTelemetry.Counter("engine.fetch.image.failed", 1);
                 return null;
@@ -586,9 +618,19 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
 
     private static readonly RequestMetadata ImageRequest = RequestMetadata.ScriptApi(RequestDestination.Image);
 
+    /// <summary>Serves the first no-CORS request for <paramref name="url"/> from <paramref name="body"/>,
+    /// the response of the image document at that URL.</summary>
+    internal void UseDocumentResponse(StarlingUrl url, byte[] body) => _documentResponse = (url, body);
+
     private async Task<(byte[] Bytes, bool CorsSameOrigin, StarlingUrl ResponseUrl)?> ReadAsync(
-        StarlingUrl url, ImageCorsMode cors, CancellationToken ct)
+        StarlingUrl url, ImageCorsMode cors, ReferrerPolicy referrerPolicy, CancellationToken ct)
     {
+        if (cors == ImageCorsMode.NoCors && _documentResponse is { } document && document.Url == url)
+        {
+            _documentResponse = null;
+            return (document.Body, true, url);
+        }
+
         // [Fetch] main fetch checks CSP before it answers a data: or file: URL too.
         if ((url.IsFile || url.IsData) && _client.Csp.BlocksRequest(ImageRequest, "", url, url, 0))
         {
@@ -643,9 +685,10 @@ internal sealed partial class ImageFetcher : IImageResolver, IDisposable
             Body = null,
             Origin = _client.Origin,
             Referrer = _client.Url is { IsHttp: true } or { IsHttps: true } ? _client.Url : null,
-            ReferrerPolicy = ReferrerPolicy.Unset,
+            ReferrerPolicy = referrerPolicy,
             // HTML §2.5.4 "create a potential-CORS request".
             Mode = cors == ImageCorsMode.NoCors ? RequestMode.NoCors : RequestMode.Cors,
+            Trigger = RequestTrigger.Page,
             Credentials = cors == ImageCorsMode.Anonymous ? RequestCredentials.SameOrigin : RequestCredentials.Include,
             Redirect = RequestRedirect.Follow,
             Cache = RequestCache.Default,

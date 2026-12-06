@@ -12,7 +12,7 @@ namespace Starling.Css.Tests;
 [TestClass]
 public sealed class TransformParserTests
 {
-    private static readonly TransformContext Box200x80 = new(200, 80, 16, 16);
+    private static readonly TransformContext Box200x80 = new(200, 80);
 
     private static CssValue ParseValue(string property, string source)
     {

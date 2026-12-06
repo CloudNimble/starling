@@ -65,7 +65,7 @@ public sealed class OutlineRendererTests
     [TestMethod]
     public void Truncates_by_text_elements_without_splitting_surrogate_pairs()
     {
-        var outline = new PageOutline("", "u", [Row(AccessibilityRole.Paragraph, "ab😀cdef")]);
+        var outline = new PageOutline("", "u", [Row(AccessibilityRole.Paragraph, "ab😀cdef")], HttpStatus: null);
 
         var frame = OutlineRenderer.Render(BrowseState.Create(outline), new TerminalSize(5, 3, new CellSize.Unknown()));
 
@@ -75,7 +75,7 @@ public sealed class OutlineRendererTests
     [TestMethod]
     public void Control_characters_in_page_text_become_spaces()
     {
-        var outline = new PageOutline("T\u001B[2J", "u", [Row(AccessibilityRole.Link, "a\nb\u009Bc", RowKind.Link.Instance)]);
+        var outline = new PageOutline("T\u001B[2J", "u", [Row(AccessibilityRole.Link, "a\nb\u009Bc", RowKind.Link.Instance)], HttpStatus: null);
 
         var lines = Text(OutlineRenderer.Render(BrowseState.Create(outline), new TerminalSize(40, 3, new CellSize.Unknown())));
 

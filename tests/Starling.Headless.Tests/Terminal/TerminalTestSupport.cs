@@ -30,10 +30,11 @@ internal static class SampleOutlines
                 Row(AccessibilityRole.Button, "Send", RowKind.Button.Instance, depth: 1),
                 Row(AccessibilityRole.Paragraph, "Fine print"),
                 Row(AccessibilityRole.Heading, "Footer", new RowKind.Heading(3)),
-            ]);
+            ],
+            HttpStatus: 200);
 
     public static PageOutline Numbered(int count, string url = "https://example.test/") =>
-        new("Numbers", url, [.. Enumerable.Range(0, count).Select(static i => Row(AccessibilityRole.Paragraph, $"Row {i}"))]);
+        new("Numbers", url, [.. Enumerable.Range(0, count).Select(static i => Row(AccessibilityRole.Paragraph, $"Row {i}"))], HttpStatus: 200);
 }
 
 internal static class TestKeys

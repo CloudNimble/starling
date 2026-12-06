@@ -25,7 +25,7 @@ public sealed class PropertyLayoutImpactTests
             PropertyId.Scale, PropertyId.Rotate, PropertyId.Opacity,
             PropertyId.Color, PropertyId.BackgroundColor, PropertyId.BorderTopColor,
             PropertyId.BoxShadow, PropertyId.Filter, PropertyId.ClipPath,
-            PropertyId.BackgroundPosition, PropertyId.OutlineWidth, PropertyId.OutlineColor,
+            PropertyId.BackgroundPositionX, PropertyId.OutlineWidth, PropertyId.OutlineColor,
         })
         {
             PropertyRegistry.AffectsLayout(id).Should().BeFalse($"{id} is paint/composite-only");

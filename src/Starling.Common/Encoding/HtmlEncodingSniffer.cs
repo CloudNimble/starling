@@ -44,6 +44,27 @@ public static partial class HtmlEncodingSniffer
         return new DecodedHtml(DecoderFor(name).GetString(body), name);
     }
 
+    /// <summary>Decodes a text or XML document: byte order mark, then the
+    /// transport charset, else UTF-8. Unlike <see cref="Decode"/>, the body's
+    /// markup does not choose the encoding.</summary>
+    public static DecodedHtml DecodeText(string? contentType, ReadOnlySpan<byte> body)
+    {
+        if (SniffBom(body) is { } bom)
+        {
+            return new DecodedHtml(DecoderFor(bom.Name).GetString(body[bom.Length..]), bom.Name);
+        }
+
+        var name = ExtractCharset(contentType) is { } charset && WhatwgEncodingLabels.TryGetCanonicalName(charset) is { } transport
+            ? transport
+            : WhatwgEncodingLabels.Canonical.Utf8;
+        if (name == WhatwgEncodingLabels.Canonical.Replacement)
+        {
+            return new DecodedHtml(body.IsEmpty ? "" : "\uFFFD", name);
+        }
+
+        return new DecodedHtml(DecoderFor(name).GetString(body), name);
+    }
+
     /// <summary>Returns the Encoding Standard name the sniffing algorithm selects.</summary>
     public static string DetermineEncodingName(string? contentType, ReadOnlySpan<byte> body)
     {

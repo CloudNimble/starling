@@ -14,9 +14,8 @@ namespace Starling.Paint.Tests;
 /// CSS Backgrounds 3 §3 — paint-side wiring of <c>background-image</c>,
 /// <c>background-position</c> and <c>background-size</c>. The McMaster-style
 /// sprite-sheet pattern <c>background-image: url(sprite.png);
-/// background-position: -60px</c> on a 60×60 box must emit a
-/// <see cref="DrawImage"/> whose source rect is the right slice of the
-/// sprite.
+/// background-position: -60px</c> on a 60×60 box must paint the right slice
+/// of the sprite.
 /// </summary>
 [TestClass]
 public sealed class BackgroundImagePaintTests
@@ -74,13 +73,13 @@ public sealed class BackgroundImagePaintTests
     }
 
     [TestMethod]
-    public void Background_image_with_negative_position_emits_sliced_draw_image()
+    public void Background_image_with_negative_position_paints_the_second_slice()
     {
         using var sprite = MakeSprite();
         var resolver = new StubResolver { Url = "sprite.png", Image = sprite };
 
-        // 60×60 box, sprite is 1320×60, bg-position picks the slice starting
-        // at source x=60. Source rect should be (60, 0, 60, 60).
+        // 60×60 box over a 1320×60 sprite: -60px shows the slot at x=60..120,
+        // whose red channel is 11.
         var (_, list, _) = Build("""
             <body style="margin:0">
               <div style="width:60px; height:60px;
@@ -89,20 +88,11 @@ public sealed class BackgroundImagePaintTests
                           background-repeat: no-repeat"></div>
             </body>
             """, resolver, new Size(800, 600));
+        using var bmp = Render(list, 100, 80);
 
-        var draws = list.Items.OfType<DrawImage>().ToList();
-        draws.Should().NotBeEmpty();
-        var draw = draws[0];
-
-        draw.SourceRect.Should().NotBeNull();
-        draw.SourceRect!.Value.X.Should().BeApproximately(60, 0.5);
-        draw.SourceRect.Value.Y.Should().BeApproximately(0, 0.5);
-        draw.SourceRect.Value.Width.Should().BeApproximately(60, 0.5);
-        draw.SourceRect.Value.Height.Should().BeApproximately(60, 0.5);
-
-        // Destination rect should fill the box exactly.
-        draw.Bounds.Width.Should().BeApproximately(60, 0.5);
-        draw.Bounds.Height.Should().BeApproximately(60, 0.5);
+        bmp.GetPixel(1, 1).Should().Be(((byte)11, (byte)0, (byte)0, (byte)255));
+        bmp.GetPixel(58, 58).Should().Be(((byte)11, (byte)0, (byte)0, (byte)255));
+        bmp.GetPixel(62, 30).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "the box clips the sprite");
     }
 
     [TestMethod]
@@ -118,14 +108,14 @@ public sealed class BackgroundImagePaintTests
                           background-position: 0 0"></div>
             </body>
             """, resolver, new Size(800, 600));
+        using var bmp = Render(list, 100, 80);
 
-        var draw = list.Items.OfType<DrawImage>().Single();
-        draw.SourceRect!.Value.X.Should().BeApproximately(0, 0.5);
-        draw.SourceRect.Value.Width.Should().BeApproximately(60, 0.5);
+        bmp.GetPixel(30, 30).Should().Be(((byte)0, (byte)0, (byte)0, (byte)255));
+        bmp.GetPixel(62, 30).Should().Be(((byte)255, (byte)255, (byte)255, (byte)255), "the box clips the sprite");
     }
 
     [TestMethod]
-    public void No_background_image_emits_no_draw_image_for_plain_box()
+    public void No_background_image_emits_no_background_layer_for_plain_box()
     {
         using var sprite = MakeSprite();
         var resolver = new StubResolver { Url = "sprite.png", Image = sprite };
@@ -136,11 +126,11 @@ public sealed class BackgroundImagePaintTests
             </body>
             """, resolver, new Size(800, 600));
 
-        list.Items.OfType<DrawImage>().Should().BeEmpty();
+        list.Items.OfType<DrawBackgroundLayer>().Should().BeEmpty();
     }
 
     [TestMethod]
-    public void Unresolved_url_does_not_emit_draw_image()
+    public void Unresolved_url_does_not_emit_a_background_layer()
     {
         // Stub returns false for any url — DisplayListBuilder must skip the
         // background-image emission rather than throwing.
@@ -153,7 +143,13 @@ public sealed class BackgroundImagePaintTests
             </body>
             """, resolver, new Size(800, 600));
 
-        list.Items.OfType<DrawImage>().Should().BeEmpty();
+        list.Items.OfType<DrawBackgroundLayer>().Should().BeEmpty();
+    }
+
+    private static RenderedBitmap Render(Starling.Paint.DisplayList.DisplayList list, int width, int height)
+    {
+        using var backend = new Starling.Paint.Backend.ImageSharpBackend(FontResolver.Default, webFonts: null);
+        return backend.Render(list, new Size(width, height));
     }
 
     // ---- background-blend-mode (Compositing and Blending 1 §3.4.3) ----
@@ -228,7 +224,7 @@ public sealed class BackgroundImagePaintTests
             $"<body style='margin:0;height:20px;background:{TopLayer} #6496c8;background-blend-mode:multiply'></body>");
 
         PixelShouldBeNear(bmp, 20, 10, 78, 59, 39, "the body's layer multiplies with the body's color");
-        PixelShouldBeNear(bmp, 20, 50, 100, 150, 200, "the canvas below the body shows the body's color");
+        PixelShouldBeNear(bmp, 20, 50, 78, 59, 39, "the canvas paints the body's whole background, its image tiled below the body");
     }
 
     [TestMethod]
