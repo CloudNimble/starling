@@ -21,14 +21,10 @@ public interface IImageResolver
 
     /// <summary>
     /// Resolve a CSS <c>url(...)</c> reference (e.g. <c>background-image</c>)
-    /// to a decoded raster or vector image. Defaults to no-op; implementations
-    /// that prefetch CSS-referenced images override it.
+    /// to a decoded raster or vector image. Returns <c>false</c> while the
+    /// image is not loaded or failed.
     /// </summary>
-    bool TryResolveUrl(string url, out ImageSource image)
-    {
-        image = null!;
-        return false;
-    }
+    bool TryResolveUrl(string url, out ImageSource image);
 
     /// <summary>
     /// The image of the <c>image-set()</c> option this host uses (CSS Images 4
@@ -69,9 +65,16 @@ public readonly record struct ResolvedImage(NaturalSize Natural, ImageSource Sou
 public sealed class NullImageResolver : IImageResolver
 {
     public static NullImageResolver Instance { get; } = new();
+
     public bool TryResolve(Element element, out ResolvedImage image)
     {
         image = default;
+        return false;
+    }
+
+    public bool TryResolveUrl(string url, out ImageSource image)
+    {
+        image = null!;
         return false;
     }
 }

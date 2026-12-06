@@ -113,6 +113,12 @@ public sealed class ImagePaintGoldenTests
 
     private sealed class ManualImageResolver : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         private readonly Dictionary<Element, ResolvedImage> _byElement = [];
 
         // Copies the ImageSharp pixels into a backend-neutral DecodedImage so

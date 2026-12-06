@@ -295,6 +295,12 @@ public sealed class FloatLayoutTests
 
     private sealed class ImageOfSize(double width, double height) : IImageResolver
     {
+        public bool TryResolveUrl(string url, out ImageSource image)
+        {
+            image = null!;
+            return false;
+        }
+
         public bool TryResolve(Element element, out ResolvedImage image)
         {
             image = new ResolvedImage(NaturalSize.Of(width, height), DecodedImage.CreatePooled((int)width, (int)height, span => span.Fill(0xff)));
