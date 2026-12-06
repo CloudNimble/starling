@@ -351,7 +351,7 @@ public sealed partial class StarlingEngine
             // An event handler content attribute is script too: a page whose
             // only script is <body onload> still needs a realm. A frame's
             // document loads into a window, so a page with frames needs one too.
-            if (scripts.Scripts.Count > 0 || scripts.ModuleScripts.Count > 0 || doc.HasEventHandlerAttributes || HasFrames(doc))
+            if (scripts.Scripts.Count > 0 || doc.HasEventHandlerAttributes || HasFrames(doc))
             {
                 // Lay out against the pre-script DOM so JS can call
                 // getBoundingClientRect / offsetWidth / getComputedStyle and
@@ -598,9 +598,10 @@ public sealed partial class StarlingEngine
     // for this page load and bound to the returned LaidOutPage (disposed with it).
     //
     // onFirstPaint: optional progressive-render sink (interactive path). When
-    // supplied and the page has scripts, only render-blocking scripts run before
-    // first paint; the laid-out page is handed to this callback, then the async
-    // (deferred) scripts settle and — only if they mutated the DOM — a reflowed
+    // supplied and the page has scripts, only parser-blocking scripts run before
+    // first paint; the laid-out page is handed to this callback before
+    // DOMContentLoaded. Deferred, module and async scripts then run in HTML
+    // order, load fires, and — only if they mutated the DOM — a reflowed
     // successor page is returned. When null, all scripts run before the single
     // returned page (snapshot semantics, e.g. the headless/PNG callers).
     public Task<Result<LaidOutPage, RenderError>> LayoutPageAsync(
@@ -800,11 +801,11 @@ public sealed partial class StarlingEngine
 
             try
             {
-                // Snapshot callers keep the old all-resources-before-paint
+                // Snapshot callers keep the all-resources-before-paint
                 // semantics. Interactive callers split the critical path:
-                // blocking scripts and CSS/fonts can delay first paint, but
-                // images and defer/async/module scripts settle after the first
-                // visible frame.
+                // parser-blocking scripts and CSS/fonts can delay first paint,
+                // but images and defer/async/module scripts settle after the
+                // first visible frame. Every script fetch starts here either way.
                 // A session that follows page navigations needs the script session on every document: links, forms and
                 // refresh run their navigation steps there. A frame's document loads into a window, so frames need one too.
                 var hasScripts = ScriptFetcher.HasRunnableScripts(doc) || doc.HasEventHandlerAttributes || options.NavigationRequested is not null || HasFrames(doc);
@@ -942,9 +943,9 @@ public sealed partial class StarlingEngine
                             scrollState: scrollState);
                     }
 
-                    // ---- Progressive path: run only render-blocking scripts, paint,
-                    // then settle deferred (async) scripts and reflow only if they
-                    // changed the DOM. Used by the interactive shell. ----
+                    // ---- Progressive path: run only parser-blocking scripts, paint,
+                    // then finish parsing and reflow only if the rest changed the
+                    // DOM. Used by the interactive shell. ----
                     if (onFirstPaint is not null && hasScripts)
                     {
                         var progressiveHost = new BoxLayoutHost(doc, Prelayout, BuildCascadeOnly, scrollState);
@@ -956,12 +957,12 @@ public sealed partial class StarlingEngine
                             using (var critSpan = StarlingTelemetry.Span("engine", "run_scripts.critical"))
                             {
                                 Activity.Current?.SetTag("script.count", scripts.Scripts.Count);
-                                Activity.Current?.SetTag("script.module_count", scripts.ModuleScripts.Count);
+                                Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scripts));
                                 var critSw = System.Diagnostics.Stopwatch.StartNew();
-                                RunCriticalScripts(session, deferAsync: true, includeParserDeferred: false, ct);
+                                RunParserBlockingScripts(session, ct);
                                 critSw.Stop();
                                 StarlingEngineLog.CriticalScriptsDone(_log, critSw.ElapsedMilliseconds,
-                                    scripts.Scripts.Count, scripts.ModuleScripts.Count,
+                                    scripts.Scripts.Count, ModuleScriptCount(scripts),
                                     progressiveHost.RelayoutCount, progressiveHost.FreshHits,
                                     progressiveHost.CascadeOnlyHits);
                             }
@@ -989,20 +990,25 @@ public sealed partial class StarlingEngine
                             var sheetsAtPaint = stylesheets.LoadedCount;
                             onFirstPaint(page1);
 
+                            // Parsing finishes after first paint: deferred and module
+                            // scripts, DOMContentLoaded (which starts parser frame
+                            // loads) and async scripts. DOMContentLoaded does not wait
+                            // for images; load does.
+                            using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                            {
+                                await FinishParsingAsync(session, ct).ConfigureAwait(false);
+                            }
+
                             var deferredFetchSw = System.Diagnostics.Stopwatch.StartNew();
-                            await Task.WhenAll(
-                                scripts.FetchDeferredAsync(doc, baseUrl: u, ct),
-                                images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct)
-                            ).ConfigureAwait(false);
+                            await images.FetchAllAsync(doc, baseUrl: u, options.Viewport.Width, options.FontSize, options.DeviceScaleFactor, ct).ConfigureAwait(false);
                             await images
                                 .FetchBackgroundsAsync(doc, EnumerateAuthorSheets(doc, u, stylesheets), u, options.DeviceScaleFactor, ct)
                                 .ConfigureAwait(false);
                             StarlingEngineLog.PhaseElapsed(_log, "deferred_resources", pageSw.ElapsedMilliseconds, deferredFetchSw.ElapsedMilliseconds);
 
-                            // Deferred scripts settle here, after first paint.
-                            using (StarlingTelemetry.Span("engine", "run_scripts.deferred"))
+                            using (StarlingTelemetry.Span("engine", "run_scripts.settle"))
                             {
-                                await RunDeferredScriptsAsync(session, deferAsync: true, runParserDeferred: true, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
+                                await SettleAndFireLoadAsync(session, awaitLateSheets: false, new UsedFontFaceLoads(fontFaceFetcher, webFonts, doc, u, progressiveHost), ct).ConfigureAwait(false);
                             }
 
                             // Keep the realm LIVE past load: instead of tearing the
@@ -1413,19 +1419,18 @@ public sealed partial class StarlingEngine
         // dominant *non-network* cost, and without this span it shows up in
         // traces only as an unattributed gap between fetch_scripts and layout.
         //
-        // The PNG/headless path runs both phases back-to-back (deferAsync:false
-        // preserves the historical ordering — async classic scripts run before
-        // DOMContentLoaded). The interactive path splits the phases around first
-        // paint via the Begin/RunCritical/RunDeferred/End primitives below.
+        // A one-shot render runs the phases back to back. The interactive path
+        // paints between the parser-blocking scripts and the rest of parsing.
         using var span = StarlingTelemetry.Span("engine", "run_scripts");
         Activity.Current?.SetTag("script.count", scriptFetcher.Scripts.Count);
-        Activity.Current?.SetTag("script.module_count", scriptFetcher.ModuleScripts.Count);
+        Activity.Current?.SetTag("script.module_count", ModuleScriptCount(scriptFetcher));
 
         var session = BeginScripts(document, baseUrl, scriptFetcher, stylesheets, layoutHost, viewport, devicePixelRatio, windowState, canvasHost, images, ct);
         try
         {
-            RunCriticalScripts(session, deferAsync: false, includeParserDeferred: true, ct);
-            await RunDeferredScriptsAsync(session, deferAsync: false, runParserDeferred: false, awaitLateSheets: true, fonts, ct).ConfigureAwait(false);
+            RunParserBlockingScripts(session, ct);
+            await FinishParsingAsync(session, ct).ConfigureAwait(false);
+            await SettleAndFireLoadAsync(session, awaitLateSheets: true, fonts, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1575,82 +1580,138 @@ public sealed partial class StarlingEngine
 
         // The parser-inserted scripts run as if the parser were still at work.
         inner.SetDocumentReadiness(DocumentReadyState.Loading);
+        MarkParserScriptsStarted(session);
         return session;
     }
 
     /// <summary>
-    /// Render-blocking script phase: the ordered (non-async) classic scripts,
-    /// the module scripts, then <c>DOMContentLoaded</c> — everything that must
-    /// run before a correct first paint. With <paramref name="deferAsync"/> the
-    /// <c>async</c> classic scripts are held back for <see cref="RunDeferredScriptsAsync"/>
-    /// (so they no longer block first paint); otherwise they run here, preserving
-    /// the historical pre-DOMContentLoaded ordering.
+    /// The parser-blocking scripts in document order, then readiness <c>interactive</c> (HTML §13.2.7 "the end"
+    /// step 2). Their fetches have finished; the other scripts' fetches may still run.
     /// </summary>
-    private void RunCriticalScripts(
-        ScriptSession s,
-        bool deferAsync,
-        bool includeParserDeferred,
-        CancellationToken ct)
+    private void RunParserBlockingScripts(ScriptSession s, CancellationToken ct)
     {
-        // Ordered scripts (neither async nor defer, then defer) run in document
-        // order (HTML §4.12.1).
-        RunOrderedScripts(s, includeParserDeferred, ct);
-        if (!deferAsync)
+        foreach (var script in s.Fetcher.Scripts)
         {
-            RunAsyncScripts(s, ct);
+            if (script.Disposition == ScriptDisposition.None && script.Loaded.Result is { } loaded)
+            {
+                ExecuteScript(s, loaded, ct);
+            }
         }
 
-        // Module scripts run after the classic scripts, deferred and in document
-        // order, before DOMContentLoaded.
-        if (includeParserDeferred)
-        {
-            RunModuleScripts(s, ct);
-        }
-
-        // Mark every parser-batch script "already started" so a deferred loader's
-        // later `src` write never re-runs a script that already executed. The
-        // backend owns the started flag (HTML §4.12.1); the engine notifies it
-        // per element since the run entry points are element-agnostic.
-        MarkParserBatchScriptsStarted(s);
-
-        // DOMContentLoaded — synchronous handlers see the parsed DOM.
-        s.Session.FireDomContentLoaded();
+        s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
     }
 
     /// <summary>
-    /// Deferred script phase, run after first paint on the interactive path: the
-    /// <c>async</c> classic scripts (when <paramref name="deferAsync"/>), then the
-    /// async-work pump (fetch/XHR completions, microtasks, simulated timers/rAF,
-    /// and src-triggered dynamic scripts), the <c>load</c> event, and a final
-    /// pump. This is where analytics/beacon work and lazily-injected scripts
-    /// settle. Sheets that load handlers add are awaited only when
-    /// <paramref name="awaitLateSheets"/> holds, as a one-shot render needs.
-    /// A live page loads them in the background instead.
+    /// HTML §13.2.7 "the end" steps 5 and 6, then the wait for the async scripts: the deferred classic scripts and
+    /// non-async module scripts in document order, each once its fetch finishes; then <c>DOMContentLoaded</c>;
+    /// then every async script as it becomes ready. An async script that is ready while a deferred script is
+    /// still loading runs in that gap.
     /// </summary>
-    private async Task RunDeferredScriptsAsync(
+    private async Task FinishParsingAsync(ScriptSession s, CancellationToken ct)
+    {
+        var pendingAsync = new List<ParserScript>();
+        foreach (var script in s.Fetcher.Scripts)
+        {
+            if (script.Disposition == ScriptDisposition.Async)
+            {
+                pendingAsync.Add(script);
+            }
+        }
+
+        foreach (var script in s.Fetcher.Scripts)
+        {
+            if (script.Disposition != ScriptDisposition.Defer)
+            {
+                continue;
+            }
+
+            await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            while (!script.Loaded.IsCompleted)
+            {
+                await WhenAnyLoaded(script.Loaded, pendingAsync).WaitAsync(ct).ConfigureAwait(false);
+                await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            }
+
+            await ExecuteLoadedAsync(s, await script.Loaded.ConfigureAwait(false), ct).ConfigureAwait(false);
+        }
+
+        s.Session.FireDomContentLoaded();
+
+        while (pendingAsync.Count > 0)
+        {
+            await RunReadyAsyncScriptsAsync(s, pendingAsync, ct).ConfigureAwait(false);
+            if (pendingAsync.Count > 0)
+            {
+                await WhenAnyLoaded(null, pendingAsync).WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static Task<Task> WhenAnyLoaded(Task? first, List<ParserScript> pendingAsync)
+    {
+        var loads = new List<Task>(pendingAsync.Count + 1);
+        if (first is not null)
+        {
+            loads.Add(first);
+        }
+
+        foreach (var script in pendingAsync)
+        {
+            loads.Add(script.Loaded);
+        }
+
+        return Task.WhenAny(loads);
+    }
+
+    // Async scripts run in the order their fetches finished; a script still
+    // loading stays pending.
+    private async Task RunReadyAsyncScriptsAsync(ScriptSession s, List<ParserScript> pendingAsync, CancellationToken ct)
+    {
+        for (var i = 0; i < pendingAsync.Count;)
+        {
+            var script = pendingAsync[i];
+            if (!script.Loaded.IsCompleted)
+            {
+                i++;
+                continue;
+            }
+
+            pendingAsync.RemoveAt(i);
+            await ExecuteLoadedAsync(s, await script.Loaded.ConfigureAwait(false), ct).ConfigureAwait(false);
+            i = 0;
+        }
+    }
+
+    private async Task ExecuteLoadedAsync(ScriptSession s, LoadedScript? script, CancellationToken ct)
+    {
+        if (script is null)
+        {
+            return;
+        }
+
+        if (script.Kind == LoadedScriptKind.Module)
+        {
+            await RunModuleScriptAsync(s, script, ct).ConfigureAwait(false);
+            return;
+        }
+
+        ExecuteScript(s, script, ct);
+    }
+
+    /// <summary>
+    /// The settle phase after parsing: the async-work pump (fetch/XHR completions, microtasks, simulated
+    /// timers/rAF, and src-triggered dynamic scripts), the <c>load</c> event, and a final pump. This is where
+    /// analytics/beacon work and lazily-injected scripts settle. Sheets that load handlers add are awaited only
+    /// when <paramref name="awaitLateSheets"/> holds, as a one-shot render needs. A live page loads them in the
+    /// background instead.
+    /// </summary>
+    private async Task SettleAndFireLoadAsync(
         ScriptSession s,
-        bool deferAsync,
-        bool runParserDeferred,
         bool awaitLateSheets,
         UsedFontFaceLoads fonts,
         CancellationToken ct)
     {
-        // DIAG (open-time investigation): time each sub-step of the deferred phase.
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        if (runParserDeferred)
-        {
-            RunDeferredClassicScripts(s, ct);
-            RunModuleScripts(s, ct);
-            MarkParserBatchScriptsStarted(s);
-        }
-
-        var tParserDeferred = sw.ElapsedMilliseconds;
-        if (deferAsync)
-        {
-            RunAsyncScripts(s, ct);
-        }
-
-        var tAsync = sw.ElapsedMilliseconds;
 
         // Pump in-flight async work AND src-triggered dynamic script fetches,
         // re-pumping after each settles. Sequential bundle loaders chain off
@@ -1675,8 +1736,7 @@ public sealed partial class StarlingEngine
             await PumpToQuiescenceAsync(s, clock, awaitLateSheets, ct).ConfigureAwait(false);
         }
 
-        StarlingEngineLog.DeferredSummary(_log, tParserDeferred, tAsync - tParserDeferred,
-            tPump1 - tAsync, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
+        StarlingEngineLog.SettleSummary(_log, tPump1, tFireLoad - tPump1, sw.ElapsedMilliseconds - tFireLoad, sw.ElapsedMilliseconds);
     }
 
     /// <summary>
@@ -1702,67 +1762,32 @@ public sealed partial class StarlingEngine
         }
     }
 
-    /// <summary>Run the non-<c>async</c> classic scripts in document order: the
-    /// scripts with neither attribute first, then the <c>defer</c> scripts, both
-    /// in source order (HTML §4.12.1). Inline scripts are always
-    /// <see cref="ScriptDisposition.None"/>.</summary>
-    private void RunOrderedScripts(ScriptSession s, bool includeDefer, CancellationToken ct)
+    // HTML "prepare the script element" sets "already started" before a script
+    // runs, so moving a parser script never runs it a second time. An import
+    // map is started by the session when it registers.
+    private static void MarkParserScriptsStarted(ScriptSession s)
     {
         foreach (var script in s.Fetcher.Scripts)
         {
-            if (script.Disposition == ScriptDisposition.None)
+            if (script.Kind != ScriptElementKind.ImportMap)
             {
-                ExecuteScript(s, script, ct);
-            }
-        }
-
-        // The parser is done once its blocking scripts have run (HTML §13.2.7).
-        s.Session.SetDocumentReadiness(DocumentReadyState.Interactive);
-        if (!includeDefer)
-        {
-            return;
-        }
-
-        RunDeferredClassicScripts(s, ct);
-    }
-
-    private void RunDeferredClassicScripts(ScriptSession s, CancellationToken ct)
-    {
-        foreach (var script in s.Fetcher.Scripts)
-        {
-            if (script.Disposition == ScriptDisposition.Defer)
-            {
-                ExecuteScript(s, script, ct);
+                s.Session.MarkScriptStarted(script.Element);
             }
         }
     }
 
-    private static void MarkParserBatchScriptsStarted(ScriptSession s)
+    private static int ModuleScriptCount(ScriptFetcher fetcher)
     {
-        foreach (var sc in s.Fetcher.Scripts)
+        var count = 0;
+        foreach (var script in fetcher.Scripts)
         {
-            s.Session.MarkScriptStarted(sc.Element);
-        }
-
-        foreach (var sc in s.Fetcher.ModuleScripts)
-        {
-            s.Session.MarkScriptStarted(sc.Element);
-        }
-    }
-
-    /// <summary>Run the <c>async</c> classic scripts. Order is unspecified
-    /// (HTML §4.12.1 "as soon as it is available"); the headless engine has
-    /// already fetched them, so it runs them in source order, which is one
-    /// permitted ordering.</summary>
-    private void RunAsyncScripts(ScriptSession s, CancellationToken ct)
-    {
-        foreach (var script in s.Fetcher.Scripts)
-        {
-            if (script.Disposition == ScriptDisposition.Async)
+            if (script.Kind == ScriptElementKind.Module)
             {
-                ExecuteScript(s, script, ct);
+                count++;
             }
         }
+
+        return count;
     }
 
     /// <summary>Run a single classic script, or register a single import map,
@@ -1835,60 +1860,46 @@ public sealed partial class StarlingEngine
     }
 
     /// <summary>
-    /// Evaluate each <c>&lt;script type="module"&gt;</c> as the entry of its own
+    /// Evaluate a <c>&lt;script type="module"&gt;</c> as the entry of its own
     /// ES module graph through the active backend session. The backend's module
     /// loader shares one module map across the page so a module imported by two
     /// entry scripts is fetched, linked and evaluated once. Errors are logged
     /// through the console sink (one bad module must not abort the render).
     /// </summary>
-    private void RunModuleScripts(ScriptSession s, CancellationToken ct)
+    private async Task RunModuleScriptAsync(ScriptSession s, LoadedScript script, CancellationToken ct)
     {
-        var moduleScripts = s.Fetcher.ModuleScripts;
-        if (moduleScripts.Count == 0)
+        ct.ThrowIfCancellationRequested();
+        if (!s.Executed.Add(script.Element))
         {
             return;
         }
 
-        // Module scripts run deferred, after the classic scripts, in document
-        // order, before DOMContentLoaded. The backend owns the module loader;
-        // the engine drives evaluation order and the dedup set. Each module is
-        // evaluated synchronously here (block on the session's async entry) to
-        // preserve the historical pre-DOMContentLoaded ordering.
-        foreach (var script in moduleScripts)
+        if (script.Kind == LoadedScriptKind.Failed)
         {
-            ct.ThrowIfCancellationRequested();
-            if (!s.Executed.Add(script.Element))
-            {
-                continue;
-            }
+            s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
+            return;
+        }
 
-            if (script.Kind == LoadedScriptKind.Failed)
-            {
-                s.Session.DispatchEvent(script.Element, new Starling.Dom.Events.Event("error"));
-                continue;
-            }
-
-            var label = script.IsInline ? "<inline module>" : (script.BaseUrl?.ToString() ?? "<unknown>");
-            // Inline modules have no URL of their own; pass the document base so
-            // the backend registers a synthetic inline entry (its imports resolve
-            // against the document URL). External modules carry their src URL.
-            var moduleUrl = script.IsInline ? s.BaseUrl : script.BaseUrl!;
-            try
-            {
-                s.Session.RunModuleScriptAsync(moduleUrl, script.Source, script.Element, ct).GetAwaiter().GetResult();
-                StarlingTelemetry.Counter("engine.module.ok", 1);
-            }
-            catch (ScriptThrow ex)
-            {
-                StarlingTelemetry.Counter("engine.module.failed", 1);
-                StarlingEngineLog.UncaughtModuleError(_jsConsoleLog, label, ex.Message,
-                    string.IsNullOrEmpty(ex.JsStack) ? "(no JS stack)" : ex.JsStack);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                StarlingTelemetry.Counter("engine.module.failed", 1);
-                StarlingEngineLog.ModuleRunFailure(_jsConsoleLog, label, ex.Message);
-            }
+        var label = script.IsInline ? "<inline module>" : (script.BaseUrl?.ToString() ?? "<unknown>");
+        // Inline modules have no URL of their own; pass the document base so
+        // the backend registers a synthetic inline entry (its imports resolve
+        // against the document URL). External modules carry their src URL.
+        var moduleUrl = script.IsInline ? s.BaseUrl : script.BaseUrl!;
+        try
+        {
+            await s.Session.RunModuleScriptAsync(moduleUrl, script.Source, script.Element, ct).ConfigureAwait(false);
+            StarlingTelemetry.Counter("engine.module.ok", 1);
+        }
+        catch (ScriptThrow ex)
+        {
+            StarlingTelemetry.Counter("engine.module.failed", 1);
+            StarlingEngineLog.UncaughtModuleError(_jsConsoleLog, label, ex.Message,
+                string.IsNullOrEmpty(ex.JsStack) ? "(no JS stack)" : ex.JsStack);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            StarlingTelemetry.Counter("engine.module.failed", 1);
+            StarlingEngineLog.ModuleRunFailure(_jsConsoleLog, label, ex.Message);
         }
     }
 
@@ -2552,8 +2563,8 @@ internal static partial class StarlingEngineLog
     public static partial void PostCriticalTiming(ILogger logger, long fetchMs, long buildMs, bool reusedHost);
 
     [LoggerMessage(Level = LogLevel.Information,
-        Message = "deferred.summary: parser={ParserMs}ms async={AsyncMs}ms pump1={Pump1Ms}ms fireLoad={FireLoadMs}ms pump2={Pump2Ms}ms total={TotalMs}ms")]
-    public static partial void DeferredSummary(ILogger logger, long parserMs, long asyncMs, long pump1Ms, long fireLoadMs, long pump2Ms, long totalMs);
+        Message = "settle.summary: pump1={Pump1Ms}ms fireLoad={FireLoadMs}ms pump2={Pump2Ms}ms total={TotalMs}ms")]
+    public static partial void SettleSummary(ILogger logger, long pump1Ms, long fireLoadMs, long pump2Ms, long totalMs);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Uncaught script error ({Label}): {Message}\n{JsStack}")]
     public static partial void UncaughtScriptError(ILogger logger, string label, string message, string jsStack);
