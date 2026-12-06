@@ -158,9 +158,9 @@ public sealed class AnimationCompositor
 
         // Each effect composites over the underlying value: the cascaded
         // value, or the result of the effects before it (Web Animations 1 §5.4).
-        foreach (var prop in animated)
+        foreach (var key in animated)
         {
-            if (prop is PropertyId.FontSize or PropertyId.LineHeight)
+            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.LineHeight)
             {
                 continue;
             }
@@ -177,9 +177,9 @@ public sealed class AnimationCompositor
             (overrides ??= new Dictionary<PropertyId, CssValue>())[prop] = animVal;
         }
 
-        foreach (var prop in transitioned)
+        foreach (var key in transitioned)
         {
-            if (prop is PropertyId.FontSize or PropertyId.LineHeight)
+            if (key is not AnimatedProperty.Standard { Id: var prop } || prop is PropertyId.FontSize or PropertyId.LineHeight)
             {
                 continue;
             }
@@ -205,14 +205,14 @@ public sealed class AnimationCompositor
 
     /// <summary>The frame's value of <paramref name="property"/>: a transition wins over an animation; null when neither runs.</summary>
     private CssValue? SampleFirst(Element element, PropertyId property, ComputedStyle baseStyle, KeyframeValueResolver resolver,
-        IEnumerable<PropertyId> animated, IEnumerable<PropertyId> transitioned)
+        IEnumerable<AnimatedProperty> animated, IEnumerable<AnimatedProperty> transitioned)
     {
-        if (transitioned.Contains(property) && _transitions.GetEffective(element, property) is { } transitionedValue)
+        if (transitioned.Contains(AnimatedProperty.For(property)) && _transitions.GetEffective(element, property) is { } transitionedValue)
         {
             return transitionedValue;
         }
 
-        if (!animated.Contains(property))
+        if (!animated.Contains(AnimatedProperty.For(property)))
         {
             return null;
         }
@@ -246,8 +246,13 @@ public sealed class AnimationCompositor
         var document = _animations.Document;
         var resolver = new KeyframeValueResolver(element, pseudoStyle);
         Dictionary<PropertyId, CssValue>? overrides = null;
-        foreach (var prop in document.AnimatedProperties(element, selector))
+        foreach (var key in document.AnimatedProperties(element, selector))
         {
+            if (key is not AnimatedProperty.Standard { Id: var prop })
+            {
+                continue;
+            }
+
             resolver.Property = prop;
             var underlying = pseudoStyle.TryGet(prop, out var value) ? value : null;
             if (document.Sample(element, selector, prop, underlying, resolver.Resolve) is { } sampled)

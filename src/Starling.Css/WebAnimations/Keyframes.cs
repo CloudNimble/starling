@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.Parser;
 using Starling.Css.Properties;
@@ -10,7 +11,7 @@ namespace Starling.Css.WebAnimations;
 public enum CompositeOperation { Replace, Add, Accumulate }
 
 /// <summary>One longhand value of a keyframe.</summary>
-public readonly record struct KeyframeLonghand(PropertyId Property, CssValue Value);
+public readonly record struct KeyframeLonghand(AnimatedProperty Property, CssValue Value);
 
 /// <summary>One property of a keyframe: the name and text script gave, and
 /// the longhands it sets. A shorthand sets each of its longhands. A value
@@ -41,10 +42,11 @@ public sealed class KeyframeProperty
     }
 
     /// <summary>A property that holds an already parsed longhand value.</summary>
-    public static KeyframeProperty FromValue(PropertyId property, CssValue value)
+    public static KeyframeProperty FromValue(AnimatedProperty property, CssValue value)
     {
+        ArgumentNullException.ThrowIfNull(property);
         ArgumentNullException.ThrowIfNull(value);
-        return new KeyframeProperty(PropertyRegistry.Name(property), ComputedStyle.ToCssText(value), [new KeyframeLonghand(property, value)]);
+        return new KeyframeProperty(property.Name, ComputedStyle.ToCssText(value), [new KeyframeLonghand(property, value)]);
     }
 
     private static List<KeyframeLonghand> ParseLonghands(string name, string text)

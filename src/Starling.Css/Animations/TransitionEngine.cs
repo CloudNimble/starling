@@ -27,7 +27,7 @@ namespace Starling.Css.Animations;
 /// </summary>
 public sealed class TransitionEngine
 {
-    private readonly Dictionary<(Element, PropertyId), Entry> _active
+    private readonly Dictionary<(Element, AnimatedProperty), Entry> _active
         = new(ActiveKeyComparer.Instance);
 
     // Pending transition DOM-event facts (transitionrun / transitionstart /
@@ -87,7 +87,7 @@ public sealed class TransitionEngine
 
     /// <summary>The running transition of <paramref name="property"/> on
     /// <paramref name="element"/>, or null.</summary>
-    public CssTransition? GetTransition(Element element, PropertyId property)
+    public CssTransition? GetTransition(Element element, AnimatedProperty property)
         => _active.TryGetValue((element, property), out var entry) ? entry.Transition : null;
 
     /// <summary>
@@ -102,7 +102,7 @@ public sealed class TransitionEngine
     /// </summary>
     public void OnValueChanged(
         Element element,
-        PropertyId property,
+        AnimatedProperty property,
         CssValue previousValue,
         CssValue newValue,
         Func<PropertyId, CssValue?> readProperty)
@@ -155,7 +155,7 @@ public sealed class TransitionEngine
     /// (element, property) pair, or null when none is in flight and the
     /// cascaded value applies.
     /// </summary>
-    public CssValue? GetEffective(Element element, PropertyId property)
+    public CssValue? GetEffective(Element element, AnimatedProperty property)
     {
         var key = (element, property);
         return _active.TryGetValue(key, out var t) ? Sample(t.Transition) : null;
@@ -184,7 +184,7 @@ public sealed class TransitionEngine
         }
 
         var completed = 0;
-        List<(Element, PropertyId)>? toRemove = null;
+        List<(Element, AnimatedProperty)>? toRemove = null;
         foreach (var (key, entry) in _active)
         {
             var transition = entry.Transition;
@@ -225,10 +225,10 @@ public sealed class TransitionEngine
     }
 
     /// <summary>
-    /// Enumerate the <see cref="PropertyId"/>s that currently have a
-    /// running transition for <paramref name="element"/>.
+    /// Enumerate the properties that currently have a running transition
+    /// for <paramref name="element"/>.
     /// </summary>
-    public IEnumerable<PropertyId> ActiveProperties(Element element)
+    public IEnumerable<AnimatedProperty> ActiveProperties(Element element)
     {
         foreach (var key in _active.Keys)
         {
@@ -289,7 +289,7 @@ public sealed class TransitionEngine
             }
 
             any = true;
-            if (PropertyRegistry.AffectsLayout(key.Item2))
+            if (key.Item2.AffectsLayout)
             {
                 return true;
             }
@@ -343,7 +343,7 @@ public sealed class TransitionEngine
         _pendingEvents.Clear();
     }
 
-    private void Cancel((Element, PropertyId) key, Entry entry)
+    private void Cancel((Element, AnimatedProperty) key, Entry entry)
     {
         QueueEvent(AnimationEventKind.TransitionCancel, entry.Transition);
         _active.Remove(key);
@@ -382,10 +382,10 @@ public sealed class TransitionEngine
     /// matches or the combined duration is not positive.
     /// </summary>
     private static bool TryReadLayer(
-        PropertyId property, Func<PropertyId, CssValue?> readProperty, out TransitionLayer layer)
+        AnimatedProperty property, Func<PropertyId, CssValue?> readProperty, out TransitionLayer layer)
     {
         layer = default;
-        if (!Interpolator.IsAnimatable(property))
+        if (property is AnimatedProperty.Standard { Id: var id } && !Interpolator.IsAnimatable(id))
         {
             return false;
         }
@@ -410,7 +410,7 @@ public sealed class TransitionEngine
         return true;
     }
 
-    private static int MatchingLayerIndex(PropertyId property, CssValue? declared)
+    private static int MatchingLayerIndex(AnimatedProperty property, CssValue? declared)
     {
         switch (declared)
         {
@@ -440,9 +440,14 @@ public sealed class TransitionEngine
         }
     }
 
-    private static bool Names(CssKeyword keyword, PropertyId property)
-        => keyword.Name.Equals("all", StringComparison.OrdinalIgnoreCase)
-            || keyword.Name.Equals(PropertyName(property), StringComparison.OrdinalIgnoreCase);
+    // A standard name matches ASCII case-insensitively and a custom property
+    // name case-sensitively (CSS Values 4 §4.2).
+    private static bool Names(CssKeyword keyword, AnimatedProperty property) => property switch
+    {
+        _ when keyword.Name.Equals("all", StringComparison.Ordinal) => true,
+        AnimatedProperty.Custom custom => keyword.Ident.Equals(custom.Name, StringComparison.Ordinal),
+        _ => keyword.Name.Equals(property.Name, StringComparison.Ordinal),
+    };
 
     private static CssValue? LayerValue(CssValue? value, int index)
     {
@@ -497,34 +502,12 @@ public sealed class TransitionEngine
         };
     }
 
-    private static string PropertyName(PropertyId id)
-    {
-        // PascalCase → kebab-case. Mirrors the spec's property naming
-        // without adding a dependency on the (non-existent) CssPropertyName
-        // attribute we'd otherwise want. The transformation is mechanical
-        // because all CSS property names already follow kebab-case modulo
-        // the casing.
-        var s = id.ToString();
-        var sb = new System.Text.StringBuilder(s.Length + 4);
-        for (var i = 0; i < s.Length; i++)
-        {
-            var c = s[i];
-            if (i > 0 && char.IsUpper(c))
-            {
-                sb.Append('-');
-            }
-
-            sb.Append(char.ToLowerInvariant(c));
-        }
-        return sb.ToString();
-    }
-
-    private sealed class ActiveKeyComparer : IEqualityComparer<(Element, PropertyId)>
+    private sealed class ActiveKeyComparer : IEqualityComparer<(Element, AnimatedProperty)>
     {
         public static readonly ActiveKeyComparer Instance = new();
-        public bool Equals((Element, PropertyId) x, (Element, PropertyId) y)
-            => ReferenceEquals(x.Item1, y.Item1) && x.Item2 == y.Item2;
-        public int GetHashCode((Element, PropertyId) obj)
-            => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Item1), (int)obj.Item2);
+        public bool Equals((Element, AnimatedProperty) x, (Element, AnimatedProperty) y)
+            => ReferenceEquals(x.Item1, y.Item1) && x.Item2.Equals(y.Item2);
+        public int GetHashCode((Element, AnimatedProperty) obj)
+            => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj.Item1), obj.Item2);
     }
 }

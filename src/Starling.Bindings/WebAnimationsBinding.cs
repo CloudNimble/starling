@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Starling.Bindings.Streams;
 using Starling.Loop;
+using Starling.Css.Animations;
 using Starling.Css.Cascade;
 using Starling.Css.Cssom;
 using Starling.Css.Properties;
@@ -736,11 +737,16 @@ internal static class WebAnimationsBinding
         }
 
         var inline = new InlineStyleDeclaration(target);
-        foreach (var property in effect.TargetProperties().ToArray())
+        foreach (var key in effect.TargetProperties().ToArray())
         {
-            var name = PropertyRegistry.Name(property);
+            if (key is not AnimatedProperty.Standard { Id: var property })
+            {
+                continue;
+            }
+
+            var name = key.Name;
             var baseText = host.GetBaseComputedProperty(target, name);
-            var underlying = baseText.Length > 0 && KeyframeProperty.Parse(name, baseText).Longhands is [var parsed, ..] && parsed.Property == property
+            var underlying = baseText.Length > 0 && KeyframeProperty.Parse(name, baseText).Longhands is [var parsed, ..] && parsed.Property.Equals(key)
                 ? parsed.Value
                 : PropertyRegistry.InitialValue(property);
             if (animation.Home.SampleThrough(animation, target, property, underlying) is { } value)
