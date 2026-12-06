@@ -800,6 +800,7 @@ public sealed partial class StarlingEngine
             var windowState = OpenDocument(options, u.ToString(), navigationStart, fetched);
             var doc = CreateDocument(fetched.Source, u);
             doc.InitializeVisibilityState(options.Visibility);
+            HtmlFocus.InitializeSystemFocus(doc, !options.Unfocused);
             var client = OpenPolicyContainer(doc, u, windowState, fetched, options.LocalFiles);
             StarlingEngineLog.PhaseDone(_log, "html_parsed", pageSw.ElapsedMilliseconds);
 
@@ -2357,6 +2358,9 @@ public sealed record RenderOptions(ViewportSize Viewport, float FontSize = Rende
 
     /// <summary>The host's visibility, which a new document starts with.</summary>
     internal DocumentVisibilityState Visibility { get; init; }
+
+    /// <summary>True when the host's view does not hold system focus, which a new document starts with.</summary>
+    internal bool Unfocused { get; init; }
 
     /// <summary>The session's keepalive requests, which outlive their documents. Null for a one-shot load.</summary>
     internal Net.Fetch.KeepaliveFetches? Keepalive { get; init; }

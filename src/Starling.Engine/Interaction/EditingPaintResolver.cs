@@ -20,19 +20,24 @@ internal sealed class EditingPaintResolver
     // [Spec] CSS Pseudo 4 §3.6 leaves the default highlight colors to the user agent.
     private static readonly SelectionStyle DefaultSelection = new(new CssColor(30, 144, 255, 102), null, null);
 
+    // The default highlight while the page does not have focus: grey, as in Chrome and Firefox.
+    private static readonly SelectionStyle InactiveSelection = new(new CssColor(200, 200, 200, 153), null, null);
+
     private readonly StyleEngine _style;
+    private readonly SelectionStyle _default;
     private readonly Dictionary<Element, SelectionStyle> _styles = new(ReferenceEqualityComparer.Instance);
 
-    private EditingPaintResolver(StyleEngine style)
+    private EditingPaintResolver(StyleEngine style, SelectionStyle defaultStyle)
     {
         _style = style;
+        _default = defaultStyle;
     }
 
     /// <summary>The marks to paint, or null when there is no selection, composition or visible caret.
     /// <paramref name="controlScrollX"/> is the focused text control's scroll from the last frame.</summary>
     public static EditingPaint? Resolve(BlockBox root, Document document, StyleEngine style, bool caretVisible, double controlScrollX)
     {
-        var resolver = new EditingPaintResolver(style);
+        var resolver = new EditingPaintResolver(style, HtmlFocus.HasFocus(document) ? DefaultSelection : InactiveSelection);
         var text = new Dictionary<TextBox, IReadOnlyList<TextMark>>(ReferenceEqualityComparer.Instance);
         var replaced = new Dictionary<Box, SelectionStyle>(ReferenceEqualityComparer.Instance);
         CaretPaint? caret = null;
@@ -236,7 +241,7 @@ internal sealed class EditingPaintResolver
         }
         else
         {
-            resolved = element.ParentElement is { } parent ? StyleFor(parent) : DefaultSelection;
+            resolved = element.ParentElement is { } parent ? StyleFor(parent) : _default;
         }
 
         _styles[element] = resolved;
