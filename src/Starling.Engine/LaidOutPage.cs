@@ -23,11 +23,7 @@ namespace Starling.Engine;
 /// </remarks>
 public sealed class LaidOutPage : IDisposable
 {
-    // Process-wide monotonic source for DisplayListVersion. Each fresh layout
-    // produces a new LaidOutPage and therefore a new version, so a re-layout /
-    // re-style invalidates the picture cache wholesale (wp:M12-02). A scroll
-    // reuses the same page object — same version — so its render can hit the
-    // cache. Smarter partial invalidation is wp:M12-06.
+    // Process-wide monotonic source for DisplayListVersion.
     private static int _nextVersion;
 
     private readonly ImageFetcher _images;
@@ -145,10 +141,8 @@ public sealed class LaidOutPage : IDisposable
 
     /// <summary>
     /// Monotonic version of this page's display list, assigned once at
-    /// construction. The picture cache (wp:M12-02) keys on it: a render against a
-    /// version different from the cached one is a full miss. Because every fresh
-    /// layout is a new <see cref="LaidOutPage"/>, re-layout / re-style bumps the
-    /// version automatically while a scroll (same page) leaves it stable.
+    /// construction. Every fresh layout is a new <see cref="LaidOutPage"/>, so
+    /// re-layout and re-style bump the version while a scroll leaves it stable.
     /// </summary>
     public int DisplayListVersion { get; }
 
